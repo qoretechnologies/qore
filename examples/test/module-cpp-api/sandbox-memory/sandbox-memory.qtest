@@ -40,6 +40,9 @@ class SandboxMemoryApiTest inherits QUnit::Test {
         addTestCase("memory allocated in a sandbox call is charged until it is freed", \testCharged());
         addTestCase("an allocation beyond the limit is refused", \testRefused());
         addTestCase("memory allocated outside a sandbox call is not charged", \testUnsandboxed());
+        addTestCase("a size is checked without an allocation", \testCheck());
+        addTestCase("memory of a library is charged through a handle", \testChargeHandle());
+        addTestCase("a handle belongs to the call that set its first size", \testChargeOwner());
         addTestCase("BinaryNode::writeTo() extends the value and its charge", \testBinaryWriteTo());
         set_return_value(main());
     }
@@ -83,6 +86,77 @@ class SandboxMemoryApiTest inherits QUnit::Test {
         sb_mem_resize(h, Limit * 3);
         sb_mem_free(h);
         assertEq(0, sm.getMemoryUsage());
+    }
+
+    testCheck() {
+        p.callFunction("call", sub () { sb_mem_check(Limit / 2); });
+        assertThrows("SANDBOX-MEMORY-LIMIT", "sb_mem_check\\(\\).*would exceed the sandbox memory limit",
+            \p.callFunction(), ("call", sub () { sb_mem_check(Limit * 2); }));
+        # the largest size, for a product that does not fit
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("call", sub () { sb_mem_check(-1); }));
+        assertEq(0, sm.getMemoryUsage(), "nothing is charged");
+        # no limit applies outside a call
+        sb_mem_check(Limit * 2);
+        sb_mem_check(-1);
+    }
+
+    testChargeHandle() {
+        int h = p.callFunction("call", int sub () {
+            int h = sb_charge_create();
+            assertEq(0, sb_charge_set(h, 300000));
+            return h;
+        });
+        assertEq(300000, sm.getMemoryUsage());
+        # growth beyond the limit is refused; the charge stays
+        assertThrows("SANDBOX-MEMORY-LIMIT", "would exceed the sandbox memory limit",
+            \p.callFunction(), ("call", sub () { sb_charge_set(h, Limit * 2); }));
+        assertEq(300000, sm.getMemoryUsage(), "the charge is unchanged");
+        # changed by the host, also in another thread: the same sandbox is charged
+        sb_charge_set(h, 500000);
+        assertEq(500000, sm.getMemoryUsage());
+        Queue q();
+        background sub () {
+            on_exit q.push(True);
+            sb_charge_set(h, 100000);
+        }();
+        q.get();
+        assertEq(100000, sm.getMemoryUsage());
+        # destroyed in another thread
+        background sub () {
+            on_exit q.push(True);
+            sb_charge_destroy(h);
+        }();
+        q.get();
+        assertEq(0, sm.getMemoryUsage(), "destroying the handle releases the charge");
+        sb_charge_destroy(0);
+
+        # without an exception sink nothing is refused; the call ends as with any memory over the limit
+        h = sb_charge_create();
+        on_exit sb_charge_destroy(h);
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("call", sub () {
+            assertEq(0, sb_charge_set(h, Limit * 2, False));
+            while (True) {
+            }
+        }));
+        assertEq(Limit * 2, sm.getMemoryUsage());
+        sb_charge_set(h, 0);
+        assertEq(0, sm.getMemoryUsage());
+    }
+
+    testChargeOwner() {
+        int h = sb_charge_create();
+        on_exit sb_charge_destroy(h);
+        # set outside a call: belongs to no sandbox, and a change in a call does not
+        sb_charge_set(h, Limit * 2);
+        assertEq(0, sm.getMemoryUsage());
+        sb_charge_set(h, 0);
+        # after 0 the handle belongs to the next call that sets a size
+        p.callFunction("call", sub () { sb_charge_set(h, 200000); });
+        assertEq(200000, sm.getMemoryUsage());
+        sb_charge_set(h, 0);
+        assertEq(0, sm.getMemoryUsage());
+        sb_charge_set(h, 200000);
+        assertEq(0, sm.getMemoryUsage(), "set by the host after 0");
     }
 
     testBinaryWriteTo() {

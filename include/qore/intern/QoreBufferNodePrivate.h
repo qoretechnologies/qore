@@ -87,7 +87,7 @@ public:
     DLLLOCAL static QoreBufferNode* copyImpl(QoreBufferNode* b, bool n_nullable_elements, ExceptionSink* xsink = nullptr);
 
     DLLLOCAL QoreBufferNode* copy(bool n_nullable_elements, ExceptionSink* xsink = nullptr) const {
-        return copyImpl(b, n_nullable_elements, nullptr);
+        return copyImpl(b, n_nullable_elements, xsink);
     }
 
     //! Returns true if this buffer can be mutated without breaking ordinary value-copy semantics.
@@ -187,14 +187,23 @@ public:
     }
 
     //! Checks the size of a buffer before it is made
-    /** @param type the element type
+    /** The size is checked against the memory limits of the current thread first, and then against what can be
+        addressed
+
+        @param type the element type
         @param nullable if the elements can be NOTHING
         @param n_length the number of elements
-        @param xsink \c BUFFER-SIZE-ERROR is raised here if storage of the size cannot be addressed
+        @param xsink \c SANDBOX-MEMORY-LIMIT is raised here if the size does not fit the memory limit of the sandbox,
+        \c BUFFER-SIZE-ERROR if storage of the size cannot be addressed; nullptr: no check is made
 
         @return 0 if the size can be addressed, -1 if not (an exception was raised)
     */
     DLLLOCAL static int checkSize(QoreBufferElementType type, bool nullable, size_t n_length, ExceptionSink* xsink);
+
+    //! Checks the size of a copy of this buffer, or of a part of it, before it is made
+    DLLLOCAL int checkCopySize(size_t n_length, ExceptionSink* xsink) const {
+        return checkSize(b->element_type, b->nullable_elements, n_length, xsink);
+    }
 
     DLLLOCAL static void resizeStorageImpl(QoreBufferNode* b, size_t n_length);
 

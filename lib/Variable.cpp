@@ -5329,6 +5329,9 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
         }
         QoreBufferNode* b = getValue().get<QoreBufferNode>();
         if (!qore_buffer_node_private(b).isUniqueForMutation()) {
+            if (qore_buffer_node_private(b).checkCopySize(b->size(), vl.xsink)) {
+                return -1;
+            }
             ensureUnique();
             b = getValue().get<QoreBufferNode>();
         }
@@ -7705,6 +7708,9 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                         return raise_negative_buffer_index(original_idx, vl.xsink);
                     }
                     if (!qore_buffer_node_private(b).isUniqueForMutation()) {
+                        if (qore_buffer_node_private(b).checkCopySize(b->size(), vl.xsink)) {
+                            return -1;
+                        }
                         ensureUnique();
                         b = getValue().get<QoreBufferNode>();
                     }

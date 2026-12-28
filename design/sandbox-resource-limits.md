@@ -464,6 +464,15 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   - sizes of buffers for reading: `File::readShortBinary()`, `File::startPollRead()`,
     `PipeInputStream::read()`, `StreamPipe` and `BufferedStreamReader`, and the chunk sizes for sending streams with
     `Socket`, `HTTPClient` and HTTP/3
+- The storage of a `buffer<T>` is charged. The record of the charge (`QoreSandboxChargeRecord`) is in a header of one
+  alignment unit in front of the elements, not in the class, whose layout binary modules have compiled in. So the
+  charge follows the storage: a copy that shares it charges nothing, copy-on-write charges the new storage, and it is
+  released where the storage is freed, on any thread and after the Program is gone. `checkSize()` in
+  `QoreBufferNodePrivate.h` is the one check before storage is made; it covers `sized()`, `filled()`, lists, parts,
+  operators, copy-on-write, and what `ColumnarResult` makes. Storage that a module lends to a buffer is the module's.
+- `InputStream::read()` and the other reads with a limit check it first, in the inline functions of the public header.
+- For memory that a library allocates itself, a module has `q_sb_check_alloc()` (check only) and a handle
+  (`q_sb_charge_create()`, `q_sb_charge_set()`, `q_sb_charge_destroy()`) that charges the size that the module gives.
 - The check acts on the charge of the current thread. The asynchronous I/O thread has none, so a size is checked in
   the method that the caller calls, not where the I/O thread allocates; what poll operations allocate on the I/O
   thread is not charged.
@@ -531,6 +540,9 @@ Found on the way, not related to this work: `s += "x"` on a local string in a fu
 - `decompression-memory-limit.qtest`: every format to binary and to string, above and just within the limit, with the
   peak of the process measured in a child process; damaged data, claimed sizes, threads, streams, HTTP bodies and
   WebSocket messages. `modules/avro/AvroMemoryLimit.qtest`: container files.
+- `buffer-memory-limit.qtest`: buffers are refused above the limit, and their charge is released with the storage: after
+  copy-on-write, on exceptions, in another Program and in another thread. `sandbox-memory.qtest` has the functions for
+  modules.
 - `size-memory-limit.qtest`: every operation above, refused above the limit with the peak of the process measured in a
   child process, with the same result as without a limit just within it, and usable again after the exception.
 

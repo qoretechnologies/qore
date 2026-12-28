@@ -6333,9 +6333,9 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
 
     @ref Qore::SandboxManager::setMemoryLimit() "SandboxManager::setMemoryLimit()" limits the memory held by the
     %Qore values that code governed by the sandbox created and that are still alive: the buffers of strings, lists
-    and binary data, the members of hashes and objects, and buffers that binary modules allocate for the code with
-    \c q_sb_malloc().  Unlike the other limits, it is not per call: it applies to the sandbox's data as a whole, across
-    all calls and threads, and
+    and binary data, the elements of @ref buffer "buffers", the members of hashes and objects, and memory that binary
+    modules allocate for the code with \c q_sb_malloc() or charge to it.  Unlike the other limits, it is not per
+    call: it applies to the sandbox's data as a whole, across all calls and threads, and
     @ref Qore::SandboxManager::getMemoryUsage() "SandboxManager::getMemoryUsage()" returns the memory charged to it.
 
     - <b>Data passed out stays charged.</b>  A value that sandboxed code returns or hands to other code is charged to

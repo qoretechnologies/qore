@@ -293,6 +293,21 @@ class SizeMemoryLimitTest inherits QUnit::Test {
             return pipe.getInputStream().read(Large);
         });
 
+        # each way to read from a stream names itself
+        foreach hash<auto> i in ({
+            "read": auto sub (InputStream is, int size) { return is.read(size); },
+            "readWithTimeout": auto sub (InputStream is, int size) { return is.readWithTimeout(size, 0); },
+            "readNonBlock": auto sub (InputStream is, int size) { return is.readNonBlock(size); },
+        }.pairIterator()) {
+            code op = i.value;
+            string label = "InputStream::" + i.key + "()";
+            sm.setMemoryLimit(Limit);
+            assertThrows("SANDBOX-MEMORY-LIMIT", "InputStream::" + i.key + "\\(\\).*" + Refused, \p.callFunction(),
+                ("call", auto sub () { return op(new StringInputStream("abc"), Large); }), label);
+            assertEq(0, sm.getMemoryUsage(), label + ": the memory is given back");
+            assertSame(label, auto sub () { return op(new StringInputStream("abc"), 2); });
+        }
+
         assertRefused("StreamPipe", auto sub () { return (new StreamPipe(True, -1, Large)).getInputStream(); });
         assertRefused("BufferedStreamReader", auto sub () {
             return new BufferedStreamReader(new StringInputStream("abc"), "UTF-8", Large);
