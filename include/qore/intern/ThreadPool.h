@@ -34,6 +34,7 @@
 
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreSandboxPollOps.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <algorithm>
 #include <atomic>
@@ -326,6 +327,12 @@ protected:
 
     DLLLOCAL void finalize(ExceptionSink* xsink);
 
+    //! Ends the worker in a child process that its task created with fork(), without a lock of the pool
+    /** The worker, its slot and its reference to the pool stay as they are, as the pool itself does (see
+        ThreadPool::inForkedChild())
+    */
+    DLLLOCAL void endInForkedChild(ExceptionSink* xsink);
+
     //! Releases the thread slot of the worker and wakes the pools waiting for one; no pool lock may be held
     DLLLOCAL void releaseSlot() {
 #ifdef DEBUG
@@ -486,6 +493,9 @@ protected:
         worker has ended, and releases it with \a task_cancel_cb; it cannot be set once the pool is stopping
     */
     ResolvedCallReferenceNode* task_error_cb = nullptr;
+
+    //! The process that created the pool (see inForkedChild())
+    const unsigned fork_generation = qore_fork_get_generation();
 
     //! The ID of the Program that created the pool, the only one that can set \a task_cancel_cb and \a task_error_cb
     qore_program_id_t owner_pgm_id;
@@ -1230,6 +1240,25 @@ public:
         int n_release_ms = QTP_DEFAULT_RELEASE_MS, QoreSandboxManager* n_sbx = nullptr,
         qore_program_id_t n_owner_pgm_id = 0);
 
+    //! Returns true in a child process created with fork() after the pool was created
+    /** The threads of the pool do not exist there, and its lock can be held by a thread of the parent: the child does
+        not use the pool in any way.  Its object is left unreleased, with the tasks and the callbacks that it holds, as
+        the registrations of the pool and the references of its threads are
+    */
+    DLLLOCAL bool inForkedChild() const {
+        return fork_generation != qore_fork_get_generation();
+    }
+
+    //! Raises an exception if the pool belongs to the parent process; see inForkedChild()
+    DLLLOCAL int checkForkedChild(const char* meth, ExceptionSink* xsink) const {
+        if (!inForkedChild()) {
+            return 0;
+        }
+        xsink->raiseException("THREADPOOL-ERROR", "ThreadPool::%s() cannot be called in a child process created with "
+            "fork(): the ThreadPool was created before, and its threads run only in the parent process", meth);
+        return -1;
+    }
+
     DLLLOCAL ~ThreadPool() {
         if (!stopped) {
             stop();
@@ -1279,6 +1308,10 @@ public:
     DLLLOCAL void runTaskErrorCallback(ThreadTask& task, ExceptionSink* xsink);
 
     DLLLOCAL void toString(QoreString& str) {
+        if (inForkedChild()) {
+            str.sprintf("ThreadPool %p of the parent process", this);
+            return;
+        }
         AutoLocker al(m);
 
         str.sprintf("ThreadPool %p total: %lu max: %d minidle: %d maxidle: %d release_ms: %d running: [", this,
@@ -1617,7 +1650,7 @@ public:
     DLLLOCAL QoreListNode* getValuesForCheck() {
         ExceptionSink xs;
         ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
-        if (sbx) {
+        if (sbx || inForkedChild()) {
             return nullptr;
         }
         // Lock order: ThreadPool::m -> ThreadPoolThread::m; never held while running tasks or callbacks.
