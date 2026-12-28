@@ -220,6 +220,12 @@
     A program can set @ref prepend-module-path "its own module path", and a module can declare optional
     @ref user_module_children "child modules" that extend it. See @ref new_features_3_0_language "Language and Types".
 
+    @par Runtime Regular Expression Cache
+    The runtime regular expression functions and string methods (such as @ref Qore::regex() "regex()",
+    @ref Qore::regex_subst() "regex_subst()", @ref Qore::regex_extract() "regex_extract()" and
+    @ref Qore::<string>::splitRegex() "<string>::splitRegex()") now reuse compiled PCRE2 patterns from a bounded
+    per-thread cache and defer JIT compilation on short one-shot subjects. See @ref qore_regex.
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions "ParseOptions", which holds all 128 option bits; the constants of options beyond bit 63 are \c 0

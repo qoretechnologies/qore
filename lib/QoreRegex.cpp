@@ -81,6 +81,25 @@ QoreRegex::QoreRegex(const char* s, int64 opts, ExceptionSink* xsink) : QoreRege
     parseRT(s, xsink);
 }
 
+QoreRegex::QoreRegex(CachedTag, const QoreString& s, int64 opts, size_t subject_len, ExceptionSink* xsink)
+        : QoreRegexBase(PCRE2_UTF | (int)opts),
+          global(opts & QRE_GLOBAL ? true : false) {
+    if (check_re_options(options)) {
+        xsink->raiseException("REGEX-OPTION-ERROR", QLLD " contains invalid option bits", opts);
+        options = 0;
+        return;
+    }
+    TempEncodingHelper t(&s, QCS_UTF8, xsink);
+    if (*xsink) {
+        return;
+    }
+    cached_entry = getCachedRegex(t->c_str(), t->size(), options, subject_len, xsink);
+    if (cached_entry) {
+        p = cached_entry->p;
+        jit_deferred = cached_entry->jit_deferred;
+    }
+}
+
 QoreRegex::~QoreRegex() {
 }
 
@@ -180,6 +199,16 @@ bool QoreRegex::exec(const char* str, size_t len, ExceptionSink* xsink) const {
     assert(rc);
     //printd(5, "QoreRegex::exec(%s) this: %p pre_exec() rc=%d\n", str, this, rc);
     if (rc < 1) {
+        if (jit_deferred && (rc == PCRE2_ERROR_MATCHLIMIT || rc == PCRE2_ERROR_DEPTHLIMIT
+                || rc == PCRE2_ERROR_HEAPLIMIT || rc == PCRE2_ERROR_RECURSELOOP)) {
+            if (const_cast<QoreRegex*>(this)->jitCompileDeferred()) {
+                rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(str), len, 0, PCRE2_NO_UTF_CHECK, md);
+                assert(rc);
+                if (rc >= 1) {
+                    return true;
+                }
+            }
+        }
         qore_pcre2_check_match_error(rc, xsink, str, len);
         return false;
     }
@@ -209,7 +238,8 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     // the matches as PCRE2's global match loop finds them, also at the end of the subject (qore#8957)
-    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(p, subject, subject_len, md,
+        jit_deferred ? const_cast<QoreRegex*>(this) : nullptr);
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression match")) {
@@ -316,7 +346,8 @@ int64 QoreRegex::countMatches(const QoreString* target, ExceptionSink* xsink) co
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     // the matches as PCRE2's global match loop finds them (qore#8957)
-    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md);
+    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md,
+        jit_deferred ? const_cast<QoreRegex*>(this) : nullptr);
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression match count")) {
@@ -369,7 +400,8 @@ QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink*
     ReferenceHolder<QoreListNode> result_list(xsink);  // for global mode
 
     // the matches as PCRE2's global match loop finds them (qore#8957)
-    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(p, subject, subject_len, md,
+        jit_deferred ? const_cast<QoreRegex*>(this) : nullptr);
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression named group match")) {
@@ -451,7 +483,8 @@ QoreListNode* QoreRegex::extractDetailed(const QoreString* target, ExceptionSink
     ReferenceHolder<QoreListNode> result_list(xsink);
 
     // the matches as PCRE2's global match loop finds them (qore#8957)
-    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(p, subject, subject_len, md,
+        jit_deferred ? const_cast<QoreRegex*>(this) : nullptr);
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression detailed match")) {

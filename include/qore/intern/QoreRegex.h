@@ -50,25 +50,20 @@ public:
     // function pointer to allow the parse location for parse errors to be generated on demand
     typedef std::function<const QoreProgramLocation* ()> q_get_loc_t;
 
-    //! Subject byte-length threshold below which a one-shot splitRegex() defers PCRE2 JIT compilation.
-    /** A single pcre2_jit_compile() call costs ~26k instructions, which cannot be amortized over a
-        short one-shot split (qore#9534).  Subjects at or above this length compile PCRE2 JIT upfront.
-    */
-    static constexpr size_t ONESHOT_JIT_THRESHOLD = 256;
+    using QoreRegexBase::ONESHOT_JIT_THRESHOLD;
+    using QoreRegexBase::JitPolicy;
 
-    //! Controls PCRE2 JIT compilation strategy for QoreRegex::parseRT() (qore#9534)
-    enum class JitPolicy : uint8_t {
-        Upfront,   //!< Compile JIT upfront (default for reusable regexes and long one-shot splits)
-        Deferred,  //!< Skip upfront JIT for short one-shot splits unless the pattern contains (*...); compile lazily
-                   //!< on interpreter resource-limit / recursion-loop errors
-        Disabled,  //!< Never compile JIT (e.g. splitRegex() with limit == 1, which runs zero matches)
-    };
+    //! Tag selecting the per-thread runtime compiled-pattern cache constructor (qore#10340)
+    struct CachedTag {};
 
     DLLLOCAL QoreRegex();
 
     // used at run-time, does not change str
     DLLLOCAL QoreRegex(const QoreString& str, int64 options, ExceptionSink* xsink,
             JitPolicy jit_policy = JitPolicy::Upfront);
+
+    // used at run-time by string regex functions/methods via the per-thread cache (qore#10340)
+    DLLLOCAL QoreRegex(CachedTag, const QoreString& str, int64 options, size_t subject_len, ExceptionSink* xsink);
 
     // used at run-time, does not change str; str must be in UTF-8 encoding
     DLLLOCAL QoreRegex(const char* str, int64 options, ExceptionSink* xsink);

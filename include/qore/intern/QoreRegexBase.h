@@ -41,6 +41,7 @@
 #include <pcre2.h>
 #include <cassert>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 class ExceptionSink;
@@ -383,6 +384,36 @@ DLLLOCAL void qore_regex_set_named_capture(QoreHashNode& groups, const char* utf
 
 class QoreRegexBase {
 public:
+    //! Subject byte-length threshold below which a one-shot runtime regex defers PCRE2 JIT compilation (qore#9534, qore#10340)
+    static constexpr size_t ONESHOT_JIT_THRESHOLD = 256;
+
+    //! Maximum number of compiled runtime regex entries cached per thread (qore#10340)
+    static constexpr size_t RUNTIME_CACHE_MAX_ENTRIES = 32;
+
+    //! Maximum pattern byte length eligible for the per-thread runtime regex cache (qore#10340)
+    static constexpr size_t RUNTIME_CACHE_MAX_PATTERN_LEN = 1024;
+
+    //! Controls PCRE2 JIT compilation strategy for runtime regex compilation (qore#9534)
+    enum class JitPolicy : uint8_t {
+        Upfront,   //!< Compile JIT upfront (default for reusable regexes and long one-shot matches)
+        Deferred,  //!< Skip upfront JIT for short one-shot matches unless the pattern contains (*...); compile lazily
+                   //!< on interpreter resource-limit / recursion-loop errors
+        Disabled,  //!< Never compile JIT (e.g. splitRegex() with limit == 1, which runs zero matches)
+    };
+
+    //! Cached compiled PCRE2 pattern entry owned by the per-thread runtime regex cache (qore#10340)
+    struct CachedPcre2Entry {
+        pcre2_code* p = nullptr;
+        bool jit_deferred = false;
+        uint32_t hits = 0;
+
+        DLLLOCAL ~CachedPcre2Entry() {
+            if (p) {
+                pcre2_code_free(p);
+            }
+        }
+    };
+
     DLLLOCAL QoreRegexBase() {
     }
 
@@ -393,7 +424,7 @@ public:
     }
 
     DLLLOCAL ~QoreRegexBase() {
-        if (p) {
+        if (p && !cached_entry) {
             pcre2_code_free(p);
         }
         delete str;
@@ -465,6 +496,15 @@ public:
     //! interpreter (e.g. patterns containing PCRE2 (*...) limit verbs, qore#9534)
     DLLLOCAL static bool patternRequiresUpfrontJit(const char* pattern, size_t len);
 
+    //! Looks up or compiles a runtime regex in the bounded per-thread LRU cache (qore#10340)
+    /** Keyed by the exact UTF-8 pattern bytes and the exact PCRE2 compile-option bitmask passed to
+        \c pcre2_compile().  Defers JIT compilation on the first use of short subjects (< @ref ONESHOT_JIT_THRESHOLD)
+        unless @ref patternRequiresUpfrontJit() requires upfront JIT, and promotes to JIT on the second hit or on a
+        long subject.  Under \c QORE_PCRE2_NO_JIT / Valgrind, caches the non-JIT compiled code and skips JIT cleanly.
+    */
+    DLLLOCAL static std::shared_ptr<CachedPcre2Entry> getCachedRegex(const char* pattern, size_t len,
+            int opts, size_t subject_len, ExceptionSink* xsink);
+
     //! Compiles deferred PCRE2 JIT code on demand for a single-threaded one-shot regex (qore#9534)
     /** @return true if JIT code was successfully attached to @a p
     */
@@ -492,6 +532,7 @@ protected:
     DLLLOCAL bool compileJitNow();
 
     pcre2_code* p = nullptr;
+    std::shared_ptr<CachedPcre2Entry> cached_entry;
     QoreString* str = nullptr;
     int options = PCRE2_UTF;
     std::string pattern_cache;  //!< preserved for AOT serialization

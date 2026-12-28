@@ -39,6 +39,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace {
 struct QorePcre2Version {
@@ -358,13 +359,18 @@ int QoreRegexGlobalMatch::handleMatchError(int rc, ExceptionSink* xsink) {
     return 0;
 }
 
-bool QoreRegexBase::compileJitNow() {
-    assert(p);
+static bool compile_jit_code(pcre2_code* code) {
+    assert(code);
 #ifdef DEBUG
     ++regex_jit_compile_count;
 #endif
     // ignore errors in callers that fall back to the interpreter; return whether JIT code was attached
-    return pcre2_jit_compile(p, PCRE2_JIT_COMPLETE) == 0;
+    return pcre2_jit_compile(code, PCRE2_JIT_COMPLETE) == 0;
+}
+
+bool QoreRegexBase::compileJitNow() {
+    assert(p);
+    return compile_jit_code(p);
 }
 
 int QoreRegexBase::notCompiled(ExceptionSink* xsink) const {
@@ -389,7 +395,109 @@ bool QoreRegexBase::jitCompileDeferred() {
         return false;
     }
     jit_deferred = false;
+    if (cached_entry) {
+        cached_entry->jit_deferred = false;
+    }
     return compileJitNow();
+}
+
+namespace {
+struct RegexCacheKey {
+    std::string pattern;     //!< Exact UTF-8 bytes passed to pcre2_compile()
+    uint32_t compile_opts;   //!< Exact PCRE2 compile-option bitmask passed to pcre2_compile()
+
+    bool operator==(const RegexCacheKey& o) const {
+        return compile_opts == o.compile_opts && pattern == o.pattern;
+    }
+};
+
+struct RegexCacheKeyHash {
+    size_t operator()(const RegexCacheKey& k) const {
+        size_t h = std::hash<std::string>{}(k.pattern);
+        return h ^ (static_cast<size_t>(k.compile_opts) * 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+    }
+};
+
+struct RegexThreadCache {
+    struct Slot {
+        std::shared_ptr<QoreRegexBase::CachedPcre2Entry> entry;
+        uint64_t stamp = 0;
+    };
+    std::unordered_map<RegexCacheKey, Slot, RegexCacheKeyHash> map;
+    uint64_t clock = 0;
+};
+
+thread_local RegexThreadCache tl_regex_cache;
+} // namespace
+
+std::shared_ptr<QoreRegexBase::CachedPcre2Entry> QoreRegexBase::getCachedRegex(const char* pattern, size_t len,
+        int opts, size_t subject_len, ExceptionSink* xsink) {
+    if (!pattern) {
+        pattern = "";
+        len = 0;
+    }
+    // Compute the exact PCRE2 compile-option bitmask passed to pcre2_compile() so the cache key includes every
+    // compile-affecting input (UTF/UCP/caseless/multiline/dotall/extended/anchored/ungreedy, PCRE2_NEVER_BACKSLASH_C,
+    // and PCRE2_USE_OFFSET_LIMIT when JIT is disabled or disallowed for the pattern).
+    uint32_t base_compile_opts = static_cast<uint32_t>(opts) | PCRE2_NEVER_BACKSLASH_C | qore_pcre2_compile_options();
+    bool can_jit = qore_pcre2_pattern_can_jit(pattern, len, base_compile_opts);
+    uint32_t compile_opts = can_jit ? base_compile_opts : (base_compile_opts | PCRE2_USE_OFFSET_LIMIT);
+
+    bool cacheable = (len <= RUNTIME_CACHE_MAX_PATTERN_LEN);
+    RegexCacheKey key;
+    if (cacheable) {
+        key.pattern.assign(pattern, len);
+        key.compile_opts = compile_opts;
+        auto it = tl_regex_cache.map.find(key);
+        if (it != tl_regex_cache.map.end()) {
+            it->second.stamp = ++tl_regex_cache.clock;
+            auto& ent = it->second.entry;
+            ++ent->hits;
+            // Promote deferred JIT on 2nd hit or when a long subject arrives (no-op when JIT is disabled)
+            if (ent->jit_deferred && (ent->hits >= 2 || subject_len >= ONESHOT_JIT_THRESHOLD)) {
+                ent->jit_deferred = false;
+                compile_jit_code(ent->p);
+            }
+            return ent;
+        }
+    }
+
+    int errorcode;
+    PCRE2_SIZE eo;
+    pcre2_code* code = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), len, compile_opts,
+        &errorcode, &eo, nullptr);
+    if (!code) {
+        PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];
+        pcre2_get_error_message(errorcode, buffer, sizeof(buffer));
+        xsink->raiseException("REGEX-COMPILATION-ERROR", "Regular expression compilation failed at %lu ('%s'): %s",
+            eo, pattern, buffer);
+        return nullptr;
+    }
+
+    auto ent = std::make_shared<CachedPcre2Entry>();
+    ent->p = code;
+    ent->hits = 1;
+    if (can_jit) {
+        if (subject_len >= ONESHOT_JIT_THRESHOLD || patternRequiresUpfrontJit(pattern, len)) {
+            compile_jit_code(code);
+        } else {
+            ent->jit_deferred = true;
+        }
+    }
+
+    if (cacheable) {
+        if (tl_regex_cache.map.size() >= RUNTIME_CACHE_MAX_ENTRIES) {
+            auto victim = tl_regex_cache.map.begin();
+            for (auto it = std::next(victim); it != tl_regex_cache.map.end(); ++it) {
+                if (it->second.stamp < victim->second.stamp) {
+                    victim = it;
+                }
+            }
+            tl_regex_cache.map.erase(victim);
+        }
+        tl_regex_cache.map.emplace(std::move(key), RegexThreadCache::Slot{ent, ++tl_regex_cache.clock});
+    }
+    return ent;
 }
 
 bool qore_pcre2_jit_compile_deferred(QoreRegexBase* re) {

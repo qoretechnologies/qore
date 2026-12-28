@@ -42,8 +42,13 @@ class QoreRegexSubst : public QoreRegexBase, public QoreReferenceCounter {
 public:
     DLLLOCAL QoreRegexSubst();
 
+    //! Tag selecting the per-thread runtime compiled-pattern cache constructor (qore#10340)
+    struct CachedTag {};
+
     // used at run-time
     DLLLOCAL QoreRegexSubst(const QoreString* pstr, int opts, ExceptionSink* xsink);
+    // used at run-time by regex_subst() via the per-thread cache (qore#10340)
+    DLLLOCAL QoreRegexSubst(CachedTag, const QoreString* pstr, int opts, size_t subject_len, ExceptionSink* xsink);
     // pstr must be in UTF-8 encoding
     DLLLOCAL QoreRegexSubst(const char* pstr, int opts, ExceptionSink* xsink);
 
