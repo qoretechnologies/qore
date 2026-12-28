@@ -46,9 +46,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             },
             "Discord": {
                 "guild-info": "server",
-                "send-message": "server",
-                "watch-channel-messages": "server",
-                "watch-guild-messages": "server",
             },
             "Dynamics": {
                 "*": "login",
@@ -112,9 +109,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "list-events": "server",
                 "quick-add-event": "server",
                 "update-event": "server",
-                "watch-event-change": "server",
-                "watch-event-delete": "server",
-                "watch-event-new": "server",
             },
             "GoogleCloudStorage": {
                 "*": "login",
@@ -128,9 +122,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "read-data": "options",
                 "schema": "options",
                 "schema-summary": "options",
-            },
-            "LinkedInOrganizations": {
-                "new-post": "options",
             },
             "MCP": {
                 "ping": "server",
@@ -147,6 +138,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "stream-response": "server",
             },
             "Qdrant": {
+                "create-point": "server",
                 "search-points": "server",
             },
             "Redis": {
@@ -176,6 +168,263 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "find-rows": "server",
                 "update-rows": "server",
             },
+        };
+
+        #! The actions that cannot be used yet, with the reason and the issue
+        /** Such an action is no failure, but it is shown with every run.  An action that can be used, and one that does
+            not exist any more, is a failure until it is removed from this list
+        */
+        const OpenActions = {
+            "A2A": {
+                "task-artifact-update": "the trigger cannot receive events yet and says so (qorus#3258)",
+                "task-message-update": "the trigger cannot receive events yet and says so (qorus#3258)",
+                "task-status-update": "the trigger cannot receive events yet and says so (qorus#3258)",
+            },
+            "ClickFunnels": {
+                "enrollment-created": "the path of the action has no data provider (qorus#3258)",
+            },
+            "ConstantContact": {
+                "update-custom-field": "the form does not have the type that the request requires (qore#10353)",
+            },
+            "Grok": {
+                "delete-response": "the path of the action has no data provider (qorus#3258)",
+                "get-response": "the path of the action has no data provider (qorus#3258)",
+            },
+            "JotForm": {
+                "get-submission": "the form does not have the form ID that the search requires (qorus#3258)",
+            },
+            "LinkedInOrganizations": {
+                "new-post": "the trigger does not get the organization of the form (qorus#3258)",
+            },
+            "Mailgun": {
+                "permanent_fail": "the path of the action has no data provider (qorus#3258)",
+                "temporary_fail": "the path of the action has no data provider (qorus#3258)",
+            },
+            "Mews": {
+                "get-customers": "the search does not accept the options of the form (qorus#3258)",
+                "get-order-items": "the search does not accept the options of the form (qorus#3258)",
+                "get-payments": "the search does not accept the options of the form (qorus#3258)",
+            },
+            "SystemeIo": {
+                "create-contact-field": "the path of the action has no data provider (qorus#3258)",
+                "delete-contact-field": "the path of the action has no data provider (qorus#3258)",
+                "update-contact-field": "the path of the action has no data provider (qorus#3258)",
+            },
+            "Wave": {
+                "create-income-expense": "the form does not have the account that the request requires (qorus#3258)",
+                "create-transaction": "the form does not have the account that the request requires (qorus#3258)",
+            },
+            "WooCommerce": {
+                "get-coupon": "the search does not accept the ID of the form (qorus#3258)",
+                "get-customer": "the search does not accept the ID of the form (qorus#3258)",
+                "get-order": "the search does not accept the ID of the form (qorus#3258)",
+                "get-product": "the search does not accept the ID of the form (qorus#3258)",
+            },
+            "Xero": {
+                "updateOrCreateEmployees": "the form has no fields (qorus#3258)",
+            },
+        };
+
+        #! The modules of the listed actions of applications whose actions are in more than one module
+        /** An action is only judged with the results of its module
+        */
+        const ModuleActions = {
+            "FTP": {
+                "delete-file": "FtpClientDataProvider",
+                "ftp-file-event": "FtpPoller",
+                "get-file": "FtpClientDataProvider",
+                "send-file": "FtpClientDataProvider",
+            },
+            "Filesystem": {
+                "file-received": "FilePoller",
+            },
+        };
+
+        #! The actions whose forms fit, but whose requests are not proven for every service, with the reason
+        /** They are shown with every run.  An action that does not exist any more is a failure until it is removed from
+            this list
+        */
+        const UnprovenActions = {
+            "A2A": {
+                "delete-push-notification-config": "only for agents with protocol version 0.3",
+                "get-push-notification-config": "only for agents with protocol version 0.3",
+                "list-push-notification-configs": "only for agents with protocol version 0.3",
+                "set-push-notification-config": "only for agents with protocol version 0.3",
+            },
+            "Lemlist": {
+                "create-lead": "the address was not compared with the service",
+                "delete-lead": "the address was not compared with the service",
+                "delete-task": "the address was not compared with the service",
+                "get-contact": "the address was not compared with the service",
+                "get-lead": "the address was not compared with the service",
+                "get-task": "the address was not compared with the service",
+                "update-contact": "the address was not compared with the service",
+                "update-lead": "the address was not compared with the service",
+                "update-task": "the address was not compared with the service",
+            },
+        };
+
+        #! The triggers that do not use all values of their forms, with these options
+        /** These are no failure, but they are shown with every run (qorus#3258).  A trigger that uses such an option,
+            and one that does not exist any more, is a failure until it is removed from this list
+        */
+        const OpenTriggerOptions = {
+            "AmazonS3": {
+                "new-bucket": ("poll_interval", "start_date"),
+                "new-or-updated-file": ("bucket", "poll_interval", "start_date", "prefix", "max_scan_keys"),
+            },
+            "BigCommerce": {
+                "cart-abandoned": ("poll_interval",),
+                "cart-created": ("poll_interval",),
+                "customer-address-created": ("poll_interval",),
+                "customer-address-updated": ("poll_interval",),
+                "customer-created": ("poll_interval",),
+                "customer-updated": ("poll_interval",),
+                "order-created": ("poll_interval",),
+                "order-status-updated": ("poll_interval",),
+                "order-updated": ("poll_interval",),
+                "product-created": ("poll_interval",),
+                "shipment-created": ("poll_interval",),
+            },
+            "Close": {
+                "contact-created": ("poll_interval",),
+                "contact-deleted": ("poll_interval",),
+                "contact-updated": ("poll_interval",),
+                "lead-created": ("poll_interval",),
+                "lead-deleted": ("poll_interval",),
+                "lead-updated": ("poll_interval",),
+                "opportunity-created": ("poll_interval",),
+                "opportunity-deleted": ("poll_interval",),
+                "opportunity-updated": ("poll_interval",),
+            },
+            "ConstantContact": {
+                "new-contact": ("poll_interval",),
+                "new-contact-list": ("poll_interval",),
+                "new-email-campaign": ("poll_interval",),
+            },
+            "Deel": {
+                "contract-created": ("poll_interval", "start_date"),
+                "contract-status-updated": ("poll_interval", "start_date"),
+                "contract-terminated": ("poll_interval", "start_date"),
+                "invoice-adjustment-created": ("poll_interval", "start_date"),
+                "invoice-adjustment-reviewed": ("poll_interval", "start_date"),
+                "time-off-created": ("poll_interval", "start_date"),
+                "time-off-reviewed": ("poll_interval", "start_date"),
+                "time-off-updated": ("poll_interval", "start_date"),
+                "timesheet-created": ("poll_interval", "start_date"),
+                "timesheet-reviewed": ("poll_interval", "start_date"),
+            },
+            "Dropbox": {
+                "file-modified": ("poll_interval", "path", "recursive", "max_tracked_entries"),
+                "new-file": ("poll_interval", "path", "recursive", "max_tracked_entries"),
+                "new-folder": ("poll_interval", "path", "recursive", "max_tracked_entries"),
+            },
+            "Filesystem": {
+                "file-received": ("mask", "poll_interval", "regex", "reopt", "minage", "sort_desc", "sort_type"),
+            },
+            "FreshBooks": {
+                "client-created": ("account_id", "poll_interval"),
+                "estimate-created": ("account_id", "poll_interval"),
+                "expense-created": ("account_id", "poll_interval"),
+                "invoice-created": ("account_id", "poll_interval"),
+                "payment-created": ("account_id", "poll_interval"),
+            },
+            "GoHighLevel": {
+                "new-appointment": ("poll_interval",),
+                "new-contact": ("poll_interval",),
+                "new-message": ("poll_interval",),
+            },
+            "GoogleDrive": {
+                "new-file": ("poll_interval", "folder_id", "drive_id"),
+                "new-folder": ("poll_interval", "folder_id", "drive_id"),
+            },
+            "Linear": {
+                "issue-created": ("teamId",),
+                "issue-updated": ("teamId",),
+            },
+            "ServerSentEvents": {
+                "msg-received": (
+                    "connect_timeout", "data", "headers", "http_version", "last_event_id", "logger",
+                    "max_redirects", "password", "proxy", "reconnect", "method", "body", "asyncapi",
+                    "asyncapi_channel", "timeout", "token", "token_type", "url", "username", "sseclient"
+                ),
+            },
+            "Square": {
+                "customer-created": ("poll_interval",),
+                "new-appointment": ("poll_interval",),
+                "new-catalog-item": ("poll_interval",),
+                "new-invoice": ("poll_interval",),
+                "order-created-or-updated": ("poll_interval",),
+                "payment-created-or-updated": ("poll_interval",),
+                "new-events": ("event_types", "poll_interval"),
+            },
+            "Squarespace": {
+                "order-updated": ("poll_interval",),
+                "product-updated": ("poll_interval",),
+                "transaction-updated": ("poll_interval",),
+            },
+            "Tableau": {
+                "datasource-created": ("poll_interval",),
+                "datasource-deleted": ("poll_interval",),
+                "datasource-refresh-failed": ("poll_interval",),
+                "datasource-refresh-started": ("poll_interval",),
+                "datasource-refresh-succeeded": ("poll_interval",),
+                "datasource-updated": ("poll_interval",),
+                "watch-datasources": ("poll_interval",),
+                "watch-projects": ("poll_interval",),
+            },
+            "Tally": {
+                "form-submission": ("poll_interval",),
+            },
+            "UnstructuredIo": {
+                "job-finished": ("workflow_id", "poll_interval", "start_date"),
+            },
+            "Wave": {
+                "invoice-created": ("businessId",),
+            },
+            "ZohoBooks": {
+                "new-bill": ("organization_id", "poll_interval"),
+                "new-customer": ("organization_id", "poll_interval"),
+                "new-estimate": ("organization_id", "poll_interval"),
+                "new-expense": ("organization_id", "poll_interval"),
+                "new-invoice": ("organization_id", "poll_interval"),
+                "new-item": ("organization_id", "poll_interval"),
+                "new-payment": ("organization_id", "poll_interval"),
+                "new-purchaseorder": ("organization_id", "poll_interval"),
+                "new-salesorder": ("organization_id", "poll_interval"),
+                "new-vendor": ("organization_id", "poll_interval"),
+            },
+            "ZohoInventory": {
+                "new-contact": ("organization_id", "poll_interval"),
+                "new-invoice": ("organization_id", "poll_interval"),
+                "new-item": ("organization_id", "poll_interval"),
+                "new-item-adjustment": ("organization_id", "poll_interval"),
+                "new-item-group": ("organization_id", "poll_interval"),
+                "new-package": ("organization_id", "poll_interval"),
+                "new-purchase-order": ("organization_id", "poll_interval"),
+                "new-sales-order": ("organization_id", "poll_interval"),
+            },
+            "ZohoInvoice": {
+                "new-contact": ("organization_id", "poll_interval"),
+                "new-estimate": ("organization_id", "poll_interval"),
+                "new-expense": ("organization_id", "poll_interval"),
+                "new-invoice": ("organization_id", "poll_interval"),
+                "new-item": ("organization_id", "poll_interval"),
+                "new-project": ("organization_id", "poll_interval"),
+            },
+        };
+
+        #! The kinds of failures, with their meaning
+        const Failures = {
+            "without": "actions whose form has fields, and whose request type has none",
+            # a step with such an option fails with its first request, or ignores it, and a user cannot set a required
+            # value without one
+            "differences": "actions whose data provider does not fit their form",
+            # an application makes no step without the data provider of its action
+            "unchecked": "actions whose data provider cannot be created, with the error",
+            "without_tls": "applications of public services whose connections do not use HTTPS",
+            "not_open": "actions in OpenActions, OpenTriggerOptions, and UnprovenActions that are not open",
+            "no_exception": "exceptions in Unchecked and OwnServers that are none",
         };
 
         #! The errors of an action whose path, connection, or data provider is wrong: these are never an exception
@@ -296,6 +545,9 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         addPartCase(1, "the search finds types whose fields are given as options", \searchTest());
         addPartCase(1, "no type is made with its fields as options", \typesTest());
         addPartCase(1, "every module that registers actions is in one part", \partsTest());
+        addPartCase(1, "the check fails for every fault that is not listed, and for a wrong list", \judgeTest());
+        addPartCase(1, "a module that cannot be loaded is a failure unless a binary module is missing",
+            \missingModulesTest());
         # the modules of each part are checked in batches, one process each; the name of a case names its modules
         foreach list<string> batch in (getBatches(1)) {
             addPartCase(1, getActionsCaseName(batch), \actionsTest(), (batch,));
@@ -350,6 +602,63 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             }
         }
         modules = sort(select keys found, !SkipModules{$1} && $1 != "DataProvider");
+    }
+
+    #! Returns the modules of other packages that the module needs, and that cannot be loaded here
+    /** All modules that the module requires in this package are followed; none of them can be missing
+    */
+    private static *list<string> getMissingModules(string mod) {
+        return select ActionRequestFieldsBase::getExternalModules(mod), !ActionRequestFieldsBase::canLoad($1);
+    }
+
+    #! Returns the modules of other packages that the module needs
+    static list<string> getExternalModules(string mod) {
+        string dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        hash<string, bool> external = {};
+        hash<string, bool> done = {};
+        list<string> todo = (mod,);
+        while (todo) {
+            string name = shift todo;
+            if (done{name}) {
+                continue;
+            }
+            done{name} = True;
+            string path = sprintf("%s/%s/%s.qm", dir, name, name);
+            if (!is_file(path)) {
+                path = sprintf("%s/%s.qm", dir, name);
+            }
+            if (!is_file(path)) {
+                external{name} = True;
+                continue;
+            }
+            foreach string line in (removeComments(ReadOnlyFile::readTextFile(path)).split("\n")) {
+                if (*string required = (line =~ x/^%requires(?:\(reexport\))?\s+([\w-]+)/)[0]) {
+                    # the version of Qore itself is required with this name
+                    if (required != "qore") {
+                        todo += required;
+                    }
+                }
+            }
+        }
+        return sort(keys external);
+    }
+
+    #! Returns True if the module can be loaded here, in a process of its own
+    private static bool canLoad(string mod) {
+        int rc;
+        backquote(sprintf("'%s' -l %s -ne 'exit(0);' 2>&1", TestInterpreter::qore_interpreter(), mod), \rc);
+        return !rc;
+    }
+
+    missingModulesTest() {
+        # a module of Qore needs binary modules of other packages; they are found through the modules that it requires
+        list<string> external = getExternalModules("LemlistDataProvider");
+        assertTrue(inlist("json", external), sprintf("%y", external));
+        assertEq((), (select external, is_dir(qlib + "/" + $1) || is_file(qlib + "/" + $1 + ".qm")));
+        # each is a module of another package
+        assertEq(("no-such-module",), getExternalModules("no-such-module"));
+        assertFalse(canLoad("no-such-module"));
+        assertTrue(canLoad("json"));
     }
 
     #! Returns the sources of the modules in the directory
@@ -420,59 +729,200 @@ class ActionRequestFieldsBase inherits QUnit::Test {
     }
 
     actionsTest(list<string> batch) {
-        # a module can register the applications of other modules as well
-        hash<string, hash<auto>> apps = map {$1.app: $1}, checkModules(batch);
-        int checked = 0;
-        int missing = 0;
-        int errors = 0;
-        hash<string, list<string>> without = {};
-        hash<string, hash<auto>> differences = {};
-        # the actions that were not checked, with the errors
-        hash<string, hash<auto>> unchecked = {};
-        # the exceptions that are none any more
-        list<string> checked_exceptions = ();
-        list<string> without_tls = ();
-        foreach hash<auto> info in (apps.iterator()) {
-            checked += info.checked;
-            if (info.without) {
-                without{info.app} = sort(info.without);
-                missing += info.without.size();
-            }
-            if (info.differences) {
-                differences{info.app} = info.differences;
-            }
-            if (info.errors) {
-                map errors += $1.size(), info.errors.iterator();
-                foreach hash<auto> i in (info.errors.pairIterator()) {
-                    printf("%s: not checked: %s: %s\n", info.app, i.key, sort(i.value).join(", "));
-                    map unchecked{info.app}{$1} = i.key, i.value,
-                        WrongActionErrors{i.key} || (!Unchecked{info.app}{$1} && !Unchecked{info.app}."*");
-                }
-            }
-            *hash<string, bool> failed = map {$1: True}, (foldl $1 + $2, (info.errors ?? {}).iterator()) ?? ();
-            if (info.protocol == "http" && !OwnServers{info.app}) {
-                without_tls += info.app;
-            }
-            if (info.protocol != "http" && OwnServers{info.app}) {
-                checked_exceptions += info.app;
-            }
-            foreach string action in (keys Unchecked{info.app}) {
-                if (action == "*" ? !failed : !failed{action}) {
-                    checked_exceptions += sprintf("%s/%s", info.app, action);
+        list<hash<auto>> apps = checkModules(batch);
+        hash<auto> open_options = OpenTriggerOptions;
+        hash<auto> exceptions = Unchecked;
+        foreach hash<auto> app in (ModuleActions.pairIterator()) {
+            foreach hash<auto> i in (app.value.pairIterator()) {
+                if (!inlist(i.value, batch)) {
+                    remove open_options{app.key}{i.key};
+                    remove exceptions{app.key}{i.key};
                 }
             }
         }
-        printf("%d applications: %d actions with fields, %d without, %d not checked\n", apps.size(), checked,
-            missing, errors);
+        hash<auto> result = ActionRequestFieldsBase::judge(apps, OpenActions, open_options, exceptions, OwnServers,
+            UnprovenActions);
+        map printf("%s\n", $1), result.lines;
+        hash<string, int> count = result.count;
+        printf("%d applications with %d actions: %d fit their form, %d have a form from their data provider, %d have "
+            "no input, %d are not checked, %d are open\n", count.apps, count.actions, count.checked, count.dynamic,
+            count.no_input, count.errors, count.open);
         # the modules of the batch register actions with fields, or only ones that cannot be checked here
-        assertTrue(checked || errors || !apps, sprintf("actions whose request type has fields: %d", checked));
-        assertEq({}, without, "actions whose request type has no fields");
-        # a step with such an option fails with its first request, and a user cannot set a required value without one
-        assertEq({}, differences, "actions whose data provider does not fit their form");
-        # an application makes no step without the data provider of its action
-        assertEq({}, unchecked, "actions whose data provider cannot be created, with the error");
-        assertEq((), without_tls, "applications of public services whose connections do not use HTTPS");
-        assertEq((), checked_exceptions, "exceptions in Unchecked and OwnServers that are none");
+        assertTrue(count.checked || count.errors || !count.apps,
+            sprintf("actions whose request type has fields: %d", count.checked));
+        map assertEq({}, result.failures{$1.key}, $1.value), Failures.pairIterator();
+    }
+
+    #! Judges the results of the check
+    /** @param apps the results of the applications (see ActionRequestFieldsCheck.q)
+        @param open_actions see OpenActions
+        @param open_options see OpenTriggerOptions
+        @param exceptions see Unchecked
+        @param own_servers see OwnServers
+        @param unproven see UnprovenActions
+
+        @return a hash with \c lines: the texts for the output, \c count: numbers, and \c failures: a hash for each key
+        of Failures, which is empty if there is no failure of this kind
+    */
+    static hash<auto> judge(list<hash<auto>> apps, hash<auto> open_actions, hash<auto> open_options,
+            hash<auto> exceptions, hash<string, bool> own_servers, hash<auto> unproven = {}) {
+        list<string> lines = ();
+        hash<string, int> count = {
+            "apps": 0, "actions": 0, "checked": 0, "dynamic": 0, "no_input": 0, "errors": 0, "open": 0,
+        };
+        hash<string, hash<auto>> failures = map {$1: {}}, keys Failures;
+        # a module can register the applications of other modules as well
+        foreach hash<auto> info in ((map {$1.app: $1}, apps).iterator()) {
+            string app = info.app;
+            ++count.apps;
+            count.actions += info.actions.size();
+            count.checked += info.checked;
+            foreach string kind in (("no_input", "dynamic")) {
+                if (info{kind}) {
+                    count{kind} += info{kind}.size();
+                    lines += sprintf("%s: %s: %s", app, kind == "dynamic"
+                        ? "not compared, the form comes from the data provider" : "no input",
+                        sort(info{kind}).join(", "));
+                }
+            }
+
+            # the faults of each action: the name of the failure and its value
+            hash<string, hash<auto>> faults = map {$1: {"failure": "without", "value": True}}, info.without;
+            foreach hash<auto> i in (info.differences.pairIterator()) {
+                faults{i.key} = {"failure": "differences", "value": i.value};
+            }
+            hash<string, string> errors = {};
+            foreach hash<auto> i in (info.errors.pairIterator()) {
+                count.errors += i.value.size();
+                lines += sprintf("%s: not checked: %s: %s", app, i.key, sort(i.value).join(", "));
+                foreach string action in (i.value) {
+                    errors{action} = i.key;
+                    if (WrongActionErrors{i.key} || (!exceptions{app}{action} && !exceptions{app}."*")) {
+                        faults{action} = {"failure": "unchecked", "value": i.key};
+                    }
+                }
+            }
+
+            foreach hash<auto> i in (faults.pairIterator()) {
+                # the options that a trigger is known to ignore; any other difference is a failure
+                list<string> known = (map "ignores " + $1, open_options{app}{i.key}) ?? ();
+                if (known && i.value.failure == "differences" && sort(known) == sort(i.value.value)) {
+                    ++count.open;
+                    lines += sprintf("%s: open: %s: %s", app, i.key, known.join(", "));
+                    continue;
+                }
+                if (*string reason = open_actions{app}{i.key}) {
+                    ++count.open;
+                    lines += sprintf("%s: open: %s: %s", app, i.key, reason);
+                    continue;
+                }
+                failures{i.value.failure}{app}{i.key} = i.value.value;
+            }
+
+            # the entries of the lists that are no exception
+            hash<string, bool> names = map {$1: True}, info.actions;
+            foreach hash<auto> i in (unproven{app}.pairIterator()) {
+                if (names{i.key}) {
+                    lines += sprintf("%s: not proven: %s: %s", app, i.key, i.value);
+                } else {
+                    failures.not_open{app}{i.key} = "does not exist";
+                }
+            }
+            foreach string action in (keys (open_actions{app} + open_options{app})) {
+                if (!names{action}) {
+                    failures.not_open{app}{action} = "does not exist";
+                } else if (!faults{action}) {
+                    failures.not_open{app}{action} = "can be used";
+                }
+            }
+            foreach string action in (keys exceptions{app}) {
+                if (action == "*" ? !errors : !errors{action}) {
+                    failures.no_exception{app}{action} = True;
+                }
+            }
+            if (info.protocol == "http" && !own_servers{app}) {
+                failures.without_tls{app} = True;
+            }
+            if (info.protocol != "http" && own_servers{app}) {
+                failures.no_exception{app}.OwnServers = True;
+            }
+        }
+        return {"lines": lines, "count": count, "failures": failures};
+    }
+
+    #! The check fails for a broken step that is not listed, and for a listed step that can be used or does not exist
+    judgeTest() {
+        hash<auto> app = {
+            "app": "Test",
+            "actions": ("a", "b", "c", "d", "e", "f"),
+            "checked": 1,
+            "without": (),
+            "no_input": ("f",),
+            "dynamic": ("e",),
+            "differences": {"b": ("refuses id",), "c": ("ignores poll", "ignores mailbox")},
+            "errors": {"INVALID-CHILD-PROVIDER": ("d",)},
+            "protocol": "https",
+        };
+        hash<auto> open_actions = {"Test": {"b": "reason 1", "d": "reason 2"}, "Other": {"x": "reason 3"}};
+        hash<auto> open_options = {"Test": {"c": ("mailbox", "poll")}};
+        code run = hash<auto> sub (hash<auto> changes, hash<auto> oa, hash<auto> oo, hash<auto> ex = {}) {
+            return ActionRequestFieldsBase::judge((app + changes,), oa, oo, ex, {});
+        };
+        code failures = hash<auto> sub (hash<auto> result) {
+            return map {$1.key: $1.value.Test}, result.failures.pairIterator(), $1.value;
+        };
+
+        # all faults are listed: no failure, and each is shown with its reason
+        hash<auto> result = run({}, open_actions, open_options);
+        assertEq({}, failures(result) ?? {});
+        assertEq((
+            "Test: no input: f",
+            "Test: not compared, the form comes from the data provider: e",
+            "Test: not checked: INVALID-CHILD-PROVIDER: d",
+            "Test: open: b: reason 1",
+            "Test: open: c: ignores mailbox, ignores poll",
+            "Test: open: d: reason 2",
+        ), result.lines);
+        assertEq({"apps": 1, "actions": 6, "checked": 1, "dynamic": 1, "no_input": 1, "errors": 1, "open": 3},
+            result.count);
+
+        # a broken step that is not listed
+        assertEq({"differences": {"b": ("refuses id",)}},
+            failures(run({}, {"Test": {"d": "reason 2"}}, open_options)));
+        assertEq({"unchecked": {"d": "INVALID-CHILD-PROVIDER"}},
+            failures(run({}, {"Test": {"b": "reason 1"}}, open_options)));
+        assertEq({"without": {"a": True}}, failures(run({"without": ("a",)}, open_actions, open_options)));
+        assertEq({"differences": {"c": ("ignores poll", "ignores mailbox")}}, failures(run({}, open_actions, {})));
+        # an exception for an error is none for a wrong path
+        assertEq({"unchecked": {"d": "INVALID-CHILD-PROVIDER"}},
+            failures(run({}, {"Test": {"b": "reason 1"}}, open_options, {"Test": {"d": "server"}})));
+
+        # a listed step that can be used, and one that does not exist
+        assertEq({"not_open": {"a": "can be used"}},
+            failures(run({}, {"Test": open_actions.Test + {"a": "reason"}}, open_options)));
+        assertEq({"not_open": {"b": "can be used"}},
+            failures(run({"differences": app.differences - "b"}, open_actions, open_options)));
+        assertEq({"not_open": {"z": "does not exist"}},
+            failures(run({}, {"Test": open_actions.Test + {"z": "reason"}}, open_options)));
+        # a trigger that ignores fewer or more options than listed
+        assertEq({"differences": {"c": ("ignores poll",)}},
+            failures(run({"differences": app.differences + {"c": ("ignores poll",)}}, open_actions, open_options)));
+        assertEq({"differences": {"c": ("ignores poll", "ignores mailbox")}},
+            failures(run({}, open_actions, {"Test": {"c": ("poll",)}})));
+        assertEq({"not_open": {"c": "can be used"}},
+            failures(run({"differences": app.differences - "c"}, open_actions, open_options)));
+
+        # an action that is not proven is shown and is no failure
+        result = ActionRequestFieldsBase::judge((app,), open_actions, open_options, {}, {}, {"Test": {"a": "why"}});
+        assertEq({}, failures(result) ?? {});
+        assertTrue(inlist("Test: not proven: a: why", result.lines));
+        assertEq({"not_open": {"z": "does not exist"}}, failures(ActionRequestFieldsBase::judge((app,), open_actions,
+            open_options, {}, {}, {"Test": {"z": "why"}})));
+
+        # an exception that is none, and a connection without TLS
+        assertEq({"no_exception": {"a": True}},
+            failures(run({}, open_actions, open_options, {"Test": {"a": "server"}})));
+        assertEq({"without_tls": True}, failures(run({"protocol": "http"}, open_actions, open_options)));
     }
 
     #! Returns the results of the check for the applications of the modules
@@ -489,11 +939,17 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             foreach string mod in (batch) {
                 (rc, out) = runCheck((mod,));
                 if (rc && out =~ /LOAD-MODULE-ERROR/) {
-                    # a binary module that the module needs is not installed on this host
-                    printf("%s: cannot be loaded here\n", mod);
-                    continue;
+                    *list<string> missing = getMissingModules(mod);
+                    if (missing) {
+                        printf("%s: not checked, as it needs modules that are not installed here: %s\n", mod,
+                            missing.join(", "));
+                        continue;
+                    }
                 }
                 assertEq(0, rc, sprintf("%s: %s", mod, rc ? out : "checked"));
+                if (rc) {
+                    continue;
+                }
                 rv += parseResult(out);
             }
         }

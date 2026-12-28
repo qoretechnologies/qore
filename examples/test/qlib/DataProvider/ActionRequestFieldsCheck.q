@@ -6,11 +6,16 @@
 #
 # usage: ActionRequestFieldsCheck.q MODULE...
 #
-# Prints one line of JSON for each application that the modules register: the number of actions that fit their data
-# provider ("checked"), the actions whose request type has no fields ("without"), the actions whose data provider does
-# not fit the options of the form ("differences": action -> texts), the errors of the actions whose data provider
-# cannot be created ("errors": error -> actions), and the protocol that a connection of the application uses
-# ("protocol"; none for an application without connections, or if the connection cannot be created).
+# Prints one line of JSON for each application that the modules register:
+# - "actions": the names of all actions
+# - "checked": the number of actions whose form was compared with their data provider and fits it
+# - "without": the actions whose form has fields for a request type without fields, or without a request type
+# - "no_input": the actions whose data provider has no request type, and whose form has no fields for a request
+# - "dynamic": the actions whose form is given by the data provider itself, so that there is nothing to compare
+# - "differences": the actions whose data provider does not fit the options of the form: action -> texts
+# - "errors": the errors of the actions whose data provider cannot be created: error -> actions
+# - "protocol": the protocol that a connection of the application uses; none for an application without connections, or
+#   if the connection cannot be created
 #
 # Every action is checked: requests, searches, and triggers.  The data provider of an action is created as an
 # application does it: from a connection of the type that the application is registered with, or from the class of the
@@ -18,6 +23,9 @@
 # the application's own address if its data provider accepts no other (see Hosts).  The code that creates it runs with
 # a sandbox that denies the network connections of Qore's own APIs, so that a provider that connects to a service by
 # itself fails and is reported with this error.
+#
+# The values of the form of a trigger are the context of the thread that creates its data provider and starts it: each
+# option is given two values, and a trigger whose data provider is the same with both ignores the option.
 
 %modern
 
@@ -57,6 +65,29 @@ class ActionRequestFieldsCheck {
             "imap": "test:test@",
         };
 
+        #! How often a trigger is described again to find out if an option has an effect
+        const DescriptionRounds = 3;
+
+        #! Applications whose triggers are started, with a stand-in for the webhooks of an application
+        /** The triggers of the others are only created, as their start begins to ask the service.  These read their
+            form when they start, or say then that they cannot be used
+        */
+        const StartedTriggers = {
+            "A2A": True,
+            "JotForm": True,
+            "Mailgun": True,
+            "ShipStation": True,
+        };
+
+        #! The attributes of a data provider for the actions with records and messages
+        const RecordAttributes = {
+            DPAT_CREATE: "supports_create",
+            DPAT_DELETE: "supports_delete",
+            DPAT_SEND_MESSAGE: "supports_messages",
+            DPAT_UPDATE: "supports_update",
+            DPAT_UPSERT: "supports_upsert",
+        };
+
         #! Options that data providers need for a host of one's own although they are not required
         const HostOptions = {
             "platform_url": True,
@@ -86,6 +117,12 @@ class ActionRequestFieldsCheck {
                 rethrow;
             }
         }
+
+        # a trigger that is started registers its webhook with the service, which is denied
+        DataProviderWebhook::registerWebhookApis(
+            hash<auto> sub (hash<auto> config) { return {"url": "https://hooks.example.invalid/1", "ctx": 1}; },
+            sub (hash<auto> info) {}
+        );
 
         hash<string, bool> done = map {$1.name: True}, DataProviderActionCatalog::getAllApps() ?? ();
         # REST connections load this module when their data provider is made; a module that is loaded under the lock has
@@ -125,7 +162,10 @@ class ActionRequestFieldsCheck {
             }
         }
         int checked = 0;
+        list<string> actions = ();
         list<string> without = ();
+        list<string> no_input = ();
+        list<string> dynamic = ();
         hash<string, list<string>> differences = {};
         hash<string, list<string>> errors = {};
         foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.name) ?? ()) {
@@ -133,11 +173,19 @@ class ActionRequestFieldsCheck {
             if (action.action_code == DPAT_PIPELINE_PROCESSOR) {
                 continue;
             }
+            actions += action.action;
             try {
                 hash<auto> result = SandboxManager::callGoverned(\ActionRequestFieldsCheck::checkAction(), locked,
                     (app, action, credentials));
+                if (result.trigger) {
+                    result = {"differences": getTriggerDifferences(app, action, credentials)};
+                }
                 if (result.without) {
                     without += action.action;
+                } else if (result.no_input) {
+                    no_input += action.action;
+                } else if (result.dynamic) {
+                    dynamic += action.action;
                 } else if (result.differences) {
                     differences{action.action} = result.differences;
                 } else {
@@ -149,8 +197,11 @@ class ActionRequestFieldsCheck {
         }
         printf("%s\n", make_json({
             "app": app.name,
+            "actions": actions,
             "checked": checked,
             "without": without,
+            "no_input": no_input,
+            "dynamic": dynamic,
             "differences": differences,
             "errors": errors,
             "protocol": protocol,
@@ -197,9 +248,153 @@ class ActionRequestFieldsCheck {
         return rv;
     }
 
+    #! Returns the options of the form that the records or messages of the data provider refuse
+    /** A form with a choice of tables offers all tables of the application: one of them must have the operation
+    */
+    private static hash<auto> getRecordResult(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
+            list<string> credentials, AbstractDataProvider prov) {
+        hash<auto> info = prov.getInfo();
+        string attribute = RecordAttributes{action.action_code};
+        if (!info{attribute}) {
+            bool found;
+            if (*string parent = (action.path =~ x/^(.*)\/\{[^\}]+\}$/)[0]) {
+                AbstractDataProvider tables = getProvider(app,
+                    cast<hash<DataProviderActionInfo>>(action + {"path": parent.val() ? parent : "/"}), credentials);
+                foreach string table in (tables.getChildProviderNames() ?? ()) {
+                    prov = tables.getChildProviderEx(table);
+                    info = prov.getInfo();
+                    if (info{attribute}) {
+                        found = True;
+                        break;
+                    }
+                }
+            }
+            if (!found) {
+                return {"differences": (attribute + " is not set",)};
+            }
+        }
+        list<string> options = getRequestOptions(action);
+        if (!options) {
+            # the form has the fields that the data provider gives, or only options of the data provider itself
+            return action.data_dependent_options ? {"dynamic": True} : {};
+        }
+        hash<string, bool> names = {};
+        if (action.action_code == DPAT_SEND_MESSAGE) {
+            foreach hash<auto> i in (prov.getMessageTypes().pairIterator()) {
+                names += map {$1: True}, keys i.value.type.getFields();
+            }
+        } else {
+            names = map {$1: True}, keys (prov.getRecordType() ?? {});
+            names += map {$1: True}, keys (info.create_options ?? {});
+            names += map {$1: True}, keys (info.upsert_options ?? {});
+            names += map {$1: True}, keys (info.search_options ?? {});
+        }
+        return {"differences": (map "refuses " + $1, options, !names{$1}) ?? ()};
+    }
+
+    #! Returns two values for an option of a trigger
+    private static list<auto> getTriggerValues(string name, hash<ActionOptionInfo> option) {
+        if (option.allowed_values.size() > 1) {
+            return (option.allowed_values[0].value, option.allowed_values[1].value);
+        }
+        *softlist<auto> types = option.type;
+        int code = types[0] instanceof AbstractDataProviderType
+            ? cast<AbstractDataProviderType>(types[0]).getBaseTypeCode() : NT_STRING;
+        switch (code) {
+            case NT_INT: return (1000003, 1000033);
+            case NT_FLOAT: return (1000003.5, 1000033.5);
+            case NT_NUMBER: return (1000003.5n, 1000033.5n);
+            case NT_BOOLEAN: return (True, False);
+            case NT_DATE: return (2031-07-19Z, 2032-08-20Z);
+            case NT_LIST: return (("first-value",), ("second-value",));
+            case NT_HASH: return ({"first-value": "x"}, {"second-value": "x"});
+        }
+        return ("first-value", "second-value");
+    }
+
+    #! Creates the data provider of a trigger with the values of its form, and starts it if it is one of StartedTriggers
+    private static AbstractDataProvider getTrigger(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
+            list<string> credentials, hash<auto> values) {
+        DataProviderDataContextHelper dch(values);
+        AbstractDataProvider prov = getProvider(app, action, credentials);
+        if (StartedTriggers{app.name} && prov instanceof DelayedObservable) {
+            try {
+                cast<DelayedObservable>(prov).observersReady();
+            } catch (hash<ExceptionInfo> ex) {
+                # the request to the service is denied
+                if (ex.err != "NETWORK-ACCESS-DENIED") {
+                    rethrow;
+                }
+            }
+        }
+        return prov;
+    }
+
+    #! Returns a description of the data provider of a trigger with all its members, line by line
+    /** The members are read without the sandbox, which hides them.  An error describes a trigger, too: the text says
+        which value is refused
+    */
+    private hash<string, bool> describeTrigger(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
+            list<string> credentials, hash<auto> values) {
+        string text;
+        try {
+            object prov = SandboxManager::callGoverned(\ActionRequestFieldsCheck::getTrigger(), locked,
+                (app, action, credentials, values));
+            # without the addresses of the objects in memory, which are used again for others
+            text = regex_subst(sprintf("%N", prov), "0x[0-9a-f]+", "", RE_Global);
+        } catch (hash<ExceptionInfo> ex) {
+            text = sprintf("%s: %s", ex.err, ex.desc);
+        }
+        return map {$1: True}, text.split("\n");
+    }
+
+    #! Returns the options of the form that the trigger ignores
+    /** The data provider of the trigger is described with another value of one option, and then again with the first
+        values and with the other value, several times: only a line that each description with the first values has and
+        no other one is an effect of the option, not a line with a time or a random value, for example
+
+        @throw any error of the trigger for all values, ex: the trigger cannot be used
+    */
+    private list<string> getTriggerDifferences(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
+            list<string> credentials) {
+        list<string> path_options = (action.path =~ x/\{([^\}]+)\}/g) ?? ();
+        hash<string, list<auto>> values = {};
+        foreach hash<auto> i in (action.options.pairIterator()) {
+            if (!inlist(i.key, path_options)) {
+                values{i.key} = getTriggerValues(i.key, i.value);
+            }
+        }
+        hash<auto> form = {};
+        map form{$1.key} = $1.value[0], values.pairIterator();
+        hash<string, bool> description = describeTrigger(app, action, credentials, form);
+        list<string> rv = ();
+        foreach string name in (keys values) {
+            list<string> effect = keys description;
+            for (int i = 0; effect && i < DescriptionRounds; ++i) {
+                hash<string, bool> other = describeTrigger(app, action, credentials, form + {name: values{name}[1]});
+                effect = (map $1, effect, !other{$1}) ?? ();
+                if (effect) {
+                    hash<string, bool> again = describeTrigger(app, action, credentials, form);
+                    effect = (map $1, effect, again{$1}) ?? ();
+                    description = map {$1: True}, keys description, again{$1};
+                }
+            }
+            if (!effect) {
+                rv += "ignores " + name;
+            }
+        }
+        if (rv.size() == values.size()) {
+            # the error of a trigger that cannot be used with any value, if there is one
+            SandboxManager::callGoverned(\ActionRequestFieldsCheck::getTrigger(), locked,
+                (app, action, credentials, form));
+        }
+        return rv;
+    }
+
     #! Creates the data provider of the action and compares it with the form
-    /** @return a hash with the differences, if any ("differences"), or with True as the value of "without" for a
-        request whose type has no fields
+    /** @return a hash with the differences, if any ("differences"), or with True as the value of "without" for a form
+        with fields for a request type that has none, of "no_input" for a request without input, of "dynamic" for a
+        form that the data provider gives, or of "trigger" for a trigger whose options have to be checked
     */
     private static hash<auto> checkAction(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             list<string> credentials) {
@@ -211,7 +406,8 @@ class ActionRequestFieldsCheck {
                 }
                 *AbstractDataProviderType type = prov.getRequestTypeWithOptions();
                 if (!type) {
-                    break;
+                    # an application gives such a request only the option "data"
+                    return getRequestOptions(action) ? {"without": True} : {"no_input": True};
                 }
                 if (type.getFields()) {
                     # a form without options shows no fields, unless the application asks the data provider for them
@@ -229,9 +425,13 @@ class ActionRequestFieldsCheck {
                 if (!prov.supportsObservable()) {
                     return {"differences": ("no events",)};
                 }
-                break;
+                # the options of a trigger that is a request as well are the request
+                if (prov.supportsRequest() && (*AbstractDataProviderType type = prov.getRequestTypeWithOptions())) {
+                    return {"differences": getDifferences(action, type)};
+                }
+                return {"trigger": True};
         }
-        return {};
+        return getRecordResult(app, action, credentials, prov);
     }
 
     #! Creates the data provider of the action as an application does it
