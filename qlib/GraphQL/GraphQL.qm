@@ -29,7 +29,7 @@
 %modern
 
 module GraphQL {
-    version = "1.1";
+    version = "1.2";
     desc = "User module implementing a transport-agnostic GraphQL execution engine";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -82,6 +82,15 @@ hash<auto> result = executor.execute("{ hello(name: \"Ada\") }");
     @endcode
 
     @section graphqlrelnotes Release Notes
+
+    @subsection graphqlv1_2 GraphQL v1.2
+    - Scalar inputs are checked before execution, including literals in input objects and lists.
+      Numeric strings are no longer accepted as Int. An integral JSON float is accepted as Int
+      within the signed 32-bit range, while a Float literal is not. Float inputs must be finite.
+    - Built-in scalar results that cannot be represented now produce field errors. Int requires a
+      signed 32-bit whole value, Float a finite double, Boolean a boolean or finite number, String
+      a string, boolean or finite number, and ID a string or integer. Int and Float also accept
+      booleans and numeric text (decimal integer text for Int).
 
     @subsection graphqlv1_1 GraphQL v1.1
     - improved validation performance and depth/complexity enforcement in
