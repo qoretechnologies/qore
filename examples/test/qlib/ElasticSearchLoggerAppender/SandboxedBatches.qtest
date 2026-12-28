@@ -135,13 +135,58 @@ class HostAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppe
 class LoggingClient inherits GateClient {
     public {
         *Logger target;
+        # the client logs when it gets an entry
+        *Queue before;
+        # gets an entry when the client has logged
+        Queue logged();
     }
 
     hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
         if (*Logger l = remove target) {
+            if (before) {
+                before.get();
+            }
             l.info("inner");
+            logged.push(True);
         }
         return GateClient::restDoRawRequest(method, path, body, hdr);
+    }
+}
+
+#! A derived class that says when its end has begun, and notes what has happened until it is complete
+class NotingAppender inherits HostAppender {
+    public {
+        #! gets an entry when closeImpl() has begun
+        Queue begun();
+        #! the method that handles an answer calls close() once the end has begun
+        bool close_in_method = False;
+        #! gets an entry when that call has returned
+        Queue closed();
+        #! the messages that were sent, and the calls of close() that had returned, at the end of closeImpl()
+        *hash<auto> noted;
+    }
+    private {
+        GateClient client;
+    }
+
+    constructor(GateClient rest, hash<auto> opts) : HostAppender("noting", new LoggerLayoutPattern("%m"), rest, opts) {
+        client = rest;
+    }
+
+    private closeImpl() {
+        begun.push(True);
+        HostAppender::closeImpl();
+        noted = {"sent": client.takeMessages(), "closed": closed.size()};
+    }
+
+    private called(string what, auto data) {
+        HostAppender::called(what, data);
+        if (close_in_method) {
+            close_in_method = False;
+            begun.get();
+            close();
+            closed.push(True);
+        }
     }
 }
 
@@ -212,6 +257,8 @@ public class SandboxedBatchesTest inherits QUnit::Test {
         foreach string who in ("module", "host") {
             addTestCase("a client that logs to its appender: " + who, \loggingClientTest(), who);
         }
+        addTestCase("a client logs while close() runs", \logDuringCloseTest());
+        addTestCase("the thread that sends calls close() while close() runs", \closeDuringCloseTest());
         addTestCase("copies", \copyTest());
         addTestCase("the client of an appender that has ended", \releaseTest());
         addTestCase("reports and the end of the process", \processTest());
@@ -993,9 +1040,37 @@ sub close_appender(object a) { a.close(); }", "sandboxed");
             logger.info("outer");
         } else {
             program("trusted").callFunction("line", logger, "outer");
+            # an event that is logged after close() has begun would be dropped
+            rest.logged.get(Wait);
             appender.close();
         }
         assertEq((("outer",), ("inner",)), rest.takeMessages());
+    }
+
+    #! close() waits for a request in which the client logs to the appender: neither waits for the other
+    private logDuringCloseTest() {
+        LoggingClient rest();
+        NotingAppender appender(rest, options(1, {"close_timeout_ms": 5000}));
+        Logger logger = loggerFor(appender);
+        rest.before = appender.begun;
+        rest.target = logger;
+        program("trusted").callFunction("line", logger, "outer");
+        appender.close();
+        assertEq({"sent": (("outer",),), "closed": 0}, appender.noted);
+        assertEq(1, rest.logged.size());
+        assertEq((), rest.takeMessages(), "the event that was logged after close() had begun is dropped");
+    }
+
+    #! The thread for whose batches close() waits calls close() as well
+    private closeDuringCloseTest() {
+        GateClient rest();
+        NotingAppender appender(rest, options(1, {"close_timeout_ms": 5000}));
+        Logger logger = loggerFor(appender);
+        appender.close_in_method = True;
+        Program p = program("trusted");
+        map p.callFunction("line", logger, string($1)), xrange(3);
+        appender.close();
+        assertEq({"sent": (("0",), ("1",), ("2",)), "closed": 1}, appender.noted);
     }
 
     #! Runs a script and returns its output
