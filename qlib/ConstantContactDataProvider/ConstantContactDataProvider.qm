@@ -1269,9 +1269,9 @@ module ConstantContactDataProvider {
                 "list_ids": <ActionOptionInfo>{
                     "display_name": "List IDs",
                     "short_desc": "Contact list IDs to add imported contacts to",
-                    "type": AbstractDataProviderTypeMap."*list",
+                    "type": AbstractDataProviderTypeMap."list",
+                    "required": True,
                     "desc": "List of contact list IDs to add the imported contacts to",
-                    "preselected": True,
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
@@ -1579,6 +1579,8 @@ module ConstantContactDataProvider {
     @subsection constantcontactdataproviderv1_5 ConstantContactDataProvider v1.5
     - the actions \c import-contacts and \c export-contacts have the paths of their data providers, so that they can be
       used in applications
+    - the action \c import-contacts requires the option \c list_ids, as the API does
+    - the action \c export-contacts sends the option \c segment_id as the field \c segment_ids of the API
 
     @subsection constantcontactdataproviderv1_4 ConstantContactDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
