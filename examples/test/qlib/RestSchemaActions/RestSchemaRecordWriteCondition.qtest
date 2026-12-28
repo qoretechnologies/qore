@@ -390,50 +390,59 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
             ('coalesce(@count, 0) == 0', "dz"),
             ('coalesce(@count, @ready) == null', "d"),
             ('null == coalesce(@count, @ready)', "d"),
-            # a search takes 0 as equal to "no value", so that it does not find "z"
-            ('!(coalesce(@count, 1) == null)', "abcd"),
+            ('!(coalesce(@count, 1) == null)', "abcdz"),
         )) {
             check(row[1], parse(row[0]), row[0], NOTHING, NOTHING, records);
         }
-        # "!=" with a value still fits a record without one, with the field on either side
+        # "!=" with a value does not fit a record without one, with the field on either side
         foreach string cond in ('@count != 5', '5 != @count', '!(5 == @count)', '!(@count == 5)') {
-            check("bcdz", parse(cond), cond, NOTHING, NOTHING, records);
+            check("bcz", parse(cond), cond, NOTHING, NOTHING, records);
         }
         # this also holds for such a comparison in a part that is negated
-        check("acdz", parse('!(@created > @changed && @count == 20)'), "negated and", NOTHING, NOTHING, records);
-        # a record without the key: a condition that the service does not evaluate is refused, whatever its form is, and
-        # nothing is written; with one that the service evaluates, the record stays as it is
+        check("acz", parse('!(@created > @changed && @count == 20)'), "negated and", NOTHING, NOTHING, records);
+        # a field is also missing if the record does not have the key
         records = (Records[0], Records[1], Records[2], NoKeys);
-        foreach string cond in ('@count == 0', '0 == @count', '10 > @count', 'null != @created', '@count == null',
-            '0 == @count || @status == "closed"', '0 == @count || @created > @changed', '!(@created == @changed)',
-            '@count != 5', '5 != @count', '!(5 == @count)', '!(@count > 5)', '@count not in (5, 6)') {
-            checkRefused("INVALID-OPERATION.*invalid key", parse(cond), cond + ": without the key", 1, NOTHING, NOTHING,
-                records);
+        foreach list<string> row in ((
+            ('@count == 0', ""),
+            ('0 == @count', ""),
+            ('10 > @count', "a"),
+            ('null != @created', "abc"),
+            ('@count == null', "e"),
+            ('0 == @count || @status == "closed"', "b"),
+            ('0 == @count || @created > @changed', "b"),
+            ('!(@created == @changed)', "abc"),
+            ('@count != 5', "bc"),
+            ('5 != @count', "bc"),
+            ('!(5 == @count)', "bc"),
+            ('!(@count > 5)', "a"),
+            ('@count not in (5, 6)', "bc"),
+        )) {
+            check(row[1], parse(row[0]), row[0] + ": without the key", NOTHING, NOTHING, records);
         }
         check("ac", parse('@status == "open"'), "without the key", NOTHING, NOTHING, records);
         check("bc", parse('@created > 2026-03-02T00:00:00Z'), "without the key: a date", NOTHING, NOTHING, records);
     }
 
-    # a search can take a missing value as 0, as False or as empty text; an update and a delete do not
+    # a search, an update and a delete take the same records: a missing value is not 0, False or empty text
     searchedAndChangedTest() {
         # "d" has no values; "z" has 0, False and empty text
         list<hash<auto>> records = Records + {"id": "z", "name": "z", "status": "",
             "created": "2026-03-01T12:00:00Z", "changed": "2026-03-02T12:00:00Z", "count": 0, "ready": False};
         hash<DataProviderFieldReference> changed = <DataProviderFieldReference>{"field": "changed"};
-        # the condition, the records that the search finds, and the ones that are changed
+        # the condition, and the records that the search finds and that are changed
         foreach list<auto> row in ((
-            (parse('@ready == false'), "bcdz", "bcz"),
-            (parse('@count == 0'), "dz", "z"),
-            (parse('@count < 10'), "adz", "az"),
-            (parse('"" == @status'), "dz", "z"),
-            (parse('@count != 0'), "abc", "abc"),
-            (parse('@changed != null'), "abcz", "abcz"),
-            (RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_NE, changed, NULL), "abcdz", "abcz"),
+            (parse('@ready == false'), "bcz"),
+            (parse('@count == 0'), "z"),
+            (parse('@count < 10'), "az"),
+            (parse('"" == @status'), "z"),
+            (parse('@count != 0'), "abc"),
+            (parse('@changed != null'), "abcz"),
+            (RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_NE, changed, NULL), "abcz"),
         )) {
             string label = sprintf("row %d", $# + 1);
             RestSchemaTableDataProvider t = table(new StoreClient(records));
             assertEq(row[1], (map $1.id, t.searchRecords(row[0])).join(""), label + ": search");
-            check(row[2], row[0], label, NOTHING, NOTHING, records);
+            check(row[1], row[0], label, NOTHING, NOTHING, records);
         }
     }
 
@@ -667,9 +676,7 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         }.pairIterator()) {
             check(i.value, parse(i.key), i.key);
             StoreClient client(Records);
-            # a search also takes a record without a value for 0; an update and a delete do not
-            bool zero = i.key =~ /== 0|in \(0/ ? True : False;
-            assertEq(i.value + (zero ? "d" : ""),
+            assertEq(i.value,
                 (map $1.id, table(client).searchRecords(parse(i.key))).join(""), i.key + ": search");
         }
         # a number (arbitrary precision) has no form in DPQL

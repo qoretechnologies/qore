@@ -190,6 +190,8 @@ class ActivityRestClient inherits FakeGitLabRestClient {
             {"id": 3, "last_activity_at": "2026-03-01T12:00:00.000Z"},
             {"id": 4, "last_activity_at": "2026-03-01T12:00:00.001Z"},
             {"id": 5, "last_activity_at": "2026-03-01T12:00:01.000Z"},
+            # without the field: only a search that sends no bound gets it, and it fits no comparison
+            {"id": 6},
         );
 
         #! If the service includes a record exactly at the given time
@@ -204,7 +206,8 @@ class ActivityRestClient inherits FakeGitLabRestClient {
         *date after = bound(path, "after");
         *date before = bound(path, "before");
         default_response = {"body": method != "GET" ? NOTHING : (select Projects,
-            (!after || date($1.last_activity_at) > after || (inclusive && date($1.last_activity_at) == after))
+            ($1.last_activity_at || (!after && !before))
+            && (!after || date($1.last_activity_at) > after || (inclusive && date($1.last_activity_at) == after))
             && (!before || date($1.last_activity_at) < before
                 || (inclusive && date($1.last_activity_at) == before)))};
         return FakeGitLabRestClient::record(method, path, body, hdr);
@@ -1140,6 +1143,8 @@ public class GitLabDataProviderTest inherits QUnit::Test {
                 # GitLab gets no bound: the condition is only evaluated here
                 ("@last_activity_at > 2026-03-01T12:00:00Z", (4, 5), NOTHING, NOTHING),
                 ("@last_activity_at < 2026-03-01T12:00:00Z", (1, 2), NOTHING, NOTHING),
+                ("!(@last_activity_at >= 2026-03-01T12:00:00Z)", (1, 2), NOTHING, NOTHING),
+                ("@last_activity_at == null", (6,), NOTHING, NOTHING),
                 ("@last_activity_at >= \"soon\"", (), NOTHING, NOTHING),
             )) {
                 rest.reset();

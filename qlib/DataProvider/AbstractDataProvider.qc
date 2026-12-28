@@ -7453,6 +7453,26 @@ if (provider.supportsRequestObservation()) {
             (template_context ?? {}) + {DpConditionKey: DpConditionRecord});
     }
 
+    #! Returns the value of an operand of a condition, as evalGenericCondition() takes it
+    /** For code that compares the operands of a condition itself, such as a data provider that reads the values of its
+        records as other types.
+
+        @param rec the record hash to evaluate against
+        @param val the operand: a field reference, a template reference, an expression or a value
+        @param template_context optional context hash passed through to template callbacks
+
+        @return the value; @ref nothing "NOTHING" or @ref null is a missing value.  A field that the record does not
+        have is missing, a calculation or a function without a value that it needs has no value, and a condition that
+        is unknown gives @ref nothing "NOTHING"
+
+        @throw INVALID-OPERATION an operator is not known
+
+        @since DataProvider 3.47
+    */
+    static auto evalGenericConditionOperand(hash<auto> rec, auto val, *hash<auto> template_context) {
+        return dp_eval_in_condition(rec, val, (template_context ?? {}) + {DpConditionKey: DpConditionRecord});
+    }
+
     #! Evaluates a condition or a part of one; this is internal to the module
     /** @param rec the record hash to evaluate against
         @param cond the condition
