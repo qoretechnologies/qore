@@ -467,12 +467,19 @@ class FhirRestDataProviderTest inherits QUnit::Test {
             if (action.path =~ /^\/resources\/bundle\//) {
                 # the server does not have this type of resource
                 assertThrows("INVALID-CHILD-PROVIDER", \provider.getChildProviderPath(), action.path, action.action);
-            } else if (action.action != "make-api-call") {
+            } else {
                 assertTrue(provider.getChildProviderPath(action.path).supportsRequest(), action.action);
             }
         }
         hash<auto> capability = provider.getChildProviderPath("/metadata/capability-statement").doRequest(NOTHING);
         assertEq("CapabilityStatement", capability.resourceType);
+        # the generic API call
+        hash<auto> response = provider.getChildProviderPath("/__call__").doRequest({
+            "method": "GET",
+            "path": "metadata",
+        });
+        assertEq(200, response.status);
+        assertEq("CapabilityStatement", response.body.resourceType);
         # the paths of the generic data provider, which the connection returned before, are accepted and not offered
         assertFalse(inlist("get", provider.getChildProviderNames()));
         foreach string name in ("call", "delete", "get", "head", "options", "patch", "post", "put") {

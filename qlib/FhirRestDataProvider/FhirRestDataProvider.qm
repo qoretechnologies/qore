@@ -214,6 +214,7 @@ try {
 
     @subsection fhirrestdataprovider_v1_4 FhirRestDataProvider v1.4
     - the actions of the application can be used with \c fhir and \c fhirs connections
+    - the data provider has the generic API call, which the action \c make-api-call uses
     - the paths of the generic data provider for REST connections, ex: \c "get", are still accepted
 
     @subsection fhirrestdataprovider_v1_3 FhirRestDataProvider v1.3
