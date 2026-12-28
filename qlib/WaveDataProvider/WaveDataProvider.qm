@@ -39,7 +39,7 @@
 module WaveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Wave accounting and invoicing services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -322,9 +322,9 @@ module WaveDataProvider {
                 "date": <ActionOptionInfo>{
                     "display_name": "Date",
                     "short_desc": "The transaction date",
-                    "desc": "The date of the transaction (YYYY-MM-DD format)",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "example_value": "2025-01-15",
+                    "desc": "The date of the transaction",
+                    "type": AbstractDataProviderTypeMap."*date",
+                    "example_value": 2025-01-15Z,
                 },
                 "description": <ActionOptionInfo>{
                     "display_name": "Description",
@@ -332,7 +332,10 @@ module WaveDataProvider {
                     "desc": "The description of the transaction",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
-            },
+            } + DataProviderActionCatalog::getActionOptionFromFields(
+                WaveCreateTransactionDataProvider::RequestType.getFields(){"anchor", "lineItems"},
+                {"preselected": True}
+            ),
             "output_type": new WaveTransactionDataType(),
         };
 
@@ -435,7 +438,7 @@ module WaveDataProvider {
                     "display_name": "Date",
                     "short_desc": "The transaction date",
                     "desc": "The date of the income or expense entry",
-                    "type": AbstractDataProviderTypeMap."*string",
+                    "type": AbstractDataProviderTypeMap."*date",
                 },
                 "description": <ActionOptionInfo>{
                     "display_name": "Description",
@@ -453,7 +456,10 @@ module WaveDataProvider {
                         <AllowedValueInfo>{"value": "expense", "display_name": "Expense", "desc": "Expense entry"},
                     ),
                 },
-            },
+            } + DataProviderActionCatalog::getActionOptionFromFields(
+                WaveCreateIncomeExpenseDataProvider::RequestType.getFields(){"anchor", "lineItems"},
+                {"preselected": True}
+            ),
             "output_type": new WaveTransactionDataType(),
         };
 
@@ -1095,6 +1101,10 @@ printf("Created invoice: %s\n", invoice.id);
     @endcode
 
     @section wavedataproviderrelnotes Release Notes
+
+    @subsection wavedataproviderv1_5 WaveDataProvider v1.5
+    - the actions \c create-transaction and \c create-income-expense have the options \c anchor, which their requests
+      require, and \c lineItems, and their \c date is a date as in the requests
 
     @subsection wavedataproviderv1_4 WaveDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
