@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+# test-platform: macos - the JIT and AOT code generation of calls that take over or share their argument list
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ElevatedCallArgumentReleaseTest
+
+#! An elevated call releases its arguments and leaves the list of arguments of its caller as it is (qore#10376)
+/** The worker calls functions, methods and closures directly, through capabilities and through
+    SandboxManager::callWithSystemPolicy(), with arguments whose objects count their destruction and with lists of
+    arguments that the caller uses again.  It is run in each execution mode and as qcc executables.
+*/
+class ElevatedCallArgumentReleaseTest inherits QUnit::Test {
+    public {
+        const Kinds = ("direct", "system policy", "trusted build", "system policy of a trusted build",
+            "trusted build of a system policy", "callWithSystemPolicy() of a trusted build",
+            "callWithSystemPolicy()");
+    }
+
+    private {
+        string worker = get_script_dir() + "/elevated-call-argument-release-worker.qr";
+        string qore_bin = TestInterpreter::qore_interpreter();
+        TmpDir tmp("elevated-call-argument-release-");
+    }
+
+    constructor() : QUnit::Test("ElevatedCallArgumentReleaseTest", "1.0", \ARGV) {
+        addTestCase("every execution mode", \modesTest());
+        addTestCase("qcc executables", \compiledTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            check(sprintf("%s -b --enable-debug --exec-mode=%s %s", quote(qore_bin), mode, quote(worker)), mode);
+        }
+    }
+
+    compiledTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        # the library that qcc and the executables run with: that of the interpreter
+        string libdir = quote(ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        string env = sprintf("LD_LIBRARY_PATH=%s:$LD_LIBRARY_PATH DYLD_LIBRARY_PATH=%s:$DYLD_LIBRARY_PATH "
+            "QORE_LIBDIR=%s ", libdir, libdir, libdir);
+        foreach string opt in ("0", "3") {
+            string exe = sprintf("%s/worker-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s%s -O%s -o %s %s 2>&1", env, quote(qcc_bin), opt, quote(exe),
+                quote(worker)), \rc);
+            assertEq(0, rc, sprintf("-O%s: qcc compiles the worker: %s", opt, out));
+            if (!rc) {
+                # -b must be the first argument of a compiled program
+                check(env + quote(exe) + " -b", "qcc -O" + opt);
+            }
+        }
+    }
+
+    #! runs the worker and compares its results
+    private check(string command, string desc) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+        assertEq("", r.stderr, desc + ": stderr");
+        list<string> lines = r.stdout.split("\n");
+        foreach string kind in (Kinds) {
+            assertEq(getExpected(kind), (map $1, lines, $1.equalPartial(kind + ": ")), desc + ": " + kind);
+        }
+        assertEq(getExpectedPolicyCalls(), (map $1, lines, $1.equalPartial("policy call: ")),
+            desc + ": callWithSystemPolicy() with a list");
+    }
+
+    #! returns the output of the worker for a kind of call
+    private static list<string> getExpected(string kind) {
+        list<string> rv;
+        foreach string target in ("function", "method", "static method", "closure") {
+            foreach string type in ("hash", "list", "auto") {
+                rv += map sprintf("%s: %s: %s: %s: %y, 10 destroyed", kind, target, type, $1.key, $1.value),
+                    {"two defaults": "1 False 1", "one default": "1 True 1", "no default": "1 True 2"}.pairIterator();
+            }
+        }
+        list<string> l = (
+            "default value raises: \"DEFAULT-ERROR\", 10 destroyed",
+            "after a default value raised: \"1 False 1\", 10 destroyed",
+            "conversion fails: \"DEFAULT-ERROR\", 10 destroyed",
+            "after a conversion failed: \"1 True 2\", 10 destroyed",
+            "changed argument: 2 2 3 3, caller: {a: 1, b: 2} [1, 2]",
+            "list of 1: 1 False 1, 1 False 1, caller: [{a: 1}]",
+            "list of 2: 1 True 1, 1 True 1, caller: [{a: 1}, True]",
+            "list of 3: 1 True 2, 1 True 2, caller: [{a: 1}, True, 2]",
+        );
+        for (int i = 0; i < 2; ++i) {
+            l += "literal list: 1 True 2";
+            l += "constant list: 1 True 2, constant: [{a: 1}, True, 2]";
+        }
+        l += "extra arguments: 2 2, caller: [{a: 1}, {b: 2}, [3]]";
+        l += "nested values: [[5, 2], [3, 4]] {a: {b: 5}}, caller: [[[1, 2], [3, 4]], {a: {b: 1}}]";
+        l += "nested values, no default: [[5, 2], [3, 4]] {a: {b: 5}}, caller: [[[1, 2], [3, 4]], {a: {b: 1}}, "
+            "True]";
+        foreach string args in (("[{a: 1}]", "[{a: 1}, True]")) {
+            for (int i = 0; i < 2; ++i) {
+                l += "the code raises: BODY-ERROR, caller: " + args;
+            }
+        }
+        # a direct call gives its values to the parameters; the caller of an elevated call holds them until it returns
+        l += "destroyed by the code called: " + (kind == "direct" ? "1 1" : "0 0");
+        l += "list with an object: \"1 True 2, kept\", 10 destroyed";
+        l += "list of 1 in two threads: 200 200, caller: [{a: 1}]";
+        l += "list of 3 in two threads: 200 200, caller: [{a: 1}, True, 2]";
+        return rv + (map sprintf("%s: %s", kind, $1), l);
+    }
+
+    #! returns the output of the worker for the calls of callWithSystemPolicy() with a list of the caller
+    private static list<string> getExpectedPolicyCalls() {
+        list<string> l;
+        for (int i = 0; i < 2; ++i) {
+            l += "list: 1 True 2, caller: [{a: 1}, True, 2]";
+            l += "literal list: 1 True 2";
+            l += "constant list: 1 True 2, constant: [{a: 1}, True, 2]";
+        }
+        l += "list, two defaults: 1 False 1, caller: [{a: 1}]";
+        l += "list with an object: \"1 False 1\", 10 destroyed";
+        return map "policy call: " + $1, l;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

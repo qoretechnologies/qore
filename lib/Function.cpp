@@ -3182,7 +3182,9 @@ __attribute__((noinline, cold)) int CodeEvaluationHelper::takeConvertedArguments
     // the record keeps the variant for the whole call
     variant = record->variant;
     runtime_resolved = record->runtime_resolved;
-    // the arguments are the call's own from here on
+    // the call has the record's reference from here on; the list is still shared with the caller, whose list it is, if
+    // no argument had to be converted: the call then copies the list to edit it, and references its values instead of
+    // taking them (QoreListNodeEvalOptionalRefHolder::canEdit(), qore#10376)
     tmp.assign(true, record->args);
     record->args = nullptr;
 
@@ -3638,6 +3640,10 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
         if (use_default_arg) {
             if constexpr (ArgType & ARG_DEF) {
                 auto edit = tmp.editEntry(i);
+                if (*xsink) {
+                    // the release of a shared list raised an exception (QoreListNodeEvalOptionalRefHolder::edit())
+                    return -1;
+                }
                 QoreValue& p = edit.get();
 
                 const QoreValue& exp = defaultArgList[i];
@@ -3749,6 +3755,9 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
                 }
                 // test for change or incompatibility
                 auto edit = tmp.editEntry(i);
+                if (*xsink) {
+                    return -1;
+                }
                 QoreValue& p = edit.get();
                 if (saved) {
                     if (!*saved) {
@@ -11006,11 +11015,13 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
     // instantiate local vars from param list
     unsigned num_params = signature.numParams();
     bool needs_type_param_substitution = signature.needsTypeParameterSubstitution();
+    // asked once: the values are taken from a list that only this call holds, and referenced otherwise
+    const bool take_args = args && args->canEdit();
 
     for (unsigned i = 0; i < num_params; ++i) {
         QoreValue val;
         if (args && *args) {
-            if (args->canEdit()) {
+            if (take_args) {
                 assert(**args);
                 val = qore_list_private::get(***args)->takeExists(i);
             } else {
@@ -11086,7 +11097,7 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
 
         for (unsigned i = 0; i < (num_args - num_params); i++) {
             // here we try to take the reference from args if possible
-            if (args->canEdit()) {
+            if (take_args) {
                 argv->push(qore_list_private::get(***args)->takeExists(i + num_params), nullptr);
             } else {
                 QoreValue n{};  // value-initialized to NOTHING (bits=0)
