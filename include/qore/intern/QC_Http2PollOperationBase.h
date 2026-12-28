@@ -613,8 +613,9 @@ private:
 
     //! set by startDrain(); read on every read cycle, so only the drain itself pays for the session check
     std::atomic<bool> drain_requested{false};
-    //! true if a lightweight session flush operation was submitted when returning REQUEST_READY (qore#9967); under op_lock
-    bool flush_op_submitted = false;
+    //! shared cancellation flag for a lightweight session flush operation submitted when returning REQUEST_READY
+    //! (qore#9967); under op_lock
+    std::shared_ptr<std::atomic<bool>> flush_cancelled;
     //! true once abort() has taken the inner operation to abort it without op_lock (qore#8496); under op_lock
     bool current_op_taken = false;
     //! the aborts of the inner operation: another abort returns once the one that took it has aborted it (qore#8496)

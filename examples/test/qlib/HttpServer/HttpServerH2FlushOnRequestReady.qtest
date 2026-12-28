@@ -19,18 +19,58 @@
 const BodySize = 64 * 1024 * 1024;
 
 #! Verifies that pending HTTP/2 outbound data on stream 1 is flushed when Http2PollOperation completes stream 2
-#! (REQUEST_READY) and is not immediately resubmitted (qore#9967)
+#! (REQUEST_READY) and is not immediately resubmitted, and that abort()/close() stop the flush cleanly (qore#9967)
 class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
+    private {
+        binary big_body = binary(strmul("a", BodySize));
+    }
+
     constructor() : QUnit::Test("HttpServerH2FlushOnRequestReadyTest", "1.0", \ARGV) {
         addTestCase("HTTP/2 server flushes pending stream 1 response while paused at REQUEST_READY for stream 2",
             \testFlushWhilePausedAtRequestReady());
+        addTestCase("abort() by trusted code stops pending flush op",
+            \testAbortByTrustedCodeStopsFlush());
+        addTestCase("abort() by sandboxed code stops pending flush op",
+            \testAbortBySandboxedCodeStopsFlush());
+        addTestCase("Socket::close() stops pending flush op",
+            \testSocketCloseStopsFlush());
         set_return_value(main());
     }
 
-    testFlushWhilePausedAtRequestReady() {
-        binary big_body = binary(strmul("a", BodySize));
+    private static *string findFlushCacheKey() {
+        list<string> ck = AsyncIoController::getInfo().cache_keys ?? ();
+        list<string> matched = select ck, $1 =~ /^Http2Session::flush:/;
+        return matched[0];
+    }
 
-        # Listen on a raw TLS socket with ALPN h2
+    private static *string waitForFlushCacheKey(timeout max_wait = 5s) {
+        date deadline = now_us() + max_wait;
+        while (True) {
+            if (*string k = findFlushCacheKey()) {
+                return k;
+            }
+            if (now_us() >= deadline) {
+                return NOTHING;
+            }
+            AsyncSocketIo::getGlobalAsyncIoController().waitForProcessing(50ms);
+        }
+    }
+
+    private static bool waitForCacheKeyAbsent(string key, timeout max_wait = 5s) {
+        date deadline = now_us() + max_wait;
+        while (True) {
+            list<string> ck = AsyncIoController::getInfo().cache_keys ?? ();
+            if (!inlist(key, ck)) {
+                return True;
+            }
+            if (now_us() >= deadline) {
+                return False;
+            }
+            AsyncSocketIo::getGlobalAsyncIoController().waitForProcessing(50ms);
+        }
+    }
+
+    private hash<auto> setupPausedWithPendingFlush() {
         Socket listener();
         listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
         listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
@@ -38,9 +78,7 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         listener.bind("127.0.0.1:0");
         listener.listen();
         int port = listener.getSocketInfo().port;
-        on_exit listener.close();
 
-        # Accept the TLS HTTP/2 connection in a background thread so RawHttp2Client can connect concurrently
         Queue accepted_q();
         background sub () {
             try {
@@ -52,22 +90,15 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         }();
 
         RawHttp2Client c(port);
-        on_exit c.close();
-
         hash<auto> acc = accepted_q.get(15s);
         assertNothing(acc.ex, sprintf("server accepted TLS HTTP/2 connection (ex=%y)", acc.ex));
         Socket srv_sock = acc.sock;
-        on_exit {
-            try { AsyncSocketIo::getGlobalAsyncIoController().cancel(srv_sock); } catch () {}
-            try { srv_sock.close(); } catch () {}
-        }
 
-        # Drive Http2PollOperation directly on the global AsyncIoController
         HttpServerAsyncIo::Http2PollOperation h2op(srv_sock, True);
         AsyncSocketIo::AsyncSocketIoController ctl = AsyncSocketIo::getGlobalAsyncIoController();
 
         Queue<hash<SocketPollResultInfo>> res_q();
-        auto submit_h2 = sub () {
+        code submit_h2 = sub () {
             ctl.submit(<SocketPollOperationInfo>{
                 "sock": srv_sock,
                 "spop": h2op,
@@ -90,9 +121,8 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         h2op.continueReading();
         submit_h2();
 
-        # Wait until the server has written initial data and filled the loopback TCP buffers
+        # Wait until the server has written initial data into the loopback buffers
         assertTrue(c.isDataAvailable(10s), "server wrote initial data for stream 1");
-        usleep(500ms);
 
         # 2. Client sends stream 2 (/second). Http2PollOperation reads stream 2 while stream 1 still has
         #    unflushed data (flush_events = SOCK_POLLOUT) and completes at REQUEST_READY (nullptr).
@@ -103,20 +133,109 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         hash<auto> req2 = h2op.getOutput();
         assertEq(s2, req2.stream_id, "received stream 2 request while h2op paused at REQUEST_READY");
 
+        # Deterministically verify that the lightweight flush op is registered on the controller (output waiting)
+        *string flush_key = waitForFlushCacheKey(5s);
+        assertTrue(exists flush_key, "flush op is active on the controller for pending output");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertTrue(call_function("dbg_socket_wait_controller_op", srv_sock, 5000),
+                "controller holds an active op for srv_sock");
+        }
+
+        return {
+            "listener": listener,
+            "client": c,
+            "srv_sock": srv_sock,
+            "h2op": h2op,
+            "ctl": ctl,
+            "submit_h2": submit_h2,
+            "s1": s1,
+            "s2": s2,
+            "flush_key": flush_key,
+        };
+    }
+
+    private teardown(hash<auto> ctx) {
+        try { ctx.ctl.cancel(ctx.srv_sock); } catch () {}
+        try { ctx.srv_sock.close(); } catch () {}
+        try { ctx.client.close(); } catch () {}
+        try { ctx.listener.close(); } catch () {}
+    }
+
+    testFlushWhilePausedAtRequestReady() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
         # 3. Read stream 1 to completion WHILE h2op is still paused at REQUEST_READY (not resubmitted)!
         #    Without the fix, flush_events was dropped at REQUEST_READY so stream 1 stalls after the buffered
         #    bytes and readStream() times out; with the fix, the session's flush op delivers all 64 MB.
-        hash<RawHttp2StreamResult> r1 = c.readStream(s1, 5s);
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 10s);
         assertEq(BodySize, r1.data_bytes, "entire 64 MB body on stream 1 arrived while h2op was paused at REQUEST_READY");
         assertTrue(r1.ended, "stream 1 ended cleanly");
         assertNothing(r1.reset_code, "stream 1 was not reset");
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited once all pending output was taken");
 
         # 4. Now finish stream 2 and resume h2op cleanly
-        srv_sock.submitHttp2Response(s2, 200, {"content-type": "text/plain"}, binary("ok"));
-        h2op.continueReading();
-        submit_h2();
-        hash<RawHttp2StreamResult> r2 = c.readStream(s2, 10s);
+        ctx.srv_sock.submitHttp2Response(ctx.s2, 200, {"content-type": "text/plain"}, binary("ok"));
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<RawHttp2StreamResult> r2 = ctx.client.readStream(ctx.s2, 10s);
         assertTrue(r2.ended, "stream 2 ended cleanly");
         assertNothing(r2.reset_code, "stream 2 was not reset");
+    }
+
+    testAbortByTrustedCodeStopsFlush() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Abort from trusted code while client is NOT reading
+        ctx.h2op.abort();
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s),
+            "trusted abort() removed flush op from controller");
+        # Verify a second abort() is a no-op
+        ctx.h2op.abort();
+        assertFalse(inlist(ctx.flush_key, AsyncIoController::getInfo().cache_keys ?? ()),
+            "no flush op remains after repeated abort()");
+        # Verify client gets no more than what was already buffered in the kernel
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 300ms);
+        assertFalse(r1.ended, "stream 1 did not complete after trusted abort()");
+        assertLt(BodySize, r1.data_bytes, "client received less than full 64 MB after trusted abort()");
+    }
+
+    testAbortBySandboxedCodeStopsFlush() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Abort from sandboxed code (different callerAppId) while client is NOT reading
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+sub do_abort(auto op) {
+    op.abort();
+}
+", "sandboxed-abort-9967");
+        p.callFunction("do_abort", ctx.h2op);
+
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s),
+            "sandboxed abort() stopped and removed flush op from controller");
+        # Verify client gets no more than what was already buffered in the kernel
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 300ms);
+        assertFalse(r1.ended, "stream 1 did not complete after sandboxed abort()");
+        assertLt(BodySize, r1.data_bytes, "client received less than full 64 MB after sandboxed abort()");
+    }
+
+    testSocketCloseStopsFlush() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Close the server socket while client is NOT reading
+        ctx.srv_sock.close();
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s),
+            "Socket::close() stopped and removed flush op from controller");
+        # Verify client gets no more than what was already buffered in the kernel
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 300ms);
+        assertFalse(r1.ended, "stream 1 did not complete after Socket::close()");
+        assertLt(BodySize, r1.data_bytes, "client received less than full 64 MB after Socket::close()");
     }
 }
