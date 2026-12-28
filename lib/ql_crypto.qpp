@@ -614,6 +614,8 @@ const CRYPTO_ALG_CAST5_OFB = "cast5-ofb";
     - This algorithm makes a tag, a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a>, when encrypting, which is required for decryption (see @ref authenticated_encryption)
     - The size of the tag is 16 bytes; sizes of 4, 8, and 12 - 15 bytes can also be used
     - This algorithm also supports Additional Authenticated Data (AAD) for encryption and decryption
+    - The name is compared exactly: \c "AES128" is AES-128 in CBC mode, which has no authentication (see
+      @ref cipher_names)
  */
 const CRYPTO_ALG_AES_128 = "aes128";
 
@@ -624,6 +626,8 @@ const CRYPTO_ALG_AES_128 = "aes128";
     - This algorithm makes a tag, a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a>, when encrypting, which is required for decryption (see @ref authenticated_encryption)
     - The size of the tag is 16 bytes; sizes of 4, 8, and 12 - 15 bytes can also be used
     - This algorithm also supports Additional Authenticated Data (AAD) for encryption and decryption
+    - The name is compared exactly: \c "AES192" is AES-192 in CBC mode, which has no authentication (see
+      @ref cipher_names)
  */
 const CRYPTO_ALG_AES_192 = "aes192";
 
@@ -634,6 +638,8 @@ const CRYPTO_ALG_AES_192 = "aes192";
     - This algorithm makes a tag, a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a>, when encrypting, which is required for decryption (see @ref authenticated_encryption)
     - The size of the tag is 16 bytes; sizes of 4, 8, and 12 - 15 bytes can also be used
     - This algorithm also supports Additional Authenticated Data for encryption and decryption
+    - The name is compared exactly: \c "AES256" is AES-256 in CBC mode, which has no authentication (see
+      @ref cipher_names)
  */
 const CRYPTO_ALG_AES_256 = "aes256";
 ///@}
@@ -753,6 +759,9 @@ const DigestMap = qore(init_digest_map_hash());
     @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library, so cipher names not included as keys
     in this hash may also be recognized as aliases for known ciphers
 
+    @note The keys are names of the OpenSSL library in lower case; \c "aes128", \c "aes192" and \c "aes256" describe the
+    CBC mode here, but are short names for the GCM mode in the encryption functions (see @ref cipher_names)
+
     @since %Qore 1.4
 */
 const CipherMap = qore(init_cipher_map_hash());
@@ -812,6 +821,8 @@ binary sub get_key(int size) {
     - With CCM the size of the nonce limits the size of the data: less than 64 KiB with 13 bytes, and less than 16 MiB
       with 12 bytes; more data raises an exception.
     - An algorithm without authentication, such as CBC or CTR, refuses a tag and AAD.
+    - The short names \c "aes128", \c "aes192" and \c "aes256" are GCM algorithms only in lower case (see
+      @ref cipher_names).
     - The algorithms that combine a cipher with an HMAC (ex: \c "aes-256-cbc-hmac-sha256") process only TLS records
       and are refused.
 
@@ -823,6 +834,27 @@ binary tag;
 binary encrypted = encrypt("chacha20-poly1305", data, key, nonce, \tag, 16, "order 17");
 binary decrypted = decrypt_to_binary("chacha20-poly1305", encrypted, key, nonce, tag, "order 17");
     @endcode
+
+    @section cipher_names Names of Algorithms
+
+    The names of algorithms are those of the OpenSSL library, which are compared without regard to case:
+    \c "aes-256-gcm" and \c "AES-256-GCM" are the same algorithm.  %Qore has the following short names in addition,
+    which are compared exactly.  With any other capitalization, a short name is not replaced, and OpenSSL looks up the
+    name as it is given:
+
+    |!Short name|!Algorithm|!In capitals
+    |\c "aes128"|AES-128 in GCM mode, with authentication|\c "AES128" is AES-128 in CBC mode, without authentication
+    |\c "aes192"|AES-192 in GCM mode, with authentication|\c "AES192" is AES-192 in CBC mode, without authentication
+    |\c "aes256"|AES-256 in GCM mode, with authentication|\c "AES256" is AES-256 in CBC mode, without authentication
+    |\c "blowfish-cfb", \c "blowfish-ofb"|Blowfish in CFB and OFB mode|unknown
+    |\c "cast5"|CAST5 in CBC mode|unknown
+    |\c "desede", \c "desede-cfb", \c "desede-ofb"|two-key triple DES in CBC, CFB and OFB mode|unknown
+    |\c "desede3", \c "desede3-cfb", \c "desede3-ofb"|three-key triple DES in CBC, CFB and OFB mode|unknown
+
+    @ref Qore::get_cipher_info() "get_cipher_info()" returns the information about the algorithm that the functions use
+    for a name.  The keys of @ref Qore::CipherMap "CipherMap" and of the result of
+    @ref Qore::get_crypto_info() "get_crypto_info()" are names of OpenSSL in lower case: their entry \c "aes256"
+    describes AES-256 in CBC mode, and those of \c "aes128" and \c "aes192" the CBC mode as well.
 
     @section encryption_streams Encryption in Streams
 
@@ -3620,6 +3652,10 @@ hash<auto> h = get_crypto_info();
     - \c aead: @ref True if the algorithm has authentication: it accepts AAD, makes a tag (MAC) when data is encrypted
       and requires the tag to decrypt the data (see @ref authenticated_encryption); @ref False if it takes neither
 
+    @note The keys are names of the OpenSSL library in lower case; \c "aes128", \c "aes192" and \c "aes256" describe the
+    CBC mode here, but are short names for the GCM mode in the encryption functions: use
+    @ref Qore::get_cipher_info() "get_cipher_info()" for the algorithm that a name stands for (see @ref cipher_names)
+
     @see
     - @ref Qore::decrypt_to_binary()
     - @ref Qore::decrypt_to_string()
@@ -3665,7 +3701,14 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
 }
 
 //! Returns information about the given cipher or @ref NOTHING if the cipher is unknown
-/** @param cipher the cipher to look up
+/** @par Example:
+    @code{.py}
+get_cipher_info("aes256").type;     # "GCM", with authentication
+get_cipher_info("AES256").type;     # "CBC", without authentication
+    @endcode
+
+    @param cipher the cipher to look up; the short names of %Qore, such as \c "aes256", are compared exactly, and all
+    other names without regard to case (see @ref cipher_names)
 
     @return a hash with information about the cipher, with the keys described for
     @ref Qore::get_crypto_info() "get_crypto_info()", or @ref NOTHING if the cipher is unknown

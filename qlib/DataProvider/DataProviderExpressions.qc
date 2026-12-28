@@ -84,7 +84,8 @@ string text = dp_decrypt("aes256", encrypted, key).toString("UTF-8");
     With any other cipher, the result is that of @ref Qore::encrypt() "encrypt()": the encrypted data only.  If no \a iv
     argument is given, the default of that function is used, which is always the same.
 
-    @param cipher the name of the cipher; see @ref Qore::get_crypto_info() "get_crypto_info()"
+    @param cipher the name of the cipher; a short name such as \c "aes256" must be given in lower case (see
+    @ref cipher_names)
     @param value the data to encrypt
     @param key the key
     @param iv the initialization vector or nonce; use one only once with a key
@@ -126,7 +127,7 @@ public binary sub dp_encrypt(string cipher, data value, data key, *data iv) {
             ? encrypt(cipher, value, key, NOTHING, \tag, DpCipherTagSize, iv)
             : encrypt(cipher, value, key, iv, \tag, DpCipherTagSize);
     } catch (hash<ExceptionInfo> ex) {
-        throw ex.err, "encrypt: " + ex.desc;
+        rethrow ex.err, "encrypt: " + ex.desc;
     }
     return prefix + encrypted + tag;
 }
@@ -143,7 +144,8 @@ string text = dp_decrypt("aes256", encrypted, key).toString("UTF-8");
 
     With any other cipher, the result is that of @ref Qore::decrypt_to_binary() "decrypt_to_binary()".
 
-    @param cipher the name of the cipher; see @ref Qore::get_crypto_info() "get_crypto_info()"
+    @param cipher the name of the cipher; a short name such as \c "aes256" must be given in lower case (see
+    @ref cipher_names)
     @param value the encrypted value as binary data; use @ref Qore::parse_hex_string() "parse_hex_string()" for the hex
     string of the \c encrypt expression
     @param key the key
@@ -190,7 +192,7 @@ public binary sub dp_decrypt(string cipher, data value, data key, *data iv) {
             ? decrypt_to_binary(cipher, encrypted, key, NOTHING, tag, iv)
             : decrypt_to_binary(cipher, encrypted, key, iv, tag);
     } catch (hash<ExceptionInfo> ex) {
-        throw ex.err, "decrypt: " + ex.desc;
+        rethrow ex.err, "decrypt: " + ex.desc;
     }
 }
 
@@ -3946,8 +3948,8 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "display_name": "encrypt",
             "short_desc": "Encrypts data",
             "desc": "Returns encrypted data as a hex string; with an authenticated algorithm such as "
-                "AES-256, a tag is added at the end and, if no initialization vector is given, a "
-                "random nonce at the start",
+                "aes256 (recommended), a tag is added at the end and, if no initialization vector is "
+                "given, a random nonce at the start",
             "symbol": "encrypt()",
             "groups": "Encryption and Hashing",
             "args": (DataProviderSignatureDataType, DataProviderSignatureStringType,
@@ -3992,7 +3994,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_FUNC_DECRYPT,
             "display_name": "decrypt",
             "short_desc": "Decrypts data",
-            "desc": "Returns decrypted binary data; with an authenticated algorithm such as AES-256, the "
+            "desc": "Returns decrypted binary data; with an authenticated algorithm such as aes256, the "
                 "value must hold the tag and, if no initialization vector is given, the nonce that "
                 "the encryption added",
             "symbol": "decrypt()",
