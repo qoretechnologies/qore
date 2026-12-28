@@ -73,6 +73,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
                 "short_desc": "Options for creating a ZohoInventoryRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ZohoInventoryRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "subdomain": <DataProviderOptionInfo>{
                 "display_name": "Sub domain",

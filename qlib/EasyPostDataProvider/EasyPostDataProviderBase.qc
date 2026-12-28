@@ -46,6 +46,7 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
                     DTT_ClientOnly: True,
                 }),
                 "desc": "Options for creating an EasyPost REST client if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "apikey": <DataProviderOptionInfo>{
                 "display_name": "API key",

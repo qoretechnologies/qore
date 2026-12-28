@@ -206,6 +206,8 @@ public class OpenApi3DataProviderTest inherits QUnit::Test {
         AbstractDataProvider get_pets = pets.getChildProviderEx("GET");
         assertEq("GET", get_pets.getName());
         assertEq("OpenApi3RequestDataProvider", get_pets.getInfo().type);
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries,
+            get_pets.getInfo().request_options.hdr.sensitive_entries);
         object op3_get_pets = cast<object>(get_pets);
         assertEq("GET", op3_get_pets.getOperation().method);
 

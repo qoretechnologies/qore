@@ -25,6 +25,7 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
                 "short_desc": "Options for creating a KatanaRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a KatanaRestClientIo object if one is not provided",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

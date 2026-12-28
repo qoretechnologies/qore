@@ -886,6 +886,63 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     Pipeline data can be any data type except a list, as list values are interpreted as multiple output values in
     @ref DataProvider::AbstractDataProcessor "pipeline processor objects".
 
+    @section dataprovider_sensitive_entries Options With Sensitive Entries
+
+    An option whose value is a credential is declared \c sensitive, and a program that shows, stores or logs options
+    hides its value.  Some options have a hash value that holds credentials among harmless entries, such as the headers
+    of a request.  They declare how to find the sensitive entries with
+    @ref DataProvider::BaseOptionInfo::sensitive_entries "sensitive_entries" (a
+    @ref DataProvider::SensitiveEntriesInfo "SensitiveEntriesInfo" hash):
+    @code{.py}
+"headers": <DataProviderOptionInfo>{
+    "type": AbstractDataProviderTypeMap."*hash",
+    "desc": "headers to send with each request",
+    "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+},
+    @endcode
+
+    The rules:
+    |!Rule|!Sensitive entries
+    |\c http-headers|headers with the names of credential headers (see @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()")
+    |\c client-options|entries whose names say that they hold a credential (see @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit"), the credential headers in \c headers and \c ping_headers, or these as a whole if they are not a hash, and every other hash, list, object and binary value
+
+    \c names adds more names, and \c names_option names an option of the same declarations whose value is a list of more
+    names; names given as text are read too, one name, names with commas, semicolons or white space between them, or the
+    literal of a list, and if the names cannot be read, all the entries are sensitive, also those of the other
+    options with \c sensitive_entries (a name is made of ASCII letters, digits, \c "-", \c "_" and \c ".").
+    With each rule, an entry is also sensitive, whatever its name is, if its value holds a credential by its text (see
+    @ref DataProvider::SensitiveOptionEntries::holdsCredential() "SensitiveOptionEntries::holdsCredential()"),
+    or holds the value of another sensitive option, also base64, hexadecimal or percent-encoded.
+
+    A program that has option values and the declarations of the options finds what is sensitive with
+    @ref DataProvider::AbstractDataProvider::getSensitiveEntries() "AbstractDataProvider::getSensitiveEntries()", or
+    with \c ConnectionSchemeCache::getSensitiveEntries() in the ConnectionProvider module for the options of a
+    connection; no data provider and no connection is needed:
+    - by default, for a program that stores or logs the values, every entry is named that is not known to be harmless:
+      for headers all but \c Accept, \c Accept-Encoding, \c Accept-Language, \c Cache-Control, \c Content-Type and
+      \c User-Agent with plain values, and for the options of a client all but boolean values, numbers and dates; a
+      text value is sensitive as a whole
+    - with \c for_display, for a program that shows the values, only the entries that the rules above find are named; a
+      text value is parsed as a literal, without reading files or evaluating expressions
+    - options that are declared \c sensitive are in the result too, and options with values that hold a credential by
+      their text
+    - an option that the declarations do not have is sensitive if its value is a hash, a list, an object or binary data
+      or if its name says that it holds a credential, and by default also with every text: only a declaration makes
+      the text of an option visible to a program that stores or logs it
+    - what cannot be judged is sensitive as a whole, such as an option with a rule of a newer version of this module
+
+    @note
+    - a credential in the path of a URL, one that is the user name of a URL without a password, or one with a name that
+      says nothing about it cannot be recognized for display.  By default it is named in headers, in the options of a
+      client and in an option that the declarations do not have, but not in an option that is declared without
+      \c sensitive and \c sensitive_entries, so declare every option that can hold one
+    - the credentials in the options of a client are searched for in the other options with \c sensitive_entries too;
+      those in headers, also in the headers of these options, are not
+    - in a list or hash that is the value of a sensitive option, each value is taken for a credential, and each
+      key that is not a plain name (ASCII letters, \c "_", \c "-" and \c ".")
+    - a number, date or yes/no value of an option that the declarations do not have is not named, unless the name of the
+      option says that it holds a credential
+
     @section dataprovider_pipeline_threads Data Provider Pipeline Threads
 
     Each queue of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" processes its records in a thread
@@ -2200,6 +2257,7 @@ qdp '@Csv/read-data' ai         # an action: its kind and its options with their
     |\c required, \c required_groups, \c exclusive_with|an option that must be given; groups of options of which one must be given; options that cannot be given together
     |\c validation_regex, \c validation_regex_desc|a pattern that a string value must match, and the same in plain words for the person or the model that gives the value
     |\c sensitive|a secret, such as a password or a key: it tells the program that shows, stores or logs the value to treat it as one (see @ref dataprovider_apps_option_checks)
+    |\c sensitive_entries|the entries of a hash value that are secrets, such as the headers with credentials, for an option that is not a secret as a whole (see @ref dataprovider_sensitive_entries)
     |\c loc|where the action's data provider takes the option: \c constructor, when the provider is created (see @ref dataprovider_apps_running); for a record action, \c where (a condition of the search), \c options (the options of the call, such as a limit) or \c set (a value that an update sets); without \c loc, an option is part of the request
     |\c supports_custom_values, \c supports_templates, \c supports_expressions|whether a program that configures the action may give the option a value written by the user, a template that it fills in at run time, or an expression that it evaluates; \c default_view (@ref DataProvider::UiOptionView "UiOptionView": template or expression) is the one that its form shows first, and \c server_expression_handling says that the program's server evaluates the option's expressions
     |\c input_field_names|for an option of a pipeline element: its values are the field names of the records that come into the element, which the program building the pipeline offers
@@ -2469,6 +2527,27 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
     - a change of the options of a shared type that is refused also restores which values the type takes
       (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - the options that give a client its options (\c restclient_options and the like) and the headers of the HTTP data
+      providers declare which of their entries are sensitive, and the \c proxy options are sensitive (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" reports an option with \c header or \c cookie in
+      its name that takes a hash and does not declare its sensitive entries with the rule for headers (see
+      @ref DataProvider::SensitiveOptionAudit::isHeaderOption() "isHeaderOption()")
+    - an option can declare which entries of its hash value are sensitive, such as the headers with credentials, with
+      @ref DataProvider::BaseOptionInfo::sensitive_entries "sensitive_entries"; a program that shows, stores or logs
+      option values finds the sensitive options and entries with
+      @ref DataProvider::AbstractDataProvider::getSensitiveEntries() "AbstractDataProvider::getSensitiveEntries()" (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" also takes a name with digits at its end for that
+      of a credential, such as \c password2
+    - fixed bulk upserts (@ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" with
+      @ref DataProvider::DataProviderShape::RowRecords "RowRecords", and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter") not to pad omitted fields with @ref nothing / SQL
+      \c NULL when records have different field sets; neighbouring records with the same field set are now grouped in
+      order and each group is upserted with only its own fields (columnar blocks stay as given; see
+      @ref dataprovider_bulk_empty_records)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
 
     @section dataprovider_v3_65 DataProvider v3.65
     - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"
@@ -2481,14 +2560,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/10228">issue 10228</a>)
 
     @section dataprovider_v3_64 DataProvider v3.64
-    - fixed bulk upserts (@ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
-      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" with
-      @ref DataProvider::DataProviderShape::RowRecords "RowRecords", and
-      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter") not to pad omitted fields with @ref nothing / SQL
-      \c NULL when records have different field sets; neighbouring records with the same field set are now grouped in
-      order and each group is upserted with only its own fields (columnar blocks stay as given; see
-      @ref dataprovider_bulk_empty_records)
-      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
     - added @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()", which the
       expressions \c encrypt and \c decrypt use: with an authenticated cipher such as \c "aes256", the value ends with a
       16-byte tag that is checked when it is decrypted, and starts with a random nonce if no initialization vector is

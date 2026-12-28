@@ -37,7 +37,7 @@
 %modern
 
 module Pop3Client {
-    version = "2.5";
+    version = "2.6";
     desc = "POP3 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +96,9 @@ if (!h) {
     @note based on http://tools.ietf.org/html/rfc1939 (POP3)
 
     @section pop3client_relnotes Pop3Client Module Release Notes
+
+    @subsection pop3client_v2_6 Pop3Client 2.6
+    - the value of the \c tls option is shown in the information of a connection: it is a flag and no secret
 
     @subsection pop3client_v2_5 Pop3Client 2.5
     - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
@@ -2809,7 +2812,6 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
                     "short_desc": "Use the STLS command after connecting with insecure connections",
                     "type": "bool",
                     "desc": "Use the `STLS` command after connecting with insecure connections",
-                    "sensitive": True,
                 },
                 "token": <ConnectionOptionInfo>{
                     "display_name": "Authorization token",

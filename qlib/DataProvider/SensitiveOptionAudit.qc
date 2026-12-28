@@ -58,12 +58,17 @@ public hashdecl SensitiveOptionFinding {
       @ref DescriptiveLastWords: a word that makes the name describe something about a credential rather than hold
       one (\c token_url, \c ssl_key_location, \c auth_method, \c token_type, \c key_id); words are matched whole,
       so \c keyspace, \c author, \c passive and \c master_keyspace do not match (see qore#8811 for the false
-      positives of matching substrings)
+      positives of matching substrings), but without the digits at their ends too (\c password2, \c apiKey1)
     - by its name whatever its last word: consecutive words joined are one of @ref CredentialValueCompounds, names
       whose last word would describe something else but whose value holds the credential (\c auth_header,
       \c sas_url, \c session_id)
     - by its type: the name of the type, read as a name as above, holds a credential (\c SSLPrivateKey), or the
       option's \c ui_type is \c "password"
+
+    A hash option whose name has one of @ref HeaderWords as a word (\c headers, \c ping_headers) is reported unless it
+    declares which of its entries are sensitive (\c sensitive_entries, see @ref SensitiveOptionEntries) or is declared
+    sensitive as a whole: any of its entries can be a credential.  An option whose name holds a credential by the rules
+    above (\c cookies, \c auth_headers) must be declared sensitive as a whole.
 
     The options whose values cannot be credentials are not reported: those of the types \c bool, \c boolean,
     \c int, \c integer, \c softint, \c float, \c number, \c date and \c timeout.  Names that look like credentials
@@ -184,6 +189,18 @@ public class SensitiveOptionAudit {
             "window": True,
         };
 
+        #! The words of the names of hash options whose entries can be credentials
+        /** @since %DataProvider 3.65
+        */
+        const HeaderWords = {
+            "cookie": True,
+            "cookies": True,
+            "hdr": True,
+            "hdrs": True,
+            "header": True,
+            "headers": True,
+        };
+
         #! The types of options whose values cannot be credentials
         const NonCredentialTypes = {
             "bool": True,
@@ -263,7 +280,21 @@ public class SensitiveOptionAudit {
                 return True;
             }
         }
-        return SensitiveOptionAudit::hasCompound(words, CredentialCompounds);
+        if (SensitiveOptionAudit::hasCompound(words, CredentialCompounds)) {
+            return True;
+        }
+        # the same words without the digits at their ends: password2, apiKey1
+        list<string> plain = (select (map regex_subst($1, "[0-9]+$", ""), words), $1.val()) ?? ();
+        if (plain == words) {
+            return False;
+        }
+        foreach string word in (plain) {
+            if (CredentialWords{word}) {
+                return True;
+            }
+        }
+        return SensitiveOptionAudit::hasCompound(plain, CredentialValueCompounds)
+            || SensitiveOptionAudit::hasCompound(plain, CredentialCompounds);
     }
 
     #! Returns @ref True if the type of an option says that it holds a credential
@@ -302,6 +333,28 @@ public class SensitiveOptionAudit {
             || SensitiveOptionAudit::isCredentialType(info.type, info.ui_type);
     }
 
+    #! Returns @ref True if an option is a hash of headers or cookies, any of which can be a credential
+    /** @param name the option name
+        @param info the option's declaration (see isCredentialOption())
+
+        @return @ref True if one of the option's types takes a hash (a hash type, \c any or \c auto) and its name has
+        one of @ref HeaderWords as a word
+
+        @since %DataProvider 3.65
+    */
+    static bool isHeaderOption(string name, *hash<auto> info) {
+        list<string> types = SensitiveOptionAudit::getTypeNames(info.type);
+        if (!inlist("hash", types) && !inlist("any", types) && !inlist("auto", types)) {
+            return False;
+        }
+        foreach string word in (SensitiveOptionAudit::getNameWords(name)) {
+            if (HeaderWords{word}) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Checks a hash of option declarations
     /** @param owner what declares the options (a connection scheme or a data provider factory), for the findings
         @param source where the declarations were read, for the findings
@@ -311,7 +364,8 @@ public class SensitiveOptionAudit {
         @ref DefaultAllowedOptions)
 
         @return a finding for each option that looks like it holds a credential, is not declared sensitive and is
-        not allowed, sorted by name
+        not allowed, and for each hash of headers or cookies that does not declare its sensitive entries either, or
+        declares them with another rule than the one for headers, sorted by name
     */
     static list<hash<SensitiveOptionFinding>> checkOptions(string owner, string source, *hash<auto> options,
             *hash<string, string> allowed) {
@@ -327,6 +381,18 @@ public class SensitiveOptionAudit {
                     "source": source,
                     "option": name,
                     "reason": "looks like it holds a credential (by its name or type) and is not declared sensitive",
+                };
+            } else if (info.sensitive_entries.rule != SensitiveOptionEntries::RuleHttpHeaders
+                && SensitiveOptionAudit::isHeaderOption(name, info)) {
+                rv += <SensitiveOptionFinding>{
+                    "owner": owner,
+                    "source": source,
+                    "option": name,
+                    "reason": info.sensitive_entries
+                        ? sprintf("is a hash of headers or cookies and declares its sensitive entries with the rule %y "
+                            "instead of %y", info.sensitive_entries.rule, SensitiveOptionEntries::RuleHttpHeaders)
+                        : "is a hash of headers or cookies and does not declare its sensitive entries "
+                            "(sensitive_entries)",
                 };
             }
         }
@@ -419,11 +485,16 @@ public class SensitiveOptionAudit {
     */
     private static bool hasCompound(list<string> words, list<string> compounds) {
         hash<string, bool> set = map {$1: True}, compounds;
+        # no longer text is joined, so that the work grows only with the length of the name
+        int longest = max(map $1.length(), compounds);
         int n = words.size();
         for (int i = 0; i < n; ++i) {
             string joined = words[i];
             for (int j = i + 1; j < n; ++j) {
                 joined += words[j];
+                if (joined.length() > longest) {
+                    break;
+                }
                 if (set{joined}) {
                     return True;
                 }

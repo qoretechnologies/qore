@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.66
 %requires(reexport) TallyRestClient
 %requires RestClientIo
 %requires Logger >= 1.12

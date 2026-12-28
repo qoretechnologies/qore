@@ -43,6 +43,7 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a GorgiasRestClientIo object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

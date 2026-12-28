@@ -62,6 +62,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 }),
                 "desc": "Options to the `GoogleRestClientIo` constructor; only used if a REST client object is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

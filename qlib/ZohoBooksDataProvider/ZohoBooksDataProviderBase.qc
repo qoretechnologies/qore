@@ -73,6 +73,7 @@ public class ZohoBooksDataProviderBase inherits DataProvider::AbstractDataProvid
                 "short_desc": "Options for creating a ZohoBooksRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ZohoBooksRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "subdomain": <DataProviderOptionInfo>{
                 "display_name": "Sub domain",

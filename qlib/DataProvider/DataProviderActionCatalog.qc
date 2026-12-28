@@ -7651,6 +7651,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 if (info.attr.sensitive) {
                     i.value.sensitive = True;
                 }
+                if (info.attr.sensitive_entries) {
+                    i.value.sensitive_entries = info.attr.sensitive_entries;
+                }
                 if (info.attr.disabled) {
                     i.value.disabled = True;
                 }
@@ -7712,7 +7715,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     i.value.input_field_names = True;
                 }
                 if (raw_info) {
-                    i.value += raw_info{"required", "sensitive", "ref_data", "element_ref_data",
+                    i.value += raw_info{"required", "sensitive", "sensitive_entries", "ref_data",
+                        "element_ref_data",
                         "default_ref_data", "preselected", "required_groups", "exclusive_with",
                         "validation_regex", "validation_regex_desc", "depends_on", "on_change", "metadata",
                         "messages",
@@ -7728,6 +7732,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     AbstractDataField::getShortDescription(i.value.desc ?? DefaultDescription),
                 "desc": i.value.desc ?? DefaultDescription,
             };
+            if (i.value.sensitive_entries) {
+                # the declaration lost its type with that of the fields
+                info.sensitive_entries = SensitiveOptionEntries::getDeclaration(i.value.sensitive_entries);
+            }
             auto type = i.value.type;
             if (type.typeCode() == NT_LIST) {
                 type = type[0];
@@ -8157,6 +8165,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             if (i.value.sensitive) {
                 fh.attr.sensitive = True;
+            }
+            if (i.value.sensitive_entries) {
+                fh.attr.sensitive_entries = i.value.sensitive_entries;
             }
             if (i.value.readonly) {
                 fh.attr.readonly = True;

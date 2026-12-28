@@ -86,12 +86,52 @@ public class AbstractSimulationRecorder {
     abstract list<hash<auto>> recorded(*string app, *string action);
 }
 
+#! Declares which entries of an option's hash value are sensitive
+/** For an option whose value holds some entries with credentials among harmless ones, such as the headers of a
+    connection, where \c sensitive would hide all of them.  @ref SensitiveOptionEntries judges the entries of a value
+    with it.
+
+    @par Example:
+    @code{.py}
+"headers": <ConnectionOptionInfo>{
+    "type": "hash",
+    "desc": "optional headers",
+    "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+},
+    @endcode
+
+    @see @ref dataprovider_sensitive_entries
+
+    @since %DataProvider 3.64
+*/
+public hashdecl SensitiveEntriesInfo {
+    #! How the entries are judged: one of @ref SensitiveOptionEntries::Rules
+    /** A value whose rule is not known (from a module that is newer than this one) is sensitive as a whole
+    */
+    string rule;
+
+    #! The names of further entries that are always sensitive, compared without regard to case
+    *list<string> names;
+
+    #! The name of the option of the same declarations whose value lists the names of further sensitive entries
+    *string names_option;
+}
+
 #! Base option info with common fields shared by DataProviderOptionInfo, ActionOptionInfo, and ConnectionOptionInfo
 /** @since %DataProvider 3.1
 */
 public hashdecl BaseOptionInfo inherits DisplayDescInfo {
     #! Is the option value sensitive?
     bool sensitive = False;
+
+    #! Which entries of the option's hash value are sensitive, if the option is not sensitive as a whole
+    /** @ref sensitive "sensitive" declares the whole value sensitive, also if this member is set
+
+        @see @ref dataprovider_sensitive_entries
+
+        @since %DataProvider 3.64
+    */
+    *hash<SensitiveEntriesInfo> sensitive_entries;
 
     #! List of allowed values (enum)
     *softlist<hash<Util::AllowedValueInfo>> allowed_values;
@@ -3932,8 +3972,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         failure category. Exception codes, descriptions, arguments and stacks can contain secrets.
 
         A field's \c attr.sensitive or its type's \c sensitive tag replaces its whole value with
-        @ref DataProviderRedactedValue and clears \c complete. The same rules apply to nested fields and container
-        elements. An opaque value or unresolved metadata clears \c complete and omits that side of the observation.
+        @ref DataProviderRedactedValue and clears \c complete; a field with \c attr.sensitive_entries (see
+        @ref dataprovider_sensitive_entries) has each entry that is not known to be harmless, or holds the value of a
+        sensitive field beside it, replaced. The same rules apply to nested fields and container elements. An opaque
+        value or unresolved metadata clears \c complete and omits that side of the observation.
         Consumers requiring faithful receipts must check all three booleans. Never repeat a dispatched request.
 
         @throw REQUEST-OBSERVATION-UNSUPPORTED the active provider dispatch does not implement observation. This error
@@ -4036,6 +4078,157 @@ if (provider.supportsRequestObservation()) {
         return doRequestImpl(req, opts);
     }
 
+    #! Returns what is sensitive in the value of a field that declares sensitive entries
+    /** The values of the sensitive fields beside it, and those of the sensitive fields nested in it or in the fields
+        beside it, are searched for in its entries, as those of sensitive options are
+
+        @param value the hash with the field
+        @param type the type of the hash
+        @param name the name of the field
+        @param entries the declaration of the field
+    */
+    private:internal static *hash<SensitiveValueInfo> getFieldEntries(hash<auto> value, AbstractDataProviderType type,
+            string name, hash<auto> entries) {
+        # hash<auto!>: the declarations have values of different types
+        hash<auto!> options = {name: {"sensitive_entries": entries}};
+        if (entries.names_option) {
+            options{entries.names_option} = {"desc": ""};
+        }
+        list<auto> nested = ();
+        foreach string key in (keys value) {
+            *AbstractDataField field = type.getField(key);
+            if (key != name && field && AbstractDataProvider::isSensitiveField(field)) {
+                options{key} = {"sensitive": True};
+                continue;
+            }
+            AbstractDataProvider::addSensitiveFieldValues(\nested, value{key},
+                AbstractDataProvider::getMemberType(type, key), 0);
+        }
+        hash<auto!> values = value{keys options};
+        if (nested) {
+            # a name that is not the one of a field
+            string key = " nested";
+            while (value.hasKey(key)) {
+                key += " ";
+            }
+            options{key} = {"sensitive": True};
+            values{key} = nested;
+        }
+        return SensitiveOptionEntries::get(options, values){name};
+    }
+
+    #! Returns True if a field or its type is sensitive as a whole
+    private:internal static bool isSensitiveField(AbstractDataField field) {
+        return field.getAttributes().sensitive || field.getType().getTag("sensitive") ? True : False;
+    }
+
+    #! Returns the type of a member of a hash
+    private:internal static *AbstractDataProviderType getMemberType(AbstractDataProviderType type, string key) {
+        *AbstractDataField field = type.getField(key);
+        if (field) {
+            return field.getType();
+        }
+        return type instanceof HashDataType
+            ? cast<HashDataType>(type).getDefaultOtherFieldType()
+            : (type.getFieldType(key) ?? type.getElementType());
+    }
+
+    #! Adds the values of the sensitive fields in a value to a list
+    /** @param values the list to add to
+        @param value the value
+        @param type the type of the value
+        @param depth the number of values that hold this one; the snapshot refuses a value with more than 64 levels
+    */
+    private:internal static addSensitiveFieldValues(reference<list<auto>> values, auto value,
+            *AbstractDataProviderType type, int depth) {
+        if (!type || depth > 64) {
+            return;
+        }
+        if (type.getTag("sensitive")) {
+            push values, value;
+            return;
+        }
+        switch (value.typeCode()) {
+            case NT_HASH:
+                foreach hash<auto> i in (value.pairIterator()) {
+                    *AbstractDataField field = type.getField(i.key);
+                    if (field && AbstractDataProvider::isSensitiveField(field)) {
+                        push values, i.value;
+                    } else {
+                        AbstractDataProvider::addSensitiveFieldValues(\values, i.value,
+                            AbstractDataProvider::getMemberType(type, i.key), depth + 1);
+                    }
+                }
+                break;
+            case NT_LIST: {
+                *AbstractDataProviderType element = type.getElementType();
+                foreach auto item in (value) {
+                    AbstractDataProvider::addSensitiveFieldValues(\values, item, element, depth + 1);
+                }
+                break;
+            }
+        }
+    }
+
+    #! Returns the value of a field with its sensitive entries replaced, and what the types of the others make sensitive
+    /** @param value the value of the field
+        @param type the type of the field
+        @param info the sensitive entries of the value, if any; the value is not sensitive as a whole
+        @param intact set to False if anything is replaced
+        @param depth the number of values that hold the hash with the field
+
+        @return the value itself if nothing is replaced
+    */
+    private:internal static auto maskFieldEntries(hash<auto> value, AbstractDataProviderType type,
+            *hash<SensitiveValueInfo> info, reference<bool> intact, int depth) {
+        # the entries that are replaced can have values that no snapshot can be made of
+        hash<auto> rest = {};
+        foreach hash<auto> i in (value.pairIterator()) {
+            if (inlist(i.key, info.names ?? ()) && !info.nested{i.key}) {
+                continue;
+            }
+            *AbstractDataField field = type.getField(i.key);
+            *AbstractDataProviderType member_type = AbstractDataProvider::getMemberType(type, i.key);
+            if (i.value.typeCode() != NT_HASH || (field && AbstractDataProvider::isSensitiveField(field))
+                    || (member_type && (member_type.getTag("sensitive")
+                        # the alternatives of a union can describe the entries
+                        || member_type instanceof QoreUnionDataType))) {
+                rest{i.key} = i.value;
+                continue;
+            }
+            # the rules name every hash but headers, whose entries were judged one by one: those that the type does not
+            # describe stay as they are
+            hash<auto> described = {};
+            foreach hash<auto> h in (i.value.pairIterator()) {
+                if (member_type && AbstractDataProvider::getMemberType(member_type, h.key)
+                        && !inlist(h.key, info.nested{i.key} ?? ())) {
+                    described{h.key} = h.value;
+                }
+            }
+            if (described) {
+                rest{i.key} = described;
+            }
+        }
+        bool types_intact = True;
+        auto shown = snapshotRequestValue(rest, type, \types_intact, depth + 1);
+        if (!info && types_intact) {
+            return value;
+        }
+        intact = False;
+        hash<auto> rv = info ? SensitiveOptionEntries::maskValue(value, info, DataProviderRedactedValue) : value;
+        if (types_intact) {
+            return rv;
+        }
+        foreach hash<auto> i in (shown.pairIterator()) {
+            if (i.value.typeCode() == NT_HASH) {
+                rv{i.key} += i.value;
+            } else {
+                rv{i.key} = i.value;
+            }
+        }
+        return rv;
+    }
+
     private:internal static auto snapshotRequestValue(auto value, *AbstractDataProviderType type,
             reference<bool> complete, int depth) {
         if (type && type.getTag("sensitive")) {
@@ -4060,20 +4253,29 @@ if (provider.supportsRequestObservation()) {
                 bool intact = True;
                 foreach string key in (keys value) {
                     *AbstractDataField field = type.getField(key);
-                    if (field && field.getAttributes().sensitive) {
+                    if (field && AbstractDataProvider::isSensitiveField(field)) {
                         snapshot{key} = DataProviderRedactedValue;
                         intact = False;
                         continue;
                     }
-                    *AbstractDataProviderType member_type;
-                    if (field) {
-                        member_type = field.getType();
-                    } else if (type instanceof HashDataType) {
-                        member_type = cast<HashDataType>(type).getDefaultOtherFieldType();
-                    } else {
-                        member_type = type.getFieldType(key) ?? type.getElementType();
+                    if (field && exists value{key}
+                            && (*hash<auto> entries = field.getAttributes().sensitive_entries)) {
+                        # the receipt can be stored: every entry that is not known to be harmless is redacted
+                        *hash<SensitiveValueInfo> info = AbstractDataProvider::getFieldEntries(value, type, key,
+                            entries);
+                        if (info.whole) {
+                            snapshot{key} = DataProviderRedactedValue;
+                            intact = False;
+                            continue;
+                        }
+                        if (value{key}.typeCode() == NT_HASH) {
+                            snapshot{key} = AbstractDataProvider::maskFieldEntries(value{key}, field.getType(), info,
+                                \intact, depth);
+                            continue;
+                        }
                     }
-                    snapshot{key} = snapshotRequestValue(value{key}, member_type, \intact, depth + 1);
+                    snapshot{key} = snapshotRequestValue(value{key}, AbstractDataProvider::getMemberType(type, key),
+                        \intact, depth + 1);
                 }
                 if (intact) {
                     return value;
@@ -8562,6 +8764,31 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         return name.isEncodingValid() ? sprintf("%y", name) : "a name that is not valid in its encoding";
     }
 
+    #! Returns the sensitive options, and the sensitive entries of options, in the option values of a data provider
+    /** For a caller that stores, logs or shows option values of a data provider or an action.  The judgement is that
+        of @ref SensitiveOptionEntries::get().
+
+        @param options the declarations of the options
+        @param values the values of the options
+        @param for_display if @ref True, only the entries that the rules take for credentials are named, for a caller
+        that shows the others; if not, every entry is named that is not known to be harmless
+        @param url the parsed URL of a connection used with the options, if any (see @ref Qore::parse_url()): its user
+        name and password are searched for in the entries like the values of the sensitive options
+        @param other_values other hashes with values of the same options, if any, such as the ones that the options
+        had before: those of the sensitive options are searched for in the entries too
+
+        @return a hash with an entry for each option with a sensitive value; @ref nothing if there are none
+
+        @see @ref dataprovider_sensitive_entries
+
+        @since %DataProvider 3.64
+    */
+    static *hash<string, hash<SensitiveValueInfo>> getSensitiveEntries(
+            *hash<string, hash<DataProviderOptionInfo>> options, *hash<auto> values, *bool for_display,
+            *hash<auto> url, *list<*hash<auto>> other_values) {
+        return SensitiveOptionEntries::get(options, values, for_display, url, other_values);
+    }
+
     #! Returns a list of names as written in an error message
     /** @param names the names
 
@@ -8674,7 +8901,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                         # named instead
                         string detail = "";
                         if (!i.value.sensitive) {
-                            if (AbstractDataProvider::mayHoldCredentials(type, options{i.key})) {
+                            if (i.value.sensitive_entries
+                                    || AbstractDataProvider::mayHoldCredentials(type, options{i.key})) {
                                 *list<string> path = AbstractDataProvider::getRefusedFieldPath(type, options{i.key});
                                 if (path) {
                                     detail = sprintf(": field %y refused its value", path.join("."));
@@ -8719,7 +8947,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 if (!allowed) {
                     # the value of a sensitive option, or a value that can hold credentials, is never given
                     error("OPTION-VALUE-ERROR", "option %y does not accept %s; possible values: %y",
-                        i.key, (i.value.sensitive || AbstractDataProvider::mayHoldCredentials(NOTHING, options{i.key}))
+                        i.key, (i.value.sensitive || i.value.sensitive_entries
+                                || AbstractDataProvider::mayHoldCredentials(NOTHING, options{i.key}))
                             ? "the value given"
                             : AbstractDataProvider::getErrorValueDesc("value", options{i.key}),
                         (map $1.value, i.value.allowed_values));
@@ -8737,7 +8966,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                     if (!allowed) {
                         # the value of a sensitive option is never given
                         error("OPTION-VALUE-ERROR", "Option %y does not accept %s; possible element values: %y",
-                            i.key, i.value.sensitive
+                            i.key, (i.value.sensitive || i.value.sensitive_entries)
                                 ? "an element value given"
                                 : AbstractDataProvider::getErrorValueDesc("element value", opt),
                             (map $1.value, i.value.element_allowed_values));

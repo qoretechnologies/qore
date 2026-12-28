@@ -41,6 +41,7 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
                 "short_desc": "Sets options to the REST client constructor",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Sets options to the REST client constructor",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "oauth2_client_id": <DataProviderOptionInfo>{
                 "display_name": "OAuth2 client ID",

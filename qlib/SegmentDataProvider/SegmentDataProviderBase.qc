@@ -45,6 +45,7 @@ public class SegmentDataProviderBase inherits DataProvider::AbstractDataProvider
                     DTT_ClientOnly: True,
                 }),
                 "desc": "Options for creating a REST client object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "apikey": <DataProviderOptionInfo>{
                 "display_name": "API key",

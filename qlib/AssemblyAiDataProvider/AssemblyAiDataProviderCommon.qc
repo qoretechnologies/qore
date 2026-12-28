@@ -67,6 +67,7 @@ public class AssemblyAiDataProviderCommon inherits DataProvider::AbstractDataPro
                     DTT_ClientOnly: True,
                 }),
                 "desc": "Options forwarded to the AssemblyAiRestClientIo constructor.",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

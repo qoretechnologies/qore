@@ -43,6 +43,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a ClickFunnelsRestClientIo object if one is not "
                     "provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

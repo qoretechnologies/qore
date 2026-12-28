@@ -79,6 +79,7 @@ public class XeroDataProvider inherits DataProvider::AbstractDataProvider {
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `XeroRestClientIo` constructor; only used when a client is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "Access token",

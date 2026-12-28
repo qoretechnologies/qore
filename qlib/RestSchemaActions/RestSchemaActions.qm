@@ -521,6 +521,8 @@ module RestSchemaActions {
       kept as an error of the application's types
     - a record filter reads text as a number or a date also for a field whose type converts its values with an option
       (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - the options of actions and record tables keep the declaration of the sensitive entries of a field (see
+      @ref dataprovider_sensitive_entries)
 
     @section restschemaactionsv1_11 RestSchemaActions v1.11
     - @ref RestSchemaActions::RestSchemaDrift "RestSchemaDrift" also reports members of the objects in an option that

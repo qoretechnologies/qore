@@ -55,6 +55,7 @@ public class FirecrawlDataProviderBase inherits DataProvider::AbstractDataProvid
                 }),
                 "desc": "Options for the RestClientIo constructor; only used if a RestClientIo "
                     "object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

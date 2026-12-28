@@ -1,0 +1,938 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+
+%exec-class SensitiveOptionEntriesTest
+
+#! A data provider that checks options
+class EntriesProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{"name": "entries", "desc": "entries", "type": "EntriesProvider"};
+    }
+
+    string getName() {
+        return "entries";
+    }
+
+    hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    *hash<auto> check(hash<string, hash<DataProviderOptionInfo>> options, hash<auto> values) {
+        return checkOptions("ENTRIES-ERROR", options, values);
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+    }
+}
+
+#! The sensitive options, and the sensitive entries of options, are found from the declarations and the values
+class SensitiveOptionEntriesTest inherits QUnit::Test {
+    private {
+        #! declarations of options
+        const Options = {
+            "headers": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "desc": "headers",
+                "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
+            },
+            "sensitive_headers": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."list",
+                "desc": "names of headers",
+            },
+            "azure": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "desc": "headers with a key",
+                "sensitive_entries": <SensitiveEntriesInfo>{
+                    "rule": SensitiveOptionEntries::RuleHttpHeaders,
+                    "names": ("X-Tenant-Id",),
+                },
+            },
+            "lost_names": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "desc": "headers whose option with names is not declared",
+                "sensitive_entries": <SensitiveEntriesInfo>{
+                    "rule": SensitiveOptionEntries::RuleHttpHeaders,
+                    "names_option": "no_such_option",
+                },
+            },
+            "client_options": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "desc": "options of a client",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
+            },
+            "newer": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "desc": "an option with a rule that this version does not have",
+                "sensitive_entries": <SensitiveEntriesInfo>{"rule": "a-newer-rule"},
+            },
+            "both": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "desc": "sensitive as a whole, and with entries",
+                "sensitive": True,
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+            },
+            "password": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."string",
+                "desc": "password",
+                "sensitive": True,
+            },
+            "tls_options": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "desc": "TLS options",
+                "sensitive": True,
+            },
+            "plain": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."any",
+                "desc": "an option that is not sensitive",
+            },
+        };
+
+        #! a header value that nothing hides for display
+        const Ok = "plain-value";
+    }
+
+    constructor() : QUnit::Test("SensitiveOptionEntriesTest", "1.0", \ARGV) {
+        addTestCase("the names of headers", \headerNamesTest());
+        addTestCase("the values of headers", \headerValuesTest());
+        addTestCase("the values of other options in headers", \otherValuesTest());
+        addTestCase("harmless headers", \harmlessHeadersTest());
+        addTestCase("the option with more names", \namesOptionTest());
+        addTestCase("the option with more names of entries of a client's options", \clientNamesOptionTest());
+        addTestCase("the option with the name of the header for the token", \tokenHeaderTest());
+        addTestCase("forms that cannot be built", \failedFormsTest());
+        addTestCase("text values", \textValuesTest());
+        addTestCase("texts with credentials", \holdsCredentialTest());
+        addTestCase("declarations", \declarationsTest());
+        addTestCase("options without a declaration", \unknownOptionsTest());
+        addTestCase("the options of a client", \clientOptionsTest());
+        addTestCase("the headers in the options of a client", \clientHeadersTest());
+        addTestCase("the credentials in the options of a client", \clientCredentialsTest());
+        addTestCase("values that cannot be judged", \failClosedTest());
+        addTestCase("the strict form names what the form for display names", \strictCoversDisplayTest());
+        addTestCase("the budget of the checks", \budgetTest());
+        addTestCase("credentials in names", \credentialNamesTest());
+        addTestCase("other values of the options", \earlierValuesTest());
+        addTestCase("the error of a refused value", \refusedValueTest());
+        addTestCase("the type of the options of an action", \actionOptionsTypeTest());
+        addTestCase("masked values", \maskValueTest());
+        addTestCase("data provider options", \dataProviderTest());
+        addTestCase("names with digits", \digitNamesTest());
+        addTestCase("header names as HTTPClient judges them", \headerJudgementTest());
+        addTestCase("the declaration in stored information", \storedInfoTest());
+
+        set_return_value(main());
+    }
+
+    #! returns what is found in one option: True for the whole value, or the names sorted, or nothing
+    private static auto find(string option, auto value, *bool display, *hash<auto> others, *hash<auto> options,
+            *hash<auto> url, *list<*hash<auto>> other_values) {
+        *hash<string, hash<SensitiveValueInfo>> rv = SensitiveOptionEntries::get(options ?? Options,
+            others + {option: value}, display, url, other_values);
+        *hash<SensitiveValueInfo> info = rv{option};
+        if (!info) {
+            return;
+        }
+        # exactly one of the two
+        if (info.whole) {
+            return exists info.names ? "whole with names" : True;
+        }
+        return exists info.names ? sort(info.names) : "nothing named";
+    }
+
+    headerNamesTest() {
+        hash<auto> h = {
+            "aUTHORIZATION": Ok,
+            "Cookie": Ok,
+            "api-key": Ok,
+            "Ocp-Apim-Subscription-Key": Ok,
+            "OCP-APIM-SUBSCRIPTION-KEY": Ok,
+            "X-Tenant": Ok,
+        };
+        list<string> names = sort(("aUTHORIZATION", "Cookie", "api-key", "Ocp-Apim-Subscription-Key",
+            "OCP-APIM-SUBSCRIPTION-KEY"));
+        assertEq(names, find("headers", h, True), "display: spelled as in the value");
+        assertEq(sort(names + "X-Tenant"), find("headers", h), "strict is the default");
+        assertEq(sort(names + "X-Tenant"), find("headers", h, False), "strict");
+        assertEq(("X-TENANT-ID",), find("azure", {"X-TENANT-ID": Ok, "X-Other": Ok}, True), "a declared name");
+        assertEq(NOTHING, find("headers", {}, False), "no headers");
+        assertEq(NOTHING, find("headers", NOTHING, False), "no value");
+        assertEq(NOTHING, find("headers", NULL, False), "NULL");
+    }
+
+    headerValuesTest() {
+        hash<auto> h = {
+            "X-Ok": Ok,
+            "X-Url": "http://user:pwd1@localhost/",
+            "X-Query": "https://localhost/cb?state=1&api_key=abc",
+            "X-Pem": "-----BEGIN RSA PRIVATE KEY-----",
+            "X-Bin": <abcd>,
+            "X-List": (Ok, "http://user:pwd1@localhost/"),
+            "X-Good-List": (Ok, 1),
+            "X-Hash": {"a": 1},
+        };
+        assertEq(sort(("X-Url", "X-Query", "X-Pem", "X-Bin", "X-List", "X-Hash")), find("headers", h, True));
+        assertEq(sort(keys h), find("headers", h));
+    }
+
+    otherValuesTest() {
+        hash<auto> others = {
+            "password": "s3cret-pass",
+            "tls_options": {"key": "tls-key-value", "deep": ({"pin": 918273},), "verify": True},
+        };
+        hash<auto> h = {
+            "X-Ok": Ok,
+            "X-True": "True",
+            "X-Same": "s3cret-pass",
+            "X-Holds": "id s3cret-pass end",
+            "X-Base64": make_base64_string("s3cret-pass"),
+            "X-Hex": make_hex_string("s3cret-pass"),
+            "X-Tls": "tls-key-value",
+            "X-Pin": 918273,
+        };
+        list<string> names = sort(("X-Same", "X-Holds", "X-Base64", "X-Hex", "X-Tls", "X-Pin"));
+        assertEq(names, find("headers", h, True, others), "values of sensitive options");
+        assertEq(NOTHING, find("headers", h{"X-Same", "X-Tls"}, True), "without the sensitive options");
+        # a harmless name does not help
+        assertEq(("Accept",), find("headers", {"Accept": "s3cret-pass", "User-Agent": "me"}, False, others));
+        # the user name and password of a URL
+        assertEq(("X-U",), find("headers", {"X-U": "url-password", "X-Ok": Ok}, True, NOTHING, NOTHING,
+            {"username": "me", "password": "url-password"}));
+        # in the options of a client too, with and without credentials of its own
+        assertEq(("a",), find("client_options", {"a": "url-password", "b": 1}, True, NOTHING, NOTHING,
+            {"username": "me", "password": "url-password"}));
+        assertEq(("a", "token"), find("client_options", {"a": "url-password", "b": 1, "token": "tok-value-1"}, True,
+            NOTHING, NOTHING, {"username": "me", "password": "url-password"}));
+        # an option that the declarations do not have, whose name says what it holds
+        assertEq(("X-U",), find("headers", {"X-U": "tok-123456", "X-Ok": Ok}, True, {"my_token": "tok-123456"}));
+        # a name that holds a sensitive value cannot be given
+        assertEq(True, find("headers", {"X-s3cret-pass": Ok}, True, others), "display");
+        assertEq(True, find("headers", {"X-s3cret-pass": Ok}, False, others), "strict");
+    }
+
+    harmlessHeadersTest() {
+        hash<auto> h = {
+            "Accept": "text/html",
+            "accept-encoding": ("gzip", "br"),
+            "ACCEPT-LANGUAGE": "en",
+            "Cache-Control": "no-cache",
+            "Content-Type": "application/json",
+            "User-Agent": 1,
+        };
+        assertEq(NOTHING, find("headers", h), "strict");
+        # whole names only
+        hash<auto> odd = {
+            "Accept ": "a",
+            " Accept": "a",
+            "X-Accept": "a",
+        };
+        assertEq(sort(keys odd), find("headers", odd));
+        # a name that cannot be shown is not given
+        assertEq(True, find("headers", {"Accept\t": "a"}));
+        # plain values only
+        foreach auto v in (({"a": 1}, (("a",),), "a\r\nX: b", "a\nb", ("a", "b\r"), ("a", True), True,
+            <00>, now_us())) {
+            assertEq(("Accept",), find("headers", {"Accept": v}), sprintf("a value of type %y", v.type()));
+        }
+    }
+
+    namesOptionTest() {
+        hash<auto> h = {"X-Mine": Ok, "X-Ok": Ok, "Accept": Ok};
+        assertEq(("X-Mine",), find("headers", h, True, {"sensitive_headers": ("x-MINE",)}));
+        assertEq(("Accept", "X-Mine", "X-Ok"), find("headers", h, False, {"sensitive_headers": ("x-MINE", "accept")}));
+        assertEq(("X-Mine", "X-Ok"), find("headers", h, False), "declared and without a value");
+        assertEq(True, find("headers", h, False, {"sensitive_headers": "X-Mine"}), "a text, strict");
+        assertEq(("X-Mine",), find("headers", h, True, {"sensitive_headers": (NOTHING, "X-Mine")}));
+        # names given as text
+        foreach auto v in (("x-MINE", " X-Mine ", ("X-Mine",))) {
+            assertEq(("X-Mine",), find("headers", h, True, {"sensitive_headers": v}), sprintf("one name: %y", v));
+        }
+        foreach auto v in ((
+            "(\"X-Mine\", \"X-Ok\")",
+            "(\"X-Mine,X-Ok\",)",
+            "[\"X-Mine\", \"X-Ok\"]",
+            "X-Mine,X-Ok",
+            "X-Mine, X-Ok",
+            "X-Mine;X-Ok;",
+            "X-Mine\nX-Ok",
+            ("X-Mine,X-Ok",),
+            ("(\"X-Mine\",)", "X-Ok"),
+            convert_encoding("X-Mine,X-Ok", "UTF-16"),
+        )) {
+            assertEq(("X-Mine", "X-Ok"), find("headers", h, True, {"sensitive_headers": v}), sprintf("%y", v));
+        }
+        assertEq(NOTHING, find("headers", h, True, {"sensitive_headers": ""}), "no name");
+        # a text with white space can be the name of one entry as well as several names
+        hash<auto> spaced = {"X Mine Too": Ok, "X-Ok": Ok, "Mine": Ok};
+        foreach auto v in (("X Mine Too", " x mine TOO ", ("X Mine Too",))) {
+            assertEq(("Mine", "X Mine Too"), find("headers", spaced, True, {"sensitive_headers": v}),
+                sprintf("a name with spaces: %y", v));
+        }
+        # names that cannot be read: nobody knows which headers they are
+        foreach auto v in ((
+            {"X-Mine": True},
+            1,
+            (1, "X-Mine"),
+            (("X-Mine",),),
+            "'X-Mine'",
+            ("'X-Mine'",),
+            "'X-Mine', 'X-Ok'",
+            "`X-Mine`",
+            "X-Mine|X-Ok",
+            "X-Mine&X-Ok",
+            "X-Mine+X-Ok",
+            "X-*",
+            "(\"X-Mine\"",
+            "(\"X-Mine\", 1)",
+            "{\"X-Mine\": 1}",
+            "\"X-Mine\"",
+            "X-Mine: 1",
+            "X-Mine|X-Ok/",
+            ("X-Ok", "(\"X-Mine\""),
+            force_encoding(binary_to_string(<c328>), "UTF-8"),
+        )) {
+            foreach bool display in ((True, False)) {
+                assertEq(True, find("headers", h, display, {"sensitive_headers": v}),
+                    sprintf("cannot be read (%s): %y", display ? "display" : "strict", v));
+            }
+        }
+        # the error has no part of the text
+        foreach auto v in ((1, "'X-Mine'", force_encoding(binary_to_string(<c328>), "UTF-8"))) {
+            assertThrows("SENSITIVE-ENTRIES-ERROR", "^a (text|value) with names of headers",
+                \SensitiveValueForms::getHeaderNames(), v);
+        }
+        # an option that is not declared
+        assertEq(True, find("lost_names", h, False), "strict");
+        assertEq(("Authorization",), find("lost_names", h + {"Authorization": Ok}, True), "display");
+        assertEq(("X-Mine", "X-Ok"), find("lost_names", h, False, {"no_such_option": ("X-Mine",)}));
+    }
+
+    clientNamesOptionTest() {
+        hash<auto> options = Options;
+        options.client_options.sensitive_entries = <SensitiveEntriesInfo>{
+            "rule": SensitiveOptionEntries::RuleClientOptions,
+            "names_option": "more",
+        };
+        options.more = <DataProviderOptionInfo>{"desc": "names of entries"};
+        hash<auto> h = {"thing": "val-12345", "copy": "val-12345", "ok": Ok, "headers": {"X-C": "val-12345"}};
+        foreach auto names in ((("thing",), "thing", ("THING",))) {
+            assertEq(("copy", "headers", "thing"), find("client_options", h, True, {"more": names}, options),
+                sprintf("%y", names));
+            # the value is found in the headers of another option
+            assertEq(("X-C",), find("headers", {"X-C": "val-12345", "X-Ok": Ok}, True,
+                {"more": names, "client_options": h}, options), sprintf("%y", names));
+        }
+        # the names and values that the options had before
+        assertEq(("copy", "headers", "thing"), find("client_options", h - "thing" + {"thing": "new"}, True,
+            {"more": ("thing",)}, options, NOTHING, ({"more": ("thing",), "client_options": h},)));
+        assertEq(True, find("client_options", h, True, {"more": "'thing'"}, options), "names that cannot be read");
+        assertEq(NOTHING, find("client_options", h - "headers", True, {}, options), "no names");
+    }
+
+    tokenHeaderTest() {
+        hash<auto> h = {"X-Foo": Ok, "X-Ok": Ok};
+        assertEq(("X-Foo",), find("headers", h, True, {"token_api_key_header": "x-FOO"}));
+        assertEq(NOTHING, find("headers", h, True));
+        assertEq(("headers",), find("client_options", {"headers": h}, True, {"token_api_key_header": "X-Foo"}));
+    }
+
+    failedFormsTest() {
+%ifdef QoreDebug
+        if (HAVE_LIBRARY_DEBUGGING) {
+            hash<auto> values = {};
+            values.password = strmul("0123456789abcdef", 100000);
+            hash<auto> options = {"password": Options.password};
+            for (int i = 0; i < 8; ++i) {
+                options{"h" + i} = Options.headers;
+                values{"h" + i} = {"Accept": Ok};
+            }
+            SensitiveValueForms::dbgTakeBuilds();
+            *hash<string, hash<SensitiveValueInfo>> rv = SensitiveOptionEntries::get(options, values, True);
+            assertEq(9, (select rv.values(), $1.whole).size(), "all are sensitive as a whole");
+            assertEq(1, SensitiveValueForms::dbgTakeBuilds(), "one attempt for all options");
+        }
+%else
+        testSkip("the builds are counted in a debug build only");
+%endif
+    }
+
+    textValuesTest() {
+        assertEq(True, find("headers", "{Accept=abc}"), "strict");
+        assertEq(NOTHING, find("headers", ""), "an empty text, strict");
+        assertEq(NOTHING, find("headers", "", True), "an empty text, display");
+        assertEq(("X-Key",), find("headers", "{X-Key=abc,X-Ok=abc}", True), "display");
+        assertEq(True, find("headers", "just text", True), "not a hash");
+        assertEq(True, find("headers", "{a=", True), "not a value");
+        # nothing in it is evaluated
+        TmpFile f();
+        f.file.write(Ok);
+        f.file.sync();
+        assertEq(True, find("headers", "{X-Ok = $<" + f.path + ">}", True), "a file");
+        assertEq(True, find("headers", "{X-Ok = (%EVAL=\"a\" + \"b\")}", True), "an expression");
+        assertEq(True, find("headers", "file://" + f.path, True), "a URL of a file");
+    }
+
+    holdsCredentialTest() {
+        foreach auto v in ((
+            "http://user:pwd@localhost",
+            "user:pwd@localhost",
+            "me@localhost: user:pwd@localhost",
+            "https://localhost/a?token=1",
+            "https://localhost/a?x=1&Api%5fKey=1",
+            "https://localhost/a?x=1;password=1",
+            "https://localhost/#access_token=1&x=2",
+            "https://localhost/a?x=1#id=3&client_secret=1",
+            "https://localhost/a?authorization=1",
+            "https://localhost/a?authentication=1",
+            "https://localhost/a?p%61ssword=1",
+            "text\n-----BEGIN PRIVATE KEY-----\nabc",
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+            "-----BEGIN EC PRIVATE KEY-----",
+            "Bearer abc.def",
+            " basic dTpw ",
+            "Token abc",
+            "Token token=abc, x=y",
+            "Digest username=\"a\", response=\"b\"",
+            "BASIC a b c",
+            "NTLM dTpw",
+            "SharedAccessSignature sr=a&sig=b",
+            "AWS4-HMAC-SHA256 Credential=a/b",
+            convert_encoding("http://user:pwd@localhost", "UTF-16"),
+            force_encoding(binary_to_string(<c328>), "UTF-8"),
+            <00>,
+            (1, "http://user:pwd@localhost"),
+            {"a": {"b": ("http://user:pwd@localhost",)}},
+            {"http://user:pwd@localhost": 1},
+        )) {
+            assertTrue(SensitiveOptionEntries::holdsCredential(v), sprintf("%y", v));
+        }
+        foreach auto v in ((
+            "",
+            "text",
+            "http://localhost:8080/a@b",
+            "http://user@localhost",
+            "https://localhost/a?token=",
+            "https://localhost/a?token",
+            "https://localhost/a?state=1&x=y",
+            "https://localhost/token=1",
+            "-----BEGIN CERTIFICATE-----",
+            "-----BEGIN PUBLIC KEY-----",
+            "Bearer",
+            "The Bearer token",
+            "Basic",
+            "Basics of it",
+            "Signature of the author",
+            1,
+            1.5,
+            2n,
+            True,
+            NOTHING,
+            NULL,
+            2026-01-01,
+            (),
+            {},
+            {"a": ("b", 1)},
+            self,
+        )) {
+            assertFalse(SensitiveOptionEntries::holdsCredential(v),
+                v.typeCode() == NT_OBJECT ? "an object" : sprintf("%y", v));
+        }
+        # the levels of a value
+        auto v = "text";
+        for (int i = 0; i < 16; ++i) {
+            v = i % 2 ? {"a": v} : (v,);
+        }
+        assertFalse(SensitiveOptionEntries::holdsCredential(v), "16 levels");
+        assertTrue(SensitiveOptionEntries::holdsCredential((v,)), "17 levels");
+        # the innermost level is a hash
+        v = "text";
+        for (int i = 0; i < 16; ++i) {
+            v = i % 2 ? (v,) : {"a": v};
+        }
+        assertFalse(SensitiveOptionEntries::holdsCredential(v), "16 levels, a hash inside");
+        assertTrue(SensitiveOptionEntries::holdsCredential({"a": v}), "17 levels, a hash inside");
+        # the parameters of a URL: each name is looked at once, and only so many different ones
+        string url = "https://localhost/?" + strmul("a=1&", 2000);
+        assertFalse(SensitiveOptionEntries::holdsCredential(url), "one name many times");
+        assertTrue(SensitiveOptionEntries::holdsCredential(url + "token=1"), "the last parameter");
+        url = "https://localhost/?" + (foldl $1 + "&" + $2, (map sprintf("a%d=1", $1), xrange(1000)));
+        assertFalse(SensitiveOptionEntries::holdsCredential(url), "1000 names");
+        assertTrue(SensitiveOptionEntries::holdsCredential(url + "&b=1"), "1001 names");
+    }
+
+    declarationsTest() {
+        foreach bool display in ((True, False)) {
+            assertEq(True, find("password", "abc", display), "sensitive");
+            assertEq(True, find("tls_options", {"verify": True}, display), "sensitive hash");
+            assertEq(True, find("both", {"Accept": Ok}, display), "sensitive wins");
+            assertEq(True, find("newer", {"Accept": Ok}, display), "an unknown rule");
+            assertEq(True, find("newer", Ok, display), "an unknown rule and a text");
+            assertEq(True, find("headers", (1, 2), display), "a list is no hash of headers");
+            assertEq(True, find("headers", self, display), "nor is an object");
+            assertEq(NOTHING, find("password", NOTHING, display), "no value");
+            # an option that is not sensitive
+            assertEq(NOTHING, find("plain", "text", display));
+            assertEq(NOTHING, find("plain", {"password": "text"}, display), "it is declared, so its names count for "
+                "nothing");
+            assertEq(NOTHING, find("plain", "https://abc@localhost/x", display), "a declaration makes it visible");
+            assertEq(True, find("plain", "http://user:pwd@localhost", display), "a URL with a password");
+            assertEq(True, find("plain", {"a": ("http://user:pwd@localhost",)}, display), "inside of a hash");
+        }
+        # an option hash without the member, as a module that does not know it makes
+        hash<auto> old = {"headers": {"type": "hash", "desc": "headers"}};
+        assertEq(NOTHING, find("headers", {"Authorization": Ok}, False, NOTHING, old));
+    }
+
+    unknownOptionsTest() {
+        foreach *hash<auto> options in ((Options, {})) {
+            foreach bool display in ((True, False)) {
+                assertEq(True, find("unknown", {"a": 1}, display, NOTHING, options), "a hash");
+                assertEq(True, find("unknown", (1,), display, NOTHING, options), "a list");
+                assertEq(True, find("unknown", self, display, NOTHING, options), "an object");
+                assertEq(True, find("my_token", "abc", display, NOTHING, options), "the name of a credential");
+                assertEq(True, find("unknown", "u:p@localhost", display, NOTHING, options), "a credential");
+                # only a declaration makes a text visible to a caller that stores it
+                foreach string text in (("text", "{X-Key=abc}", "https://abc@localhost/x", "https://localhost/abc",
+                    "http://localhost")) {
+                    assertEq(display ? NOTHING : True, find("unknown", text, display, NOTHING, options), text);
+                    assertEq(display ? NOTHING : True, find("no_headers", text, display, NOTHING, options), text);
+                }
+                assertEq(NOTHING, find("unknown", "", display, NOTHING, options), "an empty text");
+                assertEq(True, find("unknown", <00>, display, NOTHING, options), "binary data");
+                assertEq(NOTHING, find("unknown", 1, display, NOTHING, options), "a number");
+            }
+        }
+        # headers as text without a declaration, as when a module cannot be loaded
+        assertEq({"headers": <SensitiveValueInfo>{"whole": True}},
+            SensitiveOptionEntries::get(NOTHING, {"headers": "{X-Key=abc}"}));
+        # no declarations at all
+        assertEq({"token": <SensitiveValueInfo>{"whole": True}},
+            SensitiveOptionEntries::get(NOTHING, {"token": "a", "timeout": 1}));
+        assertEq(NOTHING, SensitiveOptionEntries::get(Options, NOTHING), "no values");
+        assertEq(NOTHING, SensitiveOptionEntries::get(NOTHING, NOTHING), "nothing");
+    }
+
+    clientOptionsTest() {
+        hash<auto> v = {
+            "timeout": 30s,
+            "retries": 3,
+            "ssl_verify_cert": True,
+            "nothing": NOTHING,
+            "name": "a-name",
+            "token": "tok-value-1",
+            "password": 123456,
+            "ping_body": "text",
+            "PING_BODY": "text",
+            "oauth2_auth_args": {"a": 1},
+            "url": "http://user:pwd@localhost",
+            "list": (1,),
+            "copy": "is tok-value-1",
+            "number": 123456,
+            "closure": sub () {},
+            "bin": <00>,
+        };
+        list<string> names = sort(("token", "password", "ping_body", "PING_BODY", "oauth2_auth_args", "url", "list",
+            "copy", "number", "closure", "bin"));
+        assertEq(names, find("client_options", v, True), "display");
+        assertEq(sort(names + "name"), find("client_options", v, False), "strict");
+        # the values of the other options count too
+        assertEq(("name",), find("client_options", {"name": "s3cret-pass", "timeout": 1}, True,
+            {"password": "s3cret-pass"}));
+        # the name is enough, whatever the value is
+        assertEq(("use_password",), find("client_options", {"use_password": True, "timeout": 30s}, True),
+            "a yes/no value");
+        assertEq(NOTHING, find("client_options", {"timeout": 1, "a": True}), "nothing sensitive");
+        assertEq(True, find("client_options", {"x s3cret-pass": 1}, False, {"password": "s3cret-pass"}), "a name");
+    }
+
+    #! the credentials in the options of a client are found in the other options too
+    clientCredentialsTest() {
+        hash<auto> h = {"X-Tok": "tok-value-1", "X-Old": "tok-value-0", "X-Head": "head-value-1", "X-Ok": Ok};
+        foreach auto v in ((
+            {"token": "tok-value-1"},
+            "{token=tok-value-1}",
+            {"token": {"a": ("tok-value-1",)}},
+            {"ping_body": "tok-value-1"},
+            {"token": "tok-value-1", "sensitive_headers": "(\"X"},
+        )) {
+            assertEq(("X-Tok",), find("headers", h, True, {"client_options": v}), sprintf("%y", v));
+        }
+        assertEq(("X-Old", "X-Tok"), find("headers", h, True, {"client_options": {"token": "tok-value-1"}}, NOTHING,
+            NOTHING, ({"client_options": {"token": "tok-value-0"}},)), "an earlier value");
+        # the limit: a credential in headers is searched for nowhere else
+        assertEq(NOTHING, find("headers", h, True, {
+            "client_options": {"headers": {"Authorization": "head-value-1"}},
+            "azure": {"Authorization": "head-value-1"},
+        }));
+        # options without entries that can be read add nothing
+        foreach auto v in (("{a=", "text", 1, (1,), {"a": "tok-value-1"})) {
+            assertEq(NOTHING, find("headers", h, True, {"client_options": v}), sprintf("%y", v));
+        }
+    }
+
+    clientHeadersTest() {
+        code nested = *hash<SensitiveValueInfo> sub (hash<auto> v, bool display) {
+            return SensitiveOptionEntries::get(Options, {"client_options": v}, display).client_options;
+        };
+        hash<auto> v = {
+            "headers": {"Authorization": Ok, "X-Mine": Ok, "X-Ok": Ok, "Accept": Ok, "X-Tok": "tok-value-1"},
+            "ping_headers": {"X-Ok": Ok},
+            "token": "tok-value-1",
+            "sensitive_headers": ("X-MINE",),
+        };
+        *hash<SensitiveValueInfo> info = nested(v, True);
+        assertEq(("headers", "sensitive_headers", "token"), sort(info.names), "display");
+        assertEq({"headers": ("Authorization", "X-Mine", "X-Tok")}, info.nested);
+        info = nested(v, False);
+        assertEq(("headers", "ping_headers", "sensitive_headers", "token"), sort(info.names), "strict");
+        assertEq({"headers": ("Authorization", "X-Mine", "X-Ok", "X-Tok"), "ping_headers": ("X-Ok",)}, info.nested);
+        # a value that is no hash is sensitive as a whole
+        foreach string name in (("headers", "ping_headers")) {
+            foreach bool display in ((True, False)) {
+                foreach auto other in ((("a",), "{X=a}", "text", self, 1)) {
+                    info = nested({name: other}, display);
+                    assertEq((name,), info.names, sprintf("%s: %s", name, other.type()));
+                    assertEq(NOTHING, info.nested);
+                }
+            }
+        }
+        # a login under a harmless name
+        info = nested({"prefix": "Bearer abc", "headers": {"X-Forward": "Basic dTpw", "X-Ok": Ok}}, True);
+        assertEq({"names": ("prefix", "headers"), "nested": {"headers": ("X-Forward",)}},
+            info{"names", "nested"});
+        # the names of the headers cannot be read
+        info = nested({"headers": {"Accept": Ok}, "sensitive_headers": 1}, False);
+        assertEq(("headers",), info.names);
+        assertEq(NOTHING, info.nested);
+        # the names of the headers as text
+        foreach string text in (("(\"X-Mine\", \"X-Other\")", "X-Mine,X-Other", "X-Mine")) {
+            info = nested({"headers": {"X-Mine": Ok, "X-Ok": Ok}, "sensitive_headers": text}, True);
+            assertEq({"names": ("headers",), "nested": {"headers": ("X-Mine",)}}, info{"names", "nested"}, text);
+        }
+        # a caller that stores the options has a text, and no entries that it could treat apart: headers are whole in
+        # the strict form, also those that the names do not have
+        foreach string text in (("(\"X-Mine\", \"X-Other\")", "X-Mine,X-Other", "X-Mine")) {
+            info = nested({"headers": {"X-Ok": Ok}, "ping_headers": {"X-Ok": Ok}, "sensitive_headers": text}, False);
+            assertTrue(inlist("headers", info.names), text);
+            assertTrue(inlist("ping_headers", info.names), text);
+            assertEq(NOTHING, info.nested, text);
+            info = nested({"headers": {"X-Ok": Ok}, "sensitive_headers": text}, True);
+            assertEq(NOTHING, info.nested, text);
+            assertFalse(inlist("headers", info.names ?? ()), text);
+        }
+        foreach bool display in ((True, False)) {
+            info = nested({"headers": {"X-Ok": Ok}, "sensitive_headers": "(\"X-Mine\""}, display);
+            assertTrue(info.whole || (inlist("headers", info.names) && !info.nested), "names that cannot be read");
+        }
+        # no other hash is looked into
+        info = nested({"other": {"headers": {"Accept": Ok}}}, True);
+        assertEq(("other",), info.names);
+        assertEq(NOTHING, info.nested);
+    }
+
+    failClosedTest() {
+        # sensitive values that no forms can be built from
+        hash<auto> deep = {"a": 1, "b": "text"};
+        for (int i = 0; i < 20; ++i) {
+            deep = {"a": deep, "b": 1};
+        }
+        foreach auto v in ((deep, {"a": self})) {
+            foreach bool display in ((True, False)) {
+                assertEq(True, find("headers", {"Accept": Ok}, display, {"tls_options": v}));
+                # options that need no forms are judged
+                assertEq(NOTHING, find("plain", "text", display, {"tls_options": v}));
+            }
+        }
+        # the work is bounded: what is not looked at is sensitive
+        string long = strmul("a", 40000);
+        assertEq(("X-2",), find("headers", {"X-1": long, "X-2": long}, True));
+    }
+
+    strictCoversDisplayTest() {
+        hash<auto> values = {
+            "headers": {"Authorization": Ok, "Accept": "s3cret-pass", "Content-Type": "http://u:p@h", "X": 1},
+            "azure": {"X-Tenant-Id": 1},
+            "client_options": {"a": "text", "b": "u:p@h", "n": 77777, "pin": 77777, "headers": {"Accept": <00>}},
+            "newer": {},
+            "password": "s3cret-pass",
+            "plain": "u:p@h",
+            "unknown": {"a": 1},
+        };
+        *hash<string, hash<SensitiveValueInfo>> shown = SensitiveOptionEntries::get(Options, values, True);
+        *hash<string, hash<SensitiveValueInfo>> strict = SensitiveOptionEntries::get(Options, values);
+        assertEq(sort(keys values), sort(keys shown), "every option has something");
+        foreach hash<auto> i in (shown.pairIterator()) {
+            hash<SensitiveValueInfo> info = strict{i.key};
+            if (info.whole) {
+                continue;
+            }
+            assertFalse(i.value.whole, i.key);
+            assertEq(NOTHING, (select i.value.names, !inlist($1, info.names)) ?: NOTHING, i.key);
+            foreach hash<auto> n in (i.value.nested.pairIterator()) {
+                assertEq(NOTHING, (select n.value, !inlist($1, info.nested{n.key})) ?: NOTHING, n.key);
+            }
+        }
+    }
+
+    budgetTest() {
+        # a value past the budget is named in both forms, whatever the strict form names already
+        hash<auto> v = {"X-1": strmul("a", 40000), "Accept": strmul("a", 30000)};
+        assertEq(("Accept",), find("headers", v, True));
+        assertEq(("Accept", "X-1"), find("headers", v, False));
+        # a name past the budget
+        v = {"X-1": strmul("a", 65529), "Accept": "a"};
+        assertEq(True, find("headers", v, True));
+        assertEq(True, find("headers", v, False));
+        # the options of a client: a text that the strict form names anyway
+        v = {"a": strmul("a", 40000), "headers": {"Accept": strmul("a", 30000)}};
+        foreach bool display in ((True, False)) {
+            assertEq(("Accept",), SensitiveOptionEntries::get(Options, {"client_options": v},
+                display).client_options.nested.headers, sprintf("display: %y", display));
+        }
+        # all options share the budget, also after one that the strict form takes as a whole
+        foreach auto first in (({"X-1": strmul("a", 40000)}, "{X-1=" + strmul("a", 40000) + "}")) {
+            hash<auto> values = {"headers": first, "azure": {"Accept": strmul("a", 30000)}};
+            foreach bool display in ((True, False)) {
+                assertEq(("Accept",), SensitiveOptionEntries::get(Options, values, display).azure.names,
+                    sprintf("%s, display: %y", first.type(), display));
+            }
+        }
+        # a bad list of names
+        hash<auto> values = {"headers": {"X-1": strmul("a", 40000)}, "sensitive_headers": 1,
+            "azure": {"Accept": strmul("a", 30000)}};
+        foreach bool display in ((True, False)) {
+            hash<SensitiveValueInfo> whole = <SensitiveValueInfo>{"whole": True};
+            # the names in this option count for all headers
+            assertEq({"headers": whole, "azure": whole}, SensitiveOptionEntries::get(Options, values, display),
+                sprintf("display: %y", display));
+        }
+    }
+
+    credentialNamesTest() {
+        # the result has the names of entries, so a name with a credential makes the option sensitive as a whole
+        foreach string name in (("http://user:pwd@localhost/", "Bearer abc")) {
+            foreach bool display in ((True, False)) {
+                assertEq(True, find("headers", {"Accept": Ok, name: "x"}, display), name);
+                assertEq(True, find("client_options", {"timeout": 30s, name: 30s}, display), name);
+                hash<SensitiveValueInfo> info = SensitiveOptionEntries::get(Options,
+                    {"client_options": {"headers": {name: "x"}}}, display).client_options;
+                assertEq(("headers",), info.names, name);
+                assertEq(NOTHING, info.nested, name);
+            }
+        }
+    }
+
+    earlierValuesTest() {
+        hash<auto> values = {
+            "headers": {"X-A": "earlier-pass", "X-B": "s3cret-pass", "X-C": Ok, "X-D": "first-pass"},
+            "client_options": {"a": "earlier-pass", "b": "s3cret-pass", "c": Ok},
+            "password": "s3cret-pass",
+        };
+        *hash<string, hash<SensitiveValueInfo>> found = SensitiveOptionEntries::get(Options, values, True, NOTHING,
+            ({"password": "earlier-pass", "plain": Ok}, NOTHING, {"password": "first-pass"}));
+        assertEq(("X-A", "X-B", "X-D"), found.headers.names);
+        assertEq(("a", "b"), found.client_options.names);
+        assertFalse(found.hasKey("plain"));
+        assertEq(("X-B",), SensitiveOptionEntries::get(Options, values, True).headers.names);
+    }
+
+    refusedValueTest() {
+        AbstractDataProviderType h = AbstractDataProviderTypeMap."hash";
+        AbstractDataProviderType n = AbstractDataProviderTypeMap."int";
+        EntriesProvider provider();
+        foreach softlist<AbstractDataProviderType> types in (((h,), (h, n), (n, h))) {
+            hash<DataProviderOptionInfo> info = <DataProviderOptionInfo>{"type": types, "desc": "h"};
+            info.sensitive_entries = SensitiveOptionEntries::HttpHeaderEntries;
+            try {
+                provider.check({"headers": info}, {"headers": "Authorization=abc-secret"});
+                fail("the value is refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("OPTION-VALUE-ERROR", ex.err);
+                assertRegex("option \"headers\"", ex.desc);
+                assertFalse(sprintf("%y", ex{"err", "desc", "arg"}) =~ /abc-secret/, types.last().getName());
+            }
+        }
+    }
+
+    actionOptionsTypeTest() {
+        *AbstractDataProviderType type = DataProviderActionCatalog::getTypeForActionOptions(<DataProviderActionInfo>{
+            "app": "Test",
+            "action": "test",
+            "action_code": DPAT_API,
+            "options": DataProviderActionCatalog::getActionOptionFromFields({
+                "headers": <DataProviderOptionInfo>{
+                    "type": AbstractDataProviderTypeMap."*hash",
+                    "desc": "headers",
+                    "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+                },
+            }),
+        });
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries,
+            type.getFields().headers.getAttributes().sensitive_entries);
+    }
+
+    maskValueTest() {
+        hash<auto> values = {
+            "headers": {"Authorization": Ok, "X": Ok},
+            "client_options": {"token": "a", "timeout": 1, "headers": {"Cookie": Ok, "X": Ok}},
+            "password": "abc",
+        };
+        *hash<string, hash<SensitiveValueInfo>> found = SensitiveOptionEntries::get(Options, values, True);
+        const string M = "<redacted>";
+        assertEq({"Authorization": M, "X": Ok},
+            SensitiveOptionEntries::maskValue(values.headers, found.headers));
+        assertEq({"token": M, "timeout": 1, "headers": {"Cookie": M, "X": Ok}},
+            SensitiveOptionEntries::maskValue(values.client_options, found.client_options));
+        assertEq(M, SensitiveOptionEntries::maskValue(values.password, found.password));
+        assertEq({"token": "a", "timeout": 1, "headers": {"Cookie": Ok, "X": Ok}}, values.client_options,
+            "the value given is not changed");
+        # a text
+        string text = "{Cookie=abc,X=abc}";
+        assertEq({"Cookie": M, "X": "abc"},
+            SensitiveOptionEntries::maskValue(text, SensitiveOptionEntries::get(Options, {"headers": text},
+                True).headers));
+        # a value that is not the one that was judged
+        assertEq(M, SensitiveOptionEntries::maskValue(1, found.headers));
+        assertEq(M, SensitiveOptionEntries::maskValue("text", found.headers));
+        # the caller's own text in each place where a value is replaced
+        assertEq("-", SensitiveOptionEntries::maskValue("s3cret", <SensitiveValueInfo>{"whole": True}, "-"));
+        assertEq("-", SensitiveOptionEntries::maskValue(1, <SensitiveValueInfo>{"names": ("a",)}, "-"));
+        assertEq({"a": "-", "b": {"c": "-", "d": 1}, "e": 2}, SensitiveOptionEntries::maskValue(
+            {"a": 1, "b": {"c": 1, "d": 1}, "e": 2},
+            <SensitiveValueInfo>{"names": ("a", "b"), "nested": {"b": ("c",)}}, "-"));
+        assertEq(M, SensitiveOptionEntries::maskValue({"headers": 1}, found.client_options));
+    }
+
+    dataProviderTest() {
+        hash<string, hash<DataProviderOptionInfo>> options = cast<hash<string, hash<DataProviderOptionInfo>>>(
+            Options);
+        hash<auto> values = {"headers": {"Cookie": Ok, "X": Ok}};
+        assertEq({"headers": <SensitiveValueInfo>{"names": ("Cookie",)}},
+            AbstractDataProvider::getSensitiveEntries(options, values, True));
+        assertEq({"headers": <SensitiveValueInfo>{"names": ("Cookie", "X")}},
+            AbstractDataProvider::getSensitiveEntries(options, values));
+        # the declaration is kept in the options of actions and in the fields made of them
+        hash<string, hash<ActionOptionInfo>> action = DataProviderActionCatalog::getActionOptionFromFields(
+            options);
+        assertEq(SensitiveOptionEntries::NamedHttpHeaderEntries, action.headers.sensitive_entries);
+        assertEq(("X-Tenant-Id",), action.azure.sensitive_entries.names, "names");
+        assertEq("hash<SensitiveEntriesInfo>", action.azure.sensitive_entries.fullType());
+        assertEq(NOTHING, action.plain.sensitive_entries);
+        # a declaration without its type, as stored data gives it
+        assertEq(Options.azure.sensitive_entries,
+            SensitiveOptionEntries::getDeclaration(hash(Options.azure.sensitive_entries) + {"newer": 1}));
+        assertThrows("RUNTIME-TYPE-ERROR", sub () {
+            SensitiveOptionEntries::getDeclaration({"rule": 1});
+        });
+    }
+
+    storedInfoTest() {
+        hash<DataProviderInfo> info = <DataProviderInfo>{
+            "name": "test",
+            "type": "Test",
+            "constructor_options": {
+                "headers": <DataProviderOptionInfo>{
+                    "type": AbstractDataProviderTypeMap."*hash",
+                    "desc": "headers",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
+                },
+            },
+        };
+        hash<IndexedDataProviderInfo> indexed = DataProvider::getIndexedInfo(info);
+        assertEq(SensitiveOptionEntries::NamedHttpHeaderEntries,
+            indexed.constructor_options.headers.sensitive_entries);
+        assertEq(SensitiveOptionEntries::NamedHttpHeaderEntries,
+            DataProvider::restoreIndexedInfo(indexed).constructor_options.headers.sensitive_entries);
+
+        # the form with type tables as well
+        assertEq(SensitiveOptionEntries::NamedHttpHeaderEntries, DataProvider::restoreIndexedInfo(
+            DataProvider::getIndexedInfo(info, True)).constructor_options.headers.sensitive_entries);
+
+        # the stored form keeps the declaration
+        hash<IndexedDataProviderInfo> stored = cast<hash<IndexedDataProviderInfo>>(
+            Serializable::deserialize(Serializable::serialize(indexed)));
+        hash<DataProviderOptionInfo> restored =
+            DataProvider::restoreIndexedInfo(stored).constructor_options.headers;
+        assertEq("hash<SensitiveEntriesInfo>", restored.sensitive_entries.fullType());
+        assertEq(("X-Tenant",), AbstractDataProvider::getSensitiveEntries({
+            "headers": restored,
+            "sensitive_headers": <DataProviderOptionInfo>{"desc": "names"},
+        },
+            {"headers": {"X-Tenant": "a"}}).headers.names);
+
+        # a field made from a description with the declaration
+        QoreDataField field({
+            "name": "headers",
+            "type": AbstractDataProviderTypeMap."*hash",
+            "attr": {"sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries},
+        });
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries, field.getAttributes().sensitive_entries);
+        QoreDataField top({
+            "name": "headers",
+            "type": AbstractDataProviderTypeMap."*hash",
+            "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+        });
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries, top.getAttributes().sensitive_entries);
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries,
+            DataProviderActionCatalog::getActionOptionFromFields({"headers": top}).headers.sensitive_entries);
+    }
+
+    #! The module can't use the network class (it loads without network access): its own form must give the same result
+    headerJudgementTest() {
+        list<string> names = (keys HttpCredentialHeaders) + ("", "X-Request-Id", "Accept", "author", "X-Author", "tok",
+            "X-TOKEN-2", "my_Secret", "Api--Key", "X-ApiKey", "xAPI-keys", "PASSWORD", "OAuth", "key", "x-key2",
+            "to\ken", "X-To\nken", "x-key\n", "cookie\n", "a\ncookie", "set-cookie2",
+            "é-token", "Å", "to\u212aen", "pa\u017fsword");
+        # the Kelvin sign and the long s are the letters k and s only in a comparison by characters
+        names += force_encoding(binary_to_string(<e92d746f6b656e>, "UTF-8"), "UTF-8");
+        names += force_encoding(binary_to_string(<ff41757468>, "UTF-8"), "UTF-8");
+        names += force_encoding(binary_to_string(<ff>, "UTF-8"), "UTF-8");
+        names += convert_encoding("X-Token", "UTF-16LE");
+        names += convert_encoding("É-Secret", "ISO-8859-1");
+        int sensitive = 0;
+        foreach string name in (names) {
+            bool expected = HTTPClient::isCredentialHeader(name);
+            sensitive += expected ? 1 : 0;
+            assertEq(expected, SensitiveValueForms::isSensitiveHeader(name), sprintf("%d: %s", $#,
+                make_hex_string(binary(name))));
+            string upper = force_encoding(name, "ISO-8859-1").upr();
+            assertEq(HTTPClient::isCredentialHeader(upper), SensitiveValueForms::isSensitiveHeader(upper),
+                sprintf("%d: upper case", $#));
+        }
+        assertGt(HttpCredentialHeaders.size(), sensitive);
+        assertLt(names.size() - 5, sensitive);
+        assertTrue(SensitiveValueForms::isSensitiveHeader("X-Request-Id", {"x-request-id": True}));
+    }
+
+    digitNamesTest() {
+        foreach string name in (("password2", "token1", "apiKey1", "my_secret99", "api_key2", "password_2")) {
+            assertTrue(SensitiveOptionAudit::isCredentialName(name), name);
+        }
+        foreach string name in (("oauth2", "sha256", "token2_url", "keyspace2", "author1", "field2", "2")) {
+            assertFalse(SensitiveOptionAudit::isCredentialName(name), name);
+        }
+        # words are joined only up to the length of the longest name looked for: this name has 30000 words, and
+        # to join all of them with each other would take hours
+        # (also words that are only digits, which are left out in the second pass)
+        assertFalse(SensitiveOptionAudit::isCredentialName(strmul("1_", 30000) + "b"));
+        assertTrue(SensitiveOptionAudit::isCredentialName(strmul("1_", 30000) + "api_key2"));
+        assertFalse(SensitiveOptionAudit::isCredentialName("1_2"), "only digits");
+        # an encoding with more bytes
+        assertTrue(SensitiveOptionAudit::isCredentialName(convert_encoding("authorization_header", "UTF-16LE")));
+        string name = strmul("a_", 30000);
+        assertFalse(SensitiveOptionAudit::isCredentialName(name + "b"));
+        # with the longest name of each list
+        foreach string long in (("api_key", "authorization_header", "connection_string")) {
+            assertTrue(SensitiveOptionAudit::isCredentialName(long), long);
+            assertTrue(SensitiveOptionAudit::isCredentialName(name + long), long + " at the end of a long name");
+        }
+        assertFalse(SensitiveOptionEntries::holdsCredential("https://localhost/?" + name + "b=1"));
+    }
+}

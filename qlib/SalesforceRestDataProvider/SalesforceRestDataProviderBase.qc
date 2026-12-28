@@ -85,6 +85,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options to the `SalesforceRestClientIo` constructor; only used if a "
                     "`SalesforceRestClientIo` object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "username": <DataProviderOptionInfo>{
                 "display_name": "Username",

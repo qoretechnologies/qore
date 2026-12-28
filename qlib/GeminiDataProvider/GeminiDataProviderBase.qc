@@ -52,6 +52,7 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
                 }),
                 "desc": "Options to the GeminiRestClientIo constructor; only used if a REST client object is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

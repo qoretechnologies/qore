@@ -48,6 +48,7 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
                 }),
                 "desc": "Options to the LinkedInRestClientIo constructor; only used if a client "
                     "object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

@@ -1483,6 +1483,9 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                 rv{key} = attr{key};
             }
         }
+        if (attr.sensitive_entries) {
+            rv.sensitive_entries = SensitiveOptionEntries::getDeclaration(attr.sensitive_entries);
+        }
         # an action field says a value may also be typed by hand with "supports_custom_values"; a data
         # provider option says the same thing with "allowed_values_creatable"
         if (attr.supports_custom_values) {

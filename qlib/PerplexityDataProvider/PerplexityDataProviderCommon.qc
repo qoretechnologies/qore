@@ -52,6 +52,7 @@ public class PerplexityDataProviderCommon inherits DataProvider::AbstractDataPro
                 }),
                 "desc": "Options to the RestClient constructor; only used if a RestClient object is created for a "
                     "call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 
