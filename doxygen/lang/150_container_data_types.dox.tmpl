@@ -243,7 +243,7 @@ list<*float> boxed = scores.toList();
     Use \c buffer<T>::sized(size) to allocate a zero-filled buffer and \c buffer<T>::filled(size, value) to allocate
     a buffer initialized with a repeated value.  \c size must be a non-negative \c int, and \c value must be
     assignable to the buffer's element type; for example \c buffer<int8>::filled(10, 1000) raises a
-    \c BUFFER-RANGE-ERROR.
+    \c BUFFER-RANGE-ERROR.  A buffer whose size cannot be addressed is refused with \c BUFFER-SIZE-ERROR.
 
     @par Slicing and Conversion:
     Buffers support list-style inclusive range slicing, zero-copy views, and explicit conversion to and from lists:
