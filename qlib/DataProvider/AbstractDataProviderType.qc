@@ -337,6 +337,22 @@ public hashdecl DataTypeInfo {
         @since DataProvider 3.11
     */
     *hash<string, hash<DataTypeInfo>> type_graph;
+
+    #! @ref True if this description is shortened: it does not say what the type is made of; not set otherwise
+    /** The answer of @ref DataProvider::DpqlActionSession "DpqlActionSession" to \c dpql-set-context describes the type
+        of a field in this way if the type needs too many type descriptions; see
+        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()".  The description
+        gives the type's name, texts, base type, requiredness, accepted and returned types, and path, if it has one.
+        It gives no fields, element type, alternatives of a union, type of other fields, allowed values, options,
+        default value, tags or constraints, so a type without \c fields here can have fields.
+
+        The complete type cannot be made from such a description, unless it has the path of a type that is registered
+        in the process:
+        @ref DataProvider::AbstractDataProviderType::get() "AbstractDataProviderType::get()" refuses it otherwise.
+        Code that has the type object describes the complete type with
+        @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()"
+    */
+    *bool shortened;
 }
 
 #! A type graph description, in which each type with fields and each union type is described once
@@ -1015,11 +1031,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         on_exit if (!recursive) {
             remove rimap{uh};
         }
-        # the error of the limit names the type that is described and what to use for it, so nothing is added to it
-        on_error rethrow $1.err, $1.err == Priv::TypeInfoLimitError
-            ? $1.desc
-            : sprintf("%s (while reading type %s %s recursive: %y rimap: %y)", $1.desc, getName(), uh, recursive,
-                rimap.size());
+        on_error rethrow $1.err, Priv::get_read_error_desc($1, "type", getName(),
+            sprintf("%s recursive: %y rimap: %y", uh, recursive, rimap.size()));
 
         # info for a type truncated by a cycle depends on the path taken to reach it, so it cannot be memoized;
         # record truncations so that every type on the cycle's path is excluded from the cache as well
@@ -2378,7 +2391,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         or of a hash type with a described type of other fields has more than 20480 bytes
         @throw TYPE-ARG-ERROR the description has a \c path that is not registered in this process, and no name or
         base type to restore the type from, or it refers to a type graph that it is not part of, or it is nested in
-        more than 256 levels
+        more than 256 levels, or it is shortened (@ref DataProvider::DataTypeInfo::shortened "shortened") and has no
+        \c path that is registered in this process
 
         @note Each type of a description is restored once: a type described again at another place in the
         description, which has the same \c unique_key and name, is the type already restored, and a recursion marker
@@ -2552,6 +2566,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 throw "TYPE-ARG-ERROR", sprintf("Cannot find any type with path %y, and the description has no "
                     "structure to restore it from", info.path);
             }
+        }
+        # what the type is made of is not known, so it must not be taken for a type without fields
+        if (info.shortened) {
+            throw "TYPE-ARG-ERROR", sprintf("type %y cannot be restored from its description, which is shortened: it "
+                "does not say what the type is made of", Priv::get_type_text_shown(info.name ?? ""));
         }
         # class-backed named types (e.g. "file", "email") are identified by their name, even when their description
         # also lists fields
@@ -3127,6 +3146,11 @@ thread_local *AbstractDataProviderType iroot;
 #! The number of type descriptions made for it, without those taken from the memo
 thread_local int iwork;
 
+#! The number of type descriptions that can still be made for several descriptions together, if they have a limit
+/** Set by the code that makes the descriptions; it is negative when there are no more
+*/
+thread_local *int ileft;
+
 #! The greatest number of type descriptions made for one description, without those taken from the memo
 const int MaxTypeParts = 10000;
 
@@ -3140,12 +3164,19 @@ const string TypeInfoLimitError = "DATA-TYPE-INFO-ERROR";
     @throw DATA-TYPE-INFO-ERROR the description needs too many type descriptions
 */
 sub count_type_part() {
-    if (tgraph || ++iwork <= MaxTypeParts) {
+    if (tgraph) {
         return;
     }
-    throw TypeInfoLimitError, sprintf("type %y needs more than %d type descriptions to be described as a tree, as "
+    if (exists ileft && --ileft < 0) {
+        throw TypeInfoLimitError, sprintf("type %s needs more type descriptions than can still be made for the types "
+            "that are described together", AbstractDataProvider::getErrorName(iroot.getName()));
+    }
+    if (++iwork <= MaxTypeParts) {
+        return;
+    }
+    throw TypeInfoLimitError, sprintf("type %s needs more than %d type descriptions to be described as a tree, as "
         "types that refer to each other are described again on each path to them; use getInfoGraph(), which describes "
-        "each type once", iroot.getName(), MaxTypeParts);
+        "each type once", AbstractDataProvider::getErrorName(iroot.getName()), MaxTypeParts);
 }
 
 #! Starts the count of the type descriptions if there is none in this thread
@@ -3244,6 +3275,78 @@ hash<DataTypeInfo> sub type_graph_reference(AbstractDataProviderType type, strin
         "recursive": False,
         "type_ref": key,
     };
+}
+
+#! Returns a description of a type that does not say what the type is made of
+/** @param type the type
+
+    @return the description with \c shortened set
+*/
+hash<DataTypeInfo> sub get_shortened_info(AbstractDataProviderType type) {
+    hash<DataTypeInfo> rv = <DataTypeInfo>{
+        "name": type.getName(),
+        "display_name": type.getDisplayName(),
+        "short_desc": type.getShortDescription(),
+        "desc": type.getDesc(),
+        "base_type": type.getBaseTypeName(),
+        "mandatory": type.isMandatory(),
+        "types_accepted": keys type.getAcceptTypeHash(),
+        "types_returned": keys type.getReturnTypeHash(),
+        "unique_key": get_object_unique_hash(type),
+        "recursive": False,
+        "shortened": True,
+    };
+    if (*string path = type.getPath()) {
+        rv.path = path;
+    }
+    return rv;
+}
+
+#! Returns the description of an error with a text added to it
+/** @param desc the description of the error, which is not always a string
+    @param text the text to add
+    @param nodesc the text to use if the error has no description
+
+    @return the description with the text, or @ref nothing if it cannot be written as valid text
+*/
+*string sub get_error_text(auto desc, string text, string nodesc) {
+    if (!exists desc) {
+        return sprintf("%s (%s)", nodesc, text);
+    }
+    try {
+        string rv = desc.typeCode() == NT_STRING
+            ? sprintf("%s (%s)", desc, text)
+            : sprintf("%y (%s)", desc, text);
+        if (rv.isEncodingValid()) {
+            return rv;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "ENCODING-CONVERSION-ERROR") {
+            rethrow;
+        }
+    }
+}
+
+#! Returns the description of an error raised while a type or a field is described
+/** The denial of a sandbox or policy is not changed; the error of the limit names the type that is described and what
+    to use for it, so nothing is added to it, and nothing is added to a description that cannot be written as valid
+    text
+
+    @param ex the error
+    @param what \c "type" or \c "field"
+    @param type_name the name of the type
+    @param more for a field, its name; for a type, more information
+
+    @return the description to raise
+*/
+auto sub get_read_error_desc(hash<ExceptionInfo> ex, string what, string type_name, string more) {
+    if (ex.err == TypeInfoLimitError || dp_is_sandbox_denial_error(ex.err)) {
+        return ex.desc;
+    }
+    return get_error_text(ex.desc, sprintf("while reading %s %s %s", what,
+        AbstractDataProvider::getErrorName(type_name),
+        what == "field" ? AbstractDataProvider::getErrorName(more) : more),
+        sprintf("the %s cannot be described", what)) ?? ex.desc;
 }
 
 #! Memoizes example values for the duration of a single getExampleValue() traversal

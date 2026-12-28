@@ -61,6 +61,7 @@ public class TypeInfoLimitTest inherits QUnit::Test {
         addTestCase("a type that is used at many places counts once", \sharedTest());
         addTestCase("a record with more fields of one type than the limit", \oneTypeTest());
         addTestCase("the error names the type that is described", \errorTest());
+        addTestCase("the text of an error in a description", \errorTextTest());
         addTestCase("the alternatives of a union and the type of other fields count", \partsTest());
         addTestCase("a type is described after a refused description", \countTest());
         addTestCase("a type graph has no limit", \graphTest());
@@ -157,8 +158,70 @@ public class TypeInfoLimitTest inherits QUnit::Test {
             fail("no error");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("BAD-FIELD", ex.err);
-            assertRegex("while reading type bad", ex.desc);
+            assertRegex("while reading type \"bad\"", ex.desc);
         }
+    }
+
+    #! Returns the description of the error of a type whose field cannot be described
+    private auto getReadError(string type_name, string field_name, string err, auto desc) {
+        # with a display name, as none can be made from a name that is not valid in its encoding
+        HashDataType type(type_name, NOTHING, NOTHING, NOTHING, <NameDescInfo>{
+            "name": type_name,
+            "display_name": "Test",
+            "desc": "a record",
+        });
+        type.addField(new BadField(field_name, err, {"desc": desc}));
+        try {
+            type.getInfo();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err);
+            return ex.desc;
+        }
+        fail("no error");
+    }
+
+    errorTextTest() {
+        # a description that is no string keeps its content
+        auto desc = getReadError("record", "bad", "BAD-FIELD", {"code": 5});
+        string start = sprintf("%y (while reading field \"string\" \"bad\")", {"code": 5});
+        assertEq(start, desc.substr(0, start.length()), "a hash");
+        desc = getReadError("record", "bad", "BAD-FIELD", NOTHING);
+        start = "the field cannot be described (while reading field \"string\" \"bad\")";
+        assertEq(start, desc.substr(0, start.length()), "no description");
+
+        # names that are not valid in their encoding are not written
+        string invalid = binary_to_string(<61ff62>, "UTF-8");
+        desc = getReadError(invalid, invalid, "BAD-FIELD", "not described");
+        start = "not described (while reading field \"string\" a name that is not valid in its encoding)";
+        assertEq(start, desc.substr(0, start.length()), "the name of the field");
+        assertRegex("while reading type a name that is not valid in its encoding", desc, "the name of the type");
+        assertTrue(desc.isEncodingValid(), "the text is valid");
+
+        # the error of the limit, for a record whose name is not valid
+        HashDataType wide(binary_to_string(<610062>, "UTF-16LE"), NOTHING, NOTHING, NOTHING, <NameDescInfo>{
+            "name": "wide",
+            "display_name": "Test",
+            "desc": "a record",
+        });
+        for (int i = 0; i < MadeLimit; ++i) {
+            wide.addField(new QoreDataField("f" + i, "a field", new QoreDataType(StringType)));
+        }
+        try {
+            wide.getInfo();
+            fail("a record above the limit is not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATA-TYPE-INFO-ERROR", ex.err, "a record above the limit");
+            assertRegex("^type a name that is not valid in its encoding needs more than ", ex.desc,
+                "the name of the record");
+        }
+
+        # a description that cannot be written as valid text is raised as it is
+        assertEq(invalid, getReadError("record", "bad", "BAD-FIELD", invalid), "an invalid description");
+
+        # the denial of a sandbox or policy is raised as it is; the test raises it itself, no sandbox is involved
+        assertEq("not allowed", getReadError("record", "bad", "PERMISSION-DENIED", "not allowed"), "a denial");
+        assertEq({"code": 5}, getReadError("record", "bad", "PERMISSION-DENIED", {"code": 5}),
+            "a denial whose description is a hash");
     }
 
     partsTest() {
@@ -206,10 +269,20 @@ public class TypeInfoLimitTest inherits QUnit::Test {
 
 #! A field that cannot be described
 class BadField inherits QoreDataField {
-    constructor() : QoreDataField("bad", "a field", StringType) {
+    private {
+        string err;
+        hash<auto> info;
+    }
+
+    #! The description is given in a hash, so that an error without one can be raised as well
+    constructor(string name = "bad", string err = "BAD-FIELD",
+            hash<auto> info = {"desc": "this field cannot be described"})
+            : QoreDataField(name, "a field", AbstractDataProviderType::get(StringType)) {
+        self.err = err;
+        self.info = info;
     }
 
     hash<DataFieldInfo> getLocalInfo() {
-        throw "BAD-FIELD", "this field cannot be described";
+        throw err, info.desc;
     }
 }
