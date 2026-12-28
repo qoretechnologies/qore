@@ -232,6 +232,34 @@ public class HttpAsyncSocketIoController {
         #! the target that takes the place of a destroyed target in the entries of connections (see
         #! replaceDestroyedTarget(), qore#8116); created when a target is first replaced
         *Priv::DeletedTargetRefusal destroyed_target_refusal;
+
+        #! default maximum number of chunks buffered in a server-owned HTTP/2 request body Queue (qore#9767)
+        /** Bounded queues are supported without blocking the I/O thread (qore#5859): when full, the I/O thread holds
+            at most one pending chunk and withholds HTTP/2 stream flow-control credit until the handler reads.
+        */
+        const DefaultMaxBodyQueueSize = 64;
+
+        #! maximum number of chunks buffered in a server-owned HTTP/2 request body Queue (default 64; -1 = unlimited)
+        int max_body_queue_size = DefaultMaxBodyQueueSize;
+
+        #! host-authority capabilities captured at construction when created by trusted (non-sandboxed) code,
+        #! so registering/cancelling the server-owned body Queue and resuming connection ops from sandboxed handlers
+        #! run with the server's own authority rather than tainting the connection with the handler's sandbox
+        #! (qore#9767); none of these closures captures self (no reference cycle)
+        *code<nothing(Http2PollOperation, int, Queue)> server_register_body_queue_call;
+        *code<nothing(Queue, string, string)> server_cancel_body_queue_call;
+        *code<nothing(HttpAsyncSocketIoController, AbstractPollOperation, string, string)> server_resume_multiplexed_call;
+
+        #! Protects @ref resume_notifier and @ref resume_notifier_owner (qore#9767)
+        Mutex resume_notifier_lock();
+        #! Pending host-provenance resumes enqueued by sandboxed handlers (qore#9767)
+        Queue pending_server_resumes();
+        #! Lazy host-submitted EventNotifier that runs @ref drainServerResumes() on the host callback dispatcher
+        #! so resubmitting a multiplexed poll op from a sandboxed handler never captures the handler's governing
+        #! sandbox (qore#9767)
+        *EventNotifier resume_notifier;
+        #! Owner key of the active @ref resume_notifier poll operation
+        *string resume_notifier_owner;
     }
 
     private {
@@ -570,6 +598,10 @@ public class HttpAsyncSocketIoController {
         - \c request_query_log_mask: a @ref HttpServer::HttpQueryLogMask "HttpQueryLogMask" object: how the
           query values of the request targets that the diagnostics log are masked (default: the values of parameters
           with a sensitive name; see @ref httpserverutil_query_log_masking)
+        - \c max_body_queue_size: maximum number of inbound HTTP/2 DATA chunks buffered in the controller's
+          server-owned request body @ref Qore::Thread::Queue "Queue" returned by \c open_body_queue (default
+          @ref DefaultMaxBodyQueueSize = 64; -1 = unlimited; 0 or < -1 raises \c HTTP-SERVER-INIT-ERROR; controller
+          option only)
 
         @throw HTTP-SERVER-INIT-ERROR \c io_operation_timeout is not greater than zero, or
         \c max_connection_handler_threads or \c max_waiting_requests is negative
@@ -626,6 +658,265 @@ public class HttpAsyncSocketIoController {
         target_registry_key = Priv::HttpTargetRegistry::add(sub (HttpAsyncTarget target) {
             weak_self.replaceDestroyedTarget(target);
         });
+        if (exists opts.max_body_queue_size) {
+            max_body_queue_size = opts.max_body_queue_size;
+            if (max_body_queue_size == 0 || max_body_queue_size < -1) {
+                throw "HTTP-SERVER-INIT-ERROR", sprintf("max_body_queue_size (%d) must be positive or -1",
+                    max_body_queue_size);
+            }
+        }
+        # Capture host authority only when the controller itself is created by trusted (non-sandboxed) code,
+        # so registering/cancelling the server-owned body Queue and resuming connection ops from sandboxed handlers
+        # run with the server's own authority rather than tainting the connection with the handler's sandbox
+        # (qore#9767).  None of these closures captures self (no cycle).
+        if (!SandboxManager::isSandboxed()) {
+            try {
+                server_register_body_queue_call = call_static_method("SandboxManager", "createSystemPolicyCall",
+                    sub (Http2PollOperation op, int sid, Queue q) {
+                        op.registerStreamQueue(sid, q, NOTHING, True);
+                    });
+                server_cancel_body_queue_call = call_static_method("SandboxManager", "createSystemPolicyCall",
+                    sub (Queue q, string err, string desc) {
+                        q.setError(err, desc);
+                    });
+                server_resume_multiplexed_call = call_static_method("SandboxManager", "createSystemPolicyCall",
+                    sub (HttpAsyncSocketIoController ctrl, AbstractPollOperation op, string uh, string state) {
+                        ctrl.enqueueServerResume(op, uh, state);
+                    });
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                    rethrow;
+                }
+            }
+        }
+    }
+
+    #! Registers a server-owned request body Queue on an HTTP/2 stream with the server's own authority when this
+    #! controller was created by trusted host code and called from a sandboxed handler (qore#9767)
+    private:internal registerServerBodyQueue(Http2PollOperation op, int sid, Queue q) {
+        if (server_register_body_queue_call && SandboxManager::isSandboxed()) {
+            server_register_body_queue_call(op, sid, q);
+            return;
+        }
+        op.registerStreamQueue(sid, q, NOTHING, True);
+    }
+
+    #! Ends a server-owned request body Queue with an error using the server's own authority when this controller
+    #! was created by trusted host code and called from a sandboxed handler (qore#9767)
+    private:internal cancelServerBodyQueue(Queue q, string err, string desc) {
+        if (server_cancel_body_queue_call && SandboxManager::isSandboxed()) {
+            server_cancel_body_queue_call(q, err, desc);
+            return;
+        }
+        q.setError(err, desc);
+    }
+
+    #! Resumes multiplexed reading with the server's own authority when this controller was created by trusted
+    #! host code and called from a sandboxed handler (qore#9767)
+    private:internal resumeMultiplexedReadingWithServerAuthority(AbstractPollOperation op, string uh, string state) {
+        if (server_resume_multiplexed_call && SandboxManager::isSandboxed()) {
+            server_resume_multiplexed_call(self, op, uh, state);
+            return;
+        }
+        resumeMultiplexedReading(op, uh, state);
+    }
+
+    #! Enqueues a multiplexed resume to run on the host callback dispatcher (zero sandbox context; qore#9767)
+    private:internal enqueueServerResume(AbstractPollOperation op, string uh, string state) {
+        pending_server_resumes.push({
+            "op": op,
+            "uh": uh,
+            "state": state,
+        });
+        *EventNotifier n;
+        {
+            AutoLock al(resume_notifier_lock);
+            n = resume_notifier;
+        }
+        if (n) {
+            n.notify();
+        }
+    }
+
+    #! Lazily submits the host-owned resume notifier on the host dispatch thread so sandboxed callers can trigger
+    #! resumeMultiplexedReading() without capturing their governing sandbox into AsyncIoController::submit() (qore#9767)
+    /** If arming fails, the error is logged at ERROR level and the dispatched request still proceeds; any sandboxed
+        resume enqueued in @ref pending_server_resumes waits until a later request with a streamed body arms a notifier.
+    */
+    private:internal ensureServerResumeNotifier() {
+        if (!server_resume_multiplexed_call || SandboxManager::isSandboxed()) {
+            return;
+        }
+        *EventNotifier notify_pending;
+        {
+            AutoLock al(resume_notifier_lock);
+            if (resume_notifier || stopping) {
+                return;
+            }
+            EventNotifier n();
+            string owner = "http-server-resume:" + get_object_unique_hash(self);
+            try {
+                armServerResumeNotifierLocked(n, owner);
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::ERROR, "failed to arm server resume notifier: %s",
+                    log_get_masked_exception_summary(ex));
+                return;
+            }
+            resume_notifier = n;
+            resume_notifier_owner = owner;
+            if (pending_server_resumes.size() > 0) {
+                notify_pending = n;
+            }
+        }
+        if (notify_pending) {
+            try {
+                notify_pending.notify();
+            } catch () {
+            }
+        }
+    }
+
+    #! Submits the one-shot notifier poll op; caller must hold @ref resume_notifier_lock on a host thread
+    private:internal armServerResumeNotifierLocked(EventNotifier n, string owner) {
+        HttpAsyncSocketIoController weak_self := self;
+        controller.submit(<SocketPollOperationInfo>{
+            "sock": n,
+            "spop": new Priv::HttpServerResumeNotifierOp(n,
+                sub () {
+                    weak_self.drainServerResumes();
+                },
+                sub (hash<SocketPollResultInfo> result) {
+                    weak_self.onServerResumeNotifierEnded(n, result);
+                }),
+            "owner": owner,
+            "to": -1,
+        });
+    }
+
+    #! Clears and optionally re-arms the server resume notifier if its poll op ends with cancellation or error (qore#9767)
+    private:internal onServerResumeNotifierEnded(EventNotifier n, hash<SocketPollResultInfo> result) {
+        bool need_renotify = False;
+        *EventNotifier rearmed;
+        {
+            AutoLock al(resume_notifier_lock);
+            if (resume_notifier !== n) {
+                return;
+            }
+            remove resume_notifier;
+            remove resume_notifier_owner;
+            if (stopping) {
+                return;
+            }
+            if (result.ex) {
+                logIntern(LoggerLevel::ERROR, "server resume notifier operation failed: %s",
+                    log_get_masked_exception_summary(result.ex));
+            } else if (result.canceled) {
+                if (controller.running()) {
+                    logIntern(LoggerLevel::ERROR, "server resume notifier operation was canceled unexpectedly");
+                } else {
+                    logIntern(LoggerLevel::DEBUG,
+                        "server resume notifier operation canceled during I/O controller shutdown");
+                }
+            }
+            if (pending_server_resumes.size() > 0) {
+                EventNotifier next_n();
+                string next_owner = "http-server-resume:" + get_object_unique_hash(self);
+                try {
+                    armServerResumeNotifierLocked(next_n, next_owner);
+                    resume_notifier = next_n;
+                    resume_notifier_owner = next_owner;
+                    rearmed = next_n;
+                    need_renotify = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    logIntern(LoggerLevel::ERROR, "failed to re-arm server resume notifier after failure: %s",
+                        log_get_masked_exception_summary(ex));
+                }
+            }
+        }
+        if (need_renotify && rearmed) {
+            try {
+                rearmed.notify();
+            } catch () {
+            }
+        }
+    }
+
+    #! Runs on the host callback dispatcher thread when @ref resume_notifier fires (qore#9767)
+    private:internal drainServerResumes() {
+        *EventNotifier n;
+        {
+            AutoLock al(resume_notifier_lock);
+            n = resume_notifier;
+        }
+        if (!n) {
+            return;
+        }
+        try {
+            n.acknowledge();
+        } catch () {
+        }
+        while (True) {
+            *hash<QueueTryResult<auto>> qr;
+            try {
+                qr = pending_server_resumes.tryGet();
+            } catch () {
+                break;
+            }
+            if (!qr) {
+                break;
+            }
+            hash<auto> item = qr.value;
+            try {
+                resumeMultiplexedReading(item.op, item.uh, item.state);
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::DEBUG, "deferred server resume failed for %y: %s",
+                    item.uh, log_get_masked_exception_summary(ex));
+            }
+        }
+        bool need_renotify = False;
+        {
+            AutoLock al(resume_notifier_lock);
+            if (!stopping && resume_notifier) {
+                try {
+                    armServerResumeNotifierLocked(resume_notifier, resume_notifier_owner);
+                    if (pending_server_resumes.size() > 0) {
+                        need_renotify = True;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    remove resume_notifier;
+                    remove resume_notifier_owner;
+                    logIntern(LoggerLevel::ERROR, "failed to re-arm server resume notifier: %s",
+                        log_get_masked_exception_summary(ex));
+                }
+            }
+        }
+        if (need_renotify) {
+            try {
+                n.notify();
+            } catch () {
+            }
+        }
+    }
+
+    #! Cancels and clears the lazy host resume notifier on shutdown (qore#9767)
+    private:internal stopServerResumeNotifier() {
+        *string owner;
+        {
+            AutoLock al(resume_notifier_lock);
+            owner = remove resume_notifier_owner;
+            remove resume_notifier;
+        }
+        if (owner) {
+            try {
+                controller.cancelByOwner(owner);
+            } catch (hash<ExceptionInfo> ex) {
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "cancelling server resume notifier", ex);
+            }
+        }
+        try {
+            pending_server_resumes.clear();
+        } catch () {
+        }
     }
 
     #! Sets how the query values of the request targets that the diagnostics log are masked
@@ -2475,6 +2766,8 @@ public class HttpAsyncSocketIoController {
                 }
             }
         }
+        # Cancel the lazy host resume notifier (if any) before flushing callbacks (qore#9767)
+        stopServerResumeNotifier();
         # Signal persistent queues to exit their dedicated loops
         try {
             signalPersistentQueuesToClose();
@@ -7534,8 +7827,23 @@ public class HttpAsyncSocketIoController {
         # connection, route the request to it instead of the pool
         *code<nothing()> resume_reading;
         if (body_streaming) {
+            ensureServerResumeNotifier();
+            Mutex h3_resume_m();
+            Counter h3_resume_once(1);
             resume_reading = sub () {
-                resumeMultiplexedReading(h3op, uh, HttpConnectionState::Http3);
+                defer_thread_cancel(sub () {
+                    bool should_resume = False;
+                    {
+                        AutoLock al(h3_resume_m);
+                        if (h3_resume_once.getCount() > 0) {
+                            h3_resume_once.dec();
+                            should_resume = True;
+                        }
+                    }
+                    if (should_resume) {
+                        resumeMultiplexedReadingWithServerAuthority(h3op, uh, HttpConnectionState::Http3);
+                    }
+                });
             };
         }
         # also called for a request that has waited for a handler thread
@@ -12009,22 +12317,41 @@ public class HttpAsyncSocketIoController {
         # bounded body queue (qore#5859, qore#9399).
         *code<bool()> claim_body_resume;
         *code<nothing()> resume_body_once;
+        # Server-owned body Queue created on this trusted dispatch thread (and marked registered when the controller
+        # is host-owned) so sandboxed handlers of a registered server can obtain it via open_body_queue() and only
+        # read it, without pre-registering it on dispatch_h2op before the handler chooses open_body_queue() vs
+        # register_body_queue() (qore#9767).  Bounded by max_body_queue_size (default 64) so HTTP/2 stream
+        # flow-control backpressure bounds memory without blocking the I/O thread even if max_request_body_size is 0.
+        *Queue server_body_queue;
+        *Queue custom_body_queue;
+        *Counter body_queue_once;
+        *Mutex body_queue_m;
         if (body_streaming) {
+            ensureServerResumeNotifier();
+            server_body_queue = new Queue(max_body_queue_size);
+            body_queue_once = new Counter(1);
+            body_queue_m = new Mutex();
+            if (server_register_body_queue_call && !SandboxManager::isSandboxed()) {
+                SandboxManager::checkProcessWideRegistrationOf("HttpAsyncSocketIoController::body_queue",
+                    server_body_queue);
+            }
             Mutex body_resume_m();
-            bool body_resumed = False;
+            Counter body_resume_once(1);
             claim_body_resume = bool sub () {
                 AutoLock al(body_resume_m);
-                if (body_resumed) {
+                if (body_resume_once.getCount() == 0) {
                     return False;
                 }
-                body_resumed = True;
+                body_resume_once.dec();
                 return True;
             };
-            # also in a canceled thread: nobody else resumes the reading once it has been claimed
+            # also in a canceled thread: nobody else resumes the reading once it has been claimed; runs with the
+            # server's own authority so a sandboxed handler resuming the stream does not resubmit the connection
+            # operation under the handler's sandbox (qore#9767)
             resume_body_once = sub () {
                 defer_thread_cancel(sub () {
                     if (claim_body_resume()) {
-                        resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
+                        resumeMultiplexedReadingWithServerAuthority(dispatch_h2op, dispatch_uh,
                             HttpConnectionState::Http2);
                     }
                 });
@@ -12100,6 +12427,51 @@ public class HttpAsyncSocketIoController {
                 # "desc" keys.  Used by GrpcServerAsync for client-streaming /
                 # bidi and to drain the unary request body without the sync
                 # helper.
+                "open_body_queue": body_streaming ? Queue sub (*int max_size) {
+                    bool need_register = False;
+                    *Queue existing;
+                    {
+                        AutoLock al(body_queue_m);
+                        if (body_queue_once.getCount() == 0) {
+                            existing = custom_body_queue ?? server_body_queue;
+                        } else if (!SandboxManager::isSandboxed() && exists max_size
+                                && max_size != max_body_queue_size) {
+                            Queue q(max_size);
+                            dispatch_h2op.registerStreamQueue(dispatch_stream_id, q, NOTHING, True);
+                            custom_body_queue = q;
+                            body_queue_once.dec();
+                            existing = q;
+                        } else {
+                            body_queue_once.dec();
+                            need_register = True;
+                        }
+                    }
+                    if (existing) {
+                        resume_body_once();
+                        return existing;
+                    }
+                    if (need_register) {
+                        try {
+                            registerServerBodyQueue(dispatch_h2op, dispatch_stream_id, server_body_queue);
+                        } catch (hash<ExceptionInfo> ex) {
+                            {
+                                AutoLock al(body_queue_m);
+                                body_queue_once.inc();
+                            }
+                            rethrow;
+                        }
+                    }
+                    resume_body_once();
+                    return server_body_queue;
+                } : NOTHING,
+                "cancel_body_queue": body_streaming ? sub (string err, string desc) {
+                    Queue target;
+                    {
+                        AutoLock al(body_queue_m);
+                        target = custom_body_queue ?? server_body_queue;
+                    }
+                    cancelServerBodyQueue(target, err, desc);
+                } : NOTHING,
                 "register_body_queue": body_streaming ? sub (Queue q) {
                     dispatch_h2op.registerStreamQueue(dispatch_stream_id, q, NOTHING, True);
                     resume_body_once();
@@ -12301,6 +12673,13 @@ public class HttpAsyncSocketIoController {
                                     if (deferred) {
                                         deferred.release();
                                     }
+                                    if (*code<nothing(string, string)> cancel_bq
+                                            = conn_info.header_info.cancel_body_queue) {
+                                        try {
+                                            cancel_bq("HTTP2-REQUEST-ENDED",
+                                                sprintf("HTTP/2 request on stream %d has ended", dispatch_stream_id));
+                                        } catch () {}
+                                    }
                                     dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
                                 });
                             return;
@@ -12318,6 +12697,21 @@ public class HttpAsyncSocketIoController {
             place.handlerReturned();
         }
 
+        # Ends the server-owned body Queue for this stream so unread buffered chunks and the stream's registration
+        # are released when the handler finishes (before the response is submitted) as well as on every cleanup path
+        # (qore#9767); only created for body_streaming requests
+        *code<nothing()> end_body_queue;
+        if (body_streaming) {
+            end_body_queue = sub () {
+                if (*code<nothing(string, string)> cancel_bq = conn_info.header_info.cancel_body_queue) {
+                    try {
+                        cancel_bq("HTTP2-REQUEST-ENDED",
+                            sprintf("HTTP/2 request on stream %d has ended", dispatch_stream_id));
+                    } catch () {}
+                }
+            };
+        }
+
         # Releases the session's record of the stream once the request has been handled (as on HTTP/3): the session
         # keeps a stream that was dispatched with its headers for the handler until then, and the record of a reset by
         # the client for every stream, so without this a long-lived connection would keep one record for every request
@@ -12327,6 +12721,9 @@ public class HttpAsyncSocketIoController {
             defer_thread_cancel(sub () {
                 if (deferred) {
                     deferred.release();
+                }
+                if (end_body_queue) {
+                    end_body_queue();
                 }
                 try {
                     dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
@@ -12440,6 +12837,11 @@ public class HttpAsyncSocketIoController {
                     if (body_streaming) {
                         resume_body_once();
                     }
+                    # End the server-owned body Queue before submitting the response so unread chunks and the
+                    # registration are already released when the client receives the response (qore#9767)
+                    if (end_body_queue) {
+                        end_body_queue();
+                    }
                     handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
                         dispatch_stream_id, result, place);
                 } catch (hash<ExceptionInfo> ex) {
@@ -12454,6 +12856,9 @@ public class HttpAsyncSocketIoController {
                         }
                         logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 request stream=%d on %y: %s",
                             dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
+                        if (end_body_queue) {
+                            end_body_queue();
+                        }
                         if (body_streaming) {
                             resume_body_once();
                         }
@@ -16208,6 +16613,28 @@ hashdecl HttpReleasedSubmissionsInfo {
 
     #! the counts that were decremented, and that are incremented again afterwards
     list<Counter> released = ();
+}
+
+#! One-shot notifier poll op that drains server-authority multiplexed resumes on the host callback dispatcher (qore#9767)
+class HttpServerResumeNotifierOp inherits AsyncSocketIo::NotifierPollOperation {
+    private {
+        code<nothing()> on_signal;
+        code<nothing(hash<SocketPollResultInfo>)> on_end;
+    }
+
+    constructor(EventNotifier notifier, code<nothing()> on_signal,
+            code<nothing(hash<SocketPollResultInfo>)> on_end) : NotifierPollOperation(notifier) {
+        self.on_signal = on_signal;
+        self.on_end = on_end;
+    }
+
+    nothing onComplete(hash<SocketPollResultInfo> result) {
+        if (result.canceled || result.ex) {
+            on_end(result);
+            return;
+        }
+        on_signal();
+    }
 }
 
 } # namespace Priv
