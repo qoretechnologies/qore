@@ -61,14 +61,13 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
                 "display_name": "Submission ID",
                 "short_desc": "Get a specific submission by ID",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
-                "desc": "The unique ID of the submission to retrieve directly (bypasses formID requirement)",
+                "desc": "The unique ID of the submission to retrieve directly; the search needs no `formID` then",
             },
             "formID": <DataProviderOptionInfo>{
                 "display_name": "Form",
                 "short_desc": "The form to get submissions from",
-                "type": AbstractDataProviderType::get(StringType),
-                "desc": "The ID of the form to get submissions from",
-                "required": True,
+                "type": AbstractDataProviderType::get(StringOrNothingType),
+                "desc": "The ID of the form to get submissions from; required without a `submissionID`",
             },
             "filter": <DataProviderOptionInfo>{
                 "display_name": "Filter",
@@ -122,7 +121,7 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
         if (formID) {
             return sprintf("JotForm submissions for form %s", formID);
         }
-        return "JotForm submissions data provider (requires formID option)";
+        return "JotForm submissions data provider (requires the formID or the submissionID option)";
     }
 
     #! Returns the record type
@@ -148,10 +147,16 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
     }
 
     #! Searches for submissions
+    /** @throw JOTFORM-ERROR there is neither the ID of a submission nor the ID of a form, or the ID of the submission
+        is empty
+    */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        # Handle single-record lookup by submission ID
-        if (search_options.submissionID) {
+        # Handle single-record lookup by submission ID; an empty ID is not a search for all submissions of a form
+        if (exists search_options.submissionID) {
+            if (!trim(search_options.submissionID).val()) {
+                throw "JOTFORM-ERROR", "the ID of the submission (submissionID) is empty";
+            }
             hash<auto> response = doGet(sprintf("/submission/%s", search_options.submissionID));
             list<hash<auto>> records;
             if (response.content) {
@@ -162,8 +167,10 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
         }
 
         # Check for formID in search options if not set
-        string form_id = formID ?? search_options.formID;
-        @assert(form_id.val(), "formID is required to search submissions");
+        *string form_id = formID ?? search_options.formID;
+        if (!form_id.val()) {
+            throw "JOTFORM-ERROR", "the search needs the ID of a form (formID) or of a submission (submissionID)";
+        }
 
         hash<auto> params;
 

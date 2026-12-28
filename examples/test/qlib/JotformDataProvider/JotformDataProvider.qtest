@@ -73,6 +73,12 @@ class FakeJotformHandler inherits AbstractHttpRequestHandler {
         if (hdr.path == "form/F1/submissions" && hdr.method == "POST") {
             return makeResponse(200, {"responseCode": 200, "content": {"submissionID": "S1"}});
         }
+        if (hdr.path =~ /^form\/F1\/submissions(\?|$)/ && hdr.method == "GET") {
+            return makeResponse(200, {
+                "responseCode": 200,
+                "content": ({"id": "S1", "form_id": "F1"}, {"id": "S2", "form_id": "F1"}),
+            });
+        }
         if (hdr.path == "submission/S1" && hdr.method == "GET") {
             return makeResponse(200, {
                 "responseCode": 200,
@@ -345,6 +351,30 @@ public class JotformDataProviderTest inherits QUnit::Test {
         assertEq("GET", handler.requests[0].method);
         assertRegex("^user/forms\\?", handler.requests[0].path);
         assertEq("test-key", handler.requests[0].apikey);
+
+        # a submission is found with its ID alone, as the action gives it
+        handler.requests = ();
+        AbstractDataProvider submissions = provider.getChildProviderPath(DataProviderActionCatalog::getAppActionEx(
+            JotformDataProvider::AppName, "get-submission").path);
+        *hash<auto> submission = submissions.searchSingleRecordWithOptions({"submissionID": "S1"});
+        assertEq({"id": "S1", "form_id": "F1", "status": "ACTIVE"}, submission{"id", "form_id", "status"});
+        assertEq(("GET submission/S1",), (map $1.method + " " + $1.path, handler.requests));
+        assertEq("test-key", handler.requests[0].apikey);
+        # an ID that does not exist
+        assertThrows("REST-RESPONSE-ERROR", \submissions.searchSingleRecordWithOptions(),
+            ({"submissionID": "missing"},));
+        # the submissions of a form
+        handler.requests = ();
+        assertEq(("S1", "S2"), (map $1.id, submissions.searchRecordsWithOptions({"formID": "F1"})));
+        assertRegex("^form/F1/submissions", handler.requests[0].path);
+        # no value is no search for all submissions
+        handler.requests = ();
+        foreach hash<auto> options in ({}, {"submissionID": NOTHING}, {"submissionID": ""}, {"submissionID": " "},
+                {"submissionID": "", "formID": "F1"}, {"formID": ""}) {
+            assertThrows("JOTFORM-ERROR", "submissionID", \submissions.searchSingleRecordWithOptions(), (options,),
+                sprintf("%y", options));
+        }
+        assertEq((), handler.requests);
 
         # a submission is deleted
         handler.requests = ();
