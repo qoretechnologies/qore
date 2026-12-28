@@ -33,7 +33,15 @@ class ServerLateReleaseChild {
         server.setDefaultHandler("late", new LateReleaseHandler());
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         *Socket client;
-        if ((shift ARGV) == "connection") {
+        string state = shift ARGV;
+        if (state =~ /^stop/) {
+            # another listener, so that the stop of one is not that of the last
+            int id = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).id;
+            LateReleaseStore::set(new LateReleaseCall(server, state, state =~ /ID/ ? id : NOTHING));
+            print("end of the program\n");
+            return;
+        }
+        if (state == "connection") {
             client = new Socket();
             client.connect("127.0.0.1:" + port, HangGuard);
             client.send("GET / HTTP/1.1\r\nHost: test\r\n\r\n");

@@ -230,7 +230,8 @@ source in qlib:
 - a string that names `ServerFrameMarker` fails (a dynamic reference, as `call_static_method()` takes); in the server
   modules' sources a dynamic call of a static method (`call_static_method()`, `call_static_method_args()`,
   `Program::callStaticMethod()`) and a class lookup by a name that is not a string literal (`Class::forName()`) fail
-  too, as a name built at run time is not visible to the check
+  too, as a name built at run time is not visible to the check; only `SandboxManager::createTrustedBuildCall()` and
+  `SandboxManager::createSystemThreadCall()` can be called with their names as string literals
 - comments, string contents and regular expression literals are skipped; a closure's header may contain hash
   literals (parameter defaults)
 

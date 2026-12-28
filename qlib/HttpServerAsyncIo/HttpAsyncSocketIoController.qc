@@ -1333,7 +1333,7 @@ public class HttpAsyncSocketIoController {
                     # stopped accepting (whose target was deleted, for example) ends when its sessions have ended,
                     # and may have ended already: it is not waited for then (see markH3OperationEnded(), qore#8016)
                     if (!listener_states{i.key}.h3_op_ended) {
-                        h3_drain_tokens{i.key} = new HttpDrainToken(drain_conns);
+                        h3_drain_tokens{i.key} = HttpDrainToken::make(drain_conns);
                     }
                     if (ls) {
                         push h3_socks, ls;
@@ -1423,7 +1423,7 @@ public class HttpAsyncSocketIoController {
             }
             push conn_keys, uh;
             if (!ci.drain_token) {
-                ci.drain_token = new HttpDrainToken(c);
+                ci.drain_token = HttpDrainToken::make(c);
                 (connections{uh} @= (draining ? withDrainToken(uh, ci) : ci));
             } else if (!ci.drain_token.counts(c)) {
                 # the token is shared by every copy of the entry
@@ -1718,7 +1718,7 @@ public class HttpAsyncSocketIoController {
                 break;
         }
         if (!ci.drain_token) {
-            ci.drain_token = connections{uh}.drain_token ?? new HttpDrainToken();
+            ci.drain_token = connections{uh}.drain_token ?? HttpDrainToken::make();
         }
         addDrainCountersUnlocked(ci.drain_token, lds, uh);
         return ci;
@@ -2849,9 +2849,12 @@ public class HttpAsyncSocketIoController {
             # this background thread still holds them and their hashes (qore#10250).  Each release has its own on_exit
             # block declared after w.setDone() (LIFO) so w.setDone() always runs even if stop_logger's or pool's
             # destructor throws.
-            on_exit {
+            # in every case, or waitPoolStop() waits without end: also if this thread is canceled, or if the sandboxed
+            # code that stops the controller, whose sandbox this thread and the wait object belong to, is interrupted
+            # (qore#10329)
+            on_exit defer_thread_cancel(sub () {
                 (remove w).setDone();
-            }
+            });
             on_exit {
                 remove pool;
             }
@@ -4313,7 +4316,7 @@ public class HttpAsyncSocketIoController {
                 *HttpListenerDrainState lds = listener_states{lhash};
                 # an operation that has ended already is not waited for (qore#8016)
                 if (linfo.http_version == HttpVersionMode::H3 && lds && !lds.h3_token && !lds.h3_op_ended) {
-                    lds.h3_token = new HttpDrainToken(lds.drain_conns);
+                    lds.h3_token = HttpDrainToken::make(lds.drain_conns);
                     ++h3_stop_tokens;
                 }
             }
@@ -15100,10 +15103,48 @@ class HttpDrainToken {
         list<Counter> exempt_cs = ();
     }
 
+    private:internal {
+        #! makes a token that belongs to the module, whoever calls make()
+        /** Created when the module is initialized; nothing if it was initialized by code that cannot create it
+        */
+        static *code make_call = HttpDrainToken::initMakeCall();
+    }
+
     constructor(*Counter c) {
         if (c) {
             add(c);
         }
+    }
+
+    #! Returns a new token; tokens are only made here
+    /** An object belongs to the code that makes it: if that code is sandboxed and is interrupted, the methods of the
+        object fail from then on in every thread.  The thread that makes a token is often the one that stops the server
+        or the listener, while the threads that serve the connection use the token (qore#10329)
+    */
+    static HttpDrainToken make(*Counter c) {
+        # nothing also if the static variables of the module were released when the program ends
+        *code make = make_call;
+        HttpDrainToken rv = make ? make() : new HttpDrainToken();
+        if (c) {
+            # not in the build: the counter can belong to code of another isolation domain than the caller's
+            rv.add(c);
+        }
+        return rv;
+    }
+
+    private:internal static *code initMakeCall() {
+        try {
+            # by name: a direct call is refused when the module is parsed, if it is loaded with restrictions
+            return call_static_method("SandboxManager", "createTrustedBuildCall", \HttpDrainToken::makeIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    private:internal static HttpDrainToken makeIntern() {
+        return new HttpDrainToken();
     }
 
     #! Counts the connection for another drain; the controller's lock must be held
