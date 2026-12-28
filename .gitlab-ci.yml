@@ -571,7 +571,7 @@ early-checks:
 test-tsan-ubuntu-amd64:
   extends: .parallel-tests
   stage: test
-  timeout: 60 minutes
+  timeout: 105 minutes
   needs: [resolve-qore-test-base-images, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
