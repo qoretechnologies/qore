@@ -1993,10 +1993,12 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
     */
     final markIoEnded() {
         Mutex io_mutex_pin = io_mutex;
-        AutoLock al(io_mutex_pin);
-        io_ended = True;
-        io_pending = True;
-        io_cond.broadcast();
+        defer_thread_cancel(sub () {
+            AutoLock al(io_mutex_pin);
+            io_ended = True;
+            io_pending = True;
+            io_cond.broadcast();
+        });
     }
 
     #! Waits until the connection has ended, or until the deadline

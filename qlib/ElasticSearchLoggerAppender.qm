@@ -401,8 +401,10 @@ class BulkQueue {
             return;
         }
         on_exit active.done();
-        AutoLock al(m);
-        events -= batch.lines.size();
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            events -= batch.lines.size();
+        });
     }
 
     #! Removes all batches that wait; returns the number of events in them and in those being sent
@@ -441,10 +443,12 @@ class BulkQueue {
 
     #! Gives a claim back without a look at the batches
     dropSender(int claim) {
-        AutoLock al(m);
-        if (sender == claim) {
-            sender = 0;
-        }
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            if (sender == claim) {
+                sender = 0;
+            }
+        });
     }
 
     #! To be called before the thread waits for all batches: it must not wait for work that only it would do

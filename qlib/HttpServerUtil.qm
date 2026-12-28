@@ -9545,11 +9545,11 @@ public class AbstractHttpRequestHandler {
         and by the server when a persistent connection ends.
     */
     clearPersistentThread() {
-        {
+        defer_thread_cancel(sub () {
             _persistent_mutex.lock();
             on_exit _persistent_mutex.unlock();
             remove _persistent_threads{string(gettid())};
-        }
+        });
         unregisterPersistentThread();
     }
 
@@ -10103,11 +10103,11 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
         # only the callback that this handler registered is called, never one that another handler registered on the
         # same thread (issue #6847)
         *code c;
-        {
+        defer_thread_cancel(sub () {
             _persistent_mutex.lock();
             on_exit _persistent_mutex.unlock();
             c = remove _persistent_notifications{string(gettid())};
-        }
+        });
         if (c) {
             try {
                 c();
