@@ -581,12 +581,14 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         hash<auto> l = addListener(server);
         Counter client = startHeldRequest(handler, l.port);
         Counter waits(1);
-        HttpAsyncSocketIoController::dbgSetStopPhaseHook(sub (HttpAsyncSocketIoController ctrl, string phase) {
-            if (phase == "pool-thread-tried" && waits.getCount()) {
-                waits.dec();
-            }
-        });
-        on_exit HttpAsyncSocketIoController::dbgSetStopPhaseHook();
+        # called by name, as a release build of the library has no such method
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook",
+            sub (HttpAsyncSocketIoController ctrl, string phase) {
+                if (phase == "pool-thread-tried" && waits.getCount()) {
+                    waits.dec();
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook");
         Queue errors();
         handler.at_end = sub () {
             try {
