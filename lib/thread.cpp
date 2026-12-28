@@ -2488,6 +2488,11 @@ public:
     //! the limit that the floor of a destructor at the stack limit replaced, and the floor (qore#6861)
     size_t destructor_floor_old_limit = 0;
     size_t destructor_floor_limit = 0;
+    //! the number of frames of calls into sandboxes when the floor was set (see qore_sandbox_leave_stack())
+    size_t destructor_floor_frames = 0;
+    //! the limit moved for a deferred deletion, and the limit that it replaced (see QoreElidedStackHelper)
+    size_t elided_limit = 0;
+    size_t elided_old_limit = 0;
     //! the exit blocks that run because of the stack limit (see qore_exit_block_check_stack()): their number, the
     //! failures since the outermost one started, and the innermost one
     unsigned exit_block_depth = 0;
@@ -5573,31 +5578,89 @@ size_t linux_get_stack_start_pos() {
 }
 #endif
 
+//! Returns the stack left above \a limit at \a pos
+static inline size_t stack_left(size_t pos, size_t limit) {
+#ifdef STACK_DIRECTION_DOWN
+    return pos > limit ? pos - limit : 0;
+#else
+    return limit > pos ? limit - pos : 0;
+#endif
+}
+
+//! Returns the limit that leaves \a bytes at \a pos; never 0, which means no limit
+static inline size_t stack_limit_at(size_t pos, size_t bytes) {
+#ifdef STACK_DIRECTION_DOWN
+    return pos > bytes ? pos - bytes : 1;
+#else
+    return pos < SIZE_MAX - bytes ? pos + bytes : SIZE_MAX;
+#endif
+}
+
+//! Returns the limit of the running calls that \a limit stands for: that of the thread or of a call into a sandbox
+/** The limit in force can be one that replaced it: the floor of a destructor, the limit of an exit block, or the one
+    moved for a deferred deletion.  Each can have replaced another one, so all are looked up until none matches; called
+    only where a stack check fails.  Addresses can be equal by chance, so the number of steps is limited: a wrong result
+    gives no more stack, as the limits of the calls into sandboxes hold in any case
+    (QoreSandboxBudgetStack::getExitBlockStepLimit())
+*/
+static size_t call_stack_limit(const ThreadData* td, size_t limit) {
+    for (unsigned i = 0; i < 8; ++i) {
+        size_t replaced = limit;
+        // a floor without a slice is equal to the limit that it replaced (see QoreExitBlockStackHelper::leave())
+        if (td->destructor_floor_limit && limit == td->destructor_floor_limit
+            && limit != td->destructor_floor_old_limit) {
+            replaced = td->destructor_floor_old_limit;
+        } else if (td->elided_limit && limit == td->elided_limit) {
+            replaced = td->elided_old_limit;
+        } else if (td->exit_block) {
+            replaced = td->exit_block->getReplacedLimit(limit);
+        }
+        if (replaced == limit) {
+            break;
+        }
+        limit = replaced;
+    }
+    return limit;
+}
+
+//! Returns the stack limit of the running calls: that in force, or the one that it has replaced
+static inline size_t call_stack_limit(const ThreadData* td) {
+    return call_stack_limit(td, td->stack_limit);
+}
+
 #if QORE_DESTRUCTOR_STACK_SLICE > 0
+//! Gets the floor for a destructor where \a limit is in force (see destructor_stack_floor)
+/** @return false if there is no slice: a sandbox's limit does not allow it, or that of another call is as near
+*/
+static bool get_destructor_floor(const ThreadData* td, size_t limit, size_t& floor) {
+    floor = stack_limit_at(limit, QORE_DESTRUCTOR_STACK_SLICE);
+    return td->sandbox_budgets.getExitBlockStepLimit(td->current_pgm, call_stack_limit(td, limit), floor,
+            true) && stack_left(limit, floor);
+}
+
 // sets the floor for a destructor whose stack check failed (see destructor_stack_floor, qore#6861) and returns true if
-// the stack position is above it; called by the failing stack checks only, so that a destructor costs nothing more
+// the stack position is above it; called by the failing stack checks only
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool destructor_stack_floor(ThreadData* td, size_t pos, size_t reserve) {
     // only while a destructor runs, and once: the destructors that it runs share the floor
     unsigned depth = q_object_destructor_depth();
     if (!depth || q_destructor_floor_depth() || !td->stack_limit) {
         return false;
     }
-    // a sandbox's stack is never extended: not in a call into a sandbox with a stack size limit, whatever the
-    // object, whether its limit is the limit in force or not (a deferred deletion's elided stack moves the limit, and
-    // a call that starts with less stack left than its limit does not apply it), nor where a sandbox's stack is closed
-    if (td->sandbox_budgets.isStackLost() || td->sandbox_budgets.isStackLimitLost()
-        || td->sandbox_budgets.hasStackBudget()) {
+    // no slice where a sandbox's stack is closed, nor for the code of a sandbox that a destructor called: only for a
+    // destructor that was called in the innermost call into a sandbox with a stack size limit
+    if (td->sandbox_budgets.isIsolationRefused() || td->sandbox_budgets.isStackLost()
+        || td->sandbox_budgets.isStackLimitLost()
+        || (td->sandbox_budgets.hasStackBudget() && depth <= td->sandbox_budgets.getEntryDestructorDepth())) {
         return false;
     }
     size_t old_limit = td->stack_limit;
-#ifdef STACK_DIRECTION_DOWN
-    size_t floor = old_limit > QORE_DESTRUCTOR_STACK_SLICE ? old_limit - QORE_DESTRUCTOR_STACK_SLICE : 1;
-#else
-    size_t floor = old_limit < SIZE_MAX - QORE_DESTRUCTOR_STACK_SLICE ? old_limit + QORE_DESTRUCTOR_STACK_SLICE
-        : SIZE_MAX;
-#endif
+    size_t floor;
+    if (!get_destructor_floor(td, old_limit, floor)) {
+        return false;
+    }
     td->destructor_floor_old_limit = old_limit;
     td->destructor_floor_limit = floor;
+    td->destructor_floor_frames = td->sandbox_budgets.frameCount();
     td->setStackLimit(floor);
     q_set_destructor_floor_depth(depth);
 #ifdef STACK_DIRECTION_DOWN
@@ -5607,11 +5670,6 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool destructor_stack_floor(ThreadD
 #endif
 }
 #endif
-
-//! Returns the stack limit of the running calls: that in force, or the one that an exit block's limit has replaced
-static inline size_t call_stack_limit(const ThreadData* td) {
-    return td->exit_block ? td->exit_block->getReplacedLimit(td->stack_limit) : td->stack_limit;
-}
 
 //! Raises the exception of a call whose stack is beyond the thread's limit
 /** A sandbox call can have tightened the limit (see qore_sandbox_tighten_stack()), or closed the stack because its
@@ -5774,24 +5832,6 @@ int check_stack_reserve(ExceptionSink* xsink, size_t reserve) {
     return raise_stack_limit(xsink, td);
 }
 
-//! Returns the stack left above \a limit at \a pos
-static inline size_t stack_left(size_t pos, size_t limit) {
-#ifdef STACK_DIRECTION_DOWN
-    return pos > limit ? pos - limit : 0;
-#else
-    return limit > pos ? limit - pos : 0;
-#endif
-}
-
-//! Returns the limit that leaves \a bytes at \a pos; never 0, which means no limit
-static inline size_t stack_limit_at(size_t pos, size_t bytes) {
-#ifdef STACK_DIRECTION_DOWN
-    return pos > bytes ? pos - bytes : 1;
-#else
-    return pos < SIZE_MAX - bytes ? pos + bytes : SIZE_MAX;
-#endif
-}
-
 constinit thread_local unsigned q_exit_blocks_running = 0;
 
 // the check of qore_exit_block_check_stack() where the reserve is not left
@@ -5945,7 +5985,8 @@ QORE_INTERN_NOINLINE void QoreExitBlockStackHelper::leave() {
             // a destructor that this block runs in got its floor in the block: it goes on without the block's limit
             bool in_force = td->stack_limit == td->destructor_floor_limit;
             td->destructor_floor_old_limit = saved_limit;
-            td->destructor_floor_limit = stack_limit_at(saved_limit, QORE_DESTRUCTOR_STACK_SLICE);
+            size_t floor;
+            td->destructor_floor_limit = get_destructor_floor(td, saved_limit, floor) ? floor : saved_limit;
             if (in_force) {
                 td->setStackLimit(td->destructor_floor_limit);
             }
@@ -6071,6 +6112,29 @@ void qore_sandbox_restore_stack(size_t saved) {
 #endif
 }
 
+void qore_sandbox_leave_stack(size_t applied, size_t saved, size_t frame_count) {
+#ifdef QORE_MANAGE_STACK
+    ThreadData* td = thread_data.get();
+    if (applied) {
+        td->setStackLimit(saved);
+    }
+#if QORE_DESTRUCTOR_STACK_SLICE > 0
+    // the frames end before the destructor that made them is noted as ended (RObject::DestructorRunHelper), and between
+    // the parts of an object of classes of a sandbox and of the host, each of which can have the slice
+    if (td->destructor_floor_limit && frame_count <= td->destructor_floor_frames) {
+        if (applied) {
+            td->destructor_floor_old_limit = td->destructor_floor_limit = 0;
+            q_set_destructor_floor_depth(0);
+        } else {
+            // the limit that the floor replaced holds after the frame as well; a frame that takes its place is newer
+            // than the floor
+            td->destructor_floor_frames = frame_count - 1;
+        }
+    }
+#endif
+#endif
+}
+
 bool q_thread_stack_smaller_than_default() {
 #ifdef QORE_MANAGE_STACK
     ThreadData* td = thread_data.get();
@@ -6105,6 +6169,8 @@ QoreElidedStackHelper::QoreElidedStackHelper(size_t elided) {
         return;
     }
     old_limit = td->stack_limit;
+    old_elided_limit = td->elided_limit;
+    old_elided_old_limit = td->elided_old_limit;
 #ifdef STACK_DIRECTION_DOWN
     // a limit beyond the stack's start makes every check fail, as the recursion would have
     td->setStackLimit(elided > SIZE_MAX - old_limit ? SIZE_MAX : old_limit + elided);
@@ -6112,6 +6178,12 @@ QoreElidedStackHelper::QoreElidedStackHelper(size_t elided) {
     // a limit of zero means no limit: the recursion would have exceeded the limit anywhere
     td->setStackLimit(elided >= old_limit ? 1 : old_limit - elided);
 #endif
+    // the limit that this one replaced, if it was moved already: deletion loops do not nest, but the helper does not
+    // depend on it
+    if (!td->elided_limit || old_limit != td->elided_limit) {
+        td->elided_old_limit = old_limit;
+    }
+    td->elided_limit = td->stack_limit;
     shifted = true;
 #endif
 }
@@ -6119,7 +6191,10 @@ QoreElidedStackHelper::QoreElidedStackHelper(size_t elided) {
 QoreElidedStackHelper::~QoreElidedStackHelper() {
 #ifdef QORE_MANAGE_STACK
     if (shifted) {
-        thread_data.get()->setStackLimit(old_limit);
+        ThreadData* td = thread_data.get();
+        td->setStackLimit(old_limit);
+        td->elided_limit = old_elided_limit;
+        td->elided_old_limit = old_elided_old_limit;
     }
 #endif
 }
@@ -6478,6 +6553,9 @@ QoreProgramDeletionBudgetScope::QoreProgramDeletionBudgetScope(qore_program_priv
         if (creator) {
             t->sandbox_budgets.enter(t->tid, creator, this);
         }
+        // code of the Program that one of the sandboxes governs, and code of the other one that it calls, can attach
+        // them one by one
+        t->sandbox_budgets.separateEntries(this);
         t->sandbox_budgets.captureOwner(this, budgets);
     } catch (std::bad_alloc&) {
         // each entry has budgets of its own then
@@ -6528,6 +6606,8 @@ QoreObjectDestructorBudgets::QoreObjectDestructorBudgets(const QoreSandboxProven
     if (!t || t->sandbox_provenance != &provenance || t->sandbox_budgets.inBuild()) {
         return;
     }
+    // also if the frames are replaced below: this destructor is the code of the entry, and did not call it
+    ON_BLOCK_EXIT([t, &provenance]() { t->sandbox_budgets.noteDestructorEntry(&provenance); });
     // in a deletion of a Program of the object's sandbox, the sandbox part runs under the deletion's budgets instead
     // of budgets of its own: one budget, so that its end is one end for the object and the deletion (also for a CPU
     // limit, whose budgets would otherwise expire one after the other); the budgets of the helper are on the top of
@@ -6581,6 +6661,7 @@ void QoreObjectDestructorBudgets::enterPartIntern(const qore_class_private& cls)
     }
     // the budgets of the part that ends are on the top of the stack: the code that ran under them left its own
     td->sandbox_budgets.leave(td->tid, helper);
+    ON_BLOCK_EXIT([this]() { td->sandbox_budgets.noteDestructorEntry(helper); });
     in_host = host;
     if (!host) {
         // the sandbox part goes on with what is left of its budgets: spent stays spent
@@ -12616,6 +12697,21 @@ QORE_INTERN_NOINLINE void ProgramThreadCountContextHelper::enterSandboxBudgets(T
     if (creator) {
         td->sandbox_budgets.enter(td->tid, *creator, this);
     }
+    // the creator's sandbox that the call of a builtin method of the Program entered (see
+    // QoreCallerSandboxHelper::applyProvenance()), if that method makes this entry: not one that was entered before,
+    // whose code called the method
+    if (!td->receiver_provenance.empty()) {
+        const ThreadData::ReceiverProvenance& call = td->receiver_provenance.back();
+        if (call.frame == td->sandbox_provenance && call.call_loc && call.call_loc
+                == td->current_stack_location.load(std::memory_order_relaxed)) {
+            td->sandbox_budgets.joinEntry(this, call.frame, *own, *creator);
+        }
+    }
+}
+
+void ProgramThreadCountContextHelper::noteDestructorEntryIntern() {
+    assert(ctx_td == thread_data.get());
+    ctx_td->sandbox_budgets.noteDestructorEntry(this);
 }
 
 void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionSink* xsink, QoreProgram* pgm,
@@ -22413,7 +22509,7 @@ QoreSandboxContextHelper::QoreSandboxContextHelper(const QoreSandboxContext& ctx
         }
         active = true;
         // the operation continues the call that started it, under the same budgets and isolation
-        td->sandbox_budgets.attach(td->tid, ctx.budgets, this, ctx.in_build, ctx.isolation);
+        td->sandbox_budgets.attach(td->tid, ctx.budgets, this, ctx.in_build, ctx.isolation, true);
     }
 }
 
@@ -22552,7 +22648,7 @@ QoreInheritedSandboxHelper::QoreInheritedSandboxHelper(const QoreSandboxContext*
         }
         active = true;
         // the thread continues the call that started it, under the same budgets
-        td->sandbox_budgets.attach(td->tid, ctx->budgets, this, ctx->in_build, ctx->isolation);
+        td->sandbox_budgets.attach(td->tid, ctx->budgets, this, ctx->in_build, ctx->isolation, true);
     }
 }
 
@@ -22718,7 +22814,7 @@ QoreSandboxCaptureHelper::QoreSandboxCaptureHelper(const QoreSandboxCapture& cap
         active = true;
         // the task continues the call that submitted it, under the same budgets
         td->sandbox_budgets.attach(td->tid, capture.ctx->budgets, this, capture.ctx->in_build,
-            capture.ctx->isolation);
+            capture.ctx->isolation, true);
     }
 }
 

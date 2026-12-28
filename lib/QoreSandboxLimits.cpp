@@ -1199,7 +1199,7 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
                 accounts_add_own(member);
             }
             if (index < floor.frames) {
-                frames.push_back({budget, owner, true, 0, 0, 0, nullptr, false, false});
+                frames.push_back({budget, owner, true, 0, 0, 0, nullptr, false, false, q_object_destructor_depth()});
                 budget->ref();
             }
         }
@@ -1212,7 +1212,7 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
         carrier->caller_carrier = caller_code || outer_caller;
         carrier->build_own_carrier = build_own;
         charge = nullptr;
-        frames.push_back({carrier, owner, false, 0, 0, 0, nullptr, false, false});
+        frames.push_back({carrier, owner, false, 0, 0, 0, nullptr, false, false, q_object_destructor_depth()});
     } catch (std::bad_alloc&) {
         if (charge) {
             charge->deref();
@@ -1246,7 +1246,7 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
 }
 
 void QoreSandboxBudgetStack::pushFrame(QoreSandboxCallBudget* budget, const void* owner) {
-    frames.push_back({budget, owner, false, 0, 0, 0, nullptr, false, false});
+    frames.push_back({budget, owner, false, 0, 0, 0, nullptr, false, false, q_object_destructor_depth()});
     Frame& frame = frames.back();
     if (budget->stack_bytes > 0) {
         frame.applied_stack_limit = qore_sandbox_tighten_stack(budget->stack_bytes, frame.saved_stack_limit,
@@ -1265,9 +1265,7 @@ QoreSandboxCallBudget* QoreSandboxBudgetStack::popFrame() {
     if (frame.charge_set) {
         qore_sb_set_charge(frame.saved_charge);
     }
-    if (frame.applied_stack_limit) {
-        qore_sandbox_restore_stack(frame.saved_stack_limit);
-    }
+    qore_sandbox_leave_stack(frame.applied_stack_limit, frame.saved_stack_limit, frames.size());
     QoreSandboxCallBudget* budget = frame.budget;
     frames.pop_back();
     return budget;
@@ -1290,6 +1288,9 @@ static QoreSandboxCharge* qore_sandbox_new_charge(QoreSandboxManager* sm) {
     }
     return charge;
 }
+
+//! the number of the last entry into a sandbox with a limit (see QoreSandboxCallBudget::entry_id)
+static std::atomic<uint64_t> qore_sandbox_entry_count{0};
 
 void QoreSandboxBudgetStack::startBudget(int tid, QoreSandboxManager* sm, int64 limit_ms, int64 cpu_limit_ms,
         int64 stack_bytes, int64 memory_limit, const void* owner) {
@@ -1316,6 +1317,11 @@ void QoreSandboxBudgetStack::startBudget(int tid, QoreSandboxManager* sm, int64 
         lose(tid, owner, kinds, limit_ms, cpu_limit_ms, stack_bytes, memory_limit);
         return;
     }
+    // the budgets that one entry starts (for a Program's own sandbox, for that of the code that created it, for each
+    // member of a composition) have one number
+    budget->entry_id = !frames.empty() && frames.back().owner == owner && !frames.back().attached
+            && !frames.back().shared && frames.back().budget->entry_id
+        ? frames.back().budget->entry_id : qore_sandbox_entry_count.fetch_add(1, std::memory_order_relaxed) + 1;
     try {
         pushFrame(budget, owner);
     } catch (std::bad_alloc&) {
@@ -1330,7 +1336,7 @@ void QoreSandboxBudgetStack::startBudget(int tid, QoreSandboxManager* sm, int64 
 }
 
 void QoreSandboxBudgetStack::attach(int tid, const QoreSandboxBudgetList& budgets, const void* owner,
-        bool in_build, QoreSandboxIsolation* iso) {
+        bool in_build, QoreSandboxIsolation* iso, bool continued) {
     if (refused_owner) {
         return;
     }
@@ -1389,6 +1395,8 @@ void QoreSandboxBudgetStack::attach(int tid, const QoreSandboxBudgetList& budget
             lose(tid, owner, budget);
             return;
         }
+        frames.back().attached = true;
+        frames.back().continued = continued;
         budget->ref();
         if (budget->isTimed() && QoreSandboxBudgetTimer::attach(budget, tid, false) != QoreSandboxBudgetTimer::ATTACHED) {
             popFrame()->deref();
@@ -1692,25 +1700,119 @@ static bool qore_program_runs_in_entry(QoreProgram* pgm, const QoreSandboxManage
     return qore_sandbox_is_caller(*own, sm) || qore_sandbox_is_caller(*creator, sm);
 }
 
-bool QoreSandboxBudgetStack::getExitBlockStepLimit(QoreProgram* running, size_t current,
-        size_t& limit) const {
+void QoreSandboxBudgetStack::joinEntry(const void* owner, const void* call, const QoreSandboxManager* own,
+        const QoreSandboxManager* creator) {
+    // the frames above those that are not a part of the current code (firstOwnFrame())
+    const size_t first = firstOwnFrame();
+    size_t entry = frames.size();
+    while (entry > first && frames[entry - 1].owner == owner) {
+        --entry;
+    }
+    if (entry == frames.size()) {
+        // the thread was in all sandboxes of the Program already
+        return;
+    }
+    if (entry == first || frames[entry - 1].owner != call || frames[entry - 1].attached) {
+        return;
+    }
+    const QoreSandboxCallBudget* below = frames[entry - 1].budget;
+    if (below->carrier || (!qore_sandbox_is_caller(own, below->manager)
+        && !qore_sandbox_is_caller(creator, below->manager))) {
+        return;
+    }
+    for (size_t i = entry; i < frames.size(); ++i) {
+        // nothing has captured the budgets that this entry started yet
+        if (!frames[i].attached && !frames[i].shared) {
+            frames[i].budget->entry_id = below->entry_id;
+        }
+    }
+}
+
+void QoreSandboxBudgetStack::separateEntries(const void* owner) {
+    for (auto i = frames.rbegin(), e = frames.rend(); i != e && i->owner == owner; ++i) {
+        // a budget that was attached is shared already
+        if (!i->attached && !i->shared) {
+            i->budget->entry_id = qore_sandbox_entry_count.fetch_add(1, std::memory_order_relaxed) + 1;
+        }
+    }
+}
+
+void QoreSandboxBudgetStack::noteDestructorEntry(const void* owner) {
+    unsigned depth = q_object_destructor_depth();
+    assert(depth);
+    for (auto i = frames.rbegin(), e = frames.rend(); i != e && i->owner == owner; ++i) {
+        i->destructor_depth = depth - 1;
+        i->destructor = true;
+    }
+}
+
+bool QoreSandboxBudgetStack::isSameEntry(const Frame& below, const Frame& above) {
+    // the entries that one destructor makes: into the sandbox of the code that created the object, and into the
+    // Program of the class
+    if (above.destructor && below.destructor && above.destructor_depth == below.destructor_depth) {
+        return true;
+    }
+    const bool same_id = above.budget->entry_id && above.budget->entry_id == below.budget->entry_id;
+    if (above.owner == below.owner) {
+        // a continuation attaches the budgets of all calls of the thread that started it: the number tells them apart
+        return same_id || !above.continued;
+    }
+    // a call of a Program's method and the entry that it makes (see joinEntry()); a budget that was started before can
+    // be attached by different calls, or be that of the call of a trusted build (see enterInBuild())
+    return same_id && !above.attached && !above.shared;
+}
+
+size_t QoreSandboxBudgetStack::findInnermostEntry(size_t first) const {
+    assert(first < frames.size());
+    size_t entry = frames.size() - 1;
+    while (entry > first && isSameEntry(frames[entry - 1], frames[entry])) {
+        --entry;
+    }
+    return entry;
+}
+
+bool QoreSandboxBudgetStack::getExitBlockStepLimit(QoreProgram* running, size_t current, size_t& limit,
+        bool destructor) const {
     // the init closure of a module is not a part of the entries below its floor
     size_t first = firstOwnFrame();
-    const Frame* innermost = nullptr;
+    // the first one that tightened the limit saved the thread's own
+    const Frame* outer = nullptr;
     for (size_t i = first; i < frames.size(); ++i) {
-        if (!frames[i].applied_stack_limit) {
-            continue;
+        if (frames[i].applied_stack_limit) {
+            outer = &frames[i];
+            break;
         }
-        // the first one that tightened the limit saved the thread's own
-        if (frames[i].saved_stack_limit != current) {
-            innermost = &frames.back();
-            if (innermost->budget->carrier || innermost->applied_stack_limit != current
+    }
+    const bool in_force = outer && outer->saved_stack_limit != current;
+    // the first frame of the innermost entry, if its limits do not hold; none otherwise
+    size_t entry = frames.size();
+    if (first < frames.size() && (in_force || destructor)) {
+        // an entry has a frame for each sandbox that governs the Program (its own one and that of the code that
+        // created it, and each member of a composition), and the frame that the call of the Program's method made
+        // (see joinEntry()): the last one that tightened the limit has it
+        const size_t innermost_entry = findInnermostEntry(first);
+        const Frame* innermost = nullptr;
+        bool carrier = false;
+        for (size_t n = frames.size(); n > innermost_entry; --n) {
+            const Frame& frame = frames[n - 1];
+            if (frame.budget->carrier) {
+                carrier = true;
+                break;
+            }
+            if (!innermost && frame.applied_stack_limit) {
+                innermost = &frame;
+            }
+        }
+        if (in_force) {
+            if (carrier || !innermost || innermost->applied_stack_limit != current
                 // code of another sandbox, which the thread was in before: the limit is not that of its own call
                 || (running && !qore_program_runs_in_entry(running, innermost->budget->getManager()))) {
                 return false;
             }
+            entry = innermost_entry;
+        } else if (!carrier && (!running || qore_program_runs_in_entry(running, frames.back().budget->getManager()))) {
+            entry = innermost_entry;
         }
-        break;
     }
     // ... but the loader's code that it calls is
     for (size_t i = first; i < frames.size(); ++i) {
@@ -1719,12 +1821,10 @@ bool QoreSandboxBudgetStack::getExitBlockStepLimit(QoreProgram* running, size_t 
             break;
         }
     }
-    for (size_t i = first; i < frames.size(); ++i) {
-        const Frame& frame = frames[i];
-        if (!frame.own_stack_limit || &frame == innermost) {
-            continue;
+    for (size_t i = first; i < entry; ++i) {
+        if (frames[i].own_stack_limit) {
+            limit = qore_sandbox_tighter_stack(limit, frames[i].own_stack_limit);
         }
-        limit = qore_sandbox_tighter_stack(limit, frame.own_stack_limit);
     }
     return true;
 }

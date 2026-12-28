@@ -1384,9 +1384,9 @@
       @ref remove "remove" and @ref delete "delete" operators on a member of an object reached through a member of the
       object itself, as in <tt>t.o = t; t.o += {"a": 2};</tt>
       (<a href="https://github.com/qoretechnologies/qore/issues/7107">issue 7107</a>)
-    - the destructor of an object released at the stack limit runs on a slice of the stack reserved below the limit, and
-      that of a builtin class at any limit, with one exception; it raised \c STACK-LIMIT-EXCEEDED and did not run, so
-      that a file, lock or connection stayed open (see @ref destructors_at_stack_limit "destructors at the stack limit";
+    - the destructor of an object released at the stack limit, also at that of a sandbox, runs on a slice of the stack
+      reserved below the limit, and that of a builtin class at any limit, with one exception; it did not run, so that a
+      file, lock or connection stayed open (see @ref destructors_at_stack_limit "destructors at the stack limit";
       <a href="https://github.com/qoretechnologies/qore/issues/6861">issue 6861</a>)
     - the text that the library appends to the description of an exception (such as the command of a failed
       @ref Qore::Program::issueModuleCmd() "module command", cut at its first end of line or 200 characters) is

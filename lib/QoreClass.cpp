@@ -20838,6 +20838,7 @@ void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreOb
         qore_class_private::get(thisclass), ct, false, nullptr, pgm_ctx, nullptr, nullptr,
         ct == CT_BUILTIN ? QCEF_BUILTIN_DESTRUCTOR : 0, true);
     if (*xsink) return;
+    ceh.noteDestructorEntry();
 
     DESMV_const(variant)->evalDestructor(thisclass, self, rc, xsink);
 }
