@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.46
+%requires(reexport) DataProvider >= 3.63
 %requires Logger >= 1.7
 %requires(reexport) LinearRestClient
 # masks the request and response data in debug output
@@ -39,7 +39,7 @@
 module LinearDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Linear issue tracking services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -852,6 +852,9 @@ printf("Created issue: %s\n", issue.identifier);
     @endcode
 
     @section lineardataproviderrelnotes Release Notes
+
+    @subsection lineardataproviderv1_5 LinearDataProvider v1.5
+    - the triggers for issues watch the team of their form; before, they always watched all public teams
 
     @subsection lineardataproviderv1_4 LinearDataProvider v1.4
     - single-record update and delete operations on comment, cycle, issue, label, and project data providers now

@@ -84,7 +84,8 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) : LinearDataProviderBase(options) {
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions,
+            DataProviderDataContextHelper::getOptions(ConstructorOptions, options));
         if (copts.teamId) {
             teamId = copts.teamId;
         }
@@ -95,7 +96,8 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
 
     #! Creates the object with a REST client
     constructor(LinearRestClient::LinearRestClientIo rest, *hash<auto> options) : LinearDataProviderBase(rest) {
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions,
+            DataProviderDataContextHelper::getOptions(ConstructorOptions, options));
         if (copts.teamId) {
             teamId = copts.teamId;
         }

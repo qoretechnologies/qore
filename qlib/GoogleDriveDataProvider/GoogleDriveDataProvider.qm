@@ -691,6 +691,7 @@ module GoogleDriveDataProvider {
 
     @subsection googledrivedataprovider_v1_5 GoogleDriveDataProvider v1.5
     - the triggers use the poll interval of their form; before, they always used the default interval
+    - the triggers watch the folder and the shared drive of their form; before, they always watched My Drive
 
     @subsection googledrivedataprovider_v1_4 GoogleDriveDataProvider v1.4
     - files are downloaded and exported as the bytes that Google Drive sends, whatever their content type is; a file or

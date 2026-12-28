@@ -99,6 +99,7 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
         addTestCase("the options of the constructor", \constructorOptionsTest());
         addTestCase("the values of the action", \actionValuesTest());
         addTestCase("an option goes before the value of the action", \optionFirstTest());
+        addTestCase("the options with the values of the action", \getOptionsTest());
         set_return_value(main());
     }
 
@@ -195,6 +196,28 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
 
         # the constructor with the interval does not use the values of the action
         assertEq(30, (new FixedWatch()).getPollIntervalSeconds());
+    }
+
+    getOptionsTest() {
+        hash<auto> declared = {"bucket": {}, "prefix": {}, "recursive": {}};
+        assertEq(NOTHING, DataProviderDataContextHelper::getOptions(declared));
+        assertEq({"bucket": "a"}, DataProviderDataContextHelper::getOptions(declared, {"bucket": "a"}));
+
+        DataProviderDataContextHelper dch({"bucket": "b", "recursive": False, "connection": "x"});
+        # only the declared options are taken from the action
+        assertEq({"bucket": "b", "recursive": False}, DataProviderDataContextHelper::getOptions(declared));
+        # a given option goes first, and one without a value is not given
+        assertEq({"bucket": "a", "recursive": False}, DataProviderDataContextHelper::getOptions(declared,
+            {"bucket": "a"}));
+        assertEq({"bucket": "b", "recursive": True}, DataProviderDataContextHelper::getOptions(declared,
+            {"bucket": NOTHING, "recursive": True}));
+        # the given options are kept, also those that are not declared
+        assertEq({"bucket": "b", "recursive": False, "rest": 1}, DataProviderDataContextHelper::getOptions(declared,
+            {"rest": 1}));
+        {
+            DataProviderDataContextHelper other("text");
+            assertEq({"prefix": "p"}, DataProviderDataContextHelper::getOptions(declared, {"prefix": "p"}));
+        }
     }
 }
 

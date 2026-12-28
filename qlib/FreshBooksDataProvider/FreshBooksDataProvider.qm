@@ -1945,6 +1945,7 @@ module FreshBooksDataProvider {
 
     @subsection freshbooksdataproviderv1_7 FreshBooksDataProvider v1.7
     - the triggers use the poll interval of their form; before, they always used the default interval
+    - the triggers watch the account of their form; before, they always watched the account of the connection
 
     @subsection freshbooksdataproviderv1_6 FreshBooksDataProvider v1.6
     - the types of the replies accept fields that they do not name, in nested records as well, as the service can add

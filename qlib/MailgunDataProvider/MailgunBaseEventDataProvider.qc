@@ -59,8 +59,11 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
     constructor(MailgunRestClient::MailgunRestClientIo rest, *string api_domain, *hash<auto> options)
             : MailgunDataProviderBase(rest, api_domain) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", LocalOptions, options);
-        if (copts.domain) {
-            domain = copts.domain.value ?? copts.domain;
+        # the domain of the action goes before the one of the connection; the form of an action names it "api_domain"
+        copts = DataProviderDataContextHelper::getOptions({"domain": True, "api_domain": True}, copts);
+        auto id = copts.domain ?? copts.api_domain;
+        if (id) {
+            domain = id.value ?? id;
         } else {
             domain = api_domain;
         }

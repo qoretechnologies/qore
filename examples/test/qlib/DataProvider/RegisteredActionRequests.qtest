@@ -48,6 +48,9 @@ class ServiceHandler inherits AbstractHttpRequestHandler {
 
         #! the answers of the case: the end of the address, or the method of a JSON-RPC request -> the answer
         hash<auto> answers = {};
+
+        #! gets an element for each request received, so that a test can wait for the requests of another thread
+        Queue arrived();
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -84,6 +87,7 @@ class ServiceHandler inherits AbstractHttpRequestHandler {
             "authorization": hdr.authorization,
             "body": data_received,
         };
+        arrived.push(True);
         if (rpc) {
             return answer(rpcAnswer(data_received.id, answers{rpc} ?? {}));
         }
@@ -95,6 +99,14 @@ class ServiceHandler inherits AbstractHttpRequestHandler {
     }
 
     private static hash<HttpResponseInfo> answer(auto data_sent) {
+        # a text is the answer as it is
+        if (data_sent.typeCode() == NT_STRING) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeXml},
+                "body": data_sent,
+            };
+        }
         return <HttpResponseInfo>{
             "code": 200,
             "hdr": {"Content-Type": MimeTypeJson},
@@ -103,9 +115,23 @@ class ServiceHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Keeps the events of a trigger
+class EventCollector inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events += {"event": event_id, "data": data_};
+    }
+}
+
 /** Sends the requests of registered actions as an application does: the connection is made from the type that the
     application is registered with, the data provider comes from the connection and the path of the action, and the
     request has the options of the form.  The service is a local server with HTTPS.
+
+    A trigger gets the options of its form only as the context of the thread that makes its data provider.  The context
+    is gone when the trigger is started, and it asks the service in a thread of its own.
 */
 public class RegisteredActionRequestsTest inherits QUnit::Test {
     public {
@@ -115,6 +141,15 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             "FHIR": "FhirRestDataProvider",
             "MCP": "McpClientDataProvider",
             "VertexAI": "VertexAiDataProvider",
+            "AmazonS3": "AwsS3DataProvider",
+            "UnstructuredIo": "UnstructuredDataProvider",
+        };
+
+        #! The options of connections that sign in with OAuth2
+        const OAuth2Options = {
+            "oauth2_client_id": "app7",
+            "oauth2_client_secret": "invented",
+            "token": "invented",
         };
 
         #! The connections: application -> scheme (default: the one that the application is registered with), path, opts
@@ -129,6 +164,22 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             "Lemlist": {"path": "/api", "opts": {"apikey": "invented"}},
             # the location of the key file is added in createConnection()
             "VertexAI": {"opts": {"gcp_project_id": "p7", "gcp_region": "europe-west3"}},
+            "AmazonS3": {
+                "opts": {"aws_keyid": "invented", "aws_secret": "invented", "aws_region": "eu-central-1"},
+            },
+            "Dropbox": {"opts": OAuth2Options},
+            "FreshBooks": {"opts": OAuth2Options + {"account_id": "own"}},
+            "GoogleDrive": {"opts": OAuth2Options},
+            "Linear": {"path": "/graphql", "opts": OAuth2Options},
+            "LinkedInOrganizations": {"opts": OAuth2Options},
+            # the connection has a domain of its own
+            "Mailgun": {"opts": {"apikey": "invented", "api_domain": "own.example.com"}},
+            "Square": {"path": "/v2", "opts": OAuth2Options},
+            "UnstructuredIo": {"opts": {"apikey": "invented"}},
+            "Wave": {"path": "/graphql/public", "opts": OAuth2Options},
+            "ZohoBooks": {"path": "/books/v3", "opts": OAuth2Options},
+            "ZohoInventory": {"path": "/inventory/v1", "opts": OAuth2Options},
+            "ZohoInvoice": {"path": "/invoice/v3", "opts": OAuth2Options},
         };
 
         #! The capability statement of the FHIR server
@@ -271,6 +322,121 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                 "body": {"query": {"match": {"title": "notes"}}},
             },
         );
+
+        #! The triggers: application, action, options of the form, the answers, and the request with the form's values
+        /** The elements \c query and \c body have the parts of the request that come from the form.  \c required is set
+            for a trigger that cannot be made without them.  The element \c identity has the values that belong to the
+            stored position of the trigger, \c events the data that the webhook of the trigger gets, and \c delivered
+            the number of events that the form lets through
+        */
+        const Triggers = (
+            {
+                "app": "AmazonS3", "action": "new-or-updated-file",
+                "options": {"bucket": "b7", "prefix": "in/", "max_scan_keys": 10, "poll_interval": 900},
+                "required": True,
+                "answers": {
+                    "b7": "<?xml version=\"1.0\"?><ListBucketResult><IsTruncated>false</IsTruncated>"
+                        "</ListBucketResult>",
+                },
+                "method": "GET", "path": "b7", "query": {"list-type": "2", "prefix": "in/"},
+                "identity": {"bucket": "b7", "prefix": "in/"},
+            },
+            {
+                "app": "Dropbox", "action": "new-file",
+                "options": {"path": "/in", "recursive": False, "poll_interval": 900},
+                "answers": {"2/files/list_folder": {"entries": (), "cursor": "c1", "has_more": False}},
+                "method": "POST", "path": "2/files/list_folder", "body": {"path": "/in", "recursive": False},
+                "identity": {"path": "/in", "recursive": False},
+            },
+            {
+                "app": "FreshBooks", "action": "invoice-created",
+                "options": {"account_id": "a7", "poll_interval": 900},
+                "answers": {
+                    "accounting/account/a7/invoices/invoices": {"response": {"result": {"invoices": ()}}},
+                    "accounting/account/own/invoices/invoices": {"response": {"result": {"invoices": ()}}},
+                },
+                "method": "GET", "path": "accounting/account/a7/invoices/invoices",
+                "identity": {"account_id": "a7"},
+            },
+            {
+                "app": "GoogleDrive", "action": "new-file",
+                "options": {"folder_id": "f7", "drive_id": "d7", "poll_interval": 900},
+                "answers": {
+                    "drive/v3/changes/startPageToken": {"startPageToken": "1"},
+                    "drive/v3/changes": {"newStartPageToken": "1", "changes": ()},
+                },
+                "method": "GET", "path": "drive/v3/changes/startPageToken", "query": {"driveId": "d7"},
+                "identity": {"drive": "d7", "folder_id": "f7"},
+            },
+            {
+                "app": "Linear", "action": "issue-created", "options": {"teamId": "t7"},
+                "answers": {"graphql": {"data": {"webhookCreate": {"success": True, "webhook": {"id": "h7"}}}}},
+                "method": "POST", "path": "graphql", "body": {"variables": {"input": {"teamId": "t7"}}},
+                "events": (
+                    {"type": "Issue", "action": "create", "data": {"id": "i1", "team": {"id": "t7"}}},
+                    {"type": "Issue", "action": "create", "data": {"id": "i2", "team": {"id": "t8"}}},
+                ),
+                "delivered": 1,
+            },
+            {
+                "app": "LinkedInOrganizations", "action": "new-post",
+                "options": {"organization": "77", "poll_interval": 900},
+                "required": True,
+                "answers": {"rest/dmaFeedContentsExternal": {"elements": (), "metadata": {}}},
+                "method": "GET", "path": "rest/dmaFeedContentsExternal",
+                "query": {"author": "urn:li:organization:77"},
+                "identity": {"organization": "77"},
+            },
+            {
+                "app": "Mailgun", "action": "delivered", "options": {"api_domain": "mail.example.com"},
+                "method": "POST", "path": "v3/domains/mail.example.com/webhooks",
+            },
+            {
+                "app": "Square", "action": "new-events",
+                "options": {"event_types": ("payment.created",), "poll_interval": 900},
+                "answers": {"v2/events": {"events": ()}},
+                "method": "POST", "path": "v2/events",
+                "body": {"query": {"filter": {"event_types": ("payment.created",)}}},
+                "identity": {"event_types": ("payment.created",)},
+            },
+            {
+                "app": "UnstructuredIo", "action": "job-finished",
+                "options": {"workflow_id": "w7", "poll_interval": 900},
+                "answers": {"api/v1/jobs/": ()},
+                "method": "GET", "path": "api/v1/jobs/", "query": {"workflow_id": "w7"},
+                "identity": {"workflow_id": "w7"},
+            },
+            {
+                # the webhook is registered in Wave itself, so the trigger makes no request
+                "app": "Wave", "action": "invoice-created", "options": {"businessId": "b7"},
+                "events": (
+                    {"event": "invoice.created", "business_id": "b7", "data": {"id": "i1"}},
+                    {"event": "invoice.created", "business_id": "b8", "data": {"id": "i2"}},
+                ),
+                "delivered": 1,
+            },
+            {
+                "app": "ZohoBooks", "action": "new-invoice",
+                "options": {"organization_id": "o7", "poll_interval": 900},
+                "answers": {"books/v3/invoices": {"code": 0, "invoices": ()}},
+                "method": "GET", "path": "books/v3/invoices", "query": {"organization_id": "o7"},
+                "identity": {"organization_id": "o7"},
+            },
+            {
+                "app": "ZohoInventory", "action": "new-item",
+                "options": {"organization_id": "o7", "poll_interval": 900},
+                "answers": {"inventory/v1/items": {"code": 0, "items": ()}},
+                "method": "GET", "path": "inventory/v1/items", "query": {"organization_id": "o7"},
+                "identity": {"organization_id": "o7"},
+            },
+            {
+                "app": "ZohoInvoice", "action": "new-invoice",
+                "options": {"organization_id": "o7", "poll_interval": 900},
+                "answers": {"invoice/v3/invoices": {"code": 0, "invoices": ()}},
+                "method": "GET", "path": "invoice/v3/invoices", "query": {"organization_id": "o7"},
+                "identity": {"organization_id": "o7"},
+            },
+        );
     }
 
     private {
@@ -280,17 +446,32 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
         #! the directory with the invented key file for the applications of Google
         TmpDir tmp();
         string key_file;
+
+        #! the code that gets the data of a webhook, for each webhook that a trigger has made
+        list<code> webhooks = ();
     }
 
     constructor() : QUnit::Test("RegisteredActionRequests", "1.0", \ARGV) {
         foreach hash<auto> c in (Cases) {
             addTestCase(sprintf("%s: %s%s", c.app, c.action, c.name ? ", " + c.name : ""), \requestTest(), (c,));
         }
+        foreach hash<auto> c in (Triggers) {
+            addTestCase(sprintf("%s: %s", c.app, c.action), \triggerTest(), (c,));
+        }
+        addTestCase("the comparison of the parts of a request", \differencesTest());
         set_return_value(main());
     }
 
     globalSetUp() {
         if (!TlsClientOptionsServer::unavailable()) {
+            # the webhooks of the triggers: the test calls their code itself
+            DataProviderWebhook::registerWebhookApis(
+                hash<auto> sub (hash<auto> config) {
+                    webhooks += config.callback;
+                    return {"url": "https://hooks.example.invalid/7", "ctx": webhooks.size()};
+                },
+                sub (hash<auto> info) {}
+            );
             server = new TlsClientOptionsServer(handler);
             key_file = tmp.path + "/key.json";
             File f();
@@ -319,7 +500,9 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             "url": regex_subst(server.url, "^https", scheme) + (con.path ?? ""),
             "opts": con.opts + {"ssl_ca_file": server.pki.ca_file}
                 + (key_text ? {"gcp_sa_json": ReadOnlyFile::readTextFile(key_file)}
-                    : info.options.gcp_sa_json_path ? {"gcp_sa_json_path": key_file} : NOTHING),
+                    : info.options.gcp_sa_json_path ? {"gcp_sa_json_path": key_file} : NOTHING)
+                # the address of another service of the same application
+                + (info.options.platform_url ? {"platform_url": server.url} : NOTHING),
         });
     }
 
@@ -370,5 +553,124 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             }
         }
         throw "TEST-ERROR", sprintf("%s/%s: an action with code %d", action.app, action.action, action.action_code);
+    }
+
+    #! Starts the trigger with the options, and returns what it did
+    /** @return a hash with the keys \c requests, \c delivered (the number of events), \c interval, and \c identity
+    */
+    private hash<auto> runTrigger(hash<auto> c, *hash<auto> options) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(c.app, c.action);
+        handler.requests = ();
+        handler.arrived.clear();
+        handler.answers = c.answers ?? {};
+        webhooks = ();
+        AbstractConnection conn = createConnection(c.app);
+        AbstractDataProvider prov = conn.getDataProvider(action.subtype);
+        {
+            # the options are the context only while the data provider is made
+            DataProviderDataContextHelper dch(options);
+            prov = prov.getChildProviderPath(action.path);
+        }
+
+        EventCollector collector();
+        Observable trigger = cast<Observable>(prov);
+        trigger.registerObserver(collector);
+        trigger.observersReady();
+        {
+            on_exit trigger.stopEvents();
+            if (c.path) {
+                handler.arrived.get(20s);
+            }
+            foreach hash<auto> data_sent in (c.events) {
+                map call_function($1, data_sent), webhooks;
+            }
+        }
+        return {
+            "requests": handler.requests,
+            "delivered": collector.events.size(),
+            "interval": prov instanceof AbstractWatchDataProviderBase
+                ? cast<AbstractWatchDataProviderBase>(prov).getPollIntervalSeconds() : NOTHING,
+            "identity": prov instanceof AbstractWatchDataProviderBase
+                ? cast<AbstractWatchDataProviderBase>(prov).getWatchStreamIdentity() : NOTHING,
+        };
+    }
+
+    #! Returns the parts of the request that are not as in the case
+    private static list<string> getRequestDifferences(hash<auto> c, *hash<auto> request) {
+        list<string> rv = ();
+        if (!c.path) {
+            return rv;
+        }
+        if (request.path != c.path) {
+            rv += sprintf("address: %y", request.path);
+        }
+        if (c.query) {
+            rv += getDifferences(c.query, parse_uri_query("?" + request.query).params, "query");
+        }
+        if (c.body) {
+            rv += getDifferences(c.body, request.body, "body");
+        }
+        return rv;
+    }
+
+    #! Returns the parts of a value that are missing or different in another one, which can have more
+    private static list<string> getDifferences(auto expected, auto actual, string name) {
+        if (expected.typeCode() != NT_HASH) {
+            return expected === actual ? () : (sprintf("%s: %y", name, actual),);
+        }
+        list<string> rv = ();
+        foreach hash<auto> i in (expected.pairIterator()) {
+            rv += getDifferences(i.value, actual.typeCode() == NT_HASH ? actual{i.key} : NOTHING, name + "." + i.key);
+        }
+        return rv;
+    }
+
+    differencesTest() {
+        assertEq((), getDifferences({"a": 1}, {"a": 1, "b": 2}, "x"));
+        assertEq((), getDifferences({"a": {"b": ("c",)}}, {"a": {"b": ("c",), "d": 1}}, "x"));
+        assertEq(("x.a: 2",), getDifferences({"a": 1}, {"a": 2}, "x"));
+        assertEq(("x.a.b: null",), getDifferences({"a": {"b": 1}}, {"a": "text"}, "x"));
+        assertEq(("x.a: null",), getDifferences({"a": 1}, NOTHING, "x"));
+        assertEq(("query.a: null",), getRequestDifferences({"path": "p", "query": {"a": "1"}}, {"path": "p"}));
+        assertEq(("address: \"q\"",), getRequestDifferences({"path": "p"}, {"path": "q"}));
+    }
+
+    private triggerTest(hash<auto> c) {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+        load_module(ModuleMap{c.app} ?? c.app + "DataProvider");
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(c.app, c.action);
+        assertEq((), keys (c.options - keys action.options), "options that the form does not have");
+
+        # with the values of the form
+        hash<auto> result = runTrigger(c, c.options);
+        if (c.path) {
+            assertEq(c.method, result.requests[0].method, "method");
+        }
+        assertEq((), getRequestDifferences(c, result.requests[0]), "request");
+        assertEq(c.delivered ?? 0, result.delivered, "events");
+        assertEq(c.options.poll_interval, result.interval, "poll interval");
+        if (c.identity) {
+            assertEq((), getDifferences(c.identity, result.identity, "identity"), "identity");
+        }
+
+        # without them, or with empty fields, the trigger is another one
+        if (c.required) {
+            return;
+        }
+        foreach *hash<auto> options in ((NOTHING, map {$1: NOTHING}, keys c.options)) {
+            hash<auto> other = runTrigger(c, options);
+            if (c.path) {
+                assertNeq((), getRequestDifferences(c, other.requests[0]), "request without values");
+            }
+            assertEq(c.events.size(), other.delivered, "events without values");
+            assertNeq(c.options.poll_interval ?? 0, other.interval, "poll interval without a value");
+            if (c.identity) {
+                # what a trigger without values has stored stays valid
+                *hash<auto> identity = map {$1: other.identity{$1}}, keys c.identity, other.identity{$1}.val();
+                assertNeq(c.identity, identity, "identity without values");
+            }
+        }
     }
 }

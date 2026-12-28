@@ -118,14 +118,14 @@ public class DropboxWatchDataProviderBase inherits DropboxDataProviderBase,
     constructor(DropboxRestClient::DropboxRestClientIo rest, *hash<auto> options)
             : DropboxDataProviderBase(rest),
               AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
-        setWatchOptions(options);
+        setWatchOptions(DataProviderDataContextHelper::getOptions(CommonWatchOptions, options));
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options, hash<string, hash<DataProviderOptionInfo>> con_opts = CommonWatchOptions)
             : DropboxDataProviderBase(options, con_opts),
               AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
-        setWatchOptions(options);
+        setWatchOptions(DataProviderDataContextHelper::getOptions(CommonWatchOptions, options));
     }
 
     #! Applies the watch-specific options

@@ -2439,6 +2439,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" have a constructor
       that takes the options of the provider with the default and the shortest polling interval.  It uses the values of
       the action that the provider is made for if the options have no polling interval or start date
+    - added
+      @ref DataProvider::DataProviderDataContextHelper::getOptions() "DataProviderDataContextHelper::getOptions()",
+      which returns the options of a provider with the values of the action that it is made for
 
     @section dataprovider_v3_61 DataProvider v3.61
     - the threads of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" belong to the code that created

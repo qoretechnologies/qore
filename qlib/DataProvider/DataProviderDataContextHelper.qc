@@ -57,6 +57,45 @@ public class DataProviderDataContextHelper {
         return exists Priv::DataCtxSlot ? SandboxManager::getScopedThreadValue(Priv::DataCtxSlot) : NOTHING;
     }
 
+    #! Returns the options of a provider with the values of the action that it is made for
+    /** A provider with a path gets no options from its parent when it is made for an action.  It takes the values of
+        the options that it declares from the context, so it works as the form of the action says.
+
+        @param declared the options that the provider declares; only these are taken from the context
+        @param options the options that the provider was created with; they go before the values of the context.  An
+        option without a value is not given
+
+        @return the options, or @ref NOTHING if there are none.  A value of the context that is empty (@ref NULL or an
+        empty string) is left out
+
+        @par Example
+        @code{.py}
+constructor(RestClientIo::RestClientIo rest, *hash<auto> options) {
+    options = DataProviderDataContextHelper::getOptions(ConstructorOptions, options);
+    folder = options.folder;
+}
+        @endcode
+
+        @since DataProvider 3.63
+    */
+    static *hash<auto> getOptions(hash<auto> declared, *hash<auto> options) {
+        *hash<auto> values = DataProviderDataContextHelper::getHash();
+        hash<auto> rv = {};
+        foreach string key in (keys declared) {
+            auto value = options{key} ?? values{key};
+            if (exists value && value !== NULL && value !== "") {
+                rv{key} = value;
+            }
+        }
+        # the options that are not declared are for the caller to check
+        foreach hash<auto> i in (options.pairIterator()) {
+            if (exists i.value && !rv.hasKey(i.key)) {
+                rv{i.key} = i.value;
+            }
+        }
+        return rv ? rv : NOTHING;
+    }
+
     static *hash<auto> getHash() {
         auto val = exists Priv::DataCtxSlot ? SandboxManager::getScopedThreadValue(Priv::DataCtxSlot) : NOTHING;
         return val.typeCode() == NT_HASH ? val : NOTHING;

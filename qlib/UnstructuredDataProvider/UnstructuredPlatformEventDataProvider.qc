@@ -131,14 +131,14 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
     constructor(*UnstructuredRestClient::UnstructuredPlatformRestClientIo rest, *hash<auto> options)
             : AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
         self.rest = rest;
-        workflow_id = options.workflow_id;
+        workflow_id = DataProviderDataContextHelper::getOptions(ConstructorOptions, options).workflow_id;
     }
 
     #! Creates the object from options alone
     constructor(*hash<auto> options)
             : AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
         rest = options.platformclient;
-        workflow_id = options.workflow_id;
+        workflow_id = DataProviderDataContextHelper::getOptions(ConstructorOptions, options).workflow_id;
     }
 
     #! Stops the polling thread
@@ -157,6 +157,14 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
     #! The job listing is not ordered, so the watch orders the records itself
     string getSourceOrdering() {
         return WSO_UNKNOWN;
+    }
+
+    #! Returns the configuration that defines which jobs this provider follows
+    /** Another workflow is another feed, so it starts a new cursor
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        return AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl()
+            + (workflow_id.val() ? {"workflow_id": workflow_id} : {});
     }
 
     #! Returns the event fired for a finished job

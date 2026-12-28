@@ -34,6 +34,13 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
 
         #! Constructor options for watch providers
         const WatchConstructorOptions = BaseConstructorOptions + {
+            "organization_id": <DataProviderOptionInfo>{
+                "display_name": "Organization",
+                "short_desc": "Zoho Books organization",
+                "type": AbstractDataProviderTypeMap."*softstring",
+                "desc": "The ID of the organization to watch; without it, the requests have the "
+                    "organization of the REST client, if it has one",
+            },
             "poll_interval": <DataProviderOptionInfo>{
                 "display_name": "Poll interval",
                 "short_desc": "How often to poll for new records (seconds)",
@@ -50,10 +57,29 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
         };
     }
 
+    private {
+        #! The organization to watch; if not set, the organization of the REST client is used
+        /** The ID is kept here and given to each request, because the REST client can be shared with other providers
+        */
+        *string watch_organization_id;
+    }
+
     #! Creates the object with a REST client
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest, *hash<auto> options)
             : ZohoBooksDataProviderBase(rest),
               AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
+        *softstring id = DataProviderDataContextHelper::getOptions(WatchConstructorOptions, options).organization_id;
+        if (id.val()) {
+            watch_organization_id = id;
+        }
+    }
+
+    #! Returns the configuration that defines which records this provider follows
+    /** Another organization is another feed, so it starts a new cursor
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        return AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl()
+            + (watch_organization_id ? {"organization_id": watch_organization_id} : {});
     }
 
     #! Destructor - stops the polling thread
@@ -87,7 +113,8 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
         list<hash<auto>> records = ();
         int page = 1;
         while (True) {
-            hash<auto> response = doGet(getResourcePath(), getQueryParams() + {"page": page});
+            hash<auto> response = doGet(getResourcePath(), getQueryParams() + {"page": page},
+                watch_organization_id);
             list<auto> batch = response{getResourceKey()} ?? ();
             records += batch;
             if (!batch || !response.page_context.has_more_page || reachedCursor(batch, since)) {
@@ -160,7 +187,7 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
             };
             # the example data is requested once, without retries
             hash<auto> response = DataProviderRetryUtil::runWithoutRetries(hash<auto> sub () {
-                return doGet(getResourcePath(), params);
+                return doGet(getResourcePath(), params, watch_organization_id);
             });
             list<auto> records = response{getResourceKey()} ?? ();
             if (records) {

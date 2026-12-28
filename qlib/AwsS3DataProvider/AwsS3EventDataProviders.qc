@@ -310,11 +310,11 @@ public class AwsS3WatchObjectsDataProvider inherits AwsS3WatchDataProviderBase {
 
     constructor(AwsRestClient::AwsRestClientIo rest, bool path_style = True, *hash<auto> options)
             : AwsS3WatchDataProviderBase(rest, path_style, options) {
-        setWatchOptions(options);
+        setWatchOptions(DataProviderDataContextHelper::getOptions(WatchOptions, options));
     }
 
     constructor(*hash<auto> options) : AwsS3WatchDataProviderBase(options, WatchOptions) {
-        setWatchOptions(options);
+        setWatchOptions(DataProviderDataContextHelper::getOptions(WatchOptions, options));
     }
 
     string getName() { return ProviderInfo.name; }

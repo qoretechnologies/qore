@@ -483,6 +483,7 @@ list<hash<auto>> active = map $1, workflows.searchRecords({"status": "active"});
     - the trigger uses the poll interval and the start date of its form; before, it always used the default
       interval and started at the current time.  A trigger that was saved with a start date delivers the jobs
       since that date once
+    - the trigger reports the jobs of the workflow of its form; before, it always reported those of all workflows
 
     @subsection UnstructuredDataProviderv1_3 UnstructuredDataProvider v1.3
     - added the \c parse action, and \c page_count in the responses of the partition actions; hosted deployments parse

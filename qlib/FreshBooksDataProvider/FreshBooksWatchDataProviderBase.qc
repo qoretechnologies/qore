@@ -62,9 +62,18 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
     constructor(FreshBooksRestClient::FreshBooksRestClientIo rest, *hash<auto> options)
             : FreshBooksDataProviderBase(rest),
               AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
-        if (options.account_id.val()) {
-            watch_account_id = options.account_id.toString();
+        auto account_id = DataProviderDataContextHelper::getOptions(WatchConstructorOptions, options).account_id;
+        if (account_id.val()) {
+            watch_account_id = account_id.toString();
         }
+    }
+
+    #! Returns the configuration that defines which records this provider follows
+    /** Another account is another feed, so it starts a new cursor
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        return AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl()
+            + (watch_account_id ? {"account_id": watch_account_id} : {});
     }
 
     #! Destructor - stops the polling thread

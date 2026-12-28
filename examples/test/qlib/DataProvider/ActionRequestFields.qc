@@ -189,9 +189,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             "JotForm": {
                 "get-submission": "the form does not have the form ID that the search requires (qorus#3258)",
             },
-            "LinkedInOrganizations": {
-                "new-post": "the trigger does not get the organization of the form (qorus#3258)",
-            },
             "Mailgun": {
                 "permanent_fail": "the path of the action has no data provider (qorus#3258)",
                 "temporary_fail": "the path of the action has no data provider (qorus#3258)",
@@ -262,38 +259,12 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             and one that does not exist any more, is a failure until it is removed from this list
         */
         const OpenTriggerOptions = {
-            "AmazonS3": {
-                "new-or-updated-file": ("bucket", "prefix", "max_scan_keys"),
-            },
-            "Dropbox": {
-                "file-modified": ("path", "recursive", "max_tracked_entries"),
-                "new-file": ("path", "recursive", "max_tracked_entries"),
-                "new-folder": ("path", "recursive", "max_tracked_entries"),
-            },
-            "FreshBooks": {
-                "client-created": ("account_id",),
-                "estimate-created": ("account_id",),
-                "expense-created": ("account_id",),
-                "invoice-created": ("account_id",),
-                "payment-created": ("account_id",),
-            },
-            "GoogleDrive": {
-                "new-file": ("folder_id", "drive_id"),
-                "new-folder": ("folder_id", "drive_id"),
-            },
-            "Linear": {
-                "issue-created": ("teamId",),
-                "issue-updated": ("teamId",),
-            },
             "ServerSentEvents": {
                 "msg-received": (
                     "connect_timeout", "data", "headers", "http_version", "last_event_id", "logger",
                     "max_redirects", "password", "proxy", "reconnect", "method", "body", "asyncapi",
                     "asyncapi_channel", "timeout", "token", "token_type", "url", "username", "sseclient"
                 ),
-            },
-            "Square": {
-                "new-events": ("event_types",),
             },
             # nothing registers a webhook for these triggers yet, so they get no events
             "Tableau": {
@@ -306,42 +277,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             },
             "Tally": {
                 "form-submission": ("poll_interval",),
-            },
-            "UnstructuredIo": {
-                "job-finished": ("workflow_id",),
-            },
-            "Wave": {
-                "invoice-created": ("businessId",),
-            },
-            "ZohoBooks": {
-                "new-bill": ("organization_id",),
-                "new-customer": ("organization_id",),
-                "new-estimate": ("organization_id",),
-                "new-expense": ("organization_id",),
-                "new-invoice": ("organization_id",),
-                "new-item": ("organization_id",),
-                "new-payment": ("organization_id",),
-                "new-purchaseorder": ("organization_id",),
-                "new-salesorder": ("organization_id",),
-                "new-vendor": ("organization_id",),
-            },
-            "ZohoInventory": {
-                "new-contact": ("organization_id",),
-                "new-invoice": ("organization_id",),
-                "new-item": ("organization_id",),
-                "new-item-adjustment": ("organization_id",),
-                "new-item-group": ("organization_id",),
-                "new-package": ("organization_id",),
-                "new-purchase-order": ("organization_id",),
-                "new-sales-order": ("organization_id",),
-            },
-            "ZohoInvoice": {
-                "new-contact": ("organization_id",),
-                "new-estimate": ("organization_id",),
-                "new-expense": ("organization_id",),
-                "new-invoice": ("organization_id",),
-                "new-item": ("organization_id",),
-                "new-project": ("organization_id",),
             },
         };
 
