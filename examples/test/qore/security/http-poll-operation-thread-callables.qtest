@@ -40,7 +40,12 @@ class AcceptOperation inherits HttpServerAsyncIo::HttpAcceptPollOperation {
     }
 
     hash<auto> getContext() {
-        return {"controller": completion_controller, "target": completion_target, "id": completion_owner};
+        return {
+            "controller": completion_controller,
+            "target": completion_target,
+            "id": completion_owner,
+            "other": (completion_http_version, completion_registration),
+        };
     }
 }
 
@@ -49,7 +54,12 @@ class IdleOperation inherits HttpServerAsyncIo::HttpIdlePollOperation {
     }
 
     hash<auto> getContext() {
-        return {"controller": completion_controller, "target": completion_target, "id": completion_uh};
+        return {
+            "controller": completion_controller,
+            "target": completion_target,
+            "id": completion_uh,
+            "other": (completion_state,),
+        };
     }
 }
 
@@ -58,7 +68,33 @@ class WebSocketOperation inherits HttpServerAsyncIo::HttpWebSocketPollOperation 
     }
 
     hash<auto> getContext() {
-        return {"controller": completion_controller, "target": completion_target, "id": completion_uh};
+        return {
+            "controller": completion_controller,
+            "target": completion_target,
+            "id": completion_uh,
+            # the flags tell a context that was set, and one that was given a target
+            "other": (completion_state, completion_context_set, completion_target_set),
+        };
+    }
+}
+
+#! records the completions that an HTTP/3 operation gives it
+class RecordingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    public {
+        Queue<auto> results();
+    }
+
+    constructor(AsyncSocketIo::AsyncSocketIoController aio)
+            : HttpServerAsyncIo::HttpAsyncSocketIoController(aio, NOTHING, {}) {
+    }
+
+    handleQuicAcceptResult(hash<SocketPollResultInfo> result, Socket listener,
+            *HttpServerAsyncIo::HttpAsyncTarget target, string owner, Http3ServerPollOperation h3op) {
+        results.push({"listener": listener, "target": target, "owner": owner});
+    }
+
+    handleConnectionResult(hash<SocketPollResultInfo> result, string uh, string orig_state) {
+        results.push({"uh": uh, "state": orig_state});
     }
 }
 
@@ -201,13 +237,15 @@ string sub call(object op, string method, softlist<auto> args) {
                 case "websocket": op = new WebSocketOperation(s.server); break;
             }
             code get_args = list<auto> sub (object c, *object t, string id) {
-                return type == "accept" ? (c, s.listener, t, "auto", id) : (c, id, "state", t);
+                return type == "accept"
+                    ? (c, s.listener, t, "version " + id, id, id.toInt())
+                    : (c, id, "state " + id, t);
             };
             Program allowed = getProgram(i.value, False, i.key);
             object target = allowed.callFunction("get_target");
             assertEq("ok", allowed.callFunction("call", op, "setCompletionContext", get_args(ctrl, target, "1")),
                 i.key);
-            assertContext(ctrl, target, "1", op, i.key);
+            assertContext(type, ctrl, target, "1", op, i.key);
 
             Program p = getProgram(i.value, True, i.key);
             object rtarget = p.callFunction("get_target");
@@ -220,13 +258,13 @@ string sub call(object op, string method, softlist<auto> args) {
                 assertThrows(Refused, regex, sub () {
                     call_object_method_args(op, "setCompletionContext", args);
                 }, NOTHING, label);
-                assertContext(ctrl, target, "1", op, label + ": nothing changed");
+                assertContext(type, ctrl, target, "1", op, label + ": nothing changed");
             }
 
             # without a target, and with a controller of a Program that may control threads
             object actrl = allowed.callFunction("get_controller", aio);
             call_object_method_args(op, "setCompletionContext", get_args(actrl, NOTHING, "3"));
-            assertContext(actrl, NOTHING, "3", op, i.key);
+            assertContext(type, actrl, NOTHING, "3", op, i.key);
         }
     }
 
@@ -235,53 +273,72 @@ string sub call(object op, string method, softlist<auto> args) {
         on_exit op.abort();
         int id = 0;
         foreach hash<auto> i in (Modes.pairIterator()) {
+            # there is no session 1, and a session that does not exist is a closed one: its listener is called once,
+            # when it is registered, and is not kept
             HostListener host();
             id += 4;
             op.registerStreamListener(1, id, host);
+            assertEq(1, host.calls, i.key);
             Program p = getProgram(i.value, True, i.key);
             object listener = p.callFunction("get_listener");
+            hash<auto> info = op.getStreamRegistrationInfo();
+            assertEq(0, info.listeners, i.key);
             foreach int sid in ((id, id + 1)) {
                 assertEq(Refused, p.callFunction("call", op, "registerStreamListener", (1, sid, listener)), i.key);
                 assertThrows(Refused, "Http3ServerPollOperation::registerStreamListener\\(\\)",
                     \op.registerStreamListener(), (1, sid, listener), i.key);
+                assertEq(info, op.getStreamRegistrationInfo(), i.key + ": nothing registered");
             }
-            int calls = host.calls;
             op.onStreamData("1:" + id);
             op.onStreamData("1:" + (id + 1));
-            assertEq(0, listener.calls, i.key + ": not called");
-            assertEq(calls + 1, host.calls, i.key + ": not replaced");
+            assertEq(0, listener.calls, i.key + ": not called, also not when it is registered");
+            assertEq(1, host.calls, i.key + ": not kept");
 
             p = getProgram(i.value, False, i.key);
             listener = p.callFunction("get_listener");
             assertEq("ok", p.callFunction("call", op, "registerStreamListener", (1, id, listener)), i.key);
-            calls = listener.calls;
+            assertEq(1, listener.calls, i.key);
             op.onStreamData("1:" + id);
-            assertEq(calls + 1, listener.calls, i.key);
+            assertEq(1, listener.calls, i.key + ": not kept");
         }
     }
 
     http3ContextTest() {
-        Http3ServerPollOperation op = getHttp3Operation();
-        on_exit op.abort();
         AsyncSocketIo::AsyncSocketIoController aio();
         HttpServerAsyncIo::HttpAsyncSocketIoController ctrl(aio, NOTHING, {});
+        # the controller of the context that stays, and the one that a refused call gives
+        RecordingController rec(aio);
+        RecordingController other(aio);
         Socket listener();
+        Socket other_listener();
         foreach hash<auto> i in (Modes.pairIterator()) {
+            # an operation of its own: a connection context that was set comes before the context of the accept
+            Http3ServerPollOperation op = getHttp3Operation();
+            on_exit op.abort();
             Program allowed = getProgram(i.value, False, i.key);
             object target = allowed.callFunction("get_target");
             Program p = getProgram(i.value, True, i.key);
             object rtarget = p.callFunction("get_target");
             object rctrl = p.callFunction("get_controller", aio);
-            foreach auto l in (((ctrl, listener, rtarget, "o"), (rctrl, listener, target, "o"),
-                    (rctrl, listener, NOTHING, "o"))) {
-                assertEq(Refused, p.callFunction("call", op, "setCompletionContext", l), i.key);
+
+            op.setCompletionContext(rec, listener, target, "1");
+            foreach auto l in (((other, other_listener, rtarget, "2"), (rctrl, other_listener, target, "2"),
+                    (rctrl, other_listener, NOTHING, "2"))) {
+                string label = sprintf("%s: %d", i.key, $#);
+                assertEq(Refused, p.callFunction("call", op, "setCompletionContext", l), label);
                 assertThrows(Refused, "Http3ServerPollOperation::setCompletionContext\\(\\)",
-                    \op.setCompletionContext(), l, i.key);
+                    \op.setCompletionContext(), l, label);
+                assertAcceptContext(rec, other, op, listener, target, "1", label);
             }
-            assertEq(Refused, p.callFunction("call", op, "setConnectionCompletionContext", (rctrl, "uh", "state")),
+
+            op.setConnectionCompletionContext(rec, "uh 1", "state 1");
+            assertEq(Refused, p.callFunction("call", op, "setConnectionCompletionContext", (rctrl, "uh 2", "state 2")),
                 i.key);
             assertThrows(Refused, "Http3ServerPollOperation::setConnectionCompletionContext\\(\\)",
-                \op.setConnectionCompletionContext(), (rctrl, "uh", "state"), i.key);
+                \op.setConnectionCompletionContext(), (rctrl, "uh 2", "state 2"), i.key);
+            op.onComplete(<SocketPollResultInfo>{});
+            assertEq(1, rec.results.size(), i.key + ": connection context");
+            assertEq({"uh": "uh 1", "state": "state 1"}, rec.results.get(HangGuard), i.key + ": connection context");
 
             object actrl = allowed.callFunction("get_controller", aio);
             foreach object c in ((ctrl, actrl)) {
@@ -292,7 +349,22 @@ string sub call(object op, string method, softlist<auto> args) {
                 assertEq("ok", allowed.callFunction("call", op, "setConnectionCompletionContext", (c, "uh", "state")),
                     i.key);
             }
+            # the operation outlives the Program: it gives up the Program's controller while the Program exists, as the
+            # destructor of a controller calls a method of its class, whose code cannot run without its Program
+            op.setCompletionContext(ctrl, listener, NOTHING, "o");
         }
+    }
+
+    #! completes the operation, and checks that the completion goes to the controller of the context that was set
+    private assertAcceptContext(RecordingController rec, RecordingController other, Http3ServerPollOperation op,
+            Socket listener, object target, string owner, string label) {
+        op.onComplete(<SocketPollResultInfo>{});
+        assertEq(0, other.results.size(), label + ": the controller of the refused call");
+        assertEq(1, rec.results.size(), label + ": controller");
+        hash<auto> h = rec.results.get(HangGuard);
+        assertTrue(h.listener === listener, label + ": listener");
+        assertTrue(h.target === target, label + ": target");
+        assertEq(owner, h.owner, label + ": owner");
     }
 
     #! code that watches a response gets the refusal of the poll operation; the callback is not called with a result
@@ -362,7 +434,7 @@ string sub call(object op, string method, softlist<auto> args) {
         add(allowed.callFunction("get_target"));
     }
 
-    private assertContext(object ctrl, *object target, string id, object op, string label) {
+    private assertContext(string type, object ctrl, *object target, string id, object op, string label) {
         hash<auto> h = op.getContext();
         assertTrue(h.controller === ctrl, label + ": controller");
         if (target) {
@@ -371,6 +443,16 @@ string sub call(object op, string method, softlist<auto> args) {
             assertEq(NOTHING, h.target, label + ": target");
         }
         assertEq(id, h.id, label + ": id");
+        assertEq(getOtherValues(type, id, exists target), h.other, label + ": the other values");
+    }
+
+    #! the values that a context has beside the controller, the target and the ID
+    private static list<auto> getOtherValues(string type, string id, bool has_target) {
+        switch (type) {
+            case "accept": return ("version " + id, id.toInt());
+            case "idle": return ("state " + id,);
+        }
+        return ("state " + id, True, has_target);
     }
 
     private static Program getProgram(ExecMode mode, bool restricted, string label) {
