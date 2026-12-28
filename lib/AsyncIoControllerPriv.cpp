@@ -599,8 +599,9 @@ void AsyncIoControllerPriv::wakeOpIoThread(SocketPollOperationBase* op) {
         }
         sock_obj->ref();
     }
-    // a wake is only a hint (the operation runs again at its next event in any case): an error, such as a socket
-    // object without private data any more, is not raised to the caller, which can be a step of an operation
+    // an error of the wake, such as a socket object without private data any more, is not raised to the caller, which
+    // can be a step of an operation; an operation that waits for no event runs again only for a wake, which is kept
+    // if its step runs on a worker meanwhile (see PollInfo::woken_in_flight)
     ExceptionSink wake_xsink;
     ctrl->wakeSocketByObject(sock_obj, &wake_xsink);
     wake_xsink.clear();
@@ -1796,8 +1797,21 @@ bool QoreCallDispatcher::dbgHoldModuleCleanupWorkItem(AsyncWorkItem& item) {
 //! the releases of held test-hook work that the module cleanup's drain makes (QDMCDP_* flags)
 static std::atomic<int> dbg_module_cleanup_drain_releases{0};
 
+//! releases the held timer callbacks when the Program of a module that is deleted releases the first of its classes
+/** See qore_class_private::dbg_class_release: the classes have not been released, and no lock is held
+*/
+static void dbg_module_class_release(const qore_class_private* cls, const QoreProgram* pgm) {
+    // the Programs of the modules are deleted by the thread of the module cleanup
+    if (qore_program_has_module_lifetime(pgm)) {
+        qore_dbg_module_cleanup_drain_point(QDMCDP_MODULE_CLASS_RELEASE);
+    }
+}
+
 void AsyncIoControllerPriv::dbgModuleCleanupDrainReleases(int flags) {
     dbg_module_cleanup_drain_releases.store(flags, std::memory_order_release);
+    if (flags & QDMCDP_MODULE_CLASS_RELEASE) {
+        qore_class_private::dbg_class_release.store(dbg_module_class_release);
+    }
 }
 
 void qore_dbg_module_cleanup_drain_point(int point) {
@@ -1807,6 +1821,13 @@ void qore_dbg_module_cleanup_drain_point(int point) {
     ExceptionSink xsink;
     if (point == QDMCDP_AFTER_TIMER_SCAN) {
         AsyncIoControllerPriv::dbgReleaseHeldTimerCallbacks(&xsink);
+    } else if (point == QDMCDP_MODULE_CLASS_RELEASE || point == QDMCDP_USER_MODULES_DELETED) {
+        // the workers have released the callbacks when the call returns
+        if (size_t count = AsyncIoControllerPriv::dbgReleaseHeldTimerCallbacks(&xsink)) {
+            fprintf(stderr, "held timer callbacks: %zu released (%s)\n", count, point == QDMCDP_MODULE_CLASS_RELEASE
+                ? "the Program of a module releases its classes" : "the user modules have been deleted");
+            fflush(stderr);
+        }
     } else {
         AsyncIoControllerPriv::dbgReleaseHeldStepResults(&xsink);
     }
@@ -6870,6 +6891,8 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
         uint64_t inherited_key_token = 0;
         // true if the same operation is submitted again while a step of it is in flight on a worker
         bool step_in_flight = false;
+        // a wake kept for the step (see PollInfo::woken_in_flight), which the new submission takes over
+        bool step_woken = false;
         auto it = t.cache.find(uh);
         if (it != t.cache.end()) {
             // a submission that does not replace is refused for every caller (qore#7108); one that replaces is refused
@@ -6895,6 +6918,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
                 // the new submission waits for the step: no second step of the operation may run meanwhile, and
                 // the step's result, for the same operation ID, is the new submission's
                 step_in_flight = old_pinfo.continue_poll_in_flight;
+                step_woken = old_pinfo.woken_in_flight;
                 old_pinfo.cleanup(xsink);
             } else {
                 ASYNC_IO_TRACE("cache.erase SUBMIT_REPLACE_DIRECT key='%s' owner='%s'\n",
@@ -6957,6 +6981,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
         pinfo.key_token = key_token ? key_token : (inherited_key_token ? inherited_key_token
             : key_registry.adopt(uh, t.thread_idx, app_id, spop_obj));
         pinfo.continue_poll_in_flight = step_in_flight;
+        pinfo.woken_in_flight = step_woken;
         pinfo.sock_obj = sock_obj;
         sock_obj->ref();
         pinfo.sock = sock;
@@ -8769,6 +8794,8 @@ size_t AsyncIoControllerPriv::cancelModuleCleanupUncounted(bool deadline, std::v
             // a thread that does not read commands: its operations are taken here
             std::vector<std::string> keys;
             for (auto& [key, pinfo] : tp->cache) {
+                // the cleanup wait in which any prior wake was made ends here (qore#10187)
+                pinfo.module_cleanup_woken = false;
                 if (async_io_module_cleanup_cancel_match(pinfo.sandbox_ctx, deadline)) {
                     keys.push_back(key);
                 }
@@ -9416,34 +9443,44 @@ void AsyncIoControllerPriv::wakeSocketAfterClose(const std::string& sock_hash, A
     // Only the threads that can run operations of the socket are woken (all of
     // them without the socket); no I/O thread may retain a waiter on the
     // removed descriptor.
-    AutoLocker al(m);
-    if (shutting_down) {
-        return; // teardown already completes all outstanding operations
+    const bool cleanup_wake = commandModuleCleanupDelegation();
+    IoThreadContext* self_tp = nullptr;
+    {
+        AutoLocker al(m);
+        if (shutting_down) {
+            return; // teardown already completes all outstanding operations
+        }
+        int tid = q_gettid();
+        for (size_t i = 0; i < io_threads.size(); ++i) {
+            auto& tp = io_threads[i];
+            if (sock && std::find(targets.begin(), targets.end(), static_cast<int>(i)) == targets.end()) {
+                continue;
+            }
+            if (!tp->running.load(std::memory_order_acquire)) {
+                continue;
+            }
+            // Match the actual thread, since another controller can have the same
+            // thread index. Only the owning thread may change this set directly.
+            if (tp->tid == tid) {
+                tp->wake_socket_hashes.insert(sock_hash);
+                self_tp = tp.get();
+                continue;
+            }
+            Command cmd;
+            cmd.cmd = IoCommand::WakeSocket;
+            cmd.sock_hash = sock_hash;
+            cmd.module_cleanup_delegate = cleanup_wake;
+            tp->cmdq.push(std::move(cmd));
+            ++submit_seq;
+            ++tp->submit_seq;
+            // notify() is nonblocking. Keep the context alive under m until it
+            // returns, including when another thread stops/resizes the controller.
+            tp->notifier->notify();
+        }
     }
-    int tid = q_gettid();
-    for (size_t i = 0; i < io_threads.size(); ++i) {
-        auto& tp = io_threads[i];
-        if (sock && std::find(targets.begin(), targets.end(), static_cast<int>(i)) == targets.end()) {
-            continue;
-        }
-        if (!tp->running.load(std::memory_order_acquire)) {
-            continue;
-        }
-        // Match the actual thread, since another controller can have the same
-        // thread index. Only the owning thread may change this set directly.
-        if (tp->tid == tid) {
-            tp->wake_socket_hashes.insert(sock_hash);
-            continue;
-        }
-        Command cmd;
-        cmd.cmd = IoCommand::WakeSocket;
-        cmd.sock_hash = sock_hash;
-        tp->cmdq.push(std::move(cmd));
-        ++submit_seq;
-        ++tp->submit_seq;
-        // notify() is nonblocking. Keep the context alive under m until it
-        // returns, including when another thread stops/resizes the controller.
-        tp->notifier->notify();
+    // Note the wake outside lock m: self_tp is owned by the calling I/O thread
+    if (self_tp && cleanup_wake) {
+        noteModuleCleanupWake(*self_tp, sock_hash);
     }
 }
 
@@ -10949,7 +10986,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 #ifdef DEBUG
             if (t.dbg_phase1_time_offset) {
                 bool has_ready = !ready_socket_hashes.empty() || !ready_socket_events.empty()
-                    || !ready_key_events.empty() || !ssl_deferred_hashes.empty() || !t.wake_socket_hashes.empty();
+                    || !ready_key_events.empty() || !ssl_deferred_hashes.empty() || !t.wake_socket_hashes.empty()
+                    || !t.woken_op_ids.empty();
                 dbg_time_offset_us = t.dbg_phase1_time_offset(t, has_ready);
             }
 #endif
@@ -11052,8 +11090,10 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 return pinfo.timeout_us > 0 && pinfo.last_woken_gen != t.phase1_gen && io_thread_step
                     && qore_poll_op_completes_in_last_attempt(pinfo.spop_base);
             };
+            // woken: the operation's socket was woken (a WakeSocket command, a close wake), which is kept for an
+            // operation whose step runs on a worker (see PollInfo::woken_in_flight)
             auto try_queue = [&](PollInfo& pinfo, bool timed_out,
-                    bool ready = false, int ready_events = 0, bool event_ready = false) -> bool {
+                    bool ready = false, int ready_events = 0, bool event_ready = false, bool woken = false) -> bool {
                 if (ready && !event_ready) {
                     // a woken op gets no last attempt at its deadline, also if its descriptor was reported ready
                     // in this iteration as well (qore#7480)
@@ -11081,7 +11121,13 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     return false;  // already queued this iteration
                 }
                 if (pinfo.continue_poll_in_flight) {
-                    return false;  // dispatched to worker
+                    // dispatched to worker: the result of the step decides on the next one, and as the wake may have
+                    // come after the step looked at its state, the result queues the operation again if it still
+                    // waits; an operation that waits for no event would otherwise never run again
+                    if (woken) {
+                        pinfo.woken_in_flight = true;
+                    }
+                    return false;
                 }
                 bool io_thread_step = pinfo.spop_base && !pinfo.spop_base->needsWorkerDispatch();
                 pinfo.last_queued_gen = t.phase1_gen;
@@ -11098,9 +11144,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             };
             // queues the operation with the given ID, if it is still in the cache
             auto try_queue_id = [&](uint64_t op_id, bool timed_out, bool ready = false,
-                    int ready_events = 0, bool event_ready = false) -> bool {
+                    int ready_events = 0, bool event_ready = false, bool woken = false) -> bool {
                 OpCache::node_t* node = t.cache.findId(op_id);
-                return node ? try_queue(node->second, timed_out, ready, ready_events, event_ready) : false;
+                return node ? try_queue(node->second, timed_out, ready, ready_events, event_ready, woken) : false;
             };
 
             // --- Step A: New entries (need first continuePoll) ---
@@ -11124,12 +11170,12 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 
             // --- Step B: Ready sockets (epoll) and woken sockets (WakeSocket) ---
             auto expand_hashes = [&](const std::unordered_set<std::string>& hashes,
-                    bool ready = false) {
+                    bool ready = false, bool woken = false) {
                 for (auto& sock_hash : hashes) {
                     auto sit = t.sock_hash_to_ops.find(sock_hash);
                     if (sit != t.sock_hash_to_ops.end()) {
                         for (uint64_t op_id : sit->second) {
-                            try_queue_id(op_id, false, ready);
+                            try_queue_id(op_id, false, ready, 0, false, woken);
                         }
                         continue;
                     }
@@ -11150,7 +11196,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     // race that motivated the fallback is still covered.
                     for (auto& [key, pinfo] : t.cache) {
                         if (pollsSocket(pinfo, sock_hash)) {
-                            try_queue(pinfo, false, ready);
+                            try_queue(pinfo, false, ready, 0, false, woken);
                         }
                     }
                 }
@@ -11198,7 +11244,21 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             expand_ready_key_events(ready_key_events);
             expand_ready_events(ready_socket_events);
             expand_hashes(ready_socket_hashes, true);
-            expand_hashes(woken_hashes, true);
+            expand_hashes(woken_hashes, true, true);
+            // the operations whose wake came while their step ran on a worker, and that still wait
+            for (uint64_t op_id : t.woken_op_ids) {
+                try_queue_id(op_id, false, true);
+            }
+            t.woken_op_ids.clear();
+            if (t.woken_op_scan) {
+                t.woken_op_scan = false;
+                for (auto& [key, pinfo] : t.cache) {
+                    if (pinfo.woken_in_flight && !pinfo.continue_poll_in_flight) {
+                        pinfo.woken_in_flight = false;
+                        try_queue(pinfo, false, true);
+                    }
+                }
+            }
             if (wake_all) {
                 // every operation of the thread runs again, as for a wake of its socket, also one whose own socket has
                 // no registered descriptor (one that waits only for extra descriptors, such as another Socket's): the
@@ -11214,7 +11274,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 #endif
                     ops_to_poll.reserve(ops_to_poll.size() + t.cache.size());
                     for (auto& [key, pinfo] : t.cache) {
-                        try_queue(pinfo, false, true);
+                        try_queue(pinfo, false, true, 0, false, true);
                     }
                 } catch (...) {
                     std::shared_ptr<CloseWakeQueue>& q = t.close_wakes;
@@ -11734,6 +11794,10 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     // an abort() dispatched to a worker is dispatched below, with the delivery of the result,
                     // which must follow it (see AbortThenDeliverTask)
                     bool async_abort = false;
+                    // Promote an operation woken during module cleanup only now that it has actually completed,
+                    // so long-lived operations woken to send data are not counted as cleanup work (qore#10187)
+                    applyModuleCleanupWokenCompletion(pinfo);
+
                     // the abort(), the completion and the result of the operation are raised for its submitter, as its
                     // steps are (qore#7286)
                     const QoreSandboxContext* origin_ctx = pinfo.sandbox_ctx.get();
@@ -12170,7 +12234,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 
         // Calculate poll timeout
         int timeout_ms = -1;  // Wait indefinitely by default
-        if (!ssl_deferred_hashes.empty() || !t.wake_socket_hashes.empty() || !t.new_entry_ids.empty()) {
+        if (!ssl_deferred_hashes.empty() || !t.wake_socket_hashes.empty() || !t.new_entry_ids.empty()
+                || !t.woken_op_ids.empty() || t.woken_op_scan) {
             // Deferred data discovered in Phase 3 — don't block in
             // kqueue/epoll, just check for new kernel events and return
             // immediately so the next iteration processes the deferred
@@ -12178,7 +12243,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             // close wakes and the results of steps on workers that left
             // application-level data buffered (hasPendingData()).
             // new_entry_ids is set in this iteration by a submit made on the I/O thread (a continuePoll() of Phase 2)
-            // or by a result with no poll info: no event comes for such an operation before its first step
+            // or by a result with no poll info: no event comes for such an operation before its first step;
+            // woken_op_ids by the result of a step during which the operation was woken (PollInfo::woken_in_flight)
             timeout_ms = 0;
         } else if (poll_deadline_us > 0) {
             int64 now_us = get_epoch_us();
@@ -12511,6 +12577,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
     // the options of the remaining timers, released after the lock with their references (qore#6208)
     std::vector<AsyncIoRuntimeOptions> exit_timer_pos;
     decltype(t.generation_holds) exit_generation_holds;
+    decltype(t.open_socket_holds) exit_open_socket_holds;
     std::unordered_map<std::string, std::shared_ptr<void>> exit_holds;
     // sockets that waited for a barrier and the completions waiting for them: closed and signaled after the lock is
     // released, as closing a socket can run its destructor and other code that must not run under the controller lock
@@ -12585,6 +12652,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         // no descriptor is registered any more: the holds are released after the lock below (the last reference to a
         // socket can go with its hold), which closes the descriptors that other threads closed meanwhile
         exit_generation_holds.swap(t.generation_holds);
+        exit_open_socket_holds.swap(t.open_socket_holds);
         exit_holds.swap(t.fd_holds);
         exit_extra_holds.swap(t.extra_fd_holds);
         t.key_events.clear();
@@ -12953,6 +13021,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         }
     }
     exit_generation_holds.clear();
+    exit_open_socket_holds.clear();
     exit_holds.clear();
     exit_extra_holds.clear();
 
@@ -13611,6 +13680,12 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     // of the module cleanup that it does not count (cancelModuleCleanupUncounted(), qore#7027)
                     std::vector<std::string> keys;
                     for (auto& [key, pinfo] : t.cache) {
+                        if (!cmd.pgm) {
+                            // the cleanup wait in which any prior wake was made ends with this round-trip:
+                            // operations still running after this point must not be promoted into later modules'
+                            // teardown (qore#10187)
+                            pinfo.module_cleanup_woken = false;
+                        }
                         if (cmd.pgm ? (pinfo.spop_obj && pinfo.spop_obj->getProgram() == cmd.pgm)
                                 : async_io_module_cleanup_cancel_match(pinfo.sandbox_ctx,
                                     cmd.module_cleanup_deadline)) {
@@ -13743,6 +13818,9 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                 case IoCommand::WakeSocket: {
                     // I/O thread only — no lock needed
                     t.wake_socket_hashes.insert(cmd.sock_hash);
+                    if (cmd.module_cleanup_delegate) {
+                        noteModuleCleanupWake(t, cmd.sock_hash);
+                    }
                     break;
                 }
 
@@ -13894,6 +13972,8 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     uint64_t inherited_key_token = 0;
                     // true if the same operation is submitted again while a step of it is in flight on a worker
                     bool step_in_flight = false;
+                    // a wake kept for the step (see PollInfo::woken_in_flight), which the new submission takes over
+                    bool step_woken = false;
                     {
                         auto it = t.cache.find(cmd.key);
                         // sandboxed code does not replace the operation of another application: its operation is not
@@ -13934,6 +14014,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                 // meanwhile, and the step's result, for the same operation ID, is the new
                                 // submission's
                                 step_in_flight = old_pinfo.continue_poll_in_flight;
+                                step_woken = old_pinfo.woken_in_flight;
                                 old_pinfo.cleanup(xsink);
                             } else if (!cmd.submit_replace) {
                                 // A different operation under the key, and the caller did not ask to replace it (as
@@ -13994,6 +14075,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             cmd.submit_spop_obj));
                     cmd.submit_key_token = 0;
                     pinfo.continue_poll_in_flight = step_in_flight;
+                    pinfo.woken_in_flight = step_woken;
                     pinfo.sock_obj = cmd.submit_sock_obj;       // ownership transferred
                     pinfo.sock = cmd.submit_sock;               // ownership transferred
 #ifdef DEBUG
@@ -14145,6 +14227,10 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             // it is processed in place below, without registrations (see retireOp())
                             unregisterOp(t, pinfo.op_id, xsink);
 
+                            // Promote an operation woken during module cleanup only now that it has actually
+                            // completed (qore#10187)
+                            applyModuleCleanupWokenCompletion(pinfo);
+
                             // the completion and the result of the operation are raised for its submitter (qore#7286)
                             const QoreSandboxContext* origin_ctx = pinfo.sandbox_ctx.get();
                             QoreExceptionOriginScope origin(origin_ctx && origin_ctx->origin_sandboxed,
@@ -14207,6 +14293,21 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         } else {
                             releaseOpPollInfo(pinfo, xsink);
                             pinfo.poll_info = cmd.continue_poll_result;
+                            // a wake that came while the step ran (see PollInfo::woken_in_flight): the operation runs
+                            // once more if it waits for an event, as the step may have looked at its state before the
+                            // wake; an operation that runs again at once below needs nothing more
+                            bool woken = pinfo.woken_in_flight;
+                            pinfo.woken_in_flight = false;
+                            // queues the operation once more; an allocation failure leaves the mark for a scan of
+                            // Phase 1, as nothing may leave the I/O thread
+                            auto requeue_woken = [&]() {
+                                try {
+                                    t.woken_op_ids.push_back(pinfo.op_id);
+                                } catch (...) {
+                                    pinfo.woken_in_flight = true;
+                                    t.woken_op_scan = true;
+                                }
+                            };
 
                             if (!cmd.continue_poll_result) {
                                 pinfo.cached_sock_hash.clear();
@@ -14284,6 +14385,13 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                     }
                                     updateExtraFds(t, pinfo.op_id, poll_sock,
                                         cmd.continue_poll_result, xsink);
+                                    if (woken) {
+                                        requeue_woken();
+                                    }
+                                } else if (woken) {
+                                    // the wait could not be registered: the operation, which waits for nothing then,
+                                    // runs once more for the wake
+                                    requeue_woken();
                                 }
                                 snapshotSocketWaitGeneration(pinfo, cmd.continue_poll_result);
 
@@ -14400,6 +14508,44 @@ void AsyncIoControllerPriv::applyModuleCleanupCancel(PollInfo& pinfo) {
             QoreSandboxContext::ModuleCleanupWork::Canceled);
     } catch (std::bad_alloc&) {
         log(QORE_LOG_LEVEL_ERROR, "out of memory creating the module cleanup context of a canceled %s operation",
+            pinfo.spop_obj ? pinfo.spop_obj->getClassName() : "poll");
+    }
+}
+
+void AsyncIoControllerPriv::noteModuleCleanupWake(IoThreadContext& t, const std::string& sock_hash) {
+    if (qore_module_cleanup_deadline_passed()) {
+        return;
+    }
+    auto sit = t.sock_hash_to_ops.find(sock_hash);
+    if (sit != t.sock_hash_to_ops.end()) {
+        for (uint64_t op_id : sit->second) {
+            if (OpCache::node_t* node = t.cache.findId(op_id)) {
+                node->second.module_cleanup_woken = true;
+            }
+        }
+        return;
+    }
+    // Fallback when sock_hash_to_ops has no entry yet: an operation newly admitted to t.cache (queued in
+    // new_entry_ids) has not registered a wait fd in sock_hash_to_ops yet, or a multi-step operation's
+    // poll_info was cleared while a continuePoll() step is in flight.
+    for (auto& kv : t.cache) {
+        if (kv.second.cached_sock_hash == sock_hash
+                || (kv.second.sock && getSocketHash(kv.second.sock) == sock_hash)) {
+            kv.second.module_cleanup_woken = true;
+        }
+    }
+}
+
+void AsyncIoControllerPriv::applyModuleCleanupWokenCompletion(PollInfo& pinfo) {
+    if (!pinfo.module_cleanup_woken || async_io_module_cleanup_delegate(pinfo.sandbox_ctx)
+            || qore_module_cleanup_deadline_passed()) {
+        return;
+    }
+    try {
+        pinfo.sandbox_ctx = std::make_shared<const QoreSandboxContext>(pinfo.sandbox_ctx.get(),
+            QoreSandboxContext::ModuleCleanupWork::Submitted);
+    } catch (std::bad_alloc&) {
+        log(QORE_LOG_LEVEL_ERROR, "out of memory creating the module cleanup context of a woken %s operation",
             pinfo.spop_obj ? pinfo.spop_obj->getClassName() : "poll");
     }
 }
@@ -15324,6 +15470,44 @@ void AsyncIoControllerPriv::deliverBackstopCompletionIfUndelivered(PollInfo& pin
         pinfo.owner, pinfo.sandbox_ctx, pinfo.sync_release.get(), pinfo.app_pgm_id);
 }
 
+qore_socket_private* AsyncIoControllerPriv::getNativePollSocket(AbstractPollableIoObjectBase* pollable) {
+    if (auto* so = dynamic_cast<QoreSocketObject*>(pollable)) {
+        return qore_socket_private::get(*so->priv->socket);
+    }
+    if (auto* wrapper = dynamic_cast<AsyncIoRoutedPollable*>(pollable)) {
+        return wrapper->getPollSocket();
+    }
+    return nullptr;
+}
+
+int AsyncIoControllerPriv::holdOpenSocketWake(IoThreadContext& t, uint64_t op_id, int ev_flags, QoreObject* socket,
+        const std::string& sock_hash, ExceptionSink* xsink) {
+    // a wake runs once, and the one of the last registration can have run already
+    t.open_socket_holds.erase(op_id);
+    if (ev_flags) {
+        // the hold of the registered descriptor has the wake (see addSocketFd())
+        return 0;
+    }
+    ReferenceHolder<AbstractPollableIoObjectBase> pollable(static_cast<AbstractPollableIoObjectBase*>(
+        socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE)), xsink);
+    qore_socket_private* priv = getNativePollSocket(*pollable);
+    if (!priv || (priv->sock == QORE_INVALID_SOCKET && t.generation_holds.count(op_id))) {
+        return 0;
+    }
+    try {
+        // also if the descriptor is registered for another operation, whose registration can end before this wait
+        if (std::shared_ptr<void> hold = priv->holdGenerationWake(makeCloseWake(t, sock_hash), true)) {
+            t.open_socket_holds.emplace(op_id, std::move(hold));
+        } else {
+            // the socket was closed after the step: the operation runs again and sees the close
+            t.wake_socket_hashes.insert(sock_hash);
+        }
+    } catch (const std::bad_alloc&) {
+        return -1;
+    }
+    return 0;
+}
+
 AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRegistration(IoThreadContext& t, uint64_t op_id,
         QoreObject* socket, const std::string& sock_hash, int events, bool force_fd_reregister,
         ExceptionSink* xsink) {
@@ -15347,12 +15531,7 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
         if (!t.generation_holds.count(op_id)) {
             ReferenceHolder<AbstractPollableIoObjectBase> pollable(static_cast<AbstractPollableIoObjectBase*>(
                 socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE)), xsink);
-            qore_socket_private* priv = nullptr;
-            if (auto* so = dynamic_cast<QoreSocketObject*>(*pollable)) {
-                priv = qore_socket_private::get(*so->priv->socket);
-            } else if (auto* wrapper = dynamic_cast<AsyncIoRoutedPollable*>(*pollable)) {
-                priv = wrapper->getPollSocket();
-            }
+            qore_socket_private* priv = getNativePollSocket(*pollable);
             if (priv && priv->sock == QORE_INVALID_SOCKET) {
                 try {
 #ifdef DEBUG
@@ -15378,6 +15557,10 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
         }
     } else {
         t.generation_holds.erase(op_id);
+    }
+
+    if (holdOpenSocketWake(t, op_id, ev_flags, socket, sock_hash, xsink)) {
+        return WaitRegistration::NoMemory;
     }
 
     // the descriptor of an object whose operations wait for its events is registered, unless the object has none
@@ -15542,6 +15725,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
     // Different socket (or new registration)
     if (prev_sock) {
         t.generation_holds.erase(op_id);
+        t.open_socket_holds.erase(op_id);
         // Remove key from previous socket's reverse index
         auto sit = t.sock_hash_to_ops.find(prev_sock_hash);
         if (sit != t.sock_hash_to_ops.end()) {
@@ -15630,6 +15814,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
 
 void AsyncIoControllerPriv::unregisterFromEventLoop(IoThreadContext& t, uint64_t op_id, ExceptionSink* xsink) {
     t.generation_holds.erase(op_id);
+    t.open_socket_holds.erase(op_id);
     t.key_events.erase(op_id);
 
     auto prev_it = t.registered_sockets.find(op_id);

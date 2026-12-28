@@ -689,6 +689,7 @@ struct pgmloc_vec_t : public std::vector<QoreProgramLocation*> {
     }
 };
 
+class SwitchStatement;
 class qore_program_private;
 
 #ifdef DEBUG
@@ -734,6 +735,18 @@ DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char
 DLLLOCAL bool qore_module_programs_closed_current();
 //! Records a module-entry refusal on the current thread and raises PROGRAM-ERROR on \a xsink if non-null (qore#8252)
 DLLLOCAL void qore_raise_module_programs_closed_current(ExceptionSink* xsink);
+//! Raises the PROGRAM-ERROR that refuses code whose Program is being deleted or has been deleted
+/** For the Program of a module, in a thread that the module cleanup has closed the Programs of the modules to, this is
+    the refusal of qore_raise_module_programs_closed_current(), as for an entry into the Program before it is deleted;
+    the Program of a module is told by its ID, which the code keeps when the Program has released it.  The deletion of
+    any other Program is an error of the caller also then.
+
+    @param id the ID of the Program, or 0 if it is not known
+    @param xsink for the exception, which is always raised
+
+    The caller must not hold any Program's plock
+*/
+DLLLOCAL void qore_raise_program_deleted(qore_program_id_t id, ExceptionSink* xsink);
 //! Returns the description of the module-programs-closed PROGRAM-ERROR (qore#8252)
 DLLLOCAL const char* qore_module_programs_closed_desc();
 
@@ -10441,6 +10454,34 @@ public:
 
     DLLLOCAL int initDeferredCode();
 
+    //! Returns true if a switch case that needs evaluation is evaluated when the parse is committed
+    /** An expression and a closure that is initialized after the commit have no commit of their own
+    */
+    DLLLOCAL bool defersCaseValues() const {
+        return code_pending && !expression_mode && !QoreDeferredCodeInitHelper::isCommitted(this);
+    }
+
+    //! adds a switch statement with case values that the commit of the pending code computes; returns its key
+    DLLLOCAL std::pair<uint64_t, uint64_t> deferSwitch(SwitchStatement* s) {
+        std::lock_guard<std::mutex> lg(dset_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        std::pair<uint64_t, uint64_t> key(commit_serial, deferred_switch_count++);
+        deferred_switches.emplace(key, s);
+        return key;
+    }
+
+    //! removes a switch statement that is deleted before the commit
+    DLLLOCAL void removeDeferredSwitch(const std::pair<uint64_t, uint64_t>& key) {
+        std::lock_guard<std::mutex> lg(dset_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        deferred_switches.erase(key);
+    }
+
+    //! computes the case values of the switch statements that were added with the given commit serial
+    DLLLOCAL void commitDeferredSwitches(uint64_t serial);
+
     //! Makes the missing return check of the variant wait for the end of the initialization of the code of the
     //! parse, if the parse is initializing it; returns true if the check waits (issue #5940)
     DLLLOCAL bool deferMissingReturnCheck(const UserVariantBase* uvb) {
@@ -10534,7 +10575,13 @@ private:
     // for deferred code initialization while parsing constants
     typedef std::set<DeferredCodeObject*> dset_t;
     dset_t dset;
-    //! the lock of dset
+    //! the switch statements with case values that the commit computes, by the commit serial of their parse and in the
+    //! order of their parse initialization
+    typedef std::map<std::pair<uint64_t, uint64_t>, SwitchStatement*> deferred_switch_map_t;
+    deferred_switch_map_t deferred_switches;
+    //! the second part of the next key of deferred_switches
+    uint64_t deferred_switch_count = 0;
+    //! the lock of dset and deferred_switches
     std::mutex dset_lock;
 
     //! the missing return checks of the code that the parse is initializing (issue #5940)
@@ -10620,9 +10667,8 @@ DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool qore_program_is_module_inline(const Qore
 }
 
 //! sets the runtime parse options override for a call of a user variant
-/** - a variant that runs in a Program other than the one that defined it (user code whose Program has released it,
-      which runs in its caller's Program) runs with the executing Program's options forced into its runtime parse
-      options;
+/** - a variant that runs in a Program other than the one that defined it runs with the executing Program's options
+      forced into its runtime parse options;
     - the code of a user module (a function or a method of the module, which runs in the module's Program) runs with
       the module's options and, for a sandboxed caller only, also with the restrictions of its caller, except for the
       options of get_module_own_access_parse_options(), which are those of the module's Program (see

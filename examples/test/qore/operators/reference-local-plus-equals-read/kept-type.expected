@@ -1,0 +1,38 @@
+list used: <list<auto>>[99, 1] <list<auto>>[99, 1]
+list: <list<auto>>[99, 1, 2, "x"]
+any: <list>[99, 1, 2, 3] <list>[99, 1, 2, 3]
+shared: <list<auto>>[99, 1] <list<auto>>[99, 1] <list<auto>>[99, 2]
+operand: <list>[1, 2, "x"] <list>[1, 2] <list>[1, 2, "x"]
+hash used: <hash>{x: 1, y: 2} <hash>{x: 1, y: 2}
+hash: <hash>{x: 1, y: "s"}
+operand: <hash>{a: 1, other: 1} <hash>{a: 1} <hash>{a: 1, other: 1}
+element: <list<auto>>[99, {a: 7}, 5] <hash<P>>{a: 7} <list<auto>>[99, {a: 7}, 5]
+INVALID-MEMBER: 'other' is not a registered member of hashdecl 'P'
+element: <list<auto>>[99, {a: 7}, 5] <hash<P>>{a: 7} <nothing>null
+INVALID-MEMBER: 'other' is not a registered member of hashdecl 'P'
+list used: <list<auto>>[99, 1] <list<auto>>[99, 1]
+list: <list<auto>>[99, 1, 2, "x"]
+any: <list>[99, 1, 2, 3] <list>[99, 1, 2, 3]
+shared: <list<auto>>[99, 1] <list<auto>>[99, 1] <list<auto>>[99, 2]
+operand: <list>[1, 2, "x"] <list>[1, 2] <list>[1, 2, "x"]
+hash used: <hash>{x: 1, y: 2} <hash>{x: 1, y: 2}
+hash: <hash>{x: 1, y: "s"}
+operand: <hash>{a: 1, other: 1} <hash>{a: 1} <hash>{a: 1, other: 1}
+element: <list<auto>>[99, {a: 7}, 5] <hash<P>>{a: 7} <list<auto>>[99, {a: 7}, 5]
+INVALID-MEMBER: 'other' is not a registered member of hashdecl 'P'
+element: <list<auto>>[99, {a: 7}, 5] <hash<P>>{a: 7} <nothing>null
+INVALID-MEMBER: 'other' is not a registered member of hashdecl 'P'
+list used: <list<auto>>[99, 1] <list<auto>>[99, 1]
+list: <list<auto>>[99, 1, 2, "x"]
+any: <list>[99, 1, 2, 3] <list>[99, 1, 2, 3]
+shared: <list<auto>>[99, 1] <list<auto>>[99, 1] <list<auto>>[99, 2]
+operand: <list>[1, 2, "x"] <list>[1, 2] <list>[1, 2, "x"]
+hash used: <hash>{x: 1, y: 2} <hash>{x: 1, y: 2}
+hash: <hash>{x: 1, y: "s"}
+operand: <hash>{a: 1, other: 1} <hash>{a: 1} <hash>{a: 1, other: 1}
+element: <list<auto>>[99, {a: 7}, 5] <hash<P>>{a: 7} <list<auto>>[99, {a: 7}, 5]
+INVALID-MEMBER: 'other' is not a registered member of hashdecl 'P'
+element: <list<auto>>[99, {a: 7}, 5] <hash<P>>{a: 7} <nothing>null
+INVALID-MEMBER: 'other' is not a registered member of hashdecl 'P'
+top-level: <list<auto>>[99, {a: 1}, 1] <list<auto>>[99, {a: 1}]
+top-level: <hash>{x: 1, p: {a: 1}, y: 2} <hash>{x: 1, p: {a: 1}, y: 2}

@@ -266,4 +266,10 @@ DLLLOCAL void digest_cache_cleanup();
 //! Returns the digest algorithm with the given name; raises DIGEST-ERROR and returns nullptr if it is unknown
 DLLLOCAL const EVP_MD* q_get_digest(const QoreString& digest, ExceptionSink* xsink);
 
+//! Returns true if a digest has a length of its own; the SHAKE functions have none, and none can be given for them
+DLLLOCAL inline bool q_digest_has_length(const EVP_MD* md) {
+    // the NULL digest also has the size 0, but its result is always empty
+    return EVP_MD_get_size(md) > 0 || !(EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF);
+}
+
 #endif // _QORE_QL_CRYPTO_H

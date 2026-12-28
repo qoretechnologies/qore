@@ -284,6 +284,9 @@ Program p(opts);
       @ref Qore::AsyncIoController::exec() "exec()" of a poll operation of a class of such a %Program
     - the completion code, the operation and the counter of a @ref Qore::DelegatingPollOperation
       "DelegatingPollOperation", and the frame callback of a WebSocket poll operation, also one that the host lends
+    - the callback of a watched response, the stream listener, and the controller and target of the completion of the
+      poll operations of the HTTP server (HTTP/1.x, HTTP/2 and HTTP/3), as their code is called on the threads of the
+      I/O controller
     - @ref Qore::call_async() "call_async()", @ref Qore::parallel_map() "parallel_map()" and
       @ref Qore::parallel_foreach() "parallel_foreach()"
 
@@ -3874,6 +3877,15 @@ SandboxManager::checkPublishedObjects({"entry": h});
     restricted code makes of a lent connection has no proof, so its clients are that code's own and are refused, while
     a copy that the host makes keeps it.
 
+    An HTTP connection manager that the host creates for several clients is bound in the same way if the host gives it a
+    proof, as with @ref RestClientIo::RestClientIo::buildConnectionManager() "RestClientIo::buildConnectionManager()":
+    bound code that uses the manager, or a client that the host created with it, reaches only the target, the proxy and
+    the CA certificate locations of the proof; the host gives the manager the same proxy and CA certificate locations as
+    the proof.  The proof binds code restricted from the \c NETWORK domain, and code that a sandbox restricts (see
+    @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") unless it is code of the Program that
+    took the proof, to which the manager belongs.  Code that parse options restrict from other domains only, such as
+    \c FILESYSTEM, is not bound.  A manager without a proof is not bound.
+
     The connections whose clients are not HTTP clients (for example Telnet, SMTP, POP3, IMAP, FTP, Redis,
     Memcached, MLLP, MongoDB, Connect, file and datasource connections, and the poll operations of WebSocket and
     server-sent event connections) are used by code that was lent them and that is restricted from a functional domain
@@ -6202,8 +6214,10 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
 
     @note The slice of the stack that the destructor of an object released at the thread's stack limit can use (see
     @ref destructors_at_stack_limit) never extends a sandbox's limit: in a call into a sandbox with a stack size limit, a
-    destructor that cannot start within the limit does not run, also that of an object of trusted code that the
-    sandboxed code releases.
+    destructor written in %Qore that cannot start within the limit does not run, also that of an object of trusted
+    code that the sandboxed code releases.  The destructors of builtin classes, such as
+    @ref Qore::Thread::AutoLock "AutoLock", run at any limit (see @ref destructors_at_stack_limit for the
+    one case in which they do not).
 
     @subsection sandbox_limit_caps Limits of Sandboxes That Sandboxed Code Creates
 

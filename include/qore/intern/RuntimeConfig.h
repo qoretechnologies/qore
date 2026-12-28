@@ -193,6 +193,16 @@ public:
 */
 #define QCEF_WRITTEN_CALL (1u << 10)
 
+//! call flag of CodeEvaluationHelper for the call of a builtin destructor, which does not check the stack
+/** Where the check fails, the destructor would not run, and a lock that it releases (that of an AutoLock object) would
+    stay locked.  A builtin destructor is native code, for which the stack guard is there, and the deletions that it
+    makes beyond the stack limit do not nest (see RObject::deleteOrDefer()).  It is called also where a sandbox's stack
+    is closed: it releases what the object holds, and takes nothing.  Only the check of the call itself is left
+    out: the %Qore code that the call runs (that of a Program that the thread enters for it, or code that the destructor
+    calls) checks the stack as any other.
+*/
+#define QCEF_BUILTIN_DESTRUCTOR (1u << 11)
+
 //! Takes the pending call of a call reference on the thread of \a rc, if any
 /** The first call set up takes it, whatever its arguments, so that it never applies to a later call; the effective
     parse options of the context that created the reference are returned only if the call is made with the arguments

@@ -135,6 +135,27 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             # the check of first itself comes before the check of the map that it consumes
             "f_chain_first_map": <ElementCase>{"kind": "ints", "label": "first operator expression",
                 "value": string sub (int i) { return NT_NOTHING.toString(); }},
+            "f_chain_map_drop0": <ElementCase>{"kind": "ints", "value": n, "label": "drop operator expression"},
+            "f_chain_selectors": <ElementCase>{"kind": "ints", "value": n, "label": Select},
+            # iterator without a position (qore#10249)
+            "f_map_nopos_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
+            "f_select_nopos_iter": <ElementCase>{"kind": "nopos", "value": odd, "label": Select},
+            "f_foldl_nopos_iter": <ElementCase>{"kind": "nopos", "value": sum, "label": Fold},
+            "f_hmap_nopos_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
+            "f_chain_nopos_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Select},
+            # nested loops over iterators and lists (qore#10249)
+            "f_nested_outer_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
+            "f_nested_inner_iter": <ElementCase>{"kind": "nopos", "value": string sub (int i) { return "2"; },
+                "label": Fold},
+            "f_nested_list_iter": <ElementCase>{"kind": "ints", "value": n, "label": Map},
+            # body that never calls anything (qore#10249)
+            "f_nocall_map_list": <ElementCase>{"kind": "ints", "value": n, "label": Map},
+            "f_nocall_map_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
+            "f_nocall_select_iter": <ElementCase>{"kind": "nopos", "value": odd, "label": Select},
+            "f_nocall_foldl_list": <ElementCase>{"kind": "ints", "label": Fold,
+                "value": string sub (int i) { return (i * (i + 1) - 1).toString(); }},
+            "f_nocall_foldl_iter": <ElementCase>{"kind": "nopos", "label": Fold,
+                "value": string sub (int i) { return (i * (i + 1) - 1).toString(); }},
             # inside a try block, a handler of the function gets the exception
             "f_in_try": <ElementCase>{"kind": "ints", "value": n, "label": Map, "prefix": "in the handler: "},
             "f_fold_try": <ElementCase>{"kind": "ints", "value": sum, "label": Fold, "prefix": "in the handler: "},
@@ -143,6 +164,41 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             "t_own_method": <ElementCase>{"kind": "ints", "value": n, "label": Map},
             "t_own_closure": <ElementCase>{"kind": "ints", "value": n, "label": Map},
             "t_own_sum_closure": <ElementCase>{"kind": "ints", "value": sum, "label": Fold},
+        };
+        # the source is an operator that counts no elements: the operator that takes them counts, and the exception names
+        # it (qore#10378)
+        foreach hash<auto> i in ({
+            "range": "num", "keys": "hash", "slice": "ints", "index": "ints", "multi": "ints", "neg": "ints",
+            "iter": "ints", "iter_int": "num",
+        }.pairIterator()) {
+            cases{"s_map_" + i.key} = <ElementCase>{"kind": i.value, "value": n, "label": Map};
+            cases{"s_mapsel_" + i.key} = <ElementCase>{"kind": i.value, "value": n, "label": Map};
+            cases{"s_select_" + i.key} = <ElementCase>{"kind": i.value, "value": n, "label": Select};
+            cases{"s_foldl_" + i.key} = <ElementCase>{"kind": i.value, "value": sum, "label": Fold};
+            cases{"s_take_" + i.key} = <ElementCase>{"kind": i.value, "value": n, "label": "take operator expression"};
+        }
+        # the longest key; the elements of "iterate n" start with 0
+        cases.s_foldl_keys.value = string sub (int i) { return ("k" + i).size().toString(); };
+        cases.s_foldl_iter_int.value = string sub (int i) { return (i * (i - 1) / 2).toString(); };
+        cases += {
+            "s_void_range": <ElementCase>{"kind": "num", "value": n, "label": Map},
+            "s_hmap_range": <ElementCase>{"kind": "num", "value": n, "label": Map},
+            "s_foldr_range": <ElementCase>{"kind": "num", "value": sum, "label": Fold},
+            "s_first_range": <ElementCase>{"kind": "num", "label": "first operator expression",
+                "value": string sub (int i) { return NT_NOTHING.toString(); }},
+            "s_takewhile_range": <ElementCase>{"kind": "num", "value": n, "label": "takewhile operator expression"},
+            # in a chain, exactly one operator counts: the one that takes the elements from the source
+            "s_three": <ElementCase>{"kind": "num", "value": n, "label": Select},
+            # the elements read count, not those passed on
+            "s_reject_all": <ElementCase>{"kind": "num", "label": Select,
+                "value": string sub (int i) { return "0"; }},
+            # the 20 elements that the operator skips are not counted
+            "s_drop_range": <ElementCase>{"kind": "num", "label": "drop operator expression", "stop": 120,
+                "value": string sub (int i) { return (i - 20).toString(); }},
+            # the elements of the list that a terminal operator gives
+            "s_terminal_list": <ElementCase>{"kind": "ints", "value": n, "label": "take operator expression"},
+            # the characters selected from a string are one value
+            "s_string": <ElementCase>{"kind": "text", "value": n},
         };
         # code of trusted modules finishes, whoever calls it
         foreach string f in (Trusted) {
@@ -210,9 +266,14 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             "t_count_hash: 200 elements, " + stopped + Map,
             "t_count_chain: 200 elements, " + stopped + Map,
             "t_count_foreach: 150 elements, " + stopped + "foreach loop",
+            # the statement gets no element, so the operator's check stops it
+            "t_count_foreach_none: 200 elements, " + stopped + Select,
             # 250 elements of the first run, and 100 of the second one
             "t_count_again: 350 elements, " + stopped + Map,
             "t_count_fold_again: 348 elements, " + stopped + Fold,
+            "t_count_nopos_iter: 200 elements, " + stopped + Map,
+            "t_count_nopos_fold: 199 elements, " + stopped + Fold,
+            "t_count_nested: 200 elements, " + stopped + Map,
             "sort of 4: \"4 5\"",
             "sort of 250: " + stopped + "sort",
             "sort of 4 with code: \"4 5\"",
@@ -231,6 +292,15 @@ class OperatorElementLimitsTest inherits QUnit::Test {
                 + ": the sandbox CPU time limit of 100 ms was exceeded",
             "time limit, cleanup of a trusted module: cleanup 250 sum 31375; SANDBOX-TIMEOUT: while loop: the "
                 "sandbox CPU time limit of 100 ms was exceeded",
+            "time limit, no-call map over a long range: SANDBOX-TIMEOUT: " + Map
+                + ": the sandbox CPU time limit of 100 ms was exceeded",
+            "time limit, no-call fold over a long range: SANDBOX-TIMEOUT: " + Fold
+                + ": the sandbox CPU time limit of 100 ms was exceeded",
+            "thread cancel, iterator without a position: THREAD-CANCELLED",
+            "thread cancel, nested loop: THREAD-CANCELLED",
+            "thread cancel, body that never calls anything: THREAD-CANCELLED",
+            "over 255 loops, 99: 355",
+            "over 255 loops, 100: " + stopped + Map,
         ), (select out.split("\n"), $1 && $1 !~ /^time limit, sums/), mode);
         # the end of the time falls in the fold, or in the loop around it
         assertRegex("^time limit, sums: SANDBOX-TIMEOUT: (fold operator expression|while loop): the sandbox CPU "

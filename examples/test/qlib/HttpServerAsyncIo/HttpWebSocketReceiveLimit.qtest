@@ -1,0 +1,868 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The I/O operation of a WebSocketHandler connection over HTTP/1.1 stops receiving when 256 KiB of received data waits to
+# be processed, and goes on when less than half of it waits.  Each frame that waits counts with its data and 1280 bytes.
+# In echo mode, the answers that wait for the client to read count in the same way.  Of the PINGs that arrive while a
+# write is active, only the last one is answered.
+#
+# Most cases run the steps of the operation themselves, so that the client never sends more than the operation takes;
+# the others let the I/O controller or an HTTP server run it.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires ../../TestCertificates.qm
+
+%exec-class HttpWebSocketReceiveLimitTest
+
+#! The bound on a wait for something that happens at once: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The operation stops receiving when this much waits
+const StopBytes = 256 * 1024;
+
+#! The operation goes on when less than this waits
+const ResumeBytes = StopBytes / 2;
+
+#! What each frame that waits counts in addition to its data (HttpWebSocketPollOperationPriv::ReceiveFrameBytes)
+const FrameBytes = 1280;
+
+#! The size of the data of a message
+const Size = 1000;
+
+#! What a message of this size counts
+const MessageBytes = Size + FrameBytes;
+
+#! The number of messages with which the operation stops
+const StopCount = (StopBytes + MessageBytes - 1) / MessageBytes;
+
+#! The highest number of messages with which it goes on
+const ResumeCount = (ResumeBytes - 1) / MessageBytes;
+
+#! The number of messages sent: more than twice as many as the operation takes at once
+const Messages = 1600;
+
+#! The number of empty messages with which the operation stops: the first with which what waits reaches the limit
+const StopCountEmpty = (StopBytes + FrameBytes - 1) / FrameBytes;
+
+#! The number of empty messages sent at once
+const EmptyMessages = 5000;
+
+#! The payload of a close frame with the code 1000
+const CloseNormal = <03e8>;
+
+#! Returns the data of the given message
+string sub message(int i) {
+    return sprintf("%06d", i) + strmul("x", Size - 6);
+}
+
+#! Returns the client's frame with the given message
+binary sub message_frame(int i) {
+    return ws_encode_message(message(i), WSOP_Text, True);
+}
+
+#! Returns what the given frames count while they wait
+int sub counted(list<hash<auto>> frames) {
+    int rv = 0;
+    foreach hash<auto> frame in (frames) {
+        rv += FrameBytes + (frame.data ? frame.data.size() : 0);
+    }
+    return rv;
+}
+
+#! A connection whose server side is an operation that the test runs step by step
+class Connection {
+    public {
+        Socket client;
+        Socket server;
+        HttpWebSocketPollOperationBase op;
+        #! what the last step asked for; nothing once the operation has ended
+        *hash<SocketPollInfo> pi;
+    }
+
+    constructor(bool tls = False) {
+        hash<auto> pair = socketPair(tls);
+        client = pair.client;
+        server = pair.server;
+        op = new HttpWebSocketPollOperationBase(server);
+        op.setCloseTimeout(HangGuard);
+        step();
+    }
+
+    #! Returns a connected pair of sockets
+    static hash<auto> socketPair(bool tls) {
+        Socket listener();
+        if (tls) {
+            listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        }
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        Queue accepted();
+        background sub () {
+            try {
+                Socket conn = TestConnectionCount::acceptOwn(listener, HangGuard);
+                if (tls) {
+                    conn.upgradeServerToSSL(HangGuard);
+                }
+                accepted.push(conn);
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        Socket client();
+        string addr = sprintf("127.0.0.1:%d", listener.getPort());
+        if (tls) {
+            client.setSslVerifyMode(SSL_VERIFY_NONE);
+            client.connectSSL(addr, HangGuard);
+        } else {
+            client.connect(addr, HangGuard);
+        }
+        auto server = accepted.get(HangGuard);
+        if (!(server instanceof Socket)) {
+            client.close();
+            throw "TEST-ERROR", sprintf("the server side of the connection was not accepted: %y", server);
+        }
+        return {"client": client, "server": server};
+    }
+
+    close() {
+        op.abort();
+        client.close();
+        server.close();
+    }
+
+    #! Runs one step; returns False once the operation has ended
+    bool step() {
+        pi = op.continuePoll();
+        return exists pi;
+    }
+
+    #! Returns True if the operation waits for data from the client
+    bool receiving() {
+        return exists pi && (pi.events & SOCK_POLLIN) != 0;
+    }
+
+    #! Returns the events that the operation waits for, without its timers
+    private list<hash<SocketPollInfo>> events() {
+        return (<SocketPollInfo>{"socket": pi.socket, "events": pi.events},);
+    }
+
+    #! Returns True if an event that the operation waits for is there
+    bool ready() {
+        return exists pi && pi.events && Socket::poll(events(), 0).size() > 0;
+    }
+
+    #! Waits for an event that the operation waits for
+    waitForEvent() {
+        if (!pi.events) {
+            throw "TEST-ERROR", "the operation waits for no event of its socket";
+        }
+        if (!Socket::poll(events(), HangGuard)) {
+            throw "TEST-ERROR", "no event of the operation's socket arrives";
+        }
+    }
+
+    #! Runs the operation until it has taken what the client has sent, or stops receiving
+    receive() {
+        waitForEvent();
+        do {
+            step();
+        } while (receiving() && ready());
+    }
+
+    #! Sends the frames with the numbers from 0 until the operation stops receiving; returns the number of frames sent
+    int sendFrames(code<binary(int)> frame, int count, int per_send) {
+        int sent = 0;
+        while (sent < count && receiving()) {
+            binary data = binary();
+            for (int i = 0; i < per_send && sent < count; ++i) {
+                data += frame(sent++);
+            }
+            client.send(data);
+            receive();
+        }
+        return sent;
+    }
+
+    #! Sends the data in parts while the operation receives; returns the size of the data sent
+    int sendData(binary data) {
+        int pos = 0;
+        while (pos < data.size() && receiving()) {
+            binary part = data.substr(pos, 32768);
+            client.send(part);
+            pos += part.size();
+            receive();
+        }
+        return pos;
+    }
+
+    #! Takes the frames that wait, at most \a max if it is given, without a step of the operation
+    list<hash<auto>> take(*int max) {
+        list<hash<auto>> rv = ();
+        while (!exists max || rv.size() < max) {
+            *hash<auto> frame = op.getReceivedFrame();
+            if (!frame) {
+                break;
+            }
+            push rv, frame;
+        }
+        return rv;
+    }
+
+    #! Takes frames and runs the operation until \a count frames have been taken
+    list<hash<auto>> takeCount(int count) {
+        list<hash<auto>> rv = take(count);
+        while (rv.size() < count) {
+            if (!step()) {
+                rv += take(count - rv.size());
+                if (rv.size() < count) {
+                    throw "TEST-ERROR", sprintf("the operation ended after %d of %d frames", rv.size(), count);
+                }
+                break;
+            }
+            if (op.hasReceivedFrames()) {
+                rv += take(count - rv.size());
+            } else {
+                waitForEvent();
+            }
+        }
+        return rv;
+    }
+
+    #! Runs the operation until it ends, and answers the client's close frame; returns the frames received
+    list<hash<auto>> runToEnd() {
+        list<hash<auto>> rv = ();
+        while (exists pi) {
+            list<hash<auto>> frames = take();
+            rv += frames;
+            if (frames && frames.last().type == "close") {
+                op.sendClose(1000);
+            } else if (!frames) {
+                waitForEvent();
+            }
+            step();
+        }
+        return rv + take();
+    }
+}
+
+#! An operation that the I/O controller runs; it reports the steps that received frames
+class ReportingOperation inherits HttpWebSocketPollOperationBase {
+    public {
+        Queue arrived();
+    }
+
+    constructor(Socket sock) : HttpWebSocketPollOperationBase(sock) {
+    }
+
+    onPollComplete() {
+        HttpWebSocketPollOperationBase::onPollComplete();
+        arrived.push(True);
+    }
+}
+
+#! A connection of the server whose first message waits until the test releases it
+class BusyConnection inherits WebSocketConnection {
+    private {
+        BusyHandler busy;
+        int count = 0;
+    }
+
+    constructor(BusyHandler handler) : WebSocketConnection(handler) {
+        busy = handler;
+    }
+
+    gotMessage(string msg) {
+        if (!count) {
+            busy.release.waitForZero(HangGuard);
+        }
+        if (msg == message(count)) {
+            ++count;
+        } else {
+            busy.wrong.push(sprintf("message %d: %s", count, msg.substr(0, 20)));
+        }
+        busy.handled.dec();
+    }
+}
+
+class BusyHandler inherits WebSocketHandler {
+    public {
+        #! released by the test to let the first message return
+        Counter release(1);
+        #! the messages that are still to be processed
+        Counter handled(Messages);
+        #! the messages that did not arrive in order
+        Queue wrong();
+    }
+
+    constructor() : WebSocketHandler() {
+    }
+
+    private WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new BusyConnection(self);
+    }
+}
+
+public class HttpWebSocketReceiveLimitTest inherits QUnit::Test {
+    constructor() : Test("HttpWebSocketReceiveLimitTest", "1.0") {
+        foreach bool tls in ((False, True)) {
+            string name = tls ? "TLS" : "TCP";
+            addTestCase(name + ": the operation stops receiving at the limit, and every message arrives",
+                \stopTest(), tls);
+            addTestCase(name + ": the operation goes on when less than half of the limit waits", \resumeTest(), tls);
+            addTestCase(name + ": empty messages of one receive are limited in number", \emptyTest(), tls);
+            addTestCase(name + ": a message larger than the limit is received whole", \largeTest(), tls);
+            addTestCase(name + ": a message of the server is sent while the operation does not receive",
+                \sendTest(), tls);
+            addTestCase(name + ": a close of the server ends the stop", \closeTest(), tls);
+            addTestCase(name + ": echo mode stops receiving while the client does not read", \echoTest(), tls);
+            addTestCase(name + ": a server whose code is busy gets every message in order", \serverTest(), tls);
+        }
+        addTestCase("a PING behind data that waits is answered once the data was taken", \pingBehindTest());
+        addTestCase("PINGs without an active write are all answered", \pingsTest());
+        addTestCase("of the PINGs during a write, the last one is answered", \pingsDuringWriteTest());
+        addTestCase("the client ends the connection after its messages", \endTest());
+        addTestCase("the client ends the connection while the operation does not receive", \endTest(), True);
+        addTestCase("the server's socket is closed while the operation does not receive", \closedSocketTest());
+        addTestCase("a TLS write that waits for a read is sent while the operation does not receive",
+            \tlsWriteWaitsTest());
+        addTestCase("the idle timeout does not end a connection that does not receive", \idleTest());
+        addTestCase("taking messages wakes the operation before all are taken", \wakeTest());
+        addTestCase("messages taken while the operation stops do not leave it stopped", \takenWhileStoppingTest());
+        addTestCase("a close of the socket ends an operation that does not receive", \closeControlledTest());
+        addTestCase("a close of the socket without the controller ends an operation that does not receive",
+            \closeControlledTest(), True);
+        addTestCase("the messages left after an abort can be taken", \abortTest());
+        set_return_value(main());
+    }
+
+    #! Skips the test unless the library has its debugging functions
+    private requireDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+    }
+
+    #! Checks that the frames are the messages with the numbers from \a first
+    private checkMessages(list<hash<auto>> frames, int count, int first = 0) {
+        assertEq(count, frames.size(), "the number of messages");
+        int ok = 0;
+        while (ok < frames.size() && frames[ok].type == "text" && frames[ok].data == message(first + ok)) {
+            ++ok;
+        }
+        assertEq(count, ok, "the messages are whole and in order");
+    }
+
+    #! Sends messages until the operation stops receiving; returns the number of messages sent
+    private int stop(Connection c) {
+        int sent = c.sendFrames(\message_frame(), Messages, 32);
+        assertFalse(c.receiving(), "the operation has stopped receiving");
+        assertEq(0, c.pi.events, "with nothing to send, it waits for no event of its socket");
+        return sent;
+    }
+
+    stopTest(bool tls) {
+        Connection c(tls);
+        on_exit c.close();
+        int sent = stop(c);
+        list<hash<auto>> frames = c.take();
+        int bytes = counted(frames);
+        assertTrue(bytes >= StopBytes, "the operation receives up to the limit");
+        assertTrue(bytes < StopBytes + MessageBytes, "not more than one message is over the limit");
+        assertEq(StopCount, frames.size());
+        frames += c.takeCount(sent - frames.size());
+        # the operation receives as before
+        assertTrue(c.receiving() || c.step() && c.receiving(), "the operation receives again");
+        c.client.send(message_frame(sent));
+        frames += c.takeCount(1);
+        checkMessages(frames, sent + 1);
+    }
+
+    resumeTest(bool tls) {
+        Connection c(tls);
+        on_exit c.close();
+        int sent = stop(c);
+        # one more than the number with which it goes on
+        list<hash<auto>> frames = c.take(StopCount - ResumeCount - 1);
+        c.step();
+        assertEq(0, c.pi.events, "the operation does not go on while half of the limit waits");
+        frames += c.take(1);
+        c.step();
+        list<hash<auto>> waiting = c.take();
+        assertTrue(waiting.size() > ResumeCount, "more messages arrive before all are taken");
+        frames += waiting;
+        frames += c.takeCount(sent - frames.size());
+        checkMessages(frames, sent);
+    }
+
+    emptyTest(bool tls) {
+        Connection c(tls);
+        on_exit c.close();
+        binary frame = ws_encode_message("", WSOP_Text, True);
+        assertEq(EmptyMessages, c.sendFrames(binary sub (int i) { return frame; }, EmptyMessages, EmptyMessages));
+        assertEq(0, c.pi.events, "the operation has stopped receiving");
+        list<hash<auto>> frames = c.take();
+        assertEq(StopCountEmpty, frames.size(), "the rest of the receive is not decoded");
+        frames += c.takeCount(EmptyMessages - frames.size());
+        assertEq(EmptyMessages, frames.size());
+        assertNothing(c.op.getReceivedFrame(), "no message arrives twice");
+    }
+
+    largeTest(bool tls) {
+        int size = 8 * StopBytes;
+        string msg = strmul("0123456789abcdef", size / 16);
+        binary whole = ws_encode_message(msg, WSOP_Text, True);
+        binary fragments = binary();
+        for (int i = 0; i < 8; ++i) {
+            fragments += ws_encode_message(msg.substr(i * StopBytes, StopBytes), i ? WSOP_Continuation : WSOP_Text,
+                True, i == 7);
+        }
+        foreach binary data in ((whole, fragments)) {
+            Connection c(tls);
+            on_exit c.close();
+            c.op.setMaxFrameSize(size);
+            assertEq(data.size(), c.sendData(data), "the message is received to its end");
+            assertFalse(c.receiving(), "the operation stops after the message");
+            list<hash<auto>> frames = c.take();
+            assertEq(1, frames.size());
+            assertTrue(frames[0].data == msg, "the message is whole");
+            c.step();
+            c.client.send(message_frame(0));
+            checkMessages(c.takeCount(1), 1);
+        }
+    }
+
+    sendTest(bool tls) {
+        Connection c(tls);
+        on_exit c.close();
+        int sent = stop(c);
+        c.op.sendText("reply");
+        c.step();
+        hash<WsMsgInfo> msg = ws_read_message(c.client, HangGuard);
+        assertEq("reply", msg.msg, "the client gets the server's message");
+        assertFalse(c.receiving(), "the operation still does not receive");
+        checkMessages(c.takeCount(sent), sent);
+    }
+
+    closeTest(bool tls) {
+        Connection c(tls);
+        on_exit c.close();
+        stop(c);
+        c.op.sendClose(1001, "going away");
+        c.step();
+        assertEq(WSOP_Close, ws_read_message(c.client, HangGuard).op, "the client gets the close frame");
+        assertTrue(c.receiving(), "the operation receives until the client's close frame arrives");
+        c.client.send(ws_encode_message(CloseNormal, WSOP_Close, True));
+        list<hash<auto>> frames = c.take();
+        while (exists c.pi) {
+            c.waitForEvent();
+            c.step();
+        }
+        frames += c.take();
+        assertEq("close", frames.last().type, "the client's close frame is found behind its messages");
+        assertEq(StopCount + 1, frames.size(), "the messages behind the server's close frame are discarded");
+        assertTrue(c.op.isClosed());
+        assertEq(1000, c.op.getCloseCode(), "the close handshake is complete");
+    }
+
+    echoTest(bool tls) {
+        Connection c(tls);
+        on_exit c.close();
+        c.op.setEchoMode(True);
+        int size = 16384;
+        # more than the socket buffers hold
+        int max = 8192;
+        int sent = c.sendFrames(binary sub (int i) {
+            return ws_encode_message(sprintf("%06d", i) + strmul("e", size - 6), WSOP_Text, True);
+        }, max, 2);
+        assertTrue(sent < max && !c.receiving(), "the operation stops receiving");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            hash<auto> state = call_function("dbg_http_ws_receive_state", c.op);
+            assertTrue(state.answers_max >= StopBytes, "answers up to the limit wait");
+            assertTrue(state.answers_max <= StopBytes + size + 16, "not more than one answer is over the limit");
+        }
+        Queue result();
+        background sub () {
+            try {
+                int ok = 0;
+                while (ok < sent) {
+                    hash<WsMsgInfo> msg = ws_read_message(c.client, HangGuard);
+                    if (msg.msg.size() != size || msg.msg.substr(0, 6) != sprintf("%06d", ok)) {
+                        break;
+                    }
+                    ++ok;
+                }
+                c.client.send(ws_encode_message(CloseNormal, WSOP_Close, True));
+                result.push(ok);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        c.runToEnd();
+        assertEq(sent, result.get(HangGuard), "every message is answered, in order");
+    }
+
+    serverTest(bool tls) {
+        # the operation reports that it stopped receiving, whichever operation of the server it is
+        *Counter stopped;
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            stopped = new Counter(1);
+            call_function("dbg_http_hold_at", "ws-receive-stopped", stopped, new Counter(0));
+        }
+        on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_http_hold_clear");
+        }
+        BusyHandler h();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        # never leaves the handler waiting, also when an assertion fails
+        on_exit if (h.release.getCount()) {
+            h.release.dec();
+        }
+        server.setHandler("ws", "/ws", NOTHING, h);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (tls) {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        int port = server.addListener(opts).port;
+        server.waitForAsyncIo();
+
+        Socket client();
+        on_exit client.close();
+        string addr = sprintf("127.0.0.1:%d", port);
+        if (tls) {
+            client.setSslVerifyMode(SSL_VERIFY_NONE);
+            client.connectSSL(addr, HangGuard);
+        } else {
+            client.connect(addr, HangGuard);
+        }
+        client.sendHTTPMessage("GET", "/ws", "1.1", {
+            "Host": "127.0.0.1",
+            "Upgrade": "websocket",
+            "Connection": "Upgrade",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        });
+        assertEq(101, client.readHTTPHeader(HangGuard).status_code);
+        Queue sent = sendAll(client);
+        if (stopped) {
+            assertEq(0, stopped.waitForZero(HangGuard), "the server stops receiving while its code is busy");
+        }
+        h.release.dec();
+        assertEq(0, h.handled.waitForZero(HangGuard), "every message is processed");
+        assertEq(True, sent.get(HangGuard), "the client has sent every message");
+        assertNothing(h.wrong.empty() ? NOTHING : h.wrong.get(HangGuard), "the messages arrive in order");
+    }
+
+    #! Sends all messages in another thread; the Queue gets True, or the error
+    private static Queue sendAll(Socket client) {
+        Queue rv();
+        background sub () {
+            try {
+                for (int i = 0; i < Messages; ++i) {
+                    client.send(message_frame(i), HangGuard);
+                }
+                rv.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        return rv;
+    }
+
+    pingBehindTest() {
+        Connection c();
+        on_exit c.close();
+        binary empty = ws_encode_message("", WSOP_Text, True);
+        binary data = binary();
+        for (int i = 0; i < StopCountEmpty; ++i) {
+            data += empty;
+        }
+        assertEq(data.size() + 7, c.sendData(data + ws_encode_message("p", WSOP_Ping, True)));
+        assertEq(StopCountEmpty, c.take().size(), "the operation has stopped before the PING");
+        assertFalse(c.client.isDataAvailable(0), "the PING is not answered yet");
+        list<hash<auto>> frames = c.takeCount(1);
+        assertEq("ping", frames[0].type);
+        hash<WsMsgInfo> msg = ws_read_message(c.client, HangGuard);
+        assertEq(WSOP_Pong, msg.op);
+        assertEq(binary("p"), msg.msg);
+    }
+
+    #! Returns the frames of three PINGs
+    private static binary threePings() {
+        binary rv = binary();
+        foreach string payload in (("1", "2", "3")) {
+            rv += ws_encode_message(payload, WSOP_Ping, True);
+        }
+        return rv;
+    }
+
+    pingsTest() {
+        Connection c();
+        on_exit c.close();
+        c.sendData(threePings());
+        assertEq(("ping", "ping", "ping"), (map $1.type, c.takeCount(3)));
+        foreach string payload in (("1", "2", "3")) {
+            hash<WsMsgInfo> msg = ws_read_message(c.client, HangGuard);
+            assertEq(WSOP_Pong, msg.op);
+            assertEq(binary(payload), msg.msg);
+        }
+    }
+
+    pingsDuringWriteTest() {
+        Connection c();
+        on_exit c.close();
+        # more than the socket buffers hold
+        binary large = binary(strmul("w", 64 * StopBytes));
+        c.op.sendBinary(large);
+        c.step();
+        assertTrue((c.pi.events & SOCK_POLLOUT) != 0, "the write waits for the client");
+        c.sendData(threePings());
+        assertEq(("ping", "ping", "ping"), (map $1.type, c.takeCount(3)));
+        assertEq(0, c.op.getSendQueueSize(), "the answers are not counted as messages of the server");
+        assertEq(0, c.op.getSendQueueBytes());
+        c.op.sendText("after");
+        Queue result();
+        background sub () {
+            try {
+                list<auto> l = ();
+                hash<WsMsgInfo> msg = ws_read_message(c.client, HangGuard);
+                push l, msg.msg == large;
+                for (int i = 0; i < 2; ++i) {
+                    msg = ws_read_message(c.client, HangGuard);
+                    push l, msg.op;
+                    push l, msg.msg;
+                }
+                c.client.send(ws_encode_message(CloseNormal, WSOP_Close, True));
+                result.push(l);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        c.runToEnd();
+        assertEq((True, WSOP_Pong, binary("3"), WSOP_Text, "after"), result.get(HangGuard),
+            "one answer follows the write, before the next message");
+    }
+
+    endTest(bool stopped = False) {
+        Connection c();
+        on_exit c.close();
+        binary data = binary();
+        binary frame = ws_encode_message("", WSOP_Text, True);
+        for (int i = 0; i < EmptyMessages; ++i) {
+            data += frame;
+        }
+        c.client.send(data);
+        if (stopped) {
+            c.receive();
+            assertEq(0, c.pi.events, "the operation has stopped receiving");
+        }
+        c.client.close();
+        list<hash<auto>> frames = c.runToEnd();
+        assertEq(EmptyMessages, frames.size(), "every message sent before the end arrives");
+        assertTrue(c.op.isClosed(), "the operation has ended");
+    }
+
+    closedSocketTest() {
+        Connection c();
+        on_exit c.close();
+        binary frame = ws_encode_message("", WSOP_Text, True);
+        c.sendFrames(binary sub (int i) { return frame; }, EmptyMessages, EmptyMessages);
+        assertEq(0, c.pi.events, "the operation has stopped receiving");
+        c.server.close();
+        assertFalse(c.step(), "the operation ends");
+        # the messages that the operation had read, which can be less than what the client sent
+        assertTrue(c.take().size() > StopCountEmpty, "the messages that were not decoded yet arrive as well");
+        assertEq(1006, c.op.getCloseCode());
+    }
+
+    tlsWriteWaitsTest() {
+        requireDebug();
+        Connection c(True);
+        on_exit c.close();
+        int sent = stop(c);
+        call_function("dbg_tls_write_waits_read", c.server);
+        c.op.sendText("reply");
+        c.step();
+        assertEq(SOCK_POLLIN, c.pi.events, "the write waits for the socket to be readable");
+        c.client.send(message_frame(sent++));
+        # one receive is made for the write; each round waits for an event, so that it ends
+        for (int i = 0; i < 100 && c.pi.events; ++i) {
+            c.waitForEvent();
+            c.step();
+        }
+        assertEq(0, c.pi.events, "the write is complete, and the operation still does not receive");
+        assertEq("reply", ws_read_message(c.client, HangGuard).msg, "the client gets the server's message");
+        assertEq(StopCount, c.take(StopCount + 1).size(), "the message received for the write is not decoded yet");
+        checkMessages(c.takeCount(sent - StopCount), sent - StopCount, StopCount);
+    }
+
+    idleTest() {
+        requireDebug();
+        int timeout_ms = 100000;
+        # a connection that receives ends when the client sends nothing for that time
+        {
+            Connection idle();
+            on_exit idle.close();
+            string before = idle.op.getState();
+            idle.op.setIdleTimeout(timeout_ms);
+            call_function("dbg_http_ws_age_activity", idle.op, 2 * timeout_ms);
+            idle.step();
+            assertNeq(before, idle.op.getState(), "the idle timeout closes a connection that receives");
+        }
+        Connection c();
+        on_exit c.close();
+        string state = c.op.getState();
+        c.op.setIdleTimeout(timeout_ms);
+        int sent = c.sendFrames(\message_frame(), Messages, 32);
+        assertFalse(c.receiving(), "the operation has stopped receiving");
+        call_function("dbg_http_ws_age_activity", c.op, 2 * timeout_ms);
+        c.step();
+        assertEq(state, c.op.getState(), "the connection stays open while it does not receive");
+        checkMessages(c.takeCount(sent), sent);
+        c.step();
+        assertEq(state, c.op.getState(), "it stays open when it goes on");
+    }
+
+    #! Lets the I/O controller run an operation, and a client send all messages to it
+    /** @param point the hold point that the operation reaches when it stops receiving
+        @param release released to let the operation go on from there
+        @param test called with the operation and the Queue of its result when the operation has reached the point;
+        returns the messages that it took, or nothing if the operation has ended; then the result is left on the Queue
+    */
+    private runControlled(string point, Counter release, code<*list<hash<auto>>(ReportingOperation, Queue)> test) {
+        hash<auto> pair = Connection::socketPair(False);
+        Socket client = pair.client;
+        Socket server = pair.server;
+        on_exit {
+            client.close();
+            server.close();
+        }
+        ReportingOperation op(server);
+        Counter reached(1);
+        call_function("dbg_http_hold_at", point, reached, release, op);
+        on_exit call_function("dbg_http_hold_clear");
+        *Queue<hash<SocketPollResultInfo>> results = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": server,
+            "spop": op,
+            "owner": "ws-receive-limit-test",
+        });
+        on_exit {
+            AsyncIoController::cancel(server);
+            results.get(HangGuard);
+        }
+        # the I/O thread is released before the operation is canceled, also when an assertion fails
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        Queue sent = sendAll(client);
+        assertEq(0, reached.waitForZero(HangGuard), "the operation stops receiving");
+        *list<hash<auto>> frames = test(op, results);
+        if (!exists frames) {
+            return;
+        }
+        while (frames.size() < Messages) {
+            *hash<auto> frame = op.getReceivedFrame();
+            if (frame) {
+                push frames, frame;
+            } else {
+                # raises an exception if the operation does not go on
+                op.arrived.get(HangGuard);
+            }
+        }
+        checkMessages(frames, Messages);
+        assertEq(True, sent.get(HangGuard), "the client has sent every message");
+    }
+
+    #! Takes the given number of frames
+    private list<hash<auto>> takeFrames(ReportingOperation op, int count) {
+        list<hash<auto>> rv = ();
+        while (rv.size() < count) {
+            *hash<auto> frame = op.getReceivedFrame();
+            if (!frame) {
+                break;
+            }
+            push rv, frame;
+        }
+        assertEq(count, rv.size(), "the messages up to the limit wait");
+        return rv;
+    }
+
+    wakeTest() {
+        requireDebug();
+        runControlled("ws-receive-stopped", new Counter(0), *list<hash<auto>> sub (ReportingOperation op, Queue results) {
+            list<hash<auto>> frames = takeFrames(op, StopCount - ResumeCount);
+            # the messages that still wait are not taken; a step that receives more reports it
+            while (!call_function("dbg_http_ws_receive_state", op).resumes) {
+                op.arrived.get(HangGuard);
+            }
+            assertTrue(op.hasReceivedFrames(), "the operation goes on while messages wait");
+            return frames;
+        });
+    }
+
+    takenWhileStoppingTest() {
+        requireDebug();
+        Counter release(1);
+        runControlled("ws-receive-stopping", release, *list<hash<auto>> sub (ReportingOperation op, Queue results) {
+            # the operation has not asked for a wake yet
+            list<hash<auto>> frames = takeFrames(op, StopCount);
+            release.dec();
+            return frames;
+        });
+    }
+
+    #! The socket is closed with Socket::close(), or directly, as native code can do without canceling the operation
+    closeControlledTest(bool direct = False) {
+        requireDebug();
+        runControlled("ws-receive-stopped", new Counter(0), *list<hash<auto>> sub (ReportingOperation op,
+                Queue results) {
+            # no message is taken before the operation has ended
+            if (direct) {
+                # answered by the I/O thread, which has then registered what the operation waits for
+                AsyncIoController::getInfo();
+                assertEq(1, call_function("dbg_socket_close_wakes", op.getSocket()), "a close wakes it once");
+                call_function("dbg_close_socket_directly", op.getSocket());
+            } else {
+                op.getSocket().close();
+            }
+            hash<SocketPollResultInfo> result = results.get(HangGuard);
+            if (direct) {
+                # the I/O controller ends the operation without a step
+                assertEq("SOCKET-CLOSED", result.ex.err, "the operation has ended for the close");
+            } else {
+                assertTrue(op.isClosed(), "the operation has ended");
+            }
+            takeFrames(op, StopCount);
+            results.push(result);
+            return NOTHING;
+        });
+    }
+
+    abortTest() {
+        Connection c();
+        on_exit c.close();
+        stop(c);
+        c.op.abort();
+        assertFalse(c.step(), "the operation has ended");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertFalse(call_function("dbg_http_ws_receive_state", c.op).stopped, "no wake is asked for any more");
+        }
+        checkMessages(c.take(), StopCount);
+    }
+}

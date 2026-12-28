@@ -1,0 +1,1363 @@
+auto 0 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 0: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 1: HASHDECL-KEY-ERROR: cannot assign unknown key 'z' to hashdecl 'Point'
+any 0 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 0 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 0 1: HASHDECL-KEY-ERROR: <hash<Point>> {x: 1, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref 0 1: HASHDECL-KEY-ERROR: cannot assign unknown key 'z' to hashdecl 'Point'
+auto 0 2: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 2: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 2: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 2: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 2: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 2: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 2: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 3: HASHDECL-KEY-ERROR: cannot assign unknown key 'n' to hashdecl 'Point'
+any 0 3: <hash> {x: 7, y: 2, n: 8} = <hash> {x: 7, y: 2, n: 8}; <hash> {x: 7, y: 2, n: 8} = <hash> {x: 7, y: 2, n: 8}
+auto! 0 3: <hash> {x: 7, y: 2, n: 8} = <hash> {x: 7, y: 2, n: 8}; <hash> {x: 7, y: 2, n: 8} = <hash> {x: 7, y: 2, n: 8}
+try 0 3: HASHDECL-KEY-ERROR: <hash<Point>> {x: 7, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref 0 3: HASHDECL-KEY-ERROR: cannot assign unknown key 'n' to hashdecl 'Point'
+auto 0 4: RUNTIME-TYPE-ERROR: key 'x' expects type 'int', but got type 'string' instead (while assigning to hashdecl 'Point')
+any 0 4: <hash> {x: "str", y: 2} = <hash> {x: "str", y: 2}; <hash> {x: "str", y: 2} = <hash> {x: "str", y: 2}
+auto! 0 4: <hash> {x: "str", y: 2} = <hash> {x: "str", y: 2}; <hash> {x: "str", y: 2} = <hash> {x: "str", y: 2}
+try 0 4: RUNTIME-TYPE-ERROR: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref 0 4: RUNTIME-TYPE-ERROR: key 'x' expects type 'int', but got type 'string' instead (while assigning to hashdecl 'Point')
+auto 0 5: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 5: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 5: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 5: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 5: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 5: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 5: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 6: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 6: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 6: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 6: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 6: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 6: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 6: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 7: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 7: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 7: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 7: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 7: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 7: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 7: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 8: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 8: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 8: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 8: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 8: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 8: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 8: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 9: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 9: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 9: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 9: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 9: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 9: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 9: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 10: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 10: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 10: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 10: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 10: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 10: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 10: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 11: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 11: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 11: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 11: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 11: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 11: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 11: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 12: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 12: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 12: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 12: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 12: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 12: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 12: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 0 13: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 0 13: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 0 13: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 0 13: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 0 13: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 0 13: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 0 13: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 1 0: <hash<Point3>> {x: 5, y: 2, z: 3} = <hash<Point3>> {x: 5, y: 2, z: 3}; <hash<Point3>> {x: 5, y: 2, z: 3} = <hash<Point3>> {x: 5, y: 2, z: 3}
+any 1 0: <hash> {x: 5, y: 2, z: 3} = <hash> {x: 5, y: 2, z: 3}; <hash> {x: 5, y: 2, z: 3} = <hash> {x: 5, y: 2, z: 3}
+auto! 1 0: <hash> {x: 5, y: 2, z: 3} = <hash> {x: 5, y: 2, z: 3}; <hash> {x: 5, y: 2, z: 3} = <hash> {x: 5, y: 2, z: 3}
+try 1 0: <hash<Point3>> {x: 5, y: 2, z: 3}; <hash> {x: 5, y: 2, z: 3}; <hash> {x: 5, y: 2, z: 3}; <hash<Point3>> {x: 5, y: 2, z: 3}; <hash> {x: 5, y: 2, z: 3}; <hash> {x: 5, y: 2, z: 3}
+ref auto 1 0: <hash<Point3>> {x: 5, y: 2, z: 3} = <hash<Point3>> {x: 5, y: 2, z: 3}
+ref any 1 0: <hash<Point3>> {x: 5, y: 2, z: 3} = <hash<Point3>> {x: 5, y: 2, z: 3}
+ref auto! 1 0: <hash<Point3>> {x: 5, y: 2, z: 3} = <hash<Point3>> {x: 5, y: 2, z: 3}
+auto 1 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 1: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 2: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 2: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 2: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 2: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 2: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 2: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 2: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 3: HASHDECL-KEY-ERROR: cannot assign unknown key 'n' to hashdecl 'Point3'
+any 1 3: <hash> {x: 7, y: 2, z: 3, n: 8} = <hash> {x: 7, y: 2, z: 3, n: 8}; <hash> {x: 7, y: 2, z: 3, n: 8} = <hash> {x: 7, y: 2, z: 3, n: 8}
+auto! 1 3: <hash> {x: 7, y: 2, z: 3, n: 8} = <hash> {x: 7, y: 2, z: 3, n: 8}; <hash> {x: 7, y: 2, z: 3, n: 8} = <hash> {x: 7, y: 2, z: 3, n: 8}
+try 1 3: HASHDECL-KEY-ERROR: <hash<Point3>> {x: 7, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref 1 3: HASHDECL-KEY-ERROR: cannot assign unknown key 'n' to hashdecl 'Point3'
+auto 1 4: RUNTIME-TYPE-ERROR: key 'x' expects type 'int', but got type 'string' instead (while assigning to hashdecl 'Point3')
+any 1 4: <hash> {x: "str", y: 2, z: 3} = <hash> {x: "str", y: 2, z: 3}; <hash> {x: "str", y: 2, z: 3} = <hash> {x: "str", y: 2, z: 3}
+auto! 1 4: <hash> {x: "str", y: 2, z: 3} = <hash> {x: "str", y: 2, z: 3}; <hash> {x: "str", y: 2, z: 3} = <hash> {x: "str", y: 2, z: 3}
+try 1 4: RUNTIME-TYPE-ERROR: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref 1 4: RUNTIME-TYPE-ERROR: key 'x' expects type 'int', but got type 'string' instead (while assigning to hashdecl 'Point3')
+auto 1 5: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 5: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 5: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 5: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 5: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 5: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 5: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 6: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 6: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 6: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 6: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 6: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 6: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 6: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 7: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 7: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 7: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 7: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 7: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 7: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 7: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 8: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 8: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 8: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 8: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 8: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 8: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 8: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 9: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 9: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 9: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 9: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 9: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 9: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 9: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 10: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 10: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 10: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 10: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 10: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 10: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 10: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 11: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 11: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 11: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 11: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 11: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 11: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 11: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 12: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 12: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 12: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 12: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 12: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 12: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 12: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 1 13: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 1 13: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 1 13: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 1 13: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 1 13: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 1 13: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 1 13: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 2 0: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<Point>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 0: <list> [1, 2, {x: 5, y: 2}] = <list> [1, 2, {x: 5, y: 2}]; <list> [1, 2, {x: 5, y: 2}, {x: 5, y: 2}] = <list> [1, 2, {x: 5, y: 2}, {x: 5, y: 2}]
+auto! 2 0: <list> [1, 2, {x: 5, y: 2}] = <list> [1, 2, {x: 5, y: 2}]; <list> [1, 2, {x: 5, y: 2}, {x: 5, y: 2}] = <list> [1, 2, {x: 5, y: 2}, {x: 5, y: 2}]
+try 2 0: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 0: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<Point>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 1: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<Point3>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 1: <list> [1, 2, {x: 1, y: 2, z: 3}] = <list> [1, 2, {x: 1, y: 2, z: 3}]; <list> [1, 2, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list> [1, 2, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+auto! 2 1: <list> [1, 2, {x: 1, y: 2, z: 3}] = <list> [1, 2, {x: 1, y: 2, z: 3}]; <list> [1, 2, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list> [1, 2, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+try 2 1: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 1: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<Point3>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 2: <list<int>> [1, 2, 1, 2] = <list<int>> [1, 2, 1, 2]; <list<int>> [1, 2, 1, 2, 1, 2] = <list<int>> [1, 2, 1, 2, 1, 2]
+any 2 2: <list> [1, 2, 1, 2] = <list> [1, 2, 1, 2]; <list> [1, 2, 1, 2, 1, 2] = <list> [1, 2, 1, 2, 1, 2]
+auto! 2 2: <list> [1, 2, 1, 2] = <list> [1, 2, 1, 2]; <list> [1, 2, 1, 2, 1, 2] = <list> [1, 2, 1, 2, 1, 2]
+try 2 2: <list<int>> [1, 2, 1, 2]; <list> [1, 2, 1, 2]; <list> [1, 2, 1, 2]; <list<int>> [1, 2, 1, 2]; <list> [1, 2, 1, 2]; <list> [1, 2, 1, 2]
+ref auto 2 2: <list<int>> [1, 2, 1, 2] = <list<int>> [1, 2, 1, 2]
+ref any 2 2: <list<int>> [1, 2, 1, 2, 1, 2] = <list<int>> [1, 2, 1, 2, 1, 2]
+ref auto! 2 2: <list<int>> [1, 2, 1, 2, 1, 2, 1, 2] = <list<int>> [1, 2, 1, 2, 1, 2, 1, 2]
+auto 2 3: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<string, int>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 3: <list> [1, 2, {x: 7, n: 8}] = <list> [1, 2, {x: 7, n: 8}]; <list> [1, 2, {x: 7, n: 8}, {x: 7, n: 8}] = <list> [1, 2, {x: 7, n: 8}, {x: 7, n: 8}]
+auto! 2 3: <list> [1, 2, {x: 7, n: 8}] = <list> [1, 2, {x: 7, n: 8}]; <list> [1, 2, {x: 7, n: 8}, {x: 7, n: 8}] = <list> [1, 2, {x: 7, n: 8}, {x: 7, n: 8}]
+try 2 3: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 3: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<string, int>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 4: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<string, string>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 4: <list> [1, 2, {x: "str"}] = <list> [1, 2, {x: "str"}]; <list> [1, 2, {x: "str"}, {x: "str"}] = <list> [1, 2, {x: "str"}, {x: "str"}]
+auto! 2 4: <list> [1, 2, {x: "str"}] = <list> [1, 2, {x: "str"}]; <list> [1, 2, {x: "str"}, {x: "str"}] = <list> [1, 2, {x: "str"}, {x: "str"}]
+try 2 4: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 4: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<string, string>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 5: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'string' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 5: <list> [1, 2, "a", 1.5] = <list> [1, 2, "a", 1.5]; <list> [1, 2, "a", 1.5, "a", 1.5] = <list> [1, 2, "a", 1.5, "a", 1.5]
+auto! 2 5: <list> [1, 2, "a", 1.5] = <list> [1, 2, "a", 1.5]; <list> [1, 2, "a", 1.5, "a", 1.5] = <list> [1, 2, "a", 1.5, "a", 1.5]
+try 2 5: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 5: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'string' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 6: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<Point>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 6: <list> [1, 2, {x: 1, y: 2}] = <list> [1, 2, {x: 1, y: 2}]; <list> [1, 2, {x: 1, y: 2}, {x: 1, y: 2}] = <list> [1, 2, {x: 1, y: 2}, {x: 1, y: 2}]
+auto! 2 6: <list> [1, 2, {x: 1, y: 2}] = <list> [1, 2, {x: 1, y: 2}]; <list> [1, 2, {x: 1, y: 2}, {x: 1, y: 2}] = <list> [1, 2, {x: 1, y: 2}, {x: 1, y: 2}]
+try 2 6: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 6: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<Point>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 7: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'binary' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 7: <list> [1, 2, !!binary YWI=] = <list> [1, 2, !!binary YWI=]; <list> [1, 2, !!binary YWI=, !!binary YWI=] = <list> [1, 2, !!binary YWI=, !!binary YWI=]
+auto! 2 7: <list> [1, 2, !!binary YWI=] = <list> [1, 2, !!binary YWI=]; <list> [1, 2, !!binary YWI=, !!binary YWI=] = <list> [1, 2, !!binary YWI=, !!binary YWI=]
+try 2 7: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 7: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'binary' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 8: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got no value instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 8: <list> [1, 2, null] = <list> [1, 2, null]; <list> [1, 2, null, null] = <list> [1, 2, null, null]
+auto! 2 8: <list> [1, 2, null] = <list> [1, 2, null]; <list> [1, 2, null, null] = <list> [1, 2, null, null]
+try 2 8: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 8: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got no value instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 9: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'NULL' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 9: <list> [1, 2, <NULL>] = <list> [1, 2, <NULL>]; <list> [1, 2, <NULL>, <NULL>] = <list> [1, 2, <NULL>, <NULL>]
+auto! 2 9: <list> [1, 2, <NULL>] = <list> [1, 2, <NULL>]; <list> [1, 2, <NULL>, <NULL>] = <list> [1, 2, <NULL>, <NULL>]
+try 2 9: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 9: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'NULL' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 10: <list<int>> [1, 2, 3] = <list<int>> [1, 2, 3]; <list<int>> [1, 2, 3, 3] = <list<int>> [1, 2, 3, 3]
+any 2 10: <list> [1, 2, 3] = <list> [1, 2, 3]; <list> [1, 2, 3, 3] = <list> [1, 2, 3, 3]
+auto! 2 10: <list> [1, 2, 3] = <list> [1, 2, 3]; <list> [1, 2, 3, 3] = <list> [1, 2, 3, 3]
+try 2 10: <list<int>> [1, 2, 3]; <list> [1, 2, 3]; <list> [1, 2, 3]; <list<int>> [1, 2, 3]; <list> [1, 2, 3]; <list> [1, 2, 3]
+ref auto 2 10: <list<int>> [1, 2, 3] = <list<int>> [1, 2, 3]
+ref any 2 10: <list<int>> [1, 2, 3, 3] = <list<int>> [1, 2, 3, 3]
+ref auto! 2 10: <list<int>> [1, 2, 3, 3, 3] = <list<int>> [1, 2, 3, 3, 3]
+auto 2 11: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<auto>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 11: <list> [1, 2, {}] = <list> [1, 2, {}]; <list> [1, 2, {}, {}] = <list> [1, 2, {}, {}]
+auto! 2 11: <list> [1, 2, {}] = <list> [1, 2, {}]; <list> [1, 2, {}, {}] = <list> [1, 2, {}, {}]
+try 2 11: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 11: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'hash<auto>' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 2 12: <list<int>> [1, 2] = <list<int>> [1, 2]; <list<int>> [1, 2] = <list<int>> [1, 2]
+any 2 12: <list> [1, 2] = <list> [1, 2]; <list> [1, 2] = <list> [1, 2]
+auto! 2 12: <list> [1, 2] = <list> [1, 2]; <list> [1, 2] = <list> [1, 2]
+try 2 12: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]; <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref auto 2 12: <list<int>> [1, 2] = <list<int>> [1, 2]
+ref any 2 12: <list<int>> [1, 2] = <list<int>> [1, 2]
+ref auto! 2 12: <list<int>> [1, 2] = <list<int>> [1, 2]
+auto 2 13: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'string' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+any 2 13: <list> [1, 2, "s"] = <list> [1, 2, "s"]; <list> [1, 2, "s", "s"] = <list> [1, 2, "s", "s"]
+auto! 2 13: <list> [1, 2, "s"] = <list> [1, 2, "s"]; <list> [1, 2, "s", "s"] = <list> [1, 2, "s", "s"]
+try 2 13: RUNTIME-TYPE-ERROR: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref 2 13: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'int', but got type 'string' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned (while converting types for list<int> subtype)
+auto 3 0: <hash<string, int>> {x: 5, n: 8, y: 2} = <hash<string, int>> {x: 5, n: 8, y: 2}; <hash<string, int>> {x: 5, n: 8, y: 2} = <hash<string, int>> {x: 5, n: 8, y: 2}
+any 3 0: <hash> {x: 5, n: 8, y: 2} = <hash> {x: 5, n: 8, y: 2}; <hash> {x: 5, n: 8, y: 2} = <hash> {x: 5, n: 8, y: 2}
+auto! 3 0: <hash> {x: 5, n: 8, y: 2} = <hash> {x: 5, n: 8, y: 2}; <hash> {x: 5, n: 8, y: 2} = <hash> {x: 5, n: 8, y: 2}
+try 3 0: <hash<string, int>> {x: 5, n: 8, y: 2}; <hash> {x: 5, n: 8, y: 2}; <hash> {x: 5, n: 8, y: 2}; <hash<string, int>> {x: 5, n: 8, y: 2}; <hash> {x: 5, n: 8, y: 2}; <hash> {x: 5, n: 8, y: 2}
+ref auto 3 0: <hash<string, int>> {x: 5, n: 8, y: 2} = <hash<string, int>> {x: 5, n: 8, y: 2}
+ref any 3 0: <hash<string, int>> {x: 5, n: 8, y: 2} = <hash<string, int>> {x: 5, n: 8, y: 2}
+ref auto! 3 0: <hash<string, int>> {x: 5, n: 8, y: 2} = <hash<string, int>> {x: 5, n: 8, y: 2}
+auto 3 1: <hash<string, int>> {x: 1, n: 8, y: 2, z: 3} = <hash<string, int>> {x: 1, n: 8, y: 2, z: 3}; <hash<string, int>> {x: 1, n: 8, y: 2, z: 3} = <hash<string, int>> {x: 1, n: 8, y: 2, z: 3}
+any 3 1: <hash> {x: 1, n: 8, y: 2, z: 3} = <hash> {x: 1, n: 8, y: 2, z: 3}; <hash> {x: 1, n: 8, y: 2, z: 3} = <hash> {x: 1, n: 8, y: 2, z: 3}
+auto! 3 1: <hash> {x: 1, n: 8, y: 2, z: 3} = <hash> {x: 1, n: 8, y: 2, z: 3}; <hash> {x: 1, n: 8, y: 2, z: 3} = <hash> {x: 1, n: 8, y: 2, z: 3}
+try 3 1: <hash<string, int>> {x: 1, n: 8, y: 2, z: 3}; <hash> {x: 1, n: 8, y: 2, z: 3}; <hash> {x: 1, n: 8, y: 2, z: 3}; <hash<string, int>> {x: 1, n: 8, y: 2, z: 3}; <hash> {x: 1, n: 8, y: 2, z: 3}; <hash> {x: 1, n: 8, y: 2, z: 3}
+ref auto 3 1: <hash<string, int>> {x: 1, n: 8, y: 2, z: 3} = <hash<string, int>> {x: 1, n: 8, y: 2, z: 3}
+ref any 3 1: <hash<string, int>> {x: 1, n: 8, y: 2, z: 3} = <hash<string, int>> {x: 1, n: 8, y: 2, z: 3}
+ref auto! 3 1: <hash<string, int>> {x: 1, n: 8, y: 2, z: 3} = <hash<string, int>> {x: 1, n: 8, y: 2, z: 3}
+auto 3 2: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 2: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 2: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 2: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 2: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 2: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 2: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 3: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 4: RUNTIME-TYPE-ERROR: key 'x' expects type 'int', but got type 'string' instead
+any 3 4: <hash> {x: "str", n: 8} = <hash> {x: "str", n: 8}; <hash> {x: "str", n: 8} = <hash> {x: "str", n: 8}
+auto! 3 4: <hash> {x: "str", n: 8} = <hash> {x: "str", n: 8}; <hash> {x: "str", n: 8} = <hash> {x: "str", n: 8}
+try 3 4: RUNTIME-TYPE-ERROR: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref 3 4: RUNTIME-TYPE-ERROR: key 'x' expects type 'int', but got type 'string' instead
+auto 3 5: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 5: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 5: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 5: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 5: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 5: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 5: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 6: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 6: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 6: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 6: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 6: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 6: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 6: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 7: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 7: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 7: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 7: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 7: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 7: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 7: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 8: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 8: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 8: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 8: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 8: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 8: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 8: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 9: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 9: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 9: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 9: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 9: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 9: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 9: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 10: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 10: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 10: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 10: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 10: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 10: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 10: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 11: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 11: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 11: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 11: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 11: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 11: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 11: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 12: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 12: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 12: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 12: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 12: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 12: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 12: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 3 13: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 3 13: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 3 13: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 3 13: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 3 13: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 3 13: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 3 13: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 4 0: RUNTIME-TYPE-ERROR: key 'x' expects type 'string', but got type 'integer' instead
+any 4 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 4 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 4 0: RUNTIME-TYPE-ERROR: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref 4 0: RUNTIME-TYPE-ERROR: key 'x' expects type 'string', but got type 'integer' instead
+auto 4 1: RUNTIME-TYPE-ERROR: key 'x' expects type 'string', but got type 'integer' instead
+any 4 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 4 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 4 1: RUNTIME-TYPE-ERROR: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref 4 1: RUNTIME-TYPE-ERROR: key 'x' expects type 'string', but got type 'integer' instead
+auto 4 2: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 2: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 2: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 2: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 2: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 2: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 2: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 3: RUNTIME-TYPE-ERROR: key 'x' expects type 'string', but got type 'integer' instead
+any 4 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 4 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 4 3: RUNTIME-TYPE-ERROR: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref 4 3: RUNTIME-TYPE-ERROR: key 'x' expects type 'string', but got type 'integer' instead
+auto 4 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 4: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 4: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 4: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 5: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 5: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 5: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 5: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 5: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 5: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 5: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 6: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 6: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 6: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 6: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 6: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 6: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 6: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 7: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 7: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 7: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 7: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 7: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 7: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 7: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 8: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 8: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 8: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 8: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 8: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 8: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 8: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 9: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 9: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 9: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 9: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 9: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 9: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 9: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 10: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 10: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 10: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 10: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 10: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 10: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 10: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 11: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 11: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 11: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 11: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 11: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 11: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 11: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 12: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 12: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 12: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 12: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 12: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 12: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 12: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 4 13: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 4 13: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 4 13: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 4 13: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 4 13: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 4 13: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 4 13: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 5 0: <list<auto>> ["a", 1.5, {x: 5, y: 2}] = <list<auto>> ["a", 1.5, {x: 5, y: 2}]; <list<auto>> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}] = <list<auto>> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}]
+any 5 0: <list> ["a", 1.5, {x: 5, y: 2}] = <list> ["a", 1.5, {x: 5, y: 2}]; <list> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}] = <list> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}]
+auto! 5 0: <list> ["a", 1.5, {x: 5, y: 2}] = <list> ["a", 1.5, {x: 5, y: 2}]; <list> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}] = <list> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}]
+try 5 0: <list<auto>> ["a", 1.5, {x: 5, y: 2}]; <list> ["a", 1.5, {x: 5, y: 2}]; <list> ["a", 1.5, {x: 5, y: 2}]; <list<auto>> ["a", 1.5, {x: 5, y: 2}]; <list> ["a", 1.5, {x: 5, y: 2}]; <list> ["a", 1.5, {x: 5, y: 2}]
+ref auto 5 0: <list<auto>> ["a", 1.5, {x: 5, y: 2}] = <list<auto>> ["a", 1.5, {x: 5, y: 2}]
+ref any 5 0: <list<auto>> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}] = <list<auto>> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}]
+ref auto! 5 0: <list<auto>> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}] = <list<auto>> ["a", 1.5, {x: 5, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}]
+auto 5 1: <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}] = <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}]; <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+any 5 1: <list> ["a", 1.5, {x: 1, y: 2, z: 3}] = <list> ["a", 1.5, {x: 1, y: 2, z: 3}]; <list> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+auto! 5 1: <list> ["a", 1.5, {x: 1, y: 2, z: 3}] = <list> ["a", 1.5, {x: 1, y: 2, z: 3}]; <list> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+try 5 1: <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}]; <list> ["a", 1.5, {x: 1, y: 2, z: 3}]; <list> ["a", 1.5, {x: 1, y: 2, z: 3}]; <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}]; <list> ["a", 1.5, {x: 1, y: 2, z: 3}]; <list> ["a", 1.5, {x: 1, y: 2, z: 3}]
+ref auto 5 1: <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}] = <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}]
+ref any 5 1: <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+ref auto! 5 1: <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list<auto>> ["a", 1.5, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+auto 5 2: <list<auto>> ["a", 1.5, 1, 2] = <list<auto>> ["a", 1.5, 1, 2]; <list<auto>> ["a", 1.5, 1, 2, 1, 2] = <list<auto>> ["a", 1.5, 1, 2, 1, 2]
+any 5 2: <list> ["a", 1.5, 1, 2] = <list> ["a", 1.5, 1, 2]; <list> ["a", 1.5, 1, 2, 1, 2] = <list> ["a", 1.5, 1, 2, 1, 2]
+auto! 5 2: <list> ["a", 1.5, 1, 2] = <list> ["a", 1.5, 1, 2]; <list> ["a", 1.5, 1, 2, 1, 2] = <list> ["a", 1.5, 1, 2, 1, 2]
+try 5 2: <list<auto>> ["a", 1.5, 1, 2]; <list> ["a", 1.5, 1, 2]; <list> ["a", 1.5, 1, 2]; <list<auto>> ["a", 1.5, 1, 2]; <list> ["a", 1.5, 1, 2]; <list> ["a", 1.5, 1, 2]
+ref auto 5 2: <list<auto>> ["a", 1.5, 1, 2] = <list<auto>> ["a", 1.5, 1, 2]
+ref any 5 2: <list<auto>> ["a", 1.5, 1, 2, 1, 2] = <list<auto>> ["a", 1.5, 1, 2, 1, 2]
+ref auto! 5 2: <list<auto>> ["a", 1.5, 1, 2, 1, 2, 1, 2] = <list<auto>> ["a", 1.5, 1, 2, 1, 2, 1, 2]
+auto 5 3: <list<auto>> ["a", 1.5, {x: 7, n: 8}] = <list<auto>> ["a", 1.5, {x: 7, n: 8}]; <list<auto>> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}] = <list<auto>> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}]
+any 5 3: <list> ["a", 1.5, {x: 7, n: 8}] = <list> ["a", 1.5, {x: 7, n: 8}]; <list> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}] = <list> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}]
+auto! 5 3: <list> ["a", 1.5, {x: 7, n: 8}] = <list> ["a", 1.5, {x: 7, n: 8}]; <list> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}] = <list> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}]
+try 5 3: <list<auto>> ["a", 1.5, {x: 7, n: 8}]; <list> ["a", 1.5, {x: 7, n: 8}]; <list> ["a", 1.5, {x: 7, n: 8}]; <list<auto>> ["a", 1.5, {x: 7, n: 8}]; <list> ["a", 1.5, {x: 7, n: 8}]; <list> ["a", 1.5, {x: 7, n: 8}]
+ref auto 5 3: <list<auto>> ["a", 1.5, {x: 7, n: 8}] = <list<auto>> ["a", 1.5, {x: 7, n: 8}]
+ref any 5 3: <list<auto>> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}] = <list<auto>> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}]
+ref auto! 5 3: <list<auto>> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}, {x: 7, n: 8}] = <list<auto>> ["a", 1.5, {x: 7, n: 8}, {x: 7, n: 8}, {x: 7, n: 8}]
+auto 5 4: <list<auto>> ["a", 1.5, {x: "str"}] = <list<auto>> ["a", 1.5, {x: "str"}]; <list<auto>> ["a", 1.5, {x: "str"}, {x: "str"}] = <list<auto>> ["a", 1.5, {x: "str"}, {x: "str"}]
+any 5 4: <list> ["a", 1.5, {x: "str"}] = <list> ["a", 1.5, {x: "str"}]; <list> ["a", 1.5, {x: "str"}, {x: "str"}] = <list> ["a", 1.5, {x: "str"}, {x: "str"}]
+auto! 5 4: <list> ["a", 1.5, {x: "str"}] = <list> ["a", 1.5, {x: "str"}]; <list> ["a", 1.5, {x: "str"}, {x: "str"}] = <list> ["a", 1.5, {x: "str"}, {x: "str"}]
+try 5 4: <list<auto>> ["a", 1.5, {x: "str"}]; <list> ["a", 1.5, {x: "str"}]; <list> ["a", 1.5, {x: "str"}]; <list<auto>> ["a", 1.5, {x: "str"}]; <list> ["a", 1.5, {x: "str"}]; <list> ["a", 1.5, {x: "str"}]
+ref auto 5 4: <list<auto>> ["a", 1.5, {x: "str"}] = <list<auto>> ["a", 1.5, {x: "str"}]
+ref any 5 4: <list<auto>> ["a", 1.5, {x: "str"}, {x: "str"}] = <list<auto>> ["a", 1.5, {x: "str"}, {x: "str"}]
+ref auto! 5 4: <list<auto>> ["a", 1.5, {x: "str"}, {x: "str"}, {x: "str"}] = <list<auto>> ["a", 1.5, {x: "str"}, {x: "str"}, {x: "str"}]
+auto 5 5: <list<auto>> ["a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5]; <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5]
+any 5 5: <list> ["a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5]; <list> ["a", 1.5, "a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5, "a", 1.5]
+auto! 5 5: <list> ["a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5]; <list> ["a", 1.5, "a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5, "a", 1.5]
+try 5 5: <list<auto>> ["a", 1.5, "a", 1.5]; <list> ["a", 1.5, "a", 1.5]; <list> ["a", 1.5, "a", 1.5]; <list<auto>> ["a", 1.5, "a", 1.5]; <list> ["a", 1.5, "a", 1.5]; <list> ["a", 1.5, "a", 1.5]
+ref auto 5 5: <list<auto>> ["a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5]
+ref any 5 5: <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5]
+ref auto! 5 5: <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5, "a", 1.5]
+auto 5 6: <list<auto>> ["a", 1.5, {x: 1, y: 2}] = <list<auto>> ["a", 1.5, {x: 1, y: 2}]; <list<auto>> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}] = <list<auto>> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}]
+any 5 6: <list> ["a", 1.5, {x: 1, y: 2}] = <list> ["a", 1.5, {x: 1, y: 2}]; <list> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}] = <list> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}]
+auto! 5 6: <list> ["a", 1.5, {x: 1, y: 2}] = <list> ["a", 1.5, {x: 1, y: 2}]; <list> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}] = <list> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}]
+try 5 6: <list<auto>> ["a", 1.5, {x: 1, y: 2}]; <list> ["a", 1.5, {x: 1, y: 2}]; <list> ["a", 1.5, {x: 1, y: 2}]; <list<auto>> ["a", 1.5, {x: 1, y: 2}]; <list> ["a", 1.5, {x: 1, y: 2}]; <list> ["a", 1.5, {x: 1, y: 2}]
+ref auto 5 6: <list<auto>> ["a", 1.5, {x: 1, y: 2}] = <list<auto>> ["a", 1.5, {x: 1, y: 2}]
+ref any 5 6: <list<auto>> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}] = <list<auto>> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}]
+ref auto! 5 6: <list<auto>> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}] = <list<auto>> ["a", 1.5, {x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+auto 5 7: <list<auto>> ["a", 1.5, !!binary YWI=] = <list<auto>> ["a", 1.5, !!binary YWI=]; <list<auto>> ["a", 1.5, !!binary YWI=, !!binary YWI=] = <list<auto>> ["a", 1.5, !!binary YWI=, !!binary YWI=]
+any 5 7: <list> ["a", 1.5, !!binary YWI=] = <list> ["a", 1.5, !!binary YWI=]; <list> ["a", 1.5, !!binary YWI=, !!binary YWI=] = <list> ["a", 1.5, !!binary YWI=, !!binary YWI=]
+auto! 5 7: <list> ["a", 1.5, !!binary YWI=] = <list> ["a", 1.5, !!binary YWI=]; <list> ["a", 1.5, !!binary YWI=, !!binary YWI=] = <list> ["a", 1.5, !!binary YWI=, !!binary YWI=]
+try 5 7: <list<auto>> ["a", 1.5, !!binary YWI=]; <list> ["a", 1.5, !!binary YWI=]; <list> ["a", 1.5, !!binary YWI=]; <list<auto>> ["a", 1.5, !!binary YWI=]; <list> ["a", 1.5, !!binary YWI=]; <list> ["a", 1.5, !!binary YWI=]
+ref auto 5 7: <list<auto>> ["a", 1.5, !!binary YWI=] = <list<auto>> ["a", 1.5, !!binary YWI=]
+ref any 5 7: <list<auto>> ["a", 1.5, !!binary YWI=, !!binary YWI=] = <list<auto>> ["a", 1.5, !!binary YWI=, !!binary YWI=]
+ref auto! 5 7: <list<auto>> ["a", 1.5, !!binary YWI=, !!binary YWI=, !!binary YWI=] = <list<auto>> ["a", 1.5, !!binary YWI=, !!binary YWI=, !!binary YWI=]
+auto 5 8: <list<auto>> ["a", 1.5, null] = <list<auto>> ["a", 1.5, null]; <list<auto>> ["a", 1.5, null, null] = <list<auto>> ["a", 1.5, null, null]
+any 5 8: <list> ["a", 1.5, null] = <list> ["a", 1.5, null]; <list> ["a", 1.5, null, null] = <list> ["a", 1.5, null, null]
+auto! 5 8: <list> ["a", 1.5, null] = <list> ["a", 1.5, null]; <list> ["a", 1.5, null, null] = <list> ["a", 1.5, null, null]
+try 5 8: <list<auto>> ["a", 1.5, null]; <list> ["a", 1.5, null]; <list> ["a", 1.5, null]; <list<auto>> ["a", 1.5, null]; <list> ["a", 1.5, null]; <list> ["a", 1.5, null]
+ref auto 5 8: <list<auto>> ["a", 1.5, null] = <list<auto>> ["a", 1.5, null]
+ref any 5 8: <list<auto>> ["a", 1.5, null, null] = <list<auto>> ["a", 1.5, null, null]
+ref auto! 5 8: <list<auto>> ["a", 1.5, null, null, null] = <list<auto>> ["a", 1.5, null, null, null]
+auto 5 9: <list<auto>> ["a", 1.5, <NULL>] = <list<auto>> ["a", 1.5, <NULL>]; <list<auto>> ["a", 1.5, <NULL>, <NULL>] = <list<auto>> ["a", 1.5, <NULL>, <NULL>]
+any 5 9: <list> ["a", 1.5, <NULL>] = <list> ["a", 1.5, <NULL>]; <list> ["a", 1.5, <NULL>, <NULL>] = <list> ["a", 1.5, <NULL>, <NULL>]
+auto! 5 9: <list> ["a", 1.5, <NULL>] = <list> ["a", 1.5, <NULL>]; <list> ["a", 1.5, <NULL>, <NULL>] = <list> ["a", 1.5, <NULL>, <NULL>]
+try 5 9: <list<auto>> ["a", 1.5, <NULL>]; <list> ["a", 1.5, <NULL>]; <list> ["a", 1.5, <NULL>]; <list<auto>> ["a", 1.5, <NULL>]; <list> ["a", 1.5, <NULL>]; <list> ["a", 1.5, <NULL>]
+ref auto 5 9: <list<auto>> ["a", 1.5, <NULL>] = <list<auto>> ["a", 1.5, <NULL>]
+ref any 5 9: <list<auto>> ["a", 1.5, <NULL>, <NULL>] = <list<auto>> ["a", 1.5, <NULL>, <NULL>]
+ref auto! 5 9: <list<auto>> ["a", 1.5, <NULL>, <NULL>, <NULL>] = <list<auto>> ["a", 1.5, <NULL>, <NULL>, <NULL>]
+auto 5 10: <list<auto>> ["a", 1.5, 3] = <list<auto>> ["a", 1.5, 3]; <list<auto>> ["a", 1.5, 3, 3] = <list<auto>> ["a", 1.5, 3, 3]
+any 5 10: <list> ["a", 1.5, 3] = <list> ["a", 1.5, 3]; <list> ["a", 1.5, 3, 3] = <list> ["a", 1.5, 3, 3]
+auto! 5 10: <list> ["a", 1.5, 3] = <list> ["a", 1.5, 3]; <list> ["a", 1.5, 3, 3] = <list> ["a", 1.5, 3, 3]
+try 5 10: <list<auto>> ["a", 1.5, 3]; <list> ["a", 1.5, 3]; <list> ["a", 1.5, 3]; <list<auto>> ["a", 1.5, 3]; <list> ["a", 1.5, 3]; <list> ["a", 1.5, 3]
+ref auto 5 10: <list<auto>> ["a", 1.5, 3] = <list<auto>> ["a", 1.5, 3]
+ref any 5 10: <list<auto>> ["a", 1.5, 3, 3] = <list<auto>> ["a", 1.5, 3, 3]
+ref auto! 5 10: <list<auto>> ["a", 1.5, 3, 3, 3] = <list<auto>> ["a", 1.5, 3, 3, 3]
+auto 5 11: <list<auto>> ["a", 1.5, {}] = <list<auto>> ["a", 1.5, {}]; <list<auto>> ["a", 1.5, {}, {}] = <list<auto>> ["a", 1.5, {}, {}]
+any 5 11: <list> ["a", 1.5, {}] = <list> ["a", 1.5, {}]; <list> ["a", 1.5, {}, {}] = <list> ["a", 1.5, {}, {}]
+auto! 5 11: <list> ["a", 1.5, {}] = <list> ["a", 1.5, {}]; <list> ["a", 1.5, {}, {}] = <list> ["a", 1.5, {}, {}]
+try 5 11: <list<auto>> ["a", 1.5, {}]; <list> ["a", 1.5, {}]; <list> ["a", 1.5, {}]; <list<auto>> ["a", 1.5, {}]; <list> ["a", 1.5, {}]; <list> ["a", 1.5, {}]
+ref auto 5 11: <list<auto>> ["a", 1.5, {}] = <list<auto>> ["a", 1.5, {}]
+ref any 5 11: <list<auto>> ["a", 1.5, {}, {}] = <list<auto>> ["a", 1.5, {}, {}]
+ref auto! 5 11: <list<auto>> ["a", 1.5, {}, {}, {}] = <list<auto>> ["a", 1.5, {}, {}, {}]
+auto 5 12: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]; <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]
+any 5 12: <list> ["a", 1.5] = <list> ["a", 1.5]; <list> ["a", 1.5] = <list> ["a", 1.5]
+auto! 5 12: <list> ["a", 1.5] = <list> ["a", 1.5]; <list> ["a", 1.5] = <list> ["a", 1.5]
+try 5 12: <list<auto>> ["a", 1.5]; <list> ["a", 1.5]; <list> ["a", 1.5]; <list<auto>> ["a", 1.5]; <list> ["a", 1.5]; <list> ["a", 1.5]
+ref auto 5 12: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]
+ref any 5 12: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]
+ref auto! 5 12: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]
+auto 5 13: <list<auto>> ["a", 1.5, "s"] = <list<auto>> ["a", 1.5, "s"]; <list<auto>> ["a", 1.5, "s", "s"] = <list<auto>> ["a", 1.5, "s", "s"]
+any 5 13: <list> ["a", 1.5, "s"] = <list> ["a", 1.5, "s"]; <list> ["a", 1.5, "s", "s"] = <list> ["a", 1.5, "s", "s"]
+auto! 5 13: <list> ["a", 1.5, "s"] = <list> ["a", 1.5, "s"]; <list> ["a", 1.5, "s", "s"] = <list> ["a", 1.5, "s", "s"]
+try 5 13: <list<auto>> ["a", 1.5, "s"]; <list> ["a", 1.5, "s"]; <list> ["a", 1.5, "s"]; <list<auto>> ["a", 1.5, "s"]; <list> ["a", 1.5, "s"]; <list> ["a", 1.5, "s"]
+ref auto 5 13: <list<auto>> ["a", 1.5, "s"] = <list<auto>> ["a", 1.5, "s"]
+ref any 5 13: <list<auto>> ["a", 1.5, "s", "s"] = <list<auto>> ["a", 1.5, "s", "s"]
+ref auto! 5 13: <list<auto>> ["a", 1.5, "s", "s", "s"] = <list<auto>> ["a", 1.5, "s", "s", "s"]
+auto 6 0: <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}]
+any 6 0: <list> [{x: 1, y: 2}, {x: 5, y: 2}] = <list> [{x: 1, y: 2}, {x: 5, y: 2}]; <list> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}] = <list> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}]
+auto! 6 0: <list> [{x: 1, y: 2}, {x: 5, y: 2}] = <list> [{x: 1, y: 2}, {x: 5, y: 2}]; <list> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}] = <list> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}]
+try 6 0: <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}]; <list> [{x: 1, y: 2}, {x: 5, y: 2}]; <list> [{x: 1, y: 2}, {x: 5, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}]; <list> [{x: 1, y: 2}, {x: 5, y: 2}]; <list> [{x: 1, y: 2}, {x: 5, y: 2}]
+ref auto 6 0: <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}]
+ref any 6 0: <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}]
+ref auto! 6 0: <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}]
+auto 6 1: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]; <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+any 6 1: <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}] = <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+auto! 6 1: <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}] = <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+try 6 1: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]; <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]
+ref auto 6 1: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}]
+ref any 6 1: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+ref auto! 6 1: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+auto 6 2: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'integer' instead (while converting types for list<hash<Point>> subtype)
+any 6 2: <list> [{x: 1, y: 2}, 1, 2] = <list> [{x: 1, y: 2}, 1, 2]; <list> [{x: 1, y: 2}, 1, 2, 1, 2] = <list> [{x: 1, y: 2}, 1, 2, 1, 2]
+auto! 6 2: <list> [{x: 1, y: 2}, 1, 2] = <list> [{x: 1, y: 2}, 1, 2]; <list> [{x: 1, y: 2}, 1, 2, 1, 2] = <list> [{x: 1, y: 2}, 1, 2, 1, 2]
+try 6 2: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 2: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'integer' instead (while converting types for list<hash<Point>> subtype)
+auto 6 3: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'hash<string, int>' instead (while converting types for list<hash<Point>> subtype)
+any 6 3: <list> [{x: 1, y: 2}, {x: 7, n: 8}] = <list> [{x: 1, y: 2}, {x: 7, n: 8}]; <list> [{x: 1, y: 2}, {x: 7, n: 8}, {x: 7, n: 8}] = <list> [{x: 1, y: 2}, {x: 7, n: 8}, {x: 7, n: 8}]
+auto! 6 3: <list> [{x: 1, y: 2}, {x: 7, n: 8}] = <list> [{x: 1, y: 2}, {x: 7, n: 8}]; <list> [{x: 1, y: 2}, {x: 7, n: 8}, {x: 7, n: 8}] = <list> [{x: 1, y: 2}, {x: 7, n: 8}, {x: 7, n: 8}]
+try 6 3: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 3: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'hash<string, int>' instead (while converting types for list<hash<Point>> subtype)
+auto 6 4: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'hash<string, string>' instead (while converting types for list<hash<Point>> subtype)
+any 6 4: <list> [{x: 1, y: 2}, {x: "str"}] = <list> [{x: 1, y: 2}, {x: "str"}]; <list> [{x: 1, y: 2}, {x: "str"}, {x: "str"}] = <list> [{x: 1, y: 2}, {x: "str"}, {x: "str"}]
+auto! 6 4: <list> [{x: 1, y: 2}, {x: "str"}] = <list> [{x: 1, y: 2}, {x: "str"}]; <list> [{x: 1, y: 2}, {x: "str"}, {x: "str"}] = <list> [{x: 1, y: 2}, {x: "str"}, {x: "str"}]
+try 6 4: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 4: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'hash<string, string>' instead (while converting types for list<hash<Point>> subtype)
+auto 6 5: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'string' instead (while converting types for list<hash<Point>> subtype)
+any 6 5: <list> [{x: 1, y: 2}, "a", 1.5] = <list> [{x: 1, y: 2}, "a", 1.5]; <list> [{x: 1, y: 2}, "a", 1.5, "a", 1.5] = <list> [{x: 1, y: 2}, "a", 1.5, "a", 1.5]
+auto! 6 5: <list> [{x: 1, y: 2}, "a", 1.5] = <list> [{x: 1, y: 2}, "a", 1.5]; <list> [{x: 1, y: 2}, "a", 1.5, "a", 1.5] = <list> [{x: 1, y: 2}, "a", 1.5, "a", 1.5]
+try 6 5: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 5: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'string' instead (while converting types for list<hash<Point>> subtype)
+auto 6 6: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+any 6 6: <list> [{x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+auto! 6 6: <list> [{x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+try 6 6: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}]
+ref auto 6 6: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}]
+ref any 6 6: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+ref auto! 6 6: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+auto 6 7: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'binary' instead (while converting types for list<hash<Point>> subtype)
+any 6 7: <list> [{x: 1, y: 2}, !!binary YWI=] = <list> [{x: 1, y: 2}, !!binary YWI=]; <list> [{x: 1, y: 2}, !!binary YWI=, !!binary YWI=] = <list> [{x: 1, y: 2}, !!binary YWI=, !!binary YWI=]
+auto! 6 7: <list> [{x: 1, y: 2}, !!binary YWI=] = <list> [{x: 1, y: 2}, !!binary YWI=]; <list> [{x: 1, y: 2}, !!binary YWI=, !!binary YWI=] = <list> [{x: 1, y: 2}, !!binary YWI=, !!binary YWI=]
+try 6 7: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 7: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'binary' instead (while converting types for list<hash<Point>> subtype)
+auto 6 8: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got no value instead (while converting types for list<hash<Point>> subtype)
+any 6 8: <list> [{x: 1, y: 2}, null] = <list> [{x: 1, y: 2}, null]; <list> [{x: 1, y: 2}, null, null] = <list> [{x: 1, y: 2}, null, null]
+auto! 6 8: <list> [{x: 1, y: 2}, null] = <list> [{x: 1, y: 2}, null]; <list> [{x: 1, y: 2}, null, null] = <list> [{x: 1, y: 2}, null, null]
+try 6 8: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 8: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got no value instead (while converting types for list<hash<Point>> subtype)
+auto 6 9: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'NULL' instead (while converting types for list<hash<Point>> subtype)
+any 6 9: <list> [{x: 1, y: 2}, <NULL>] = <list> [{x: 1, y: 2}, <NULL>]; <list> [{x: 1, y: 2}, <NULL>, <NULL>] = <list> [{x: 1, y: 2}, <NULL>, <NULL>]
+auto! 6 9: <list> [{x: 1, y: 2}, <NULL>] = <list> [{x: 1, y: 2}, <NULL>]; <list> [{x: 1, y: 2}, <NULL>, <NULL>] = <list> [{x: 1, y: 2}, <NULL>, <NULL>]
+try 6 9: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 9: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'NULL' instead (while converting types for list<hash<Point>> subtype)
+auto 6 10: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'integer' instead (while converting types for list<hash<Point>> subtype)
+any 6 10: <list> [{x: 1, y: 2}, 3] = <list> [{x: 1, y: 2}, 3]; <list> [{x: 1, y: 2}, 3, 3] = <list> [{x: 1, y: 2}, 3, 3]
+auto! 6 10: <list> [{x: 1, y: 2}, 3] = <list> [{x: 1, y: 2}, 3]; <list> [{x: 1, y: 2}, 3, 3] = <list> [{x: 1, y: 2}, 3, 3]
+try 6 10: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 10: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'integer' instead (while converting types for list<hash<Point>> subtype)
+auto 6 11: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'hash<auto>' instead (while converting types for list<hash<Point>> subtype)
+any 6 11: <list> [{x: 1, y: 2}, {}] = <list> [{x: 1, y: 2}, {}]; <list> [{x: 1, y: 2}, {}, {}] = <list> [{x: 1, y: 2}, {}, {}]
+auto! 6 11: <list> [{x: 1, y: 2}, {}] = <list> [{x: 1, y: 2}, {}]; <list> [{x: 1, y: 2}, {}, {}] = <list> [{x: 1, y: 2}, {}, {}]
+try 6 11: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 11: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'hash<auto>' instead (while converting types for list<hash<Point>> subtype)
+auto 6 12: <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]
+any 6 12: <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]
+auto! 6 12: <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]
+try 6 12: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref auto 6 12: <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]
+ref any 6 12: <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]
+ref auto! 6 12: <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]
+auto 6 13: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'string' instead (while converting types for list<hash<Point>> subtype)
+any 6 13: <list> [{x: 1, y: 2}, "s"] = <list> [{x: 1, y: 2}, "s"]; <list> [{x: 1, y: 2}, "s", "s"] = <list> [{x: 1, y: 2}, "s", "s"]
+auto! 6 13: <list> [{x: 1, y: 2}, "s"] = <list> [{x: 1, y: 2}, "s"]; <list> [{x: 1, y: 2}, "s", "s"] = <list> [{x: 1, y: 2}, "s", "s"]
+try 6 13: RUNTIME-TYPE-ERROR: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref 6 13: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Point>', but got type 'string' instead (while converting types for list<hash<Point>> subtype)
+auto 7 0: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 0: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 0: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 0: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 0: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 0: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 0: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 1: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 1: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 1: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 1: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 1: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 1: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 1: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 2: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 2: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 2: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 2: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 2: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 2: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 2: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 3: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 3: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 3: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 3: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 3: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 3: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 3: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 4: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 4: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 4: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 4: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 4: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 4: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 4: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 5: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 5: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 5: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 5: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 5: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 5: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 5: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 6: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 6: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 6: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 6: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 6: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 6: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 6: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 7: <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==; <binary> !!binary YWJhYmFi = <binary> !!binary YWJhYmFi
+any 7 7: <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==; <binary> !!binary YWJhYmFi = <binary> !!binary YWJhYmFi
+auto! 7 7: <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==; <binary> !!binary YWJhYmFi = <binary> !!binary YWJhYmFi
+try 7 7: <binary> !!binary YWJhYg==; <binary> !!binary YWJhYg==; <binary> !!binary YWJhYg==; <binary> !!binary YWJhYg==; <binary> !!binary YWJhYg==; <binary> !!binary YWJhYg==
+ref auto 7 7: <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==
+ref any 7 7: <binary> !!binary YWJhYmFi = <binary> !!binary YWJhYmFi
+ref auto! 7 7: <binary> !!binary YWJhYmFiYWI= = <binary> !!binary YWJhYmFiYWI=
+auto 7 8: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 8: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 8: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 8: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 8: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 8: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 8: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 9: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 9: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 9: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 9: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 9: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 9: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 9: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 10: <binary> !!binary YWIz = <binary> !!binary YWIz; <binary> !!binary YWIzMw== = <binary> !!binary YWIzMw==
+any 7 10: <binary> !!binary YWIz = <binary> !!binary YWIz; <binary> !!binary YWIzMw== = <binary> !!binary YWIzMw==
+auto! 7 10: <binary> !!binary YWIz = <binary> !!binary YWIz; <binary> !!binary YWIzMw== = <binary> !!binary YWIzMw==
+try 7 10: <binary> !!binary YWIz; <binary> !!binary YWIz; <binary> !!binary YWIz; <binary> !!binary YWIz; <binary> !!binary YWIz; <binary> !!binary YWIz
+ref auto 7 10: <binary> !!binary YWIz = <binary> !!binary YWIz
+ref any 7 10: <binary> !!binary YWIzMw== = <binary> !!binary YWIzMw==
+ref auto! 7 10: <binary> !!binary YWIzMzM= = <binary> !!binary YWIzMzM=
+auto 7 11: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 11: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 11: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 11: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 11: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 11: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 11: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 12: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+any 7 12: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+auto! 7 12: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+try 7 12: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 7 12: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 7 12: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref auto! 7 12: <binary> !!binary YWI= = <binary> !!binary YWI=
+auto 7 13: <binary> !!binary YWJz = <binary> !!binary YWJz; <binary> !!binary YWJzcw== = <binary> !!binary YWJzcw==
+any 7 13: <binary> !!binary YWJz = <binary> !!binary YWJz; <binary> !!binary YWJzcw== = <binary> !!binary YWJzcw==
+auto! 7 13: <binary> !!binary YWJz = <binary> !!binary YWJz; <binary> !!binary YWJzcw== = <binary> !!binary YWJzcw==
+try 7 13: <binary> !!binary YWJz; <binary> !!binary YWJz; <binary> !!binary YWJz; <binary> !!binary YWJz; <binary> !!binary YWJz; <binary> !!binary YWJz
+ref auto 7 13: <binary> !!binary YWJz = <binary> !!binary YWJz
+ref any 7 13: <binary> !!binary YWJzcw== = <binary> !!binary YWJzcw==
+ref auto! 7 13: <binary> !!binary YWJzc3M= = <binary> !!binary YWJzc3M=
+auto 8 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 8 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 8 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 8 0: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 8 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 8 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 8 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 8 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 8 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 8 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 8 1: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 8 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 8 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 8 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 8 2: <list<int>> [1, 2] = <list<int>> [1, 2]; <list<int>> [1, 2, 1, 2] = <list<int>> [1, 2, 1, 2]
+any 8 2: <list> [1, 2] = <list> [1, 2]; <list> [1, 2, 1, 2] = <list> [1, 2, 1, 2]
+auto! 8 2: <list> [1, 2] = <list> [1, 2]; <list> [1, 2, 1, 2] = <list> [1, 2, 1, 2]
+try 8 2: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]; <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref auto 8 2: <list<int>> [1, 2] = <list<int>> [1, 2]
+ref any 8 2: <list<int>> [1, 2, 1, 2] = <list<int>> [1, 2, 1, 2]
+ref auto! 8 2: <list<int>> [1, 2, 1, 2, 1, 2] = <list<int>> [1, 2, 1, 2, 1, 2]
+auto 8 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 8 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 8 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 8 3: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 8 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 8 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 8 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 8 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 8 4: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 8 4: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 8 4: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 8 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 8 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 8 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 8 5: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]; <list<auto>> ["a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5]
+any 8 5: <list> ["a", 1.5] = <list> ["a", 1.5]; <list> ["a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5]
+auto! 8 5: <list> ["a", 1.5] = <list> ["a", 1.5]; <list> ["a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5]
+try 8 5: <list<auto>> ["a", 1.5]; <list> ["a", 1.5]; <list> ["a", 1.5]; <list<auto>> ["a", 1.5]; <list> ["a", 1.5]; <list> ["a", 1.5]
+ref auto 8 5: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]
+ref any 8 5: <list<auto>> ["a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5]
+ref auto! 8 5: <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5]
+auto 8 6: <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}]
+any 8 6: <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}]
+auto! 8 6: <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}]
+try 8 6: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref auto 8 6: <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]
+ref any 8 6: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}]
+ref auto! 8 6: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+auto 8 7: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==
+any 8 7: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==
+auto! 8 7: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==
+try 8 7: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 8 7: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 8 7: <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==
+ref auto! 8 7: <binary> !!binary YWJhYmFi = <binary> !!binary YWJhYmFi
+auto 8 8: <nothing> null = <nothing> null; <nothing> null = <nothing> null
+any 8 8: <nothing> null = <nothing> null; <nothing> null = <nothing> null
+auto! 8 8: <nothing> null = <nothing> null; <nothing> null = <nothing> null
+try 8 8: <nothing> null; <nothing> null; <nothing> null; <nothing> null; <nothing> null; <nothing> null
+ref auto 8 8: <nothing> null = <nothing> null
+ref any 8 8: <nothing> null = <nothing> null
+ref auto! 8 8: <nothing> null = <nothing> null
+auto 8 9: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+any 8 9: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+auto! 8 9: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+try 8 9: <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>
+ref auto 8 9: <NULL> <NULL> = <NULL> <NULL>
+ref any 8 9: <NULL> <NULL> = <NULL> <NULL>
+ref auto! 8 9: <NULL> <NULL> = <NULL> <NULL>
+auto 8 10: <integer> 3 = <integer> 3; <integer> 6 = <integer> 6
+any 8 10: <integer> 3 = <integer> 3; <integer> 6 = <integer> 6
+auto! 8 10: <integer> 3 = <integer> 3; <integer> 6 = <integer> 6
+try 8 10: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 8 10: <integer> 3 = <integer> 3
+ref any 8 10: <integer> 6 = <integer> 6
+ref auto! 8 10: <integer> 9 = <integer> 9
+auto 8 11: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 8 11: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 8 11: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 8 11: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 8 11: <hash<auto>> {} = <hash<auto>> {}
+ref any 8 11: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 8 11: <hash<auto>> {} = <hash<auto>> {}
+auto 8 12: <list<auto>> [] = <list<auto>> []; <list<auto>> [] = <list<auto>> []
+any 8 12: <list> [] = <list> []; <list> [] = <list> []
+auto! 8 12: <list> [] = <list> []; <list> [] = <list> []
+try 8 12: <list<auto>> []; <list> []; <list> []; <list<auto>> []; <list> []; <list> []
+ref auto 8 12: <list<auto>> [] = <list<auto>> []
+ref any 8 12: <list<auto>> [] = <list<auto>> []
+ref auto! 8 12: <list<auto>> [] = <list<auto>> []
+auto 8 13: <string> "s" = <string> "s"; <string> "ss" = <string> "ss"
+any 8 13: <string> "s" = <string> "s"; <string> "ss" = <string> "ss"
+auto! 8 13: <string> "s" = <string> "s"; <string> "ss" = <string> "ss"
+try 8 13: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 8 13: <string> "s" = <string> "s"
+ref any 8 13: <string> "ss" = <string> "ss"
+ref auto! 8 13: <string> "sss" = <string> "sss"
+auto 9 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+any 9 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 9 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 9 0: <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 9 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref any 9 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+ref auto! 9 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}
+auto 9 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+any 9 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 9 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 9 1: <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 9 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref any 9 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+ref auto! 9 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}
+auto 9 2: <list<int>> [1, 2] = <list<int>> [1, 2]; <list<int>> [1, 2, 1, 2] = <list<int>> [1, 2, 1, 2]
+any 9 2: <list> [1, 2] = <list> [1, 2]; <list> [1, 2, 1, 2] = <list> [1, 2, 1, 2]
+auto! 9 2: <list> [1, 2] = <list> [1, 2]; <list> [1, 2, 1, 2] = <list> [1, 2, 1, 2]
+try 9 2: <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]; <list<int>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref auto 9 2: <list<int>> [1, 2] = <list<int>> [1, 2]
+ref any 9 2: <list<int>> [1, 2, 1, 2] = <list<int>> [1, 2, 1, 2]
+ref auto! 9 2: <list<int>> [1, 2, 1, 2, 1, 2] = <list<int>> [1, 2, 1, 2, 1, 2]
+auto 9 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+any 9 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 9 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 9 3: <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 9 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref any 9 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+ref auto! 9 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}
+auto 9 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+any 9 4: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 9 4: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 9 4: <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<string, string>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 9 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref any 9 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+ref auto! 9 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}
+auto 9 5: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]; <list<auto>> ["a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5]
+any 9 5: <list> ["a", 1.5] = <list> ["a", 1.5]; <list> ["a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5]
+auto! 9 5: <list> ["a", 1.5] = <list> ["a", 1.5]; <list> ["a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5]
+try 9 5: <list<auto>> ["a", 1.5]; <list> ["a", 1.5]; <list> ["a", 1.5]; <list<auto>> ["a", 1.5]; <list> ["a", 1.5]; <list> ["a", 1.5]
+ref auto 9 5: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]
+ref any 9 5: <list<auto>> ["a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5]
+ref auto! 9 5: <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5]
+auto 9 6: <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}]
+any 9 6: <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}]
+auto! 9 6: <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}]
+try 9 6: <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref auto 9 6: <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]
+ref any 9 6: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}]
+ref auto! 9 6: <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+auto 9 7: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==
+any 9 7: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==
+auto! 9 7: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==
+try 9 7: <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=; <binary> !!binary YWI=
+ref auto 9 7: <binary> !!binary YWI= = <binary> !!binary YWI=
+ref any 9 7: <binary> !!binary YWJhYg== = <binary> !!binary YWJhYg==
+ref auto! 9 7: <binary> !!binary YWJhYmFi = <binary> !!binary YWJhYmFi
+auto 9 8: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+any 9 8: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+auto! 9 8: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+try 9 8: <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>
+ref auto 9 8: <NULL> <NULL> = <NULL> <NULL>
+ref any 9 8: <NULL> <NULL> = <NULL> <NULL>
+ref auto! 9 8: <NULL> <NULL> = <NULL> <NULL>
+auto 9 9: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+any 9 9: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+auto! 9 9: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+try 9 9: <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>; <NULL> <NULL>
+ref auto 9 9: <NULL> <NULL> = <NULL> <NULL>
+ref any 9 9: <NULL> <NULL> = <NULL> <NULL>
+ref auto! 9 9: <NULL> <NULL> = <NULL> <NULL>
+auto 9 10: <integer> 3 = <integer> 3; <integer> 6 = <integer> 6
+any 9 10: <integer> 3 = <integer> 3; <integer> 6 = <integer> 6
+auto! 9 10: <integer> 3 = <integer> 3; <integer> 6 = <integer> 6
+try 9 10: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 9 10: <integer> 3 = <integer> 3
+ref any 9 10: <integer> 6 = <integer> 6
+ref auto! 9 10: <integer> 9 = <integer> 9
+auto 9 11: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 9 11: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 9 11: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 9 11: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 9 11: <hash<auto>> {} = <hash<auto>> {}
+ref any 9 11: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 9 11: <hash<auto>> {} = <hash<auto>> {}
+auto 9 12: <list<auto>> [] = <list<auto>> []; <list<auto>> [] = <list<auto>> []
+any 9 12: <list> [] = <list> []; <list> [] = <list> []
+auto! 9 12: <list> [] = <list> []; <list> [] = <list> []
+try 9 12: <list<auto>> []; <list> []; <list> []; <list<auto>> []; <list> []; <list> []
+ref auto 9 12: <list<auto>> [] = <list<auto>> []
+ref any 9 12: <list<auto>> [] = <list<auto>> []
+ref auto! 9 12: <list<auto>> [] = <list<auto>> []
+auto 9 13: <string> "s" = <string> "s"; <string> "ss" = <string> "ss"
+any 9 13: <string> "s" = <string> "s"; <string> "ss" = <string> "ss"
+auto! 9 13: <string> "s" = <string> "s"; <string> "ss" = <string> "ss"
+try 9 13: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 9 13: <string> "s" = <string> "s"
+ref any 9 13: <string> "ss" = <string> "ss"
+ref auto! 9 13: <string> "sss" = <string> "sss"
+auto 10 0: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 0: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 0: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 0: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 0: <integer> 3 = <integer> 3
+ref any 10 0: <integer> 3 = <integer> 3
+ref auto! 10 0: <integer> 3 = <integer> 3
+auto 10 1: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 1: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 1: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 1: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 1: <integer> 3 = <integer> 3
+ref any 10 1: <integer> 3 = <integer> 3
+ref auto! 10 1: <integer> 3 = <integer> 3
+auto 10 2: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 2: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 2: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 2: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 2: <integer> 3 = <integer> 3
+ref any 10 2: <integer> 3 = <integer> 3
+ref auto! 10 2: <integer> 3 = <integer> 3
+auto 10 3: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 3: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 3: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 3: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 3: <integer> 3 = <integer> 3
+ref any 10 3: <integer> 3 = <integer> 3
+ref auto! 10 3: <integer> 3 = <integer> 3
+auto 10 4: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 4: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 4: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 4: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 4: <integer> 3 = <integer> 3
+ref any 10 4: <integer> 3 = <integer> 3
+ref auto! 10 4: <integer> 3 = <integer> 3
+auto 10 5: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 5: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 5: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 5: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 5: <integer> 3 = <integer> 3
+ref any 10 5: <integer> 3 = <integer> 3
+ref auto! 10 5: <integer> 3 = <integer> 3
+auto 10 6: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 6: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 6: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 6: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 6: <integer> 3 = <integer> 3
+ref any 10 6: <integer> 3 = <integer> 3
+ref auto! 10 6: <integer> 3 = <integer> 3
+auto 10 7: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 7: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 7: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 7: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 7: <integer> 3 = <integer> 3
+ref any 10 7: <integer> 3 = <integer> 3
+ref auto! 10 7: <integer> 3 = <integer> 3
+auto 10 8: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 8: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 8: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 8: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 8: <integer> 3 = <integer> 3
+ref any 10 8: <integer> 3 = <integer> 3
+ref auto! 10 8: <integer> 3 = <integer> 3
+auto 10 9: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 9: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 9: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 9: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 9: <integer> 3 = <integer> 3
+ref any 10 9: <integer> 3 = <integer> 3
+ref auto! 10 9: <integer> 3 = <integer> 3
+auto 10 10: <integer> 6 = <integer> 6; <integer> 9 = <integer> 9
+any 10 10: <integer> 6 = <integer> 6; <integer> 9 = <integer> 9
+auto! 10 10: <integer> 6 = <integer> 6; <integer> 9 = <integer> 9
+try 10 10: <integer> 6; <integer> 6; <integer> 6; <integer> 6; <integer> 6; <integer> 6
+ref auto 10 10: <integer> 6 = <integer> 6
+ref any 10 10: <integer> 9 = <integer> 9
+ref auto! 10 10: <integer> 12 = <integer> 12
+auto 10 11: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 11: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 11: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 11: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 11: <integer> 3 = <integer> 3
+ref any 10 11: <integer> 3 = <integer> 3
+ref auto! 10 11: <integer> 3 = <integer> 3
+auto 10 12: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 12: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 12: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 12: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 12: <integer> 3 = <integer> 3
+ref any 10 12: <integer> 3 = <integer> 3
+ref auto! 10 12: <integer> 3 = <integer> 3
+auto 10 13: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+any 10 13: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+auto! 10 13: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+try 10 13: <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3; <integer> 3
+ref auto 10 13: <integer> 3 = <integer> 3
+ref any 10 13: <integer> 3 = <integer> 3
+ref auto! 10 13: <integer> 3 = <integer> 3
+auto 11 0: <hash<auto>> {x: 5, y: 2} = <hash<auto>> {x: 5, y: 2}; <hash<auto>> {x: 5, y: 2} = <hash<auto>> {x: 5, y: 2}
+any 11 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+auto! 11 0: <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+try 11 0: <hash<auto>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash<auto>> {x: 5, y: 2}; <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2}
+ref auto 11 0: <hash<auto>> {x: 5, y: 2} = <hash<auto>> {x: 5, y: 2}
+ref any 11 0: <hash<auto>> {x: 5, y: 2} = <hash<auto>> {x: 5, y: 2}
+ref auto! 11 0: <hash<auto>> {x: 5, y: 2} = <hash<auto>> {x: 5, y: 2}
+auto 11 1: <hash<auto>> {x: 1, y: 2, z: 3} = <hash<auto>> {x: 1, y: 2, z: 3}; <hash<auto>> {x: 1, y: 2, z: 3} = <hash<auto>> {x: 1, y: 2, z: 3}
+any 11 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+auto! 11 1: <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+try 11 1: <hash<auto>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash<auto>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3}
+ref auto 11 1: <hash<auto>> {x: 1, y: 2, z: 3} = <hash<auto>> {x: 1, y: 2, z: 3}
+ref any 11 1: <hash<auto>> {x: 1, y: 2, z: 3} = <hash<auto>> {x: 1, y: 2, z: 3}
+ref auto! 11 1: <hash<auto>> {x: 1, y: 2, z: 3} = <hash<auto>> {x: 1, y: 2, z: 3}
+auto 11 2: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 2: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 2: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 2: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 2: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 2: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 2: <hash<auto>> {} = <hash<auto>> {}
+auto 11 3: <hash<auto>> {x: 7, n: 8} = <hash<auto>> {x: 7, n: 8}; <hash<auto>> {x: 7, n: 8} = <hash<auto>> {x: 7, n: 8}
+any 11 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+auto! 11 3: <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+try 11 3: <hash<auto>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash<auto>> {x: 7, n: 8}; <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8}
+ref auto 11 3: <hash<auto>> {x: 7, n: 8} = <hash<auto>> {x: 7, n: 8}
+ref any 11 3: <hash<auto>> {x: 7, n: 8} = <hash<auto>> {x: 7, n: 8}
+ref auto! 11 3: <hash<auto>> {x: 7, n: 8} = <hash<auto>> {x: 7, n: 8}
+auto 11 4: <hash<auto>> {x: "str"} = <hash<auto>> {x: "str"}; <hash<auto>> {x: "str"} = <hash<auto>> {x: "str"}
+any 11 4: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+auto! 11 4: <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+try 11 4: <hash<auto>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}; <hash<auto>> {x: "str"}; <hash> {x: "str"}; <hash> {x: "str"}
+ref auto 11 4: <hash<auto>> {x: "str"} = <hash<auto>> {x: "str"}
+ref any 11 4: <hash<auto>> {x: "str"} = <hash<auto>> {x: "str"}
+ref auto! 11 4: <hash<auto>> {x: "str"} = <hash<auto>> {x: "str"}
+auto 11 5: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 5: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 5: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 5: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 5: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 5: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 5: <hash<auto>> {} = <hash<auto>> {}
+auto 11 6: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 6: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 6: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 6: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 6: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 6: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 6: <hash<auto>> {} = <hash<auto>> {}
+auto 11 7: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 7: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 7: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 7: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 7: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 7: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 7: <hash<auto>> {} = <hash<auto>> {}
+auto 11 8: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 8: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 8: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 8: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 8: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 8: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 8: <hash<auto>> {} = <hash<auto>> {}
+auto 11 9: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 9: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 9: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 9: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 9: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 9: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 9: <hash<auto>> {} = <hash<auto>> {}
+auto 11 10: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 10: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 10: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 10: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 10: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 10: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 10: <hash<auto>> {} = <hash<auto>> {}
+auto 11 11: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 11: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 11: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 11: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 11: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 11: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 11: <hash<auto>> {} = <hash<auto>> {}
+auto 11 12: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 12: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 12: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 12: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 12: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 12: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 12: <hash<auto>> {} = <hash<auto>> {}
+auto 11 13: <hash<auto>> {} = <hash<auto>> {}; <hash<auto>> {} = <hash<auto>> {}
+any 11 13: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+auto! 11 13: <hash> {} = <hash> {}; <hash> {} = <hash> {}
+try 11 13: <hash<auto>> {}; <hash> {}; <hash> {}; <hash<auto>> {}; <hash> {}; <hash> {}
+ref auto 11 13: <hash<auto>> {} = <hash<auto>> {}
+ref any 11 13: <hash<auto>> {} = <hash<auto>> {}
+ref auto! 11 13: <hash<auto>> {} = <hash<auto>> {}
+auto 12 0: <list<auto>> [{x: 5, y: 2}] = <list<auto>> [{x: 5, y: 2}]; <list<auto>> [{x: 5, y: 2}, {x: 5, y: 2}] = <list<auto>> [{x: 5, y: 2}, {x: 5, y: 2}]
+any 12 0: <list> [{x: 5, y: 2}] = <list> [{x: 5, y: 2}]; <list> [{x: 5, y: 2}, {x: 5, y: 2}] = <list> [{x: 5, y: 2}, {x: 5, y: 2}]
+auto! 12 0: <list> [{x: 5, y: 2}] = <list> [{x: 5, y: 2}]; <list> [{x: 5, y: 2}, {x: 5, y: 2}] = <list> [{x: 5, y: 2}, {x: 5, y: 2}]
+try 12 0: <list<auto>> [{x: 5, y: 2}]; <list> [{x: 5, y: 2}]; <list> [{x: 5, y: 2}]; <list<auto>> [{x: 5, y: 2}]; <list> [{x: 5, y: 2}]; <list> [{x: 5, y: 2}]
+ref auto 12 0: <list<auto>> [{x: 5, y: 2}] = <list<auto>> [{x: 5, y: 2}]
+ref any 12 0: <list<auto>> [{x: 5, y: 2}, {x: 5, y: 2}] = <list<auto>> [{x: 5, y: 2}, {x: 5, y: 2}]
+ref auto! 12 0: <list<auto>> [{x: 5, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}] = <list<auto>> [{x: 5, y: 2}, {x: 5, y: 2}, {x: 5, y: 2}]
+auto 12 1: <list<auto>> [{x: 1, y: 2, z: 3}] = <list<auto>> [{x: 1, y: 2, z: 3}]; <list<auto>> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list<auto>> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+any 12 1: <list> [{x: 1, y: 2, z: 3}] = <list> [{x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+auto! 12 1: <list> [{x: 1, y: 2, z: 3}] = <list> [{x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+try 12 1: <list<auto>> [{x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2, z: 3}]; <list<auto>> [{x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2, z: 3}]; <list> [{x: 1, y: 2, z: 3}]
+ref auto 12 1: <list<auto>> [{x: 1, y: 2, z: 3}] = <list<auto>> [{x: 1, y: 2, z: 3}]
+ref any 12 1: <list<auto>> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list<auto>> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+ref auto! 12 1: <list<auto>> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}] = <list<auto>> [{x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}, {x: 1, y: 2, z: 3}]
+auto 12 2: <list<auto>> [1, 2] = <list<auto>> [1, 2]; <list<auto>> [1, 2, 1, 2] = <list<auto>> [1, 2, 1, 2]
+any 12 2: <list> [1, 2] = <list> [1, 2]; <list> [1, 2, 1, 2] = <list> [1, 2, 1, 2]
+auto! 12 2: <list> [1, 2] = <list> [1, 2]; <list> [1, 2, 1, 2] = <list> [1, 2, 1, 2]
+try 12 2: <list<auto>> [1, 2]; <list> [1, 2]; <list> [1, 2]; <list<auto>> [1, 2]; <list> [1, 2]; <list> [1, 2]
+ref auto 12 2: <list<auto>> [1, 2] = <list<auto>> [1, 2]
+ref any 12 2: <list<auto>> [1, 2, 1, 2] = <list<auto>> [1, 2, 1, 2]
+ref auto! 12 2: <list<auto>> [1, 2, 1, 2, 1, 2] = <list<auto>> [1, 2, 1, 2, 1, 2]
+auto 12 3: <list<auto>> [{x: 7, n: 8}] = <list<auto>> [{x: 7, n: 8}]; <list<auto>> [{x: 7, n: 8}, {x: 7, n: 8}] = <list<auto>> [{x: 7, n: 8}, {x: 7, n: 8}]
+any 12 3: <list> [{x: 7, n: 8}] = <list> [{x: 7, n: 8}]; <list> [{x: 7, n: 8}, {x: 7, n: 8}] = <list> [{x: 7, n: 8}, {x: 7, n: 8}]
+auto! 12 3: <list> [{x: 7, n: 8}] = <list> [{x: 7, n: 8}]; <list> [{x: 7, n: 8}, {x: 7, n: 8}] = <list> [{x: 7, n: 8}, {x: 7, n: 8}]
+try 12 3: <list<auto>> [{x: 7, n: 8}]; <list> [{x: 7, n: 8}]; <list> [{x: 7, n: 8}]; <list<auto>> [{x: 7, n: 8}]; <list> [{x: 7, n: 8}]; <list> [{x: 7, n: 8}]
+ref auto 12 3: <list<auto>> [{x: 7, n: 8}] = <list<auto>> [{x: 7, n: 8}]
+ref any 12 3: <list<auto>> [{x: 7, n: 8}, {x: 7, n: 8}] = <list<auto>> [{x: 7, n: 8}, {x: 7, n: 8}]
+ref auto! 12 3: <list<auto>> [{x: 7, n: 8}, {x: 7, n: 8}, {x: 7, n: 8}] = <list<auto>> [{x: 7, n: 8}, {x: 7, n: 8}, {x: 7, n: 8}]
+auto 12 4: <list<auto>> [{x: "str"}] = <list<auto>> [{x: "str"}]; <list<auto>> [{x: "str"}, {x: "str"}] = <list<auto>> [{x: "str"}, {x: "str"}]
+any 12 4: <list> [{x: "str"}] = <list> [{x: "str"}]; <list> [{x: "str"}, {x: "str"}] = <list> [{x: "str"}, {x: "str"}]
+auto! 12 4: <list> [{x: "str"}] = <list> [{x: "str"}]; <list> [{x: "str"}, {x: "str"}] = <list> [{x: "str"}, {x: "str"}]
+try 12 4: <list<auto>> [{x: "str"}]; <list> [{x: "str"}]; <list> [{x: "str"}]; <list<auto>> [{x: "str"}]; <list> [{x: "str"}]; <list> [{x: "str"}]
+ref auto 12 4: <list<auto>> [{x: "str"}] = <list<auto>> [{x: "str"}]
+ref any 12 4: <list<auto>> [{x: "str"}, {x: "str"}] = <list<auto>> [{x: "str"}, {x: "str"}]
+ref auto! 12 4: <list<auto>> [{x: "str"}, {x: "str"}, {x: "str"}] = <list<auto>> [{x: "str"}, {x: "str"}, {x: "str"}]
+auto 12 5: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]; <list<auto>> ["a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5]
+any 12 5: <list> ["a", 1.5] = <list> ["a", 1.5]; <list> ["a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5]
+auto! 12 5: <list> ["a", 1.5] = <list> ["a", 1.5]; <list> ["a", 1.5, "a", 1.5] = <list> ["a", 1.5, "a", 1.5]
+try 12 5: <list<auto>> ["a", 1.5]; <list> ["a", 1.5]; <list> ["a", 1.5]; <list<auto>> ["a", 1.5]; <list> ["a", 1.5]; <list> ["a", 1.5]
+ref auto 12 5: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]
+ref any 12 5: <list<auto>> ["a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5]
+ref auto! 12 5: <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5] = <list<auto>> ["a", 1.5, "a", 1.5, "a", 1.5]
+auto 12 6: <list<auto>> [{x: 1, y: 2}] = <list<auto>> [{x: 1, y: 2}]; <list<auto>> [{x: 1, y: 2}, {x: 1, y: 2}] = <list<auto>> [{x: 1, y: 2}, {x: 1, y: 2}]
+any 12 6: <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}]
+auto! 12 6: <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}, {x: 1, y: 2}] = <list> [{x: 1, y: 2}, {x: 1, y: 2}]
+try 12 6: <list<auto>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list<auto>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}]
+ref auto 12 6: <list<auto>> [{x: 1, y: 2}] = <list<auto>> [{x: 1, y: 2}]
+ref any 12 6: <list<auto>> [{x: 1, y: 2}, {x: 1, y: 2}] = <list<auto>> [{x: 1, y: 2}, {x: 1, y: 2}]
+ref auto! 12 6: <list<auto>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}] = <list<auto>> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+auto 12 7: <list<auto>> [!!binary YWI=] = <list<auto>> [!!binary YWI=]; <list<auto>> [!!binary YWI=, !!binary YWI=] = <list<auto>> [!!binary YWI=, !!binary YWI=]
+any 12 7: <list> [!!binary YWI=] = <list> [!!binary YWI=]; <list> [!!binary YWI=, !!binary YWI=] = <list> [!!binary YWI=, !!binary YWI=]
+auto! 12 7: <list> [!!binary YWI=] = <list> [!!binary YWI=]; <list> [!!binary YWI=, !!binary YWI=] = <list> [!!binary YWI=, !!binary YWI=]
+try 12 7: <list<auto>> [!!binary YWI=]; <list> [!!binary YWI=]; <list> [!!binary YWI=]; <list<auto>> [!!binary YWI=]; <list> [!!binary YWI=]; <list> [!!binary YWI=]
+ref auto 12 7: <list<auto>> [!!binary YWI=] = <list<auto>> [!!binary YWI=]
+ref any 12 7: <list<auto>> [!!binary YWI=, !!binary YWI=] = <list<auto>> [!!binary YWI=, !!binary YWI=]
+ref auto! 12 7: <list<auto>> [!!binary YWI=, !!binary YWI=, !!binary YWI=] = <list<auto>> [!!binary YWI=, !!binary YWI=, !!binary YWI=]
+auto 12 8: <list<auto>> [null] = <list<auto>> [null]; <list<auto>> [null, null] = <list<auto>> [null, null]
+any 12 8: <list> [null] = <list> [null]; <list> [null, null] = <list> [null, null]
+auto! 12 8: <list> [null] = <list> [null]; <list> [null, null] = <list> [null, null]
+try 12 8: <list<auto>> [null]; <list> [null]; <list> [null]; <list<auto>> [null]; <list> [null]; <list> [null]
+ref auto 12 8: <list<auto>> [null] = <list<auto>> [null]
+ref any 12 8: <list<auto>> [null, null] = <list<auto>> [null, null]
+ref auto! 12 8: <list<auto>> [null, null, null] = <list<auto>> [null, null, null]
+auto 12 9: <list<auto>> [<NULL>] = <list<auto>> [<NULL>]; <list<auto>> [<NULL>, <NULL>] = <list<auto>> [<NULL>, <NULL>]
+any 12 9: <list> [<NULL>] = <list> [<NULL>]; <list> [<NULL>, <NULL>] = <list> [<NULL>, <NULL>]
+auto! 12 9: <list> [<NULL>] = <list> [<NULL>]; <list> [<NULL>, <NULL>] = <list> [<NULL>, <NULL>]
+try 12 9: <list<auto>> [<NULL>]; <list> [<NULL>]; <list> [<NULL>]; <list<auto>> [<NULL>]; <list> [<NULL>]; <list> [<NULL>]
+ref auto 12 9: <list<auto>> [<NULL>] = <list<auto>> [<NULL>]
+ref any 12 9: <list<auto>> [<NULL>, <NULL>] = <list<auto>> [<NULL>, <NULL>]
+ref auto! 12 9: <list<auto>> [<NULL>, <NULL>, <NULL>] = <list<auto>> [<NULL>, <NULL>, <NULL>]
+auto 12 10: <list<auto>> [3] = <list<auto>> [3]; <list<auto>> [3, 3] = <list<auto>> [3, 3]
+any 12 10: <list> [3] = <list> [3]; <list> [3, 3] = <list> [3, 3]
+auto! 12 10: <list> [3] = <list> [3]; <list> [3, 3] = <list> [3, 3]
+try 12 10: <list<auto>> [3]; <list> [3]; <list> [3]; <list<auto>> [3]; <list> [3]; <list> [3]
+ref auto 12 10: <list<auto>> [3] = <list<auto>> [3]
+ref any 12 10: <list<auto>> [3, 3] = <list<auto>> [3, 3]
+ref auto! 12 10: <list<auto>> [3, 3, 3] = <list<auto>> [3, 3, 3]
+auto 12 11: <list<auto>> [{}] = <list<auto>> [{}]; <list<auto>> [{}, {}] = <list<auto>> [{}, {}]
+any 12 11: <list> [{}] = <list> [{}]; <list> [{}, {}] = <list> [{}, {}]
+auto! 12 11: <list> [{}] = <list> [{}]; <list> [{}, {}] = <list> [{}, {}]
+try 12 11: <list<auto>> [{}]; <list> [{}]; <list> [{}]; <list<auto>> [{}]; <list> [{}]; <list> [{}]
+ref auto 12 11: <list<auto>> [{}] = <list<auto>> [{}]
+ref any 12 11: <list<auto>> [{}, {}] = <list<auto>> [{}, {}]
+ref auto! 12 11: <list<auto>> [{}, {}, {}] = <list<auto>> [{}, {}, {}]
+auto 12 12: <list<auto>> [] = <list<auto>> []; <list<auto>> [] = <list<auto>> []
+any 12 12: <list> [] = <list> []; <list> [] = <list> []
+auto! 12 12: <list> [] = <list> []; <list> [] = <list> []
+try 12 12: <list<auto>> []; <list> []; <list> []; <list<auto>> []; <list> []; <list> []
+ref auto 12 12: <list<auto>> [] = <list<auto>> []
+ref any 12 12: <list<auto>> [] = <list<auto>> []
+ref auto! 12 12: <list<auto>> [] = <list<auto>> []
+auto 12 13: <list<auto>> ["s"] = <list<auto>> ["s"]; <list<auto>> ["s", "s"] = <list<auto>> ["s", "s"]
+any 12 13: <list> ["s"] = <list> ["s"]; <list> ["s", "s"] = <list> ["s", "s"]
+auto! 12 13: <list> ["s"] = <list> ["s"]; <list> ["s", "s"] = <list> ["s", "s"]
+try 12 13: <list<auto>> ["s"]; <list> ["s"]; <list> ["s"]; <list<auto>> ["s"]; <list> ["s"]; <list> ["s"]
+ref auto 12 13: <list<auto>> ["s"] = <list<auto>> ["s"]
+ref any 12 13: <list<auto>> ["s", "s"] = <list<auto>> ["s", "s"]
+ref auto! 12 13: <list<auto>> ["s", "s", "s"] = <list<auto>> ["s", "s", "s"]
+auto 13 0: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 0: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 0: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 0: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 0: <string> "s" = <string> "s"
+ref any 13 0: <string> "s" = <string> "s"
+ref auto! 13 0: <string> "s" = <string> "s"
+auto 13 1: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 1: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 1: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 1: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 1: <string> "s" = <string> "s"
+ref any 13 1: <string> "s" = <string> "s"
+ref auto! 13 1: <string> "s" = <string> "s"
+auto 13 2: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 2: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 2: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 2: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 2: <string> "s" = <string> "s"
+ref any 13 2: <string> "s" = <string> "s"
+ref auto! 13 2: <string> "s" = <string> "s"
+auto 13 3: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 3: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 3: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 3: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 3: <string> "s" = <string> "s"
+ref any 13 3: <string> "s" = <string> "s"
+ref auto! 13 3: <string> "s" = <string> "s"
+auto 13 4: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 4: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 4: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 4: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 4: <string> "s" = <string> "s"
+ref any 13 4: <string> "s" = <string> "s"
+ref auto! 13 4: <string> "s" = <string> "s"
+auto 13 5: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 5: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 5: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 5: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 5: <string> "s" = <string> "s"
+ref any 13 5: <string> "s" = <string> "s"
+ref auto! 13 5: <string> "s" = <string> "s"
+auto 13 6: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 6: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 6: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 6: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 6: <string> "s" = <string> "s"
+ref any 13 6: <string> "s" = <string> "s"
+ref auto! 13 6: <string> "s" = <string> "s"
+auto 13 7: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 7: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 7: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 7: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 7: <string> "s" = <string> "s"
+ref any 13 7: <string> "s" = <string> "s"
+ref auto! 13 7: <string> "s" = <string> "s"
+auto 13 8: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 8: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 8: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 8: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 8: <string> "s" = <string> "s"
+ref any 13 8: <string> "s" = <string> "s"
+ref auto! 13 8: <string> "s" = <string> "s"
+auto 13 9: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 9: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 9: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 9: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 9: <string> "s" = <string> "s"
+ref any 13 9: <string> "s" = <string> "s"
+ref auto! 13 9: <string> "s" = <string> "s"
+auto 13 10: <string> "s3" = <string> "s3"; <string> "s33" = <string> "s33"
+any 13 10: <string> "s3" = <string> "s3"; <string> "s33" = <string> "s33"
+auto! 13 10: <string> "s3" = <string> "s3"; <string> "s33" = <string> "s33"
+try 13 10: <string> "s3"; <string> "s3"; <string> "s3"; <string> "s3"; <string> "s3"; <string> "s3"
+ref auto 13 10: <string> "s3" = <string> "s3"
+ref any 13 10: <string> "s33" = <string> "s33"
+ref auto! 13 10: <string> "s333" = <string> "s333"
+auto 13 11: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 11: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 11: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 11: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 11: <string> "s" = <string> "s"
+ref any 13 11: <string> "s" = <string> "s"
+ref auto! 13 11: <string> "s" = <string> "s"
+auto 13 12: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+any 13 12: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+auto! 13 12: <string> "s" = <string> "s"; <string> "s" = <string> "s"
+try 13 12: <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"; <string> "s"
+ref auto 13 12: <string> "s" = <string> "s"
+ref any 13 12: <string> "s" = <string> "s"
+ref auto! 13 12: <string> "s" = <string> "s"
+auto 13 13: <string> "ss" = <string> "ss"; <string> "sss" = <string> "sss"
+any 13 13: <string> "ss" = <string> "ss"; <string> "sss" = <string> "sss"
+auto! 13 13: <string> "ss" = <string> "ss"; <string> "sss" = <string> "sss"
+try 13 13: <string> "ss"; <string> "ss"; <string> "ss"; <string> "ss"; <string> "ss"; <string> "ss"
+ref auto 13 13: <string> "ss" = <string> "ss"
+ref any 13 13: <string> "sss" = <string> "sss"
+ref auto! 13 13: <string> "ssss" = <string> "ssss"
+give 0: <hash> {x: 5, y: 2} <hash> {x: 5, y: 2}
+give 1: <hash> {x: 1, y: 2, z: 3} <hash> {x: 1, y: 2, z: 3}
+give 2: <list> [1, 2] <list> [1, 2, 1, 2, 1, 2]
+give 3: <hash> {x: 7, n: 8} <hash> {x: 7, n: 8}
+give 4: <hash> {x: "str"} <hash> {x: "str"}
+give 5: <list> ["a", 1.5] <list> ["a", 1.5, "a", 1.5, "a", 1.5]
+give 6: <list> [{x: 1, y: 2}] <list> [{x: 1, y: 2}, {x: 1, y: 2}, {x: 1, y: 2}]
+give 7: <binary> !!binary YWI= <binary> !!binary YWJhYmFi
+give 8: <nothing> null <nothing> null
+give 9: <NULL> <NULL> <NULL> <NULL>
+give 10: <integer> 3 <integer> 9
+give 11: <hash> {} <hash> {}
+give 12: <list> [] <list> []
+give 13: <string> "s" <string> "sss"
+loop: [1, 1, 2, 3, 3, 5, 4, 7] [0, 1, 2, 3] [0, 9, 1, 9, 2, 9, 3, 9]
+weak: [1, 0] [1, 0] [1, 0]
+weak: [1, 0, 1] [1, 0, 1] [1, 0, 1]
+weak: [1, 0, 1, 2] [1, 0, 1, 2] [1, 0, 1, 2]
+weak operand: <list> [5, 6] <list> [5, 6, 7] <list<int>> [5, 6, 8] [5, 6, 8]
+  destructor m
+destructor: {a: 2, b: 1} {a: 2, b: 1}
+closure: "changed"
+object: "p" "p" True
+  destructor p
+loop: [1, 1, 2, 3, 3, 5, 4, 7] [0, 1, 2, 3] [0, 9, 1, 9, 2, 9, 3, 9]
+weak: [1, 0] [1, 0] [1, 0]
+weak: [1, 0, 1] [1, 0, 1] [1, 0, 1]
+weak: [1, 0, 1, 2] [1, 0, 1, 2] [1, 0, 1, 2]
+weak operand: <list> [5, 6] <list> [5, 6, 7] <list<int>> [5, 6, 8] [5, 6, 8]
+  destructor m
+destructor: {a: 2, b: 1} {a: 2, b: 1}
+closure: "changed"
+object: "p" "p" True
+  destructor p
+top-level 0: <hash<Point>> {x: 5, y: 2} = <hash<Point>> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}; <hash> {x: 5, y: 2} = <hash> {x: 5, y: 2}
+top-level 1: <hash<Point3>> {x: 1, y: 2, z: 3} = <hash<Point3>> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}; <hash> {x: 1, y: 2, z: 3} = <hash> {x: 1, y: 2, z: 3}
+top-level 2: <list<int>> [1, 2] = <list<int>> [1, 2]; <list> [1, 2] = <list> [1, 2]; <list> [1, 2] = <list> [1, 2]
+top-level 3: <hash<string, int>> {x: 7, n: 8} = <hash<string, int>> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}; <hash> {x: 7, n: 8} = <hash> {x: 7, n: 8}
+top-level 4: <hash<string, string>> {x: "str"} = <hash<string, string>> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}; <hash> {x: "str"} = <hash> {x: "str"}
+top-level 5: <list<auto>> ["a", 1.5] = <list<auto>> ["a", 1.5]; <list> ["a", 1.5] = <list> ["a", 1.5]; <list> ["a", 1.5] = <list> ["a", 1.5]
+top-level 6: <list<hash<Point>>> [{x: 1, y: 2}] = <list<hash<Point>>> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]; <list> [{x: 1, y: 2}] = <list> [{x: 1, y: 2}]
+top-level 7: <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=; <binary> !!binary YWI= = <binary> !!binary YWI=
+top-level 8: <nothing> null = <nothing> null; <nothing> null = <nothing> null; <nothing> null = <nothing> null
+top-level 9: <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>; <NULL> <NULL> = <NULL> <NULL>
+top-level 10: <integer> 3 = <integer> 3; <integer> 3 = <integer> 3; <integer> 3 = <integer> 3
+top-level 11: <hash<auto>> {} = <hash<auto>> {}; <hash> {} = <hash> {}; <hash> {} = <hash> {}
+top-level 12: <list<auto>> [] = <list<auto>> []; <list> [] = <list> []; <list> [] = <list> []
+top-level 13: <string> "s" = <string> "s"; <string> "s" = <string> "s"; <string> "s" = <string> "s"
+top-level temporary: [9, "a"] [9, "a"] [1, "a"]
+top-level temporary, any: [] [9, "a"] [1, "a"]
+top-level variable: [1, 2, 4] <list> [1, 2, 3] <list> [1, 2] <list<int>> [1, 2, 4]

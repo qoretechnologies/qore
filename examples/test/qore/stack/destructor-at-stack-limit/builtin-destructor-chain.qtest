@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the native stack that deletions use beyond the stack limit
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class BuiltinDestructorChainTest
+
+#! checks that a chain of objects of builtin classes can be released at the stack limit
+/** The destructors of builtin classes run without a stack check, so the deletions that they make there must not nest:
+    the stack that is left beyond the limit is not enough for a long chain.
+*/
+class BuiltinDestructorChainTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string script = get_script_dir() + "builtin-destructor-chain-script.q";
+        string timeout_cmd;
+
+        #! the stack sizes of the threads that release the chains
+        const StackSizes = (262144, 1048576);
+        #! the number of objects in a chain
+        const Length = 40;
+    }
+
+    constructor() : QUnit::Test("BuiltinDestructorChainTest", "1.0", \ARGV) {
+        timeout_cmd = trim(ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true"));
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int size in (StackSizes) {
+                addTestCase(sprintf("%s mode, stack of %d bytes", mode, size), \chainTest(), (mode, size));
+            }
+        }
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+        # elsewhere, the destructor written in Qore that drops a chain has no slice of the stack beyond the limit
+        if (PlatformCPU != "x86_64" && PlatformCPU != "aarch64" && PlatformCPU != "arm64") {
+            testSkip(sprintf("no slice of the stack guard for destructors on %s", PlatformCPU));
+        }
+    }
+
+    private chainTest(string mode, int size) {
+        string out = ExecModeHarness::run(sprintf("%s%s --enable-debug --exec-mode=%s %s %d %d; echo EXIT=$?",
+            timeout_cmd ? sprintf("%s -s KILL %s ", timeout_cmd, ENV.QORE_STACK_TEST_TIMEOUT ?? "240") : "", qore_bin,
+            mode, script, size, Length), ExecModeHarness::NativeCheck::Jit);
+        assertRegex("\nDONE\nEXIT=0\n", out, "the script ran to its end");
+        foreach string cls in (("Queue", "MyQueue", "Queue with data")) {
+            assertRegex(sprintf("(?:^|\n)%s, whole stack: released=1 other=0\n", cls), out, cls
+                + ": with the whole stack");
+            *list<*string> m = regex_extract(out,
+                sprintf("(?:^|\n)%s, limit: tried=([0-9]+) released=([0-9]+) other=([0-9]+)\n", cls));
+            assertEq(3, m.lsize(), cls + ": at the limit");
+            if (m.lsize() != 3) {
+                continue;
+            }
+            # fewer than the 30 that are looked at where the frames of the calls are large
+            assertGe(10, m[0].toInt(), cls + ": levels at the limit");
+            assertEq(m[0], m[1], cls + ": the lock of the innermost object is released at every level");
+            assertEq("0", m[2], cls + ": no other exception, and nothing is left");
+            assertRegex(sprintf("\n%s, destructor: end=1 released=1 other=0\n", cls), out,
+                cls + ": at the end of the stack of a destructor");
+            assertRegex(sprintf("\n%s, exit block: end=1 released=1 other=0\n", cls), out,
+                cls + ": at the end of the stack of an exit block");
+        }
+    }
+}

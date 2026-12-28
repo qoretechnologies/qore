@@ -1,0 +1,240 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class AppenderCloseTest
+
+#! An appender that runs code when it is opened or closed
+class HookAppender inherits LoggerAppender {
+    public {
+        #! What was processed: "open", "log <text>", "close", and "closed" once the code of the close has ended
+        Queue events();
+        *code<nothing()> on_open;
+        *code<nothing()> on_close;
+    }
+
+    constructor() : LoggerAppender("hook") {
+    }
+
+    public auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+
+    public processEventImpl(int type, auto params) {
+        switch (type) {
+            case EVENT_OPEN:
+                events.push("open");
+                if (*code<nothing()> hook = remove on_open) {
+                    hook();
+                }
+                break;
+            case EVENT_LOG:
+                events.push("log " + params);
+                break;
+            case EVENT_CLOSE:
+                events.push("close");
+                on_exit events.push("closed");
+                if (*code<nothing()> hook = remove on_close) {
+                    hook();
+                }
+                break;
+        }
+    }
+
+    list<string> takeEvents() {
+        list<string> rv = ();
+        while (events.size()) {
+            rv += events.get();
+        }
+        return rv;
+    }
+}
+
+#! open() and close() of an appender while its close event is processed
+public class AppenderCloseTest inherits QUnit::Test {
+    private {
+        const Wait = 20s;
+        # how long a call that has to wait is watched
+        const Watch = 200ms;
+    }
+
+    constructor() : Test("logger_bin appender close", "1.0", \ARGV) {
+        addTestCase("a thread that logs during a close", \logTest());
+        addTestCase("open() during a close", \openTest());
+        addTestCase("two calls of close()", \twoTest());
+        addTestCase("the code of a change calls the appender", \ownTest());
+        addTestCase("the queue during a close", \queueTest());
+        addTestCase("an error in the close", \errorTest());
+        addTestCase("an appender with a queue", \queuedTest());
+        set_return_value(main());
+    }
+
+    #! Runs code in another thread; the queue gets an entry when it has ended: "ok" or the code of the error
+    private static Queue run(code<nothing()> c) {
+        Queue done();
+        background sub () {
+            string rv = "ok";
+            on_exit done.push(rv);
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+        }();
+        return done;
+    }
+
+    private logTest() {
+        HookAppender appender();
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        appender.open();
+        logger.info("before");
+        *string logged;
+        bool open = True;
+        # the close waits for a thread that logs to the appender
+        appender.on_close = nothing sub () {
+            open = appender.isOpen();
+            logged = AppenderCloseTest::run(nothing sub () { logger.info("during"); }).get(Wait);
+        };
+        appender.close();
+        assertEq("ok", logged);
+        assertFalse(open);
+        logger.info("after");
+        assertEq(("open", "log before", "close", "closed"), appender.takeEvents());
+        appender.open();
+        logger.info("again");
+        assertEq(("open", "log again"), appender.takeEvents());
+    }
+
+    private openTest() {
+        HookAppender appender();
+        appender.open();
+        Queue calling();
+        *Queue done;
+        *string early;
+        appender.on_close = nothing sub () {
+            done = AppenderCloseTest::run(nothing sub () {
+                calling.push(True);
+                appender.open();
+            });
+            calling.get(Wait);
+            try {
+                early = done.get(Watch);
+            } catch (hash<ExceptionInfo> ex) {
+                early = ex.err;
+            }
+        };
+        appender.close();
+        assertEq("QUEUE-TIMEOUT", early, "open() waits");
+        assertEq("ok", done.get(Wait));
+        assertTrue(appender.isOpen());
+        assertEq(("open", "close", "closed", "open"), appender.takeEvents());
+    }
+
+    private twoTest() {
+        HookAppender appender();
+        appender.open();
+        *string second;
+        appender.on_close = nothing sub () {
+            second = AppenderCloseTest::run(nothing sub () { appender.close(); }).get(Wait);
+        };
+        appender.close();
+        assertEq("ok", second, "the second call does not wait for the first one");
+        assertEq(("open", "close", "closed"), appender.takeEvents());
+        appender.close();
+        assertEq((), appender.takeEvents());
+
+        # close() waits for an open() in another thread
+        Queue calling();
+        *Queue done;
+        *string early;
+        appender.on_open = nothing sub () {
+            done = AppenderCloseTest::run(nothing sub () {
+                calling.push(True);
+                appender.close();
+            });
+            calling.get(Wait);
+            try {
+                early = done.get(Watch);
+            } catch (hash<ExceptionInfo> ex) {
+                early = ex.err;
+            }
+        };
+        appender.open();
+        assertEq("QUEUE-TIMEOUT", early, "close() waits");
+        assertEq("ok", done.get(Wait));
+        assertFalse(appender.isOpen());
+        assertEq(("open", "close", "closed"), appender.takeEvents());
+    }
+
+    private ownTest() {
+        HookAppender appender();
+        appender.open();
+        # no call waits for its own thread
+        appender.on_close = nothing sub () {
+            appender.close();
+            appender.open();
+        };
+        appender.close();
+        assertFalse(appender.isOpen());
+        assertEq(("open", "close", "closed"), appender.takeEvents());
+        appender.on_open = nothing sub () {
+            appender.open();
+            appender.close();
+        };
+        appender.open();
+        assertTrue(appender.isOpen());
+        assertEq(("open",), appender.takeEvents());
+    }
+
+    private queueTest() {
+        HookAppender appender();
+        appender.open();
+        *string err;
+        appender.on_close = nothing sub () {
+            err = AppenderCloseTest::run(nothing sub () { appender.setQueue(new LoggerAppenderQueue()); }).get(Wait);
+        };
+        appender.close();
+        assertEq("LOGGER-ERROR", err);
+        assertEq(NOTHING, appender.getQueue());
+        appender.setQueue(new LoggerAppenderQueue());
+        assertEq(True, exists appender.getQueue());
+    }
+
+    private errorTest() {
+        HookAppender appender();
+        appender.open();
+        appender.on_close = nothing sub () {
+            throw "TEST-ERROR", "the close failed";
+        };
+        assertThrows("TEST-ERROR", \appender.close());
+        assertFalse(appender.isOpen());
+        appender.open();
+        assertTrue(appender.isOpen());
+        appender.close();
+        assertEq(("open", "close", "closed", "open", "close", "closed"), appender.takeEvents());
+    }
+
+    private queuedTest() {
+        HookAppender appender();
+        LoggerAppenderQueue queue();
+        appender.setQueue(queue);
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        appender.open();
+        logger.info("before");
+        appender.close();
+        logger.info("after");
+        assertFalse(appender.isOpen());
+        assertEq((), appender.takeEvents());
+        queue.process();
+        assertEq(("open", "log before", "close", "closed"), appender.takeEvents());
+    }
+}

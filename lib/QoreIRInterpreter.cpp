@@ -761,7 +761,7 @@ static inline qore_type_t qore_ir_value_node_type(const QoreValue& value) {
     return n ? n->getType() : NT_NOTHING;
 }
 
-//! Returns true if the load of an "auto" local paired with a generic += (auto_local_string_append) borrows a value
+//! Returns true if the load of an untyped local paired with a generic += (auto_local_string_append) borrows a value
 //! of the node type \a type: the operation changes a string, a list, a hash or a binary that the local holds alone in
 //! place (qore_rt_add_assign_local_any(); qore#6279, qore#7421, qore#5578)
 static inline bool qore_ir_auto_local_add_borrows(qore_type_t type) {
@@ -4261,9 +4261,12 @@ static void qore_ir_check_on_runtime_stack(const LocalVar* var) {
 //! Assigns a value to a local on the runtime stack
 /** @param desc the description of the lvalue in a type error: "<lvalue>", or "<foreach lvalue assignment>" for an
     element given to the variable of a foreach loop, as the AST interpreter describes them
+    @param keep_weak_container true for the value of a += of the local, which the local takes as it is (see
+    LValueHelper::keepWeakContainer())
+    @param check_types false if the value has the type that the local takes (addAssignStoreTakesValue())
 */
 static void assignLocalVarValue(LocalVar* var, const QoreValue& value, ExceptionSink* xsink,
-        const char* desc = "<lvalue>") {
+        const char* desc = "<lvalue>", bool keep_weak_container = false, bool check_types = true) {
     if (!var) {
         return;
     }
@@ -4278,9 +4281,16 @@ static void assignLocalVarValue(LocalVar* var, const QoreValue& value, Exception
     // or to a global or closure-bound variable) is made again out of line after they have been bound with no lvalue
     // lock held; the first round resolves the local once (qore#7391)
     helper.enableBindRetry();
+    if (keep_weak_container) {
+        helper.keepWeakContainer();
+    }
+    // the value has the type of the local, not that of the lvalue that a reference held by the local designates
+    if (!check_types && helper.localHoldsReference()) [[unlikely]] {
+        check_types = true;
+    }
     // refSelf before assign — assign takes ownership of the reference
     QoreValue stored = value.needsRef() ? value.refSelf() : value;
-    if (helper.assign(stored, desc) && helper.isBindPending()) [[unlikely]] {
+    if (helper.assign(stored, desc, check_types) && helper.isBindPending()) [[unlikely]] {
         qore_ir_assign_local_bind_retry(helper, var, desc, xsink);
     }
 }
@@ -4294,8 +4304,9 @@ static void assignLocalVarValue(LocalVar* var, const QoreValue& value, Exception
 // would bump refcount to 2, causing LValueHelper::assign to take the "non-unique"
 // branch for typed lvalues (e.g., hash<auto!>) and create an extra copy —
 // leaving the caller's pointer dangling after helper's saveTemp consumes it.
+// keep_weak_container, check_types: see assignLocalVarValue()
 static void assignLocalVarValueTransfer(LocalVar* var, QoreValue value, ExceptionSink* xsink,
-        const char* desc = "<lvalue>") {
+        const char* desc = "<lvalue>", bool keep_weak_container = false, bool check_types = true) {
     if (!var) {
         value.discard(xsink);
         return;
@@ -4310,8 +4321,15 @@ static void assignLocalVarValueTransfer(LocalVar* var, QoreValue value, Exceptio
     }
     // see assignLocalVarValue() (qore#7391)
     helper.enableBindRetry();
+    if (keep_weak_container) {
+        helper.keepWeakContainer();
+    }
+    // see assignLocalVarValue()
+    if (!check_types && helper.localHoldsReference()) [[unlikely]] {
+        check_types = true;
+    }
     // Transfer: no refSelf. helper.assign takes ownership of the passed ref.
-    if (helper.assign(value, desc) && helper.isBindPending()) [[unlikely]] {
+    if (helper.assign(value, desc, check_types) && helper.isBindPending()) [[unlikely]] {
         qore_ir_assign_local_bind_retry(helper, var, desc, xsink);
     }
 }
@@ -6302,6 +6320,207 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
             if (i + 1 < insts.size() && insts[i + 1]->opcode == QoreIROpcode::CheckException
                     && insts[i + 1]->operands.empty()) {
                 release->interpreter_gives_call_args |= QORE_IR_STEPS_OVER_CHECK;
+            }
+        }
+    }
+    // Fuse element-limit CheckCancelEvery instructions in map/select/fold/pipeline loops (qore#10249):
+    //   1) Before IteratorNext / IteratorNextSelectors: arm the per-element limit countdown on the
+    //      FunctionalOperatorInterface once and dispatch directly into IteratorNext; skip the counter Phi and AddInt
+    //      when nothing else in the function uses them.
+    //   2) Before single-use GeInt/LtInt + BrIf (list-indexed loops): run the limit check and loop branch in one
+    //      interpreter dispatch.
+    {
+        const std::vector<uint32_t>& use_counts = func.interpreter_value_use_counts;
+        const std::vector<const QoreIRInstruction*>& defs = value_defs.inst;
+        auto getConstInt = [&](QoreIRValue v, int64_t& out) -> bool {
+            if (!v.isValid() || v.id >= defs.size() || !defs[v.id]
+                    || defs[v.id]->opcode != QoreIROpcode::ConstInt) {
+                return false;
+            }
+            out = static_cast<const QoreIRConstInstruction*>(defs[v.id])->constant.int_value;
+            return true;
+        };
+        auto isConstOne = [&](QoreIRValue v) -> bool {
+            int64_t c = 0;
+            return getConstInt(v, c) && c == 1;
+        };
+        for (const auto& b : func.blocks) {
+            auto& insts = b->instructions;
+            for (size_t i = 0; i < insts.size(); ++i) {
+                if (func.interpreter_fused_element_limits.size() >= 255) {
+                    // Further fusible loops keep interpreter_gives_call_args == 0 and run the unfused CheckCancelEvery
+                    // check as before.
+                    break;
+                }
+                QoreIRInstruction* check = insts[i].get();
+                if (!check || check->opcode != QoreIROpcode::CheckCancelEvery || check->operands.size() < 3) {
+                    continue;
+                }
+                const QoreIRValue count_val = check->operands[0];
+                const QoreIRValue point_val = check->operands[1];
+                const QoreIRValue limit_val = check->operands[2];
+                if (!count_val.isValid() || count_val.id > func.max_value_id
+                        || !limit_val.isValid() || limit_val.id > func.max_value_id) {
+                    continue;
+                }
+                int64_t point_int = 0;
+                if (!getConstInt(point_val, point_int)
+                        || !qore_ir_cancel_point_is_element_limit(point_int)
+                        || point_int > QORE_IR_CANCEL_POINT_MAX) {
+                    continue;
+                }
+                const auto cancel_point = static_cast<QoreIRCancelPoint>(point_int);
+                const char* operation = qore_ir_cancel_point_operation(point_int);
+
+                // Pattern 1: CheckCancelEvery immediately before IteratorNext / IteratorNextSelectors
+                if (i + 1 < insts.size() && cancel_point != QoreIRCancelPoint::FoldReverse) {
+                    QoreIRInstruction* next = insts[i + 1].get();
+                    if (next && (next->opcode == QoreIROpcode::IteratorNext
+                                || next->opcode == QoreIROpcode::IteratorNextSelectors)
+                            && (!next->stmt_loc || next->stmt_loc == check->stmt_loc)
+                            && !func.source_statement_ends.count(next)
+                            && !qore_ir_folded_debug_step(next)) {
+                        auto* iter_inst = static_cast<QoreIRIteratorNextInstruction*>(next);
+                        int64_t limit_const = 0;
+                        const bool is_drop = cancel_point == QoreIRCancelPoint::DropElement;
+                        if (iter_inst->iterator.isValid() && iter_inst->iterator.id <= func.max_value_id
+                                && (is_drop || (getConstInt(limit_val, limit_const) && limit_const == 0))
+                                && count_val.id < defs.size() && defs[count_val.id]
+                                && defs[count_val.id]->opcode == QoreIROpcode::Phi) {
+                            const auto* phi = static_cast<const QoreIRPhiInstruction*>(defs[count_val.id]);
+                            if (phi->value_kind == QoreIRPhiValueKind::NativeInt
+                                    && phi->incoming.size() >= 2
+                                    && phi->incoming.size() == phi->operands.size()) {
+                                size_t entry_count = 0;
+                                uint8_t initial_taken = 0;
+                                bool valid_counter = true;
+                                std::vector<std::pair<const QoreIRInstruction*, uint32_t>> distinct_adds;
+                                for (const QoreIRPhiIncoming& inc : phi->incoming) {
+                                    int64_t init_c = 0;
+                                    if (getConstInt(inc.value, init_c) && (init_c == 0 || init_c == 1)) {
+                                        ++entry_count;
+                                        initial_taken = static_cast<uint8_t>(init_c);
+                                        continue;
+                                    }
+                                    if (!inc.value.isValid() || inc.value.id >= defs.size() || !defs[inc.value.id]
+                                            || defs[inc.value.id]->opcode != QoreIROpcode::AddInt
+                                            || defs[inc.value.id]->operands.size() != 2
+                                            || defs[inc.value.id]->exception_target) {
+                                        valid_counter = false;
+                                        break;
+                                    }
+                                    const QoreIRInstruction* add_inst = defs[inc.value.id];
+                                    const bool adds_one =
+                                        (add_inst->operands[0].id == phi->result.id && isConstOne(add_inst->operands[1]))
+                                        || (add_inst->operands[1].id == phi->result.id
+                                            && isConstOne(add_inst->operands[0]));
+                                    if (!adds_one) {
+                                        valid_counter = false;
+                                        break;
+                                    }
+                                    bool found = false;
+                                    for (auto& entry : distinct_adds) {
+                                        if (entry.first == add_inst) {
+                                            ++entry.second;
+                                            found = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!found) {
+                                        distinct_adds.emplace_back(add_inst, 1u);
+                                    }
+                                }
+                                if (valid_counter && entry_count == 1 && !distinct_adds.empty()) {
+                                    QoreIRFunction::InterpreterFusedElementLimit fl;
+                                    fl.kind = QoreIRFunction::InterpreterFusedElementLimit::Kind::IteratorNext;
+                                    fl.is_drop_element = is_drop;
+                                    fl.initial_taken = initial_taken;
+                                    fl.operation = operation;
+                                    fl.iter_inst = iter_inst;
+                                    fl.limit_id = limit_val.id;
+                                    func.interpreter_fused_element_limits.push_back(fl);
+                                    check->interpreter_gives_call_args =
+                                        static_cast<uint8_t>(func.interpreter_fused_element_limits.size());
+
+                                    // Skip the counter Phi and its AddInt increment(s) when nothing else reads them
+                                    if (phi->result.id < use_counts.size()
+                                            && use_counts[phi->result.id] == 1 + distinct_adds.size()
+                                            && phi->interpreter_gives_call_args == 0
+                                            && !func.source_statement_ends.count(phi)
+                                            && !qore_ir_folded_debug_step(phi)) {
+                                        bool adds_dead = true;
+                                        for (const auto& [add_inst, in_phi_count] : distinct_adds) {
+                                            if (!add_inst->result.isValid()
+                                                    || add_inst->result.id >= use_counts.size()
+                                                    || use_counts[add_inst->result.id] != in_phi_count
+                                                    || add_inst->interpreter_gives_call_args != 0
+                                                    || func.source_statement_ends.count(add_inst)
+                                                    || qore_ir_folded_debug_step(add_inst)) {
+                                                adds_dead = false;
+                                                break;
+                                            }
+                                        }
+                                        if (adds_dead) {
+                                            const_cast<QoreIRPhiInstruction*>(phi)->interpreter_gives_call_args =
+                                                QORE_IR_SKIP_DEAD_COUNTER;
+                                            for (const auto& [add_inst, in_phi_count] : distinct_adds) {
+                                                (void)in_phi_count;
+                                                const_cast<QoreIRInstruction*>(add_inst)->interpreter_gives_call_args =
+                                                    QORE_IR_SKIP_DEAD_COUNTER;
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Pattern 2: CheckCancelEvery immediately before single-use GeInt/LtInt + BrIf (list-indexed loops)
+                if (i + 2 < insts.size()
+                        && (cancel_point == QoreIRCancelPoint::Map
+                            || cancel_point == QoreIRCancelPoint::Select
+                            || cancel_point == QoreIRCancelPoint::Fold
+                            || cancel_point == QoreIRCancelPoint::FoldReverse)) {
+                    QoreIRInstruction* cmp = insts[i + 1].get();
+                    QoreIRInstruction* br_raw = insts[i + 2].get();
+                    int64_t limit_const = 0;
+                    const bool is_fold_reverse = cancel_point == QoreIRCancelPoint::FoldReverse;
+                    if (cmp && br_raw
+                            && (cmp->opcode == QoreIROpcode::GeInt || cmp->opcode == QoreIROpcode::LtInt)
+                            && br_raw->opcode == QoreIROpcode::BrIf
+                            && (is_fold_reverse || (getConstInt(limit_val, limit_const) && limit_const == 0))
+                            && cmp->operands.size() == 2
+                            && cmp->operands[0].id == count_val.id
+                            && cmp->operands[1].isValid() && cmp->operands[1].id <= func.max_value_id
+                            && cmp->result.isValid() && cmp->result.id < use_counts.size()
+                            && use_counts[cmp->result.id] == 1
+                            && (!cmp->stmt_loc || cmp->stmt_loc == check->stmt_loc)
+                            && (!br_raw->stmt_loc || br_raw->stmt_loc == check->stmt_loc)
+                            && !func.source_statement_ends.count(cmp)
+                            && !func.source_statement_ends.count(br_raw)
+                            && !qore_ir_folded_debug_step(cmp)
+                            && !qore_ir_folded_debug_step(br_raw)) {
+                        auto* br = static_cast<QoreIRBranchIfInstruction*>(br_raw);
+                        if (br->condition.id == cmp->result.id && br->true_target && br->false_target
+                                && !br->true_target->is_loop_header && !br->false_target->is_loop_header) {
+                            QoreIRFunction::InterpreterFusedElementLimit fl;
+                            fl.kind = QoreIRFunction::InterpreterFusedElementLimit::Kind::ListLoopBranch;
+                            fl.cmp_is_lt = cmp->opcode == QoreIROpcode::LtInt;
+                            fl.is_fold_reverse = is_fold_reverse;
+                            fl.operation = operation;
+                            fl.true_target = br->true_target;
+                            fl.false_target = br->false_target;
+                            fl.idx_id = cmp->operands[0].id;
+                            fl.bound_id = cmp->operands[1].id;
+                            fl.limit_id = limit_val.id;
+                            func.interpreter_fused_element_limits.push_back(fl);
+                            check->interpreter_gives_call_args =
+                                static_cast<uint8_t>(func.interpreter_fused_element_limits.size());
+                        }
+                    }
+                }
             }
         }
     }
@@ -10707,9 +10926,24 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void releaseAddAssignOperand(c
     }
 }
 
+//! returns true if both values are the same node
+static QORE_INTERN_ALWAYS_INLINE bool isSamePlainPointer(const QoreValue& a, const QoreValue& b) {
+    return a.isPlainPointer() && b.isPlainPointer() && a.getPtr() == b.getPtr();
+}
+
 //! returns true if \a res, the result of += , is the node of its operand \a right, as when the lvalue had no value
 static QORE_INTERN_ALWAYS_INLINE bool addAssignGaveOperand(const QoreValue& res, const QoreValue& right) {
-    return res.isPlainPointer() && right.isPlainPointer() && res.getPtr() == right.getPtr();
+    return isSamePlainPointer(res, right);
+}
+
+//! the value that an untyped local, which held \a left, holds after the store of \a res, the result of += of it
+/** For a marked += (QoreIRAddAssignValue, qore#9670): \a res is taken over, and the value returned is owned by the
+    caller; no value if an exception was raised
+*/
+static QORE_INTERN_NOINLINE QoreValue addAssignStoredValue(const QoreIRInstruction& inst, const QoreValue& left,
+        const QoreValue& res, ExceptionSink* xsink) {
+    return fromBits(qore_rt_add_assign_stored_value(toBits(res), toBits(left),
+        inst.add_assign_value == QoreIRAddAssignValue::Stripped, xsink));
 }
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
@@ -14085,6 +14319,28 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_ir_store_local_mode_bind_r
     return qore_store_bind_retry_continue(lvh, resolve, assign);
 }
 
+//! Arms the per-element sandbox limit countdown on a loop's FunctionalOperatorInterface (once per loop, qore#10249)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_arm_iterator_element_limit(
+        FunctionalOperatorInterface* iter,
+        const QoreIRFunction::InterpreterFusedElementLimit& fl,
+        const IRValueSlots& values) {
+    int64_t initial_left = static_cast<int64_t>(QoreElementCancelCheck::Interval) - fl.initial_taken;
+    if (fl.is_drop_element) {
+        const int64_t limit = values[fl.limit_id].getAsBigInt();
+        if (limit > 0) {
+            initial_left = limit <= (INT64_MAX - initial_left) ? (initial_left + limit) : INT64_MAX;
+        }
+    }
+    iter->setElementLimitCheck(fl.operation, initial_left);
+}
+
+//! Cold out-of-line wrapper for qore_check_element_limits() from QoreIRInterpreter::execute() (keeps execute() frame
+//! compact, qore#10249)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_ir_check_element_limits_cold(ExceptionSink* xsink,
+        const char* operation) {
+    return qore_check_element_limits(xsink, operation);
+}
+
 //! Makes the retries of a store through the reference that the slot of an IR-only local holds (qore#7391)
 /** Out of line and cold: called only when the first round, made in QoreIRInterpreter::execute(), left \a lvh pending.
     The reference is resolved again in \a lvh for each round, as for any use of it.
@@ -14622,6 +14878,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
 
     IRValueSlots values{frame.values};
     auto& cleanup = frame.cleanup;
+    // the result of the last generic += of an untyped local that changed the container that the local holds in place:
+    // the store paired with it stores nothing (QoreIRInstruction::paired_auto_add_store, qore#9670)
+    uint32_t in_place_add_result = UINT32_MAX;
     // Publish this frame's cleanup vector as the innermost one for debug introspection, and restore the caller's
     // on any exit path (a nested IR call overwrites it and restores ours on return).
     struct CleanupTlsGuard {
@@ -16528,6 +16787,10 @@ resume_debug_statement:
                 // Opcode check above guarantees this is a Phi instruction; static_cast avoids RTTI
                 auto* phi = static_cast<QoreIRPhiInstruction*>(block->instructions[ip].get());
                 assert(phi);
+                if (phi->interpreter_gives_call_args) {
+                    ++ip;
+                    continue;
+                }
                 if (!prev_block) {
                     if (xsink) {
                         xsink->raiseException("IR-EXEC-ERROR", "phi has no predecessor");
@@ -17270,6 +17533,45 @@ dispatch_folded_step_host:
                 break;
             }
             case QoreIROpcode::CheckCancelEvery: {
+                if (inst->interpreter_gives_call_args) [[likely]] {
+                    const auto& fl = func.interpreter_fused_element_limits[inst->interpreter_gives_call_args - 1];
+                    if (fl.kind == QoreIRFunction::InterpreterFusedElementLimit::Kind::IteratorNext) {
+                        auto* iter_inst = fl.iter_inst;
+                        FunctionalOperatorInterface* iter = ir_value_pointer<FunctionalOperatorInterface>(
+                            values[iter_inst->iterator.id]);
+                        if (iter && !iter->hasElementLimitCheck()) [[unlikely]] {
+                            qore_ir_arm_iterator_element_limit(iter, fl, values);
+                        }
+                        ++ip;
+                        inst = iter_inst;
+                        goto exec_iterator_next;
+                    }
+                    // Kind::ListLoopBranch: fused CheckCancelEvery + GeInt/LtInt + BrIf
+                    if (xsink && *xsink) [[unlikely]] {
+                        // A preceding Phi destructor raised an exception (qore#9915): fall through to GeInt/LtInt
+                        ++ip;
+                        break;
+                    }
+                    const int64_t idx = values[fl.idx_id].getAsBigInt();
+                    const int64_t taken = fl.is_fold_reverse
+                        ? (values[fl.limit_id].getAsBigInt() - idx) : idx;
+                    if (taken > 0
+                            && (static_cast<uint64_t>(taken) % QoreElementCancelCheck::Interval) == 0) [[unlikely]] {
+                        if (qore_ir_check_element_limits_cold(xsink, fl.operation)) {
+                            if (branchToExceptionTarget(inst)) {
+                                break;
+                            }
+                            unwindForException();
+                            cleanupLocalCaches();
+                            return exitAfterUnwind();
+                        }
+                    }
+                    const int64_t bound = values[fl.bound_id].getAsBigInt();
+                    prev_block = block;
+                    block = (fl.cmp_is_lt ? (idx < bound) : (idx >= bound)) ? fl.true_target : fl.false_target;
+                    ip = 0;
+                    break;
+                }
                 const int64 count = getIRValue(values, inst->operands[0]).getAsBigInt();
                 const int64 point = getIRValue(values, inst->operands[1]).getAsBigInt();
                 const int64 limit = getIRValue(values, inst->operands[2]).getAsBigInt();
@@ -17760,6 +18062,20 @@ dispatch_folded_step_host:
                     releaseAddAssignOperand(func, values, cleanup, inv->operands[1], res, value_use_counts,
                         weak_load_temp_slots, borrowed_temp_remaining, xsink);
                 }
+                // compared before the conversion, whose result is a node of its own
+                const bool add_in_place = (inv->add_assign_value != QoreIRAddAssignValue::None
+                        || inv->auto_local_string_append)
+                    && isSamePlainPointer(res, getIRValue(values, inv->operands[0]));
+                if (inv->add_assign_value != QoreIRAddAssignValue::None && res.isPlainPointer() && !add_in_place
+                        && !(xsink && *xsink)) [[unlikely]] {
+                    // a += made through the reference that the local holds gives the value of the referenced lvalue; a
+                    // container that the operation changed in place is the one that the local held, and is not stored
+                    const QoreValue& add_left = getIRValue(values, inv->operands[0]);
+                    if (qore_ir_value_node_type(add_left) != NT_REFERENCE) {
+                        // an exception is handled below, as one of the operation
+                        res = addAssignStoredValue(*inv, add_left, res, xsink);
+                    }
+                }
                 // Post-invalidation: ensure slot cache is cleared after the lvalue
                 // operation modifies TLS. Always invalidate (not repopulate) since
                 // the invoke expression may be a complex lvalue.
@@ -17859,7 +18175,7 @@ dispatch_folded_step_host:
                 block = inv->normal_target;
                 ip = 0;
                 if (inv->auto_local_string_append) [[unlikely]] {
-                    // a generic += of an "auto" local whose load gave the reference that the local holds, which the
+                    // a generic += of an untyped local whose load gave the reference that the local holds, which the
                     // load's slot still holds, was made through it, once, as the AST interpreter makes it: the store
                     // paired with it, the first instruction of the normal target, stores nothing
                     // (QoreIRInstruction::paired_auto_add_store, qore#7421); the referenced lvalue can be another
@@ -17868,6 +18184,8 @@ dispatch_folded_step_host:
                         assert(!block->instructions.empty() && block->instructions[0]->paired_auto_add_store);
                         cleanupLocalCaches();
                         ip = 1;
+                    } else {
+                        in_place_add_result = add_in_place ? inv->result.id : UINT32_MAX;
                     }
                 }
                 break;
@@ -18310,6 +18628,29 @@ dbg_dismissed_exit:
                                 locals_instantiated[local_inst->slot_id] = true;
                             }
                         }
+                        if (local_inst->auto_local_string_append) [[unlikely]] {
+                            // the += paired with this load is made on the referenced lvalue, which it gets as the
+                            // reference itself (qore_rt_add_assign_local_any(), qore#7421); the referenced value is
+                            // not read here: the operation reads it with the locks that its change takes, and a read
+                            // without them can meet a change that another thread makes through a weak reference
+                            // (qore#9670)
+                            LocalVarValue* lvv = thread_try_find_lvar(local_inst->local);
+                            if (lvv && lvv->val.getType() == NT_REFERENCE) {
+                                ReferenceNode* ref = reinterpret_cast<ReferenceNode*>(lvv->val.v.n);
+                                if (sid != UINT32_MAX && sid < locals_slot_cache.size()) {
+                                    // the slot holds the reference itself (see below); the slot of an uncached
+                                    // top-level local, which any function can assign, stays empty (qore#9644)
+                                    locals_slot_cache.release(sid, xsink);
+                                    locals_slot_cache.set(sid,
+                                        qore_ir_top_level_local_reads_from_runtime(local_inst->local)
+                                            ? QoreValue() : QoreValue(ref->refRefSelf()));
+                                }
+                                out = QoreValue(ref->refRefSelf());
+                                local_flags = IRCallFrame::LocalOwned;
+                                result_slot_owned = true;
+                                goto load_local_done;
+                            }
+                        }
                         bool needs_deref = true;
                         QoreValue val = local_inst->local->eval(needs_deref, xsink);
                         if (xsink && *xsink) {
@@ -18382,23 +18723,14 @@ dbg_dismissed_exit:
                         if (sid != UINT32_MAX && sid < locals_slot_cache.size()) {
                             locals_slot_cache.release(sid, xsink);
                             if (reference_value) {
+                                // the load paired with a += gave the reference itself above
+                                assert(!local_inst->auto_local_string_append);
                                 if (!uncached_top_level) {
                                     // the slot holds the reference itself, which the fast path above reads through on
                                     // every load; for an IR-only local an empty slot would read as no value
                                     locals_slot_cache.set(sid, reference_value->refRefSelf());
                                 } else {
                                     locals_slot_cache.set(sid, QoreValue());
-                                }
-                                if (local_inst->auto_local_string_append) [[unlikely]] {
-                                    // the += paired with this load is made on the referenced lvalue, which it gets as
-                                    // the reference itself (qore_rt_add_assign_local_any(), qore#7421)
-                                    if (needs_deref && val.needsRef()) {
-                                        val.discard(xsink);
-                                    }
-                                    out = QoreValue(reference_value->refRefSelf());
-                                    local_flags = IRCallFrame::LocalOwned;
-                                    result_slot_owned = true;
-                                    goto load_local_done;
                                 }
                             } else if ((is_weak_ref_local || weak_container_local) && is_ir_only_local) [[unlikely]] {
                                 qore_ir_set_weak_reference_slot(locals_slot_cache, sid, local_inst->local);
@@ -19669,6 +20001,8 @@ load_local_done:
                             lvv = thread_try_find_lvar(fused_inst->target);
                         }
                         if (lvv) {
+                            // the instruction is made only for a local that cannot hold a reference
+                            assert(!lvv->isRef());
                             discard(lvv->val.assign(result_val), xsink);
                         } else {
                             mirrorLocalVarValueTransfer(fused_inst->target, QoreValue(result_val), xsink);
@@ -19786,6 +20120,8 @@ load_local_done:
                             lvv = thread_try_find_lvar(fused_inst->local);
                         }
                         if (lvv) {
+                            // the instruction is made only for a local that cannot hold a reference
+                            assert(!lvv->isRef());
                             discard(lvv->val.assign(result_val), xsink);
                         } else {
                             mirrorLocalVarValueTransfer(fused_inst->local, QoreValue(result_val), xsink);
@@ -20937,11 +21273,15 @@ load_local_done:
                         && !(operand.id < func.interpreter_weak_store_results.size()
                             && func.interpreter_weak_store_results[operand.id]);
                     QoreValue stored;
+                    const bool takes_value = local_inst->addAssignStoreTakesValue();
                     if (transfer) {
                         // the slot's reference belongs to the local now, or is released by a failed coercion
                         removeAllCleanupEntries(cleanup, operand.id);
                         values[operand.id] = QoreValue();
-                        stored = coerceIRLocalValue(local_inst->local, val, xsink, true, store_desc);
+                        stored = takes_value ? val
+                            : coerceIRLocalValue(local_inst->local, val, xsink, true, store_desc);
+                    } else if (takes_value) {
+                        stored = val.needsRef() ? val.refSelf() : val;
                     } else {
                         stored = coerceIRLocalValue(local_inst->local, val, xsink, false, store_desc);
                     }
@@ -20951,6 +21291,8 @@ load_local_done:
                     // to the local and no new holder (QoreIRInstruction::paired_auto_add_store, qore#7421)
                     if (store_mode != AssignmentMode::Weak && store_mode != AssignmentMode::Opaque
                             && qore_weak_shared_local(stored)
+                            // the value of a += with the mark is the one that the local takes (qore#9670)
+                            && local_inst->add_assign_value == QoreIRAddAssignValue::None
                             && !((local_inst->paired_auto_add_store || local_inst->paired_list_push_store)
                                 // raw slot: the node that the local holds
                                 && locals_slot_cache.storage(local_inst->slot_id).getInternalNode()
@@ -21101,11 +21443,47 @@ load_local_done:
                     break;
                 }
 
-                // A paired in-place mutation (ListPush or generic +=) that updated the local's own weakly-shared
-                // container in place returns that same container node with a second reference: assigning it back
-                // through LValueHelper::assign() would see !is_unique(), copy it, and destroy the original container
-                // under its weak aliases (qore#9614).
-                if ((local_inst->paired_auto_add_store || local_inst->paired_list_push_store)
+                // A generic += that changed the container of an untyped local in place has nothing to store: the local
+                // held the container before, and a destructor of a value that the operation replaced can have assigned
+                // another value, or a reference, to the local since, which stays, as in the AST interpreter
+                // (qore#9670).  A container that a weak reference designates is not copied, as for a push below.
+                if (local_inst->paired_auto_add_store && operand.id == in_place_add_result) {
+                    assert(store_mode == AssignmentMode::Normal && !local_inst->foreach_assignment);
+                    assert(!local_inst->result.isValid() || !value_use_counts[local_inst->result.id]);
+                    in_place_add_result = UINT32_MAX;
+                    if (local_inst->slot_id != UINT32_MAX
+                            && local_inst->slot_id < locals_slot_cache.size()) {
+                        locals_slot_cache.release(local_inst->slot_id, xsink);
+                        locals_slot_cache.set(local_inst->slot_id, QoreValue());
+                    }
+                    if (local_inst->slot_id != UINT32_MAX
+                            && local_inst->slot_id < locals_lvar_cache.size()) {
+                        locals_lvar_cache[local_inst->slot_id] = nullptr;
+                    }
+                    if (transfer_owned_operand) {
+                        // the local can have released the container: this can run destructors
+                        removeCleanupEntry(cleanup, operand.id);
+                        values[operand.id] = QoreValue();
+                        markLocalOwnedSlot(operand.id, false);
+                        val.discard(xsink);
+                    }
+                    if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                    markParentLocalStoreDirty(local_inst);
+                    ++ip;
+                    break;
+                }
+
+                // A paired in-place ListPush that updated the local's own weakly-shared container in place returns that
+                // same container node with a second reference: assigning it back through LValueHelper::assign() would
+                // see !is_unique(), copy it, and destroy the original container under its weak aliases (qore#9614).
+                if (local_inst->paired_list_push_store
                         && store_mode == AssignmentMode::Normal
                         && !local_inst->foreach_assignment
                         && !local_inst->is_closure
@@ -21153,7 +21531,9 @@ load_local_done:
                             && local_inst->slot_id < locals_lvar_cache.size()) {
                         locals_lvar_cache[local_inst->slot_id] = nullptr;
                     }
-                    assignLocalVarValueTransfer(local_inst->local, val, xsink, store_desc);
+                    assignLocalVarValueTransfer(local_inst->local, val, xsink, store_desc,
+                        local_inst->add_assign_value != QoreIRAddAssignValue::None,
+                        !local_inst->addAssignStoreTakesValue());
                     removeCleanupEntry(cleanup, operand.id);
                     values[operand.id] = QoreValue();
                     markLocalOwnedSlot(operand.id, false);
@@ -21230,7 +21610,9 @@ load_local_done:
                                 if (!lvv) {
                                     lvv = thread_try_find_lvar(local_inst->local);
                                 }
-                                if (lvv) {
+                                // a reference that other code has given to the local is assigned through, with the type
+                                // check of the lvalue that it designates (qore#9670)
+                                if (lvv && (lvv->val.type != QV_Node || !lvv->isRef())) [[likely]] {
                                     qore_type_t vt = val.getType();
                                     if (vt == NT_INT) {
                                         discard(lvv->val.assign(val.getAsBigInt()), xsink);
@@ -21257,10 +21639,14 @@ load_local_done:
                         if (local_inst->slot_id < locals_lvar_cache.size()) {
                             locals_lvar_cache[local_inst->slot_id] = nullptr;
                         }
-                        assignLocalVarValue(local_inst->local, val, xsink, store_desc);
+                        assignLocalVarValue(local_inst->local, val, xsink, store_desc,
+                            local_inst->add_assign_value != QoreIRAddAssignValue::None,
+                            !local_inst->addAssignStoreTakesValue());
                     }
                 } else {
-                    assignLocalVarValue(local_inst->local, val, xsink, store_desc);
+                    assignLocalVarValue(local_inst->local, val, xsink, store_desc,
+                        local_inst->add_assign_value != QoreIRAddAssignValue::None,
+                        !local_inst->addAssignStoreTakesValue());
                 }
 
                 // If the variable holds a reference, assignLocalVarValue wrote through the
@@ -22391,7 +22777,8 @@ load_local_done:
                 break;
             }
             case QoreIROpcode::IteratorNext:
-            case QoreIROpcode::IteratorNextSelectors: {
+            case QoreIROpcode::IteratorNextSelectors:
+            exec_iterator_next: {
                 auto* iter_inst = static_cast<QoreIRIteratorNextInstruction*>(inst);
                 // the iterator of a list of selectors is not released when it has no value: it then needs its next
                 // selector, or the lowering releases it
@@ -22461,7 +22848,7 @@ load_local_done:
                     }
                 }
                 ValueOptionalRefHolder val(xsink);
-                bool done = iter->getNext(val, xsink);
+                bool done = iter->getNextForIR(val, xsink);
                 if (xsink && *xsink) {
                     if (!keep_iterator) {
                         active_iterators.erase(iter);
@@ -23650,7 +24037,7 @@ load_local_done:
             }
             case QoreIROpcode::AddAssignAny:
                 if (inst->auto_local_string_append) [[unlikely]] {
-                    // a generic += of an "auto" local paired with its load and its store
+                    // a generic += of an untyped local paired with its load and its store
                     // (qore_ir_mark_auto_string_appends()): the helper changes a string, a list or a hash that the
                     // local holds alone in place, and an operation whose load gave the reference that the local holds
                     // is made through it, once, as the AST interpreter makes it, and the paired store, the next
@@ -23673,10 +24060,25 @@ load_local_done:
                         releaseAddAssignOperand(func, values, cleanup, inst->operands[1], res, value_use_counts,
                             weak_load_temp_slots, borrowed_temp_remaining, xsink);
                     }
+                    // a container that the operation changed in place is the one that the local held, and is not stored
+                    const bool in_place = isSamePlainPointer(res, left);
+                    if (inst->add_assign_value != QoreIRAddAssignValue::None && res.isPlainPointer()
+                            && !through_reference && !in_place) {
+                        res = addAssignStoredValue(*inst, left, res, xsink);
+                        if (*xsink) [[unlikely]] {
+                            if (branchToExceptionTarget(inst)) {
+                                break;
+                            }
+                            unwindForException();
+                            cleanupLocalCaches();
+                            return exitAfterUnwind();
+                        }
+                    }
                     setValueSlot(values, inst->result.id, res, xsink);
                     if (res.needsRef()) {
                         cleanup.push_back(inst->result.id);
                     }
+                    in_place_add_result = in_place ? inst->result.id : UINT32_MAX;
                     ++ip;
                     if (through_reference) {
                         assert(ip < block->instructions.size() && block->instructions[ip]->paired_auto_add_store);
@@ -23688,6 +24090,11 @@ load_local_done:
                 }
                 [[fallthrough]];
             case QoreIROpcode::AddInt:
+                if (inst->interpreter_gives_call_args && inst->opcode == QoreIROpcode::AddInt) [[unlikely]] {
+                    ++ip;
+                    break;
+                }
+                [[fallthrough]];
             case QoreIROpcode::AddFloat:
             case QoreIROpcode::AddAny:
             case QoreIROpcode::AddTimeout:
@@ -23868,6 +24275,17 @@ load_local_done:
                     if (addAssignGaveOperand(res, getIRValue(values, inst->operands[1]))) {
                         releaseAddAssignOperand(func, values, cleanup, inst->operands[1], res, value_use_counts,
                             weak_load_temp_slots, borrowed_temp_remaining, xsink);
+                    }
+                    if (inst->add_assign_value != QoreIRAddAssignValue::None) {
+                        res = addAssignStoredValue(*inst, getIRValue(values, inst->operands[0]), res, xsink);
+                        if (*xsink) [[unlikely]] {
+                            if (branchToExceptionTarget(inst)) {
+                                break;
+                            }
+                            unwindForException();
+                            cleanupLocalCaches();
+                            return exitAfterUnwind();
+                        }
                     }
                 }
                 setValueSlot(values, inst->result.id, res, xsink);
@@ -29796,7 +30214,9 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 }
                 vtype = v.getType();
             } else if (qore_value_is_nothing(right)) {
-                return QoreValue();
+                // the lvalue is left as it is, and its value is that of the operation, as for any other lvalue: NULL
+                // or no value (qore#9670)
+                return v.getReferencedValue();
             } else if (plain_default_ti != typeInfo) {
                 if (assign(QoreTypeInfo::getDefaultQoreValue(plain_default_ti), "<lvalue for += operator>")) {
                     return QoreValue();

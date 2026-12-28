@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.18";
+    version = "1.20";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -261,6 +261,19 @@ module HttpServerAsyncIo {
     not limit the threads that read the bodies of answers.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_20 Version 1.20
+    - the poll operations refuse the listener of an HTTP/2 stream and the controller and target of a completion with a
+      \c PERMISSION-DENIED exception if their code may not control threads, as it is called on the threads of the I/O
+      controller (see @ref sandbox_thread_callables); the controller refuses the target of a listener in the same way
+
+    @subsection httpserverasyncio_v1_19 Version 1.19
+    - the drain of a listener or of the server ends with its last connection also if sandboxed code asked for the stop
+      and is interrupted meanwhile; before, it could wait for the whole drain timeout
+      (<a href="https://github.com/qoretechnologies/qore/issues/10329">issue 10329</a>)
+    - a stop of the controller returns if the sandboxed code that asked for it is interrupted; before, it waited for the
+      handler pool without end
+      (<a href="https://github.com/qoretechnologies/qore/issues/10329">issue 10329</a>)
 
     @subsection httpserverasyncio_v1_18 Version 1.18
     - an HTTP/2 or HTTP/3 request whose answer has a body that a thread must read has its place until that body has

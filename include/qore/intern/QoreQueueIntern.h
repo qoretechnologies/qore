@@ -99,8 +99,11 @@ private:
     std::shared_ptr<QoreConsumeHook> consume_hook;
     //! told when the queue has room after tryPush() found it full, and when it is deleted or set to an error state
     std::vector<std::shared_ptr<QoreQueueRoomListener>> room_listeners;
-    //! set when tryPush() found the queue full: the next value taken tells the room listeners
+    //! set when tryPush() found the queue full, or armRoomBelow() found it at its count: the next value taken tells the
+    //! room listeners (if fewer than room_below values are left, when set)
     bool room_wanted = false;
+    //! the count below which the room listeners are told, if armRoomBelow() set room_wanted; 0 for the maximum
+    size_t room_below = 0;
     std::string err;
     QoreStringNode* desc;
     //! the ID of the sandboxed Program whose code set the error (0 if not known), if \a err_sandboxed (qore#7139)
@@ -304,13 +307,22 @@ public:
     DLLLOCAL QoreQueue::TryPushResult tryPush(ExceptionSink* xsink, QoreValue n, bool ignore_max);
 
     DLLLOCAL void addRoomListener(std::shared_ptr<QoreQueueRoomListener> listener);
+
+    //! Returns true if the queue holds fewer than @p limit values; otherwise its room listeners are told when it does
+    /** The check and the request are made under the lock, so a value taken after the check is not missed.  For a
+        producer that bounds the values waiting in a queue without a maximum (a WebSocket frame state on an HTTP/2 or
+        HTTP/3 server stream).
+    */
+    DLLLOCAL bool armRoomBelow(size_t limit);
     DLLLOCAL void removeRoomListener(const QoreQueueRoomListener* listener);
 
     //! Tells the room listeners, after the lock, that the queue has room if a tryPush() found it full; called with
     //! the lock held after values were taken
     DLLLOCAL void roomIntern(QoreQueueRoomNotifier& rn) {
-        if (room_wanted && !room_listeners.empty()) {
+        if (room_wanted && !room_listeners.empty()
+                && (!room_below || getLenIntern() < 0 || static_cast<size_t>(getLenIntern()) < room_below)) {
             room_wanted = false;
+            room_below = 0;
             rn.set(room_listeners);
         }
     }
@@ -318,6 +330,7 @@ public:
     //! Tells all room listeners, after the lock, that the queue no longer takes values; called with the lock held
     DLLLOCAL void roomClosedIntern(QoreQueueRoomNotifier& rn) {
         room_wanted = false;
+        room_below = 0;
         if (!room_listeners.empty()) {
             rn.set(room_listeners);
         }

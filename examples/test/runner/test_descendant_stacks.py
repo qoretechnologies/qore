@@ -64,6 +64,30 @@ def wait_on_latch(path):
         os.close(fd)
 
 if __name__ == "__main__":
+    if os.environ.get("TEST_CAPTURE_STDERR"):
+        import tempfile
+        prefix = "qore-exec-mode-" if sys.argv[1].endswith("-0") else "unrelated-"
+        fd, path = tempfile.mkstemp(prefix=prefix, suffix=".err")
+        os.dup2(fd, 2)
+        os.close(fd)
+        print("outside the tail" + "x" * 5000, file=sys.stderr)
+        # A failed worker cannot send the result. The surviving main thread waits for it on
+        # the latch below, where the fixture keeps a writer open until the harness ends.
+        import threading
+
+        def compute():
+            raise RuntimeError(prefix + "last error")
+
+        def send_result():
+            # Opening the FIFO must not block if the harness has already died.
+            fd = os.open(sys.argv[1], os.O_WRONLY | os.O_NONBLOCK)
+            with os.fdopen(fd, "wb") as writer:
+                writer.write(compute())
+
+        worker = threading.Thread(target=send_result)
+        worker.start()
+        worker.join()
+        assert not worker.is_alive()
     print("child %d started" % os.getpid(), flush=True)
     wait_on_latch(sys.argv[1])
 """
@@ -481,6 +505,19 @@ class LinuxScanAndHelperTest(StacksCase):
     """The limit of the scan of /proc, and the captures through the CI job's root helper (here run as the user of the
     harness, which the helper then answers without gosu)"""
 
+    def test_child_threads_and_harness_stderr_before_gdb(self):
+        output, pids, _, _, _ = self.run_test(
+            children=2, scripts={"gdb": '#!/bin/sh\necho "direct gdb $*"\n'},
+            QORE_TEST_STACK_TOOLS="gdb", TEST_CAPTURE_STDERR="1")
+        for pid in pids:
+            self.assertRegex(output, r"thread %d .*: state S, user [0-9]+, system [0-9]+, wchan " % pid)
+            self.assertLess(output.index("threads of process %d " % pid), output.index("direct gdb"))
+            self.assertIn("-p %d -ex thread 1 -ex bt -ex thread apply all bt" % pid, self.capture(output, pid))
+        self.assertIn("RuntimeError: qore-exec-mode-last error", output)
+        self.assertNotIn("outside the tail", output)
+        self.assertNotIn("unrelated-last error", output)
+        self.assert_before_signals(output)
+
     def start_helper(self, directory, env=None, log=None):
         """Starts the helper in a session of its own; returns its request FIFO.  Its tools are stand-ins in a bin
         directory of its own, which print that they ran in the helper.  Its messages go to the given file, or to
@@ -551,7 +588,7 @@ class LinuxScanAndHelperTest(StacksCase):
             for pid in pids:
                 stacks = self.capture(output, pid)
                 self.assertRegex(stacks, r"the helper ran gdb -nx -batch .* -p %d -ex info proc status "
-                                         r"-ex thread apply all bt" % pid)
+                                         r"-ex thread 1 -ex bt -ex thread apply all bt" % pid)
                 self.assertNotIn("the runner ran", stacks)
                 self.assertNotIn("qore-stack-capture-status", stacks)
             self.assert_before_signals(output)

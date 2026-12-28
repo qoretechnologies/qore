@@ -30,6 +30,7 @@ public class MongoDbAggregateDataProvider inherits DataProvider::AbstractDataPro
         const ProviderInfo = <DataProviderInfo>{
             "type": "MongoDbAggregateDataProvider",
             "supports_request": True,
+            "request_options": ResultOptions,
             "supports_children": False,
             "constructor_options": NOTHING,
         };
@@ -96,6 +97,7 @@ public class MongoDbAggregateDataProvider inherits DataProvider::AbstractDataPro
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        int max_bytes = result_byte_limit(request_options);
         if (!req.pipeline) {
             throw "MONGODB-AGGREGATE-ERROR", "pipeline is required";
         }
@@ -103,7 +105,8 @@ public class MongoDbAggregateDataProvider inherits DataProvider::AbstractDataPro
         # the option is a soft list of stage hashes, but the driver's parameter is typed, so the
         # value has to be cast or the call finds no matching variant at runtime
         MongoCursor<hash<auto>> cursor = coll.aggregate(cast<list<hash<auto>>>(req.pipeline));
-        list<hash<auto>> docs = cursor.toList();
+        on_exit cursor.close();
+        list<hash<auto>> docs = cursor.toList(max_bytes);
 
         return {
             "results": docs,

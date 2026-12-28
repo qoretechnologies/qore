@@ -77,6 +77,12 @@ public:
     */
     virtual void closeItem() {
     }
+
+    //! The stream has ended: the item in progress, if any, is never completed
+    /** Its data reported with progress() is not reported again; the default does nothing.
+    */
+    virtual void endStream() {
+    }
 };
 
 //! Told when a bounded queue that was full has room again, or when it is deleted or set to an error state

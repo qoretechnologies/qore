@@ -58,6 +58,7 @@ public class MongoDbVectorSearchDataProvider inherits DataProvider::AbstractData
         const ProviderInfo = <DataProviderInfo>{
             "type": "MongoDbVectorSearchDataProvider",
             "supports_request": True,
+            "request_options": ResultOptions,
             "supports_children": False,
             "constructor_options": NOTHING,
         };
@@ -104,6 +105,7 @@ public class MongoDbVectorSearchDataProvider inherits DataProvider::AbstractData
 
     #! Runs a $vectorSearch aggregation and returns matching documents + scores
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        int max_bytes = result_byte_limit(request_options);
         if (!req.index_name) {
             throw "MONGODB-VECTOR-SEARCH-ERROR", "index_name is required";
         }
@@ -143,7 +145,8 @@ public class MongoDbVectorSearchDataProvider inherits DataProvider::AbstractData
         );
 
         MongoCursor cursor = coll.aggregate(pipeline);
-        list<hash<auto>> docs = cursor.toList();
+        on_exit cursor.close();
+        list<hash<auto>> docs = cursor.toList(max_bytes);
 
         return {
             "results": docs,

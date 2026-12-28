@@ -1,0 +1,422 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) connections, their flow control and the async I/O controller
+
+/*  WebSocketStreamAdvanceBudget.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The WebSocket streams of one HTTP/2 or HTTP/3 server connection share the credit that they advance for messages
+    larger than the stream window (twice the largest message limit of the connection's streams, at least twice the
+    default 16 MiB, the limit of a stream before its handler sets one); the oldest message
+    in progress of the connection always advances, so it can complete.  The streams are opened by hand on one
+    connection, so that several messages are in progress at once.  See design/websocket-receive-limit.md.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketStreamAdvanceBudgetTest
+
+#! Records the messages of all connections
+class RecordConnection inherits WebSocketConnection {
+    private {
+        Queue got;
+    }
+
+    constructor(WebSocketHandler handler, Queue got) : WebSocketConnection(handler) {
+        self.got = got;
+    }
+
+    gotMessage(binary msg) {
+        got.push(msg);
+    }
+
+    gotMessage(string msg) {
+        got.push(msg);
+    }
+}
+
+class RecordHandler inherits WebSocketHandler {
+    public {
+        #! the messages of all connections, in the order that the handler took them
+        Queue got();
+        #! when set, getConnectionImpl() waits for it: the handler has not accepted the connection yet
+        *Queue accept_gate;
+    }
+
+    constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        if (accept_gate) {
+            accept_gate.get();
+        }
+        return new RecordConnection(self, got);
+    }
+}
+
+#! Answers a plain request
+class PlainHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, "plain");
+    }
+}
+
+class WebSocketStreamAdvanceBudgetTest inherits QUnit::Test {
+    private {
+        #! a hang guard only, never a timing assertion: long enough for a slow host, such as under valgrind
+        const HangGuard = 1200s;
+        #! the stream window of a server stream (bytes), see WebSocketStreamReceiveLimit.qtest
+        const Windows = {
+            "2.0": 1024 * 1024,
+            "3.0": 256 * 1024,
+        };
+        #! the size of each chunk given to sendData()
+        const Chunk = 64 * 1024;
+        #! the handler options of the rows whose streams wait: no heartbeat in the test's time, as a stream whose
+        #! message waits for the budget cannot answer a ping (its window is used up) and would be closed for it
+        const NoHeartbeat = {"heartbeat": 3600};
+    }
+
+    constructor() : QUnit::Test("WebSocketStreamAdvanceBudget", "1.0") {
+        foreach string ver in ("2.0", "3.0") {
+            string name = "HTTP/" + ver[0];
+            addTestCase(name + ": three messages larger than the window at once on one connection all arrive",
+                \threeTest(), ver);
+            addTestCase(name + ": when the oldest message is reset half way, the others go on", \resetTest(), ver);
+            addTestCase(name + ": while the oldest message is not completed, the others wait, and pings, closes and "
+                "other requests of the connection go on", \standTest(), ver);
+            addTestCase(name + ": the limit holds before the handler accepts the connection", \acceptTest(), ver);
+            addTestCase(name + ": the credit held for a stream is given back when it is reset, while its connection "
+                "goes on", \resetHeldTest(), ver);
+        }
+        set_return_value(main());
+    }
+
+    private requireDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the stream credit accounting is only in debug builds");
+        }
+    }
+
+    #! The message limit of the rows: the default 16 MiB, so that the budget (twice the limit; never less) holds
+    #! two messages in progress, not three
+    private static int limit(string ver) {
+        return 16 * 1024 * 1024;
+    }
+
+    #! Returns the payload of the message of stream i: just under the limit (the frame header is not counted)
+    private static binary payload(string ver, int i) {
+        string prefix = sprintf("%08d", i);
+        return binary(prefix + strmul(chr(ord("a") + i), limit(ver) - 64 - prefix.size()));
+    }
+
+    #! Returns the stream credit that is deferred and not yet granted or settled
+    private static int outstanding() {
+        hash<auto> s = call_function("dbg_http_stream_credit_stats");
+        return s.deferred - s.credited - s.settled;
+    }
+
+    #! Returns the next message that the handler took, or nothing if none comes before the hang guard
+    private static *data take(Queue got) {
+        try {
+            return got.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Runs the test with a server and a client connection manager of the given HTTP version
+    private withServer(string ver, code<nothing(RecordHandler, HttpClientConnectionManager, string)> test,
+            *hash<auto> handler_opts) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        on_exit server.stop();
+        RecordHandler handler(handler_opts);
+        on_exit if (handler.accept_gate) {
+            handler.accept_gate.push(True);
+        }
+        server.setHandler("plain", "/plain", NOTHING, new PlainHandler(), NOTHING, False);
+        server.setDefaultHandler("ws", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": ver == "3.0" ? "h3" : "h2",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+        test(handler, mgr, sprintf("https://127.0.0.1:%d/", port));
+        assertEq(1, mgr.getStats().total_connections, "the streams use one connection");
+    }
+
+    #! Opens a WebSocket stream; reads the server's answer unless told not to
+    private HttpClientStreamHandle openStream(HttpClientConnectionManager mgr, string url, bool read_answer = True) {
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("CONNECT", "/", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        if (read_answer) {
+            readAnswer(stream);
+        }
+        return stream;
+    }
+
+    #! Reads the server's answer to the CONNECT of a stream
+    private readAnswer(HttpClientStreamHandle stream) {
+        auto rh = stream.readData(HangGuard);
+        assertEq(200, rh.status_code, "the server accepts the WebSocket connection");
+    }
+
+    #! Sends the given part of a masked frame on a stream, in chunks
+    private static sendPart(HttpClientStreamHandle stream, binary frame, int start, int end) {
+        for (int off = start; off < end; off += Chunk) {
+            stream.sendData(frame.substr(off, min(Chunk, end - off)));
+        }
+    }
+
+    #! Returns the masked frame of the message of stream i, and the offset of 90% of it
+    private static hash<auto> frame(string ver, int i) {
+        binary f = ws_encode_message(payload(ver, i), WSOP_Binary, True);
+        return {"frame": f, "part": f.size() * 9 / 10};
+    }
+
+    #! Sends 90% of the message of each stream in order, each after the one before was sent; the last one's in the
+    #! background, as its message waits for the budget, so its send blocks; waits until it waits
+    /** @return a hash with keys \c frames (see frame()), \c sending (a Counter that is zero when the background send
+        has ended) and \c errors (a Queue of its exceptions)
+    */
+    private hash<auto> startMessages(string ver, list<HttpClientStreamHandle> streams) {
+        call_function("dbg_ws_frame_state_reset_stats");
+        list<hash<auto>> frames = map frame(ver, $1), xrange(streams.size());
+        int last = streams.size() - 1;
+        for (int i = 0; i < last; ++i) {
+            sendPart(streams[i], frames[i].frame, 0, frames[i].part);
+            # the oldest messages advance: the server takes their data, and the client sends it
+            assertEq(0, streams[i].waitSendFlushed(HangGuard), sprintf("stream %d: 90%% of its message is sent", i));
+        }
+        Counter sending(1);
+        Queue errors();
+        background sub () {
+            on_exit sending.dec();
+            try {
+                sendPart(streams[last], frames[last].frame, 0, frames[last].part);
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex);
+            }
+        }();
+        # the advances of the first two messages are 1.8 limits, below the budget of 2; the third message waits when
+        # it would take more
+        assertEq(1, call_function("dbg_ws_frame_state_wait", "budget_waits", 1, HangGuard),
+            "the message of the last stream waits for the budget");
+        return {"frames": frames, "sending": sending, "errors": errors};
+    }
+
+    #! Waits for the background send of startMessages() to end; checks that it had no error
+    private waitStarted(hash<auto> started) {
+        assertEq(0, started.sending.waitForZero(HangGuard), "the background send ends");
+        assertEq(0, started.errors.size(), "the background send has no error");
+    }
+
+    #! Sends the rest of the message of stream i
+    private static finishMessage(list<HttpClientStreamHandle> streams, hash<auto> started, int i) {
+        sendPart(streams[i], started.frames[i].frame, started.frames[i].part, started.frames[i].frame.size());
+    }
+
+    #! Takes the messages that the handler got, by their stream index; checks each, and that no other comes
+    private checkMessages(string ver, RecordHandler handler, list<int> expected) {
+        hash<string, bool> seen;
+        foreach int n in (expected) {
+            *data msg = take(handler.got);
+            if (!exists msg) {
+                assertEq(sprintf("message of stream %d", n), "nothing", "a message arrives");
+                return;
+            }
+            int i = int(msg.substr(0, 8).toString());
+            assertTrue(inlist(i, expected), sprintf("the message of stream %d is expected", i));
+            assertEq(payload(ver, i), msg, sprintf("the message of stream %d arrives whole", i));
+            seen{i} = True;
+        }
+        assertEq(expected.size(), seen.size(), "each expected message arrives once");
+    }
+
+    threeTest(string ver) {
+        requireDebug();
+        withServer(ver, sub (RecordHandler handler, HttpClientConnectionManager mgr, string url) {
+            list<HttpClientStreamHandle> streams = map openStream(mgr, url), xrange(3);
+            on_exit map $1.cancel(), streams;
+            hash<auto> started = startMessages(ver, streams);
+            # the oldest two complete; then the third advances
+            map finishMessage(streams, started, $1), xrange(2);
+            waitStarted(started);
+            finishMessage(streams, started, 2);
+            checkMessages(ver, handler, (0, 1, 2));
+            assertEq(0, outstanding(), "the credit was granted");
+        }, NoHeartbeat);
+    }
+
+    resetTest(string ver) {
+        requireDebug();
+        withServer(ver, sub (RecordHandler handler, HttpClientConnectionManager mgr, string url) {
+            list<HttpClientStreamHandle> streams = map openStream(mgr, url), xrange(3);
+            on_exit map $1.cancel(), streams;
+            hash<auto> started = startMessages(ver, streams);
+            # the oldest message is never completed: its stream is reset, which gives its advance back, and the
+            # message that waited goes on
+            streams[0].cancel();
+            waitStarted(started);
+            # the message that waited completes before the message of stream 1, which is not complete yet
+            finishMessage(streams, started, 2);
+            checkMessages(ver, handler, (2,));
+            finishMessage(streams, started, 1);
+            checkMessages(ver, handler, (1,));
+        }, NoHeartbeat);
+    }
+
+    standTest(string ver) {
+        requireDebug();
+        withServer(ver, sub (RecordHandler handler, HttpClientConnectionManager mgr, string url) {
+            list<HttpClientStreamHandle> streams = map openStream(mgr, url), xrange(3);
+            on_exit map $1.cancel(), streams;
+            hash<auto> started = startMessages(ver, streams);
+            # the client does not complete the oldest message: the message of the last stream waits (the client's
+            # doing); another stream of the connection goes on: a message, a ping and a close
+            HttpClientStreamHandle other = openStream(mgr, url);
+            on_exit other.cancel();
+            other.sendData(ws_encode_message("small", WSOP_Text, True));
+            assertEq("small", take(handler.got), "a message on another stream arrives");
+            other.sendData(ws_encode_message("ping", WSOP_Ping, True));
+            hash<WsMsgInfo> pong = ws_parse_frame(binary(other.readData(HangGuard)));
+            assertEq(WSOP_Pong, pong.op, "the ping is answered");
+            # a plain request on the same connection
+            hash<auto> r = mgr.request(url + "plain", "GET", "/plain", NOTHING, NOTHING);
+            assertEq(200, r.status_code, "a plain request on the connection is answered");
+            other.sendData(ws_encode_message("", WSOP_Close, True));
+            hash<WsMsgInfo> close = ws_parse_frame(binary(other.readData(HangGuard)));
+            assertEq(WSOP_Close, close.op, "the close is answered");
+            # the message that waits has not arrived
+            assertTrue(handler.got.empty(), "the waiting message has not arrived");
+            assertEq(1, started.sending.getCount(), "the message of the last stream still waits");
+            # the oldest is completed: the others go on
+            map finishMessage(streams, started, $1), xrange(2);
+            waitStarted(started);
+            finishMessage(streams, started, 2);
+            checkMessages(ver, handler, (0, 1, 2));
+        }, NoHeartbeat);
+    }
+
+    #! Opens a stream whose handler has not accepted it, and sends it four windows of messages in the background;
+    #! waits until the server holds back half the window
+    /** @return a hash with keys \c stream, \c sending (a Counter, zero when the sends end) and \c errors (a Queue of
+        their exceptions)
+    */
+    private hash<auto> sendBeforeAccept(HttpClientConnectionManager mgr, string url, int base, int window) {
+        HttpClientStreamHandle stream = openStream(mgr, url, False);
+        int count = 4 * window / 16384;
+        # the sends wait for credit, so they run in the background
+        Counter sending(1);
+        Queue errors();
+        background sub () {
+            on_exit sending.dec();
+            try {
+                for (int i = 0; i < count; ++i) {
+                    stream.sendData(ws_encode_message(binary(sprintf("%08d", i) + strmul("x", 16376)),
+                        WSOP_Binary, True));
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex);
+            }
+        }();
+        int half = base + window / 2;
+        assertEq(half, min(half, call_function("dbg_http_stream_credit_wait_outstanding", half, HangGuard)),
+            "the server holds back the credit of half the stream's window before the handler accepts");
+        return {"stream": stream, "sending": sending, "errors": errors, "count": count};
+    }
+
+    resetHeldTest(string ver) {
+        requireDebug();
+        int window = Windows{ver};
+        withServer(ver, sub (RecordHandler handler, HttpClientConnectionManager mgr, string url) {
+            handler.accept_gate = new Queue();
+            int base = outstanding();
+            hash<auto> s = sendBeforeAccept(mgr, url, base, window);
+            on_exit s.sending.waitForZero(HangGuard);
+            # the client resets the stream: the credit that the server held back for it is given back, and the
+            # connection goes on
+            s.stream.cancel();
+            assertEq(base, call_function("dbg_http_stream_credit_wait_outstanding_below", base, HangGuard),
+                "the credit held back for the reset stream is given back");
+            hash<auto> r = mgr.request(url + "plain", "GET", "/plain", NOTHING, NOTHING);
+            assertEq(200, r.status_code, "a plain request on the connection is answered");
+            assertEq(0, s.sending.waitForZero(HangGuard), "the sends end");
+        });
+    }
+
+    acceptTest(string ver) {
+        requireDebug();
+        int window = Windows{ver};
+        withServer(ver, sub (RecordHandler handler, HttpClientConnectionManager mgr, string url) {
+            handler.accept_gate = new Queue();
+            call_function("dbg_http_stream_credit_reset_max");
+            int base = outstanding();
+            # the client sends before it has the server's answer: four windows of messages
+            hash<auto> s = sendBeforeAccept(mgr, url, base, window);
+            HttpClientStreamHandle stream = s.stream;
+            on_exit stream.cancel();
+            on_exit s.sending.waitForZero(HangGuard);
+            Counter sending = s.sending;
+            Queue errors = s.errors;
+            int count = s.count;
+            handler.accept_gate.push(True);
+            readAnswer(stream);
+            for (int i = 0; i < count; ++i) {
+                *data msg = take(handler.got);
+                if (!exists msg || msg.substr(0, 8).toString() != sprintf("%08d", i)) {
+                    assertEq(sprintf("message %d", i), exists msg ? msg.substr(0, 8).toString() : "nothing",
+                        "the messages arrive in order");
+                    break;
+                }
+            }
+            assertEq(0, sending.waitForZero(HangGuard), "the sends end");
+            assertEq(0, errors.size(), "the sends have no error");
+            hash<auto> stats = call_function("dbg_http_stream_credit_stats");
+            assertGe(stats.outstanding_max - base, window, "the server holds back no more than the stream's window");
+        });
+    }
+}

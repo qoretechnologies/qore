@@ -370,7 +370,8 @@ private:
     //! as they arrive (issue #5861)
     size_t fragment_bytes = 0;
 
-    //! the bytes still to discard of a frame rejected on its header (issue #5878)
+    //! the bytes still to discard of a frame rejected on its header (issue #5878); the maximum value discards all that
+    //! arrives, after a protocol error or the server's close frame
     uint64_t skip_bytes = 0;
 
     //! set when the peer sent a frame that is a protocol error: once the close frame is written, the connection ends

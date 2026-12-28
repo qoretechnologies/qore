@@ -1,0 +1,480 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class UnionFirstWriteTest
+
+typedef Lists = union<list<int>, list<string>>;
+typedef Hashes = union<hash<string, int>, hash<string, string>>;
+
+our Lists globalItems;
+
+hashdecl IntegerField {
+    int a;
+}
+
+hashdecl AnotherIntegerField {
+    int a;
+    *int b;
+}
+
+hashdecl StringField {
+    string a;
+}
+
+class UnionSlots {
+    public {
+        Lists items;
+        Hashes fields;
+        static Hashes sharedFields;
+    }
+
+    write(auto value) {
+        items[0] = value;
+        fields.a = value;
+        sharedFields.a = value;
+    }
+}
+
+class UnionFirstWriteTest inherits QUnit::Test {
+    constructor() : Test("UnionFirstWrite", "1.0") {
+        addTestCase("constant index and key", \firstTest());
+        addTestCase("prefer an exact match", \exactTest());
+        addTestCase("keep an existing container", \existingTest());
+        addTestCase("restore a scalar after rejection", \replaceTest());
+        addTestCase("only optional elements allow gaps", \gapTest());
+        addTestCase("nested and captured variables", \pathTest());
+        addTestCase("declared hash members", \declarationTest());
+        addTestCase("select each step once", \nestedTest());
+        addTestCase("untyped alternatives", \untypedTest());
+        addTestCase("ordinary hashes and declarations", \mixedTest());
+        addTestCase("numeric and optional alternatives", \numericTest());
+        addTestCase("declarations selected by value", \declarationChoiceTest());
+        addTestCase("stores through references", \referenceTest());
+        addTestCase("compound operations and existing lists", \compoundTest());
+        addTestCase("rejected values and gaps", \rejectedTest());
+        addTestCase("operations without a direct store", \indirectTest());
+        addTestCase("compound result selects the member", \orderTest());
+        addTestCase("two levels and optional slots", \deepTest());
+        addTestCase("creating an inner list before insertion", \innerListTest());
+        set_return_value(main());
+    }
+
+    firstTest() {
+        union<list<int>, list<string>> l;
+        l[0] = "a";
+        assertEq("list<string>", l.fullType());
+        assertEq(("a",), l);
+
+        Lists items;
+        items[0] = "a";
+        assertEq("list<string>", items.fullType());
+        assertEq(("a",), items);
+        Hashes fields;
+        fields.a = "a";
+        assertEq("hash<string, string>", fields.fullType());
+        assertEq({"a": "a"}, fields);
+        union<hash<string, string>, hash<string, int>> reversed;
+        string key = "a";
+        reversed{key} = 2;
+        assertEq("hash<string, int>", reversed.fullType());
+        assertEq(2, reversed.a);
+    }
+
+    exactTest() {
+        auto value = "1";
+        int i = 0;
+        union<list<softint>, list<string>> items;
+        items[i] = value;
+        assertEq("list<string>", items.fullType());
+        assertEq("1", items[0]);
+        union<hash<string, softint>, hash<string, string>> fields;
+        fields.a = value;
+        assertEq("hash<string, string>", fields.fullType());
+        assertEq("1", fields.a);
+        union<list<softint>, list<float>> converted;
+        converted[0] = value;
+        assertEq("list<softint>", converted.fullType());
+        assertEq(1, converted[0]);
+    }
+
+    existingTest() {
+        Lists items = (2,);
+        Hashes fields = {"a": 2, "b": 3};
+        auto value = "a";
+        try {
+            items[0] = value;
+            fail("replaced a list of integers");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        try {
+            fields.a = value;
+            fail("replaced a hash of integers");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq("list<int>", items.fullType());
+        assertEq((2,), items);
+        assertEq("hash<string, int>", fields.fullType());
+        assertEq({"a": 2, "b": 3}, fields);
+    }
+
+    replaceTest() {
+        union<int, Lists> items = 4;
+        union<int, Hashes> fields = 5;
+        auto bad = 1.5;
+        try {
+            items[0] = bad;
+            fail("accepted a float in a list");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        try {
+            fields.a = bad;
+            fail("accepted a float in a hash");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(4, items);
+        assertEq(5, fields);
+        items[0] = "b";
+        fields.a = "b";
+        assertEq("list<string>", items.fullType());
+        assertEq("hash<string, string>", fields.fullType());
+    }
+
+    gapTest() {
+        union<list<int>, list<*string>> items;
+        items[2] = "a";
+        assertEq("list<*string>", items.fullType());
+        assertEq((NOTHING, NOTHING, "a"), items);
+    }
+
+    pathTest() {
+        UnionSlots slots();
+        slots.write("a");
+        assertEq("list<string>", slots.items.fullType());
+        assertEq("hash<string, string>", slots.fields.fullType());
+        assertEq("hash<string, string>", UnionSlots::sharedFields.fullType());
+        union<list<int>, list<Hashes>> rows;
+        rows[0].a = "a";
+        assertEq("hash<string, string>", rows[0].fullType());
+        Lists captured;
+        code write = sub () { captured[0] = "a"; };
+        write();
+        assertEq("list<string>", captured.fullType());
+    }
+
+    declarationTest() {
+        hash<IntegerField> original();
+        original.a = 2;
+        union<hash<IntegerField>, hash<StringField>> fields = original;
+        auto bad = "a";
+        string key = "missing";
+        try {
+            fields{key} = bad;
+            fail("accepted an undeclared key");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-MEMBER", ex.err);
+        }
+        try {
+            fields.a = bad;
+            fail("changed the declaration of an existing hash");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(original.fullType(), fields.fullType());
+        assertEq(original, fields);
+        union<hash<IntegerField>, hash<StringField>> empty;
+        try {
+            empty.a = bad;
+            fail("implicitly constructed a hash declaration");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HASHDECL-IMPLICIT-CONSTRUCTION-ERROR", ex.err);
+        }
+        assertEq(NOTHING, empty);
+    }
+
+    nestedTest() {
+        union<hash<string, int>, hash<string, Lists>> fields;
+        fields.a[0] = "a";
+        assertEq("list<string>", fields.a.fullType());
+        union<int, list<hash<string, int>>, list<hash<string, string>>> rows = 7;
+        auto value = "a";
+        try {
+            rows[0].a = value;
+            fail("retried a deeper write with another outer type");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(7, rows);
+    }
+
+    untypedTest() {
+        union<list<softint>, list<auto>> items;
+        items[0] = "1";
+        assertEq("list<auto>", items.fullType());
+        assertEq("1", items[0]);
+        union<hash<string, int>, hash> fields;
+        fields.a = "a";
+        assertEq("hash", fields.fullType());
+        assertEq("a", fields.a);
+    }
+
+    mixedTest() {
+        union<hash<IntegerField>, hash<string, int>> left;
+        union<hash<string, int>, hash<IntegerField>> right;
+        left.a = 1;
+        right.a = 1;
+        assertEq("hash<string, int>", left.fullType());
+        assertEq("hash<string, int>", right.fullType());
+        assertEq(left, right);
+        union<int, *hash<IntegerField>, hash<StringField>> scalar = 9;
+        string key = "missing";
+        auto value = 2;
+        try {
+            scalar{key} = value;
+            fail("accepted a key missing from both declarations");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(9, scalar);
+        try {
+            scalar.a = value;
+            fail("implicitly constructed an optional declaration");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HASHDECL-IMPLICIT-CONSTRUCTION-ERROR", ex.err);
+        }
+        assertEq(9, scalar);
+    }
+
+    numericTest() {
+        union<list<float>, list<int>> numbers;
+        numbers[0] = 2;
+        assertEq("list<int>", numbers.fullType());
+        union<list<float>, list<number>> other;
+        other[0] = 2n;
+        assertEq("list<number>", other.fullType());
+        *union<int, softlist<string>> optional;
+        optional[0] = "a";
+        assertEq("list<string>", optional.fullType());
+    }
+
+    declarationChoiceTest() {
+        union<hash<IntegerField>, hash<string, string>> left;
+        union<hash<string, string>, hash<IntegerField>> right;
+        union<hash<IntegerField>, hash<AnotherIntegerField>> both;
+        auto value = 2;
+        try {
+            left.a = value;
+            fail("constructed the first declaration");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HASHDECL-IMPLICIT-CONSTRUCTION-ERROR", ex.err);
+        }
+        try {
+            right.a = value;
+            fail("constructed the last declaration");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HASHDECL-IMPLICIT-CONSTRUCTION-ERROR", ex.err);
+        }
+        try {
+            both.a = value;
+            fail("constructed one of two declarations");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HASHDECL-IMPLICIT-CONSTRUCTION-ERROR", ex.err);
+            assertTrue(ex.desc.find("IntegerField") >= 0);
+        }
+        assertEq(NOTHING, left);
+        assertEq(NOTHING, right);
+        assertEq(NOTHING, both);
+    }
+
+    referenceTest() {
+        Lists items;
+        Hashes fields;
+        put(\items[0], "a");
+        put(\fields.a, "a");
+        assertEq("list<string>", items.fullType());
+        assertEq("hash<string, string>", fields.fullType());
+        assertEq("a", items[0]);
+        assertEq("a", fields.a);
+    }
+
+    put(reference<auto> target, auto value) {
+        target = value;
+    }
+
+    compoundTest() {
+        globalItems[0] = "a";
+        assertEq("list<string>", globalItems.fullType());
+        Lists added;
+        list<int> control;
+        added[0] += 2;
+        control[0] += 2;
+        assertEq(control.fullType(), added.fullType());
+        assertEq(control, added);
+        Lists incremented;
+        incremented[0]++;
+        assertEq("list<int>", incremented.fullType());
+        assertEq((1,), incremented);
+        Hashes fields;
+        fields.a += 2;
+        assertEq("hash<string, int>", fields.fullType());
+        assertEq(2, fields.a);
+        union<list<string>, list<int>> text;
+        text[0] += "a";
+        assertEq("list<string>", text.fullType());
+        assertEq("a", text[0]);
+        push text, "b";
+        unshift text, "c";
+        splice text, 1, 1, "d";
+        assertEq(("c", "d", "b"), text);
+        assertEq("list<string>", text.fullType());
+    }
+
+    rejectedTest() {
+        Lists items;
+        Hashes fields;
+        auto value = 2.5;
+        try {
+            items[0] = value;
+            fail("accepted a float in an unset list");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        try {
+            fields.a = value;
+            fail("accepted a float in an unset hash");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(NOTHING, items);
+        assertEq(NOTHING, fields);
+        union<int, Lists> scalar = 9;
+        try {
+            scalar[1] = "x";
+            fail("left a gap in a list of strings");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(9, scalar);
+    }
+
+    indirectTest() {
+        string key = "a";
+        union<int, hash<IntegerField>, hash<StringField>> declared = 9;
+        ignore(\declared{key});
+        assertEq(9, declared);
+        try {
+            declared{key} += 2;
+            fail("implicitly constructed a hash for addition");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HASHDECL-IMPLICIT-CONSTRUCTION-ERROR", ex.err);
+        }
+        assertEq(9, declared);
+        try {
+            declared{key}++;
+            fail("increment succeeded without a hash");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HASHDECL-IMPLICIT-CONSTRUCTION-ERROR", ex.err);
+        }
+        assertEq(9, declared);
+        try {
+            push declared{key}, 2;
+            fail("pushed into a scalar member");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(9, declared);
+        union<int, Hashes> ordinary = 9;
+        try {
+            push ordinary{key}, 2;
+            fail("pushed into a scalar hash value");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(9, ordinary);
+    }
+
+    ignore(reference<auto> target) {
+    }
+
+    orderTest() {
+        union<int, Hashes> a = 9;
+        union<int, hash<string, string>, hash<string, int>> b = 9;
+        a.a += "x";
+        b.a += "x";
+        assertEq("hash<string, string>", a.fullType());
+        assertEq(a.fullType(), b.fullType());
+        assertEq({"a": "x"}, a);
+        assertEq(a, b);
+
+        union<int, hash<string, number>, hash<string, float>> floats = 9;
+        floats.a -= 2.5;
+        assertEq("hash<string, float>", floats.fullType());
+        assertEq(-2.5, floats.a);
+        union<int, hash<string, float>, hash<string, number>> numbers = 9;
+        numbers.a -= 2n;
+        assertEq("hash<string, number>", numbers.fullType());
+        assertEq(-2n, numbers.a);
+
+        union<int, Hashes> unused = 9;
+        unused.a += NOTHING;
+        assertEq(9, unused);
+        ignore(\unused.a);
+        assertEq(9, unused);
+        try {
+            splice unused.a, 0, 1, 2;
+            fail("spliced a scalar");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("EXTRACT-ERROR", ex.err);
+        }
+        assertEq(9, unused);
+    }
+
+    deepTest() {
+        union<int, hash<string, int>, hash<string, Hashes>> h = 9;
+        h.a.b = "x";
+        assertEq("hash<string, string>", h.a.fullType());
+        assertEq("x", h.a.b);
+        h.a.c = "y";
+        assertEq({"b": "x", "c": "y"}, h.a);
+        *union<hash<string, int>, hash<string, string>> optional;
+        optional.x = "x";
+        assertEq("hash<string, string>", optional.fullType());
+        *union<list<int>, list<string>> entries;
+        entries[0] = "x";
+        assertEq("list<string>", entries.fullType());
+    }
+
+    innerListTest() {
+        # The operation creates the inner list before inserting the string.
+        union<int, hash<string, list<int>>, hash<string, list<string>>> ints = 9;
+        try {
+            push ints.a, "x";
+            fail("pushed a string into a list of integers");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(9, ints);
+        try {
+            unshift ints.a, "x";
+            fail("prepended a string to a list of integers");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(9, ints);
+        union<int, hash<string, list<string>>, hash<string, list<int>>> strings = 9;
+        push strings.a, "x";
+        assertEq("list<string>", strings.a.fullType());
+        assertEq(("x",), strings.a);
+        strings = 9;
+        unshift strings.a, "x";
+        assertEq("list<string>", strings.a.fullType());
+        assertEq(("x",), strings.a);
+    }
+}

@@ -151,7 +151,7 @@ Auto-selection fallback logic:
 1. Start HTTP/3 first and give it a short stagger window.
 2. Start HTTP/2 in parallel if HTTP/3 has not connected yet.
 3. Use the first ready connection and cancel the loser.
-4. Cache the successful protocol per host:port for subsequent connections.
+4. Cache the successful protocol per pool key (scheme, host and port) for subsequent connections.
 5. Periodically re-probe HTTP/3 for hosts that fell back.
 
 ### UNIX Domain Socket Targets
@@ -163,7 +163,7 @@ absolute socket path is the host of a `socket=` URL, e.g. `http://socket=%2Ftmp%
   `HttpClientConnectionManager::isUnixSocketTarget()` (port unset/0 and host starting with `/`) is the
   single predicate; every URL entry point parses through `parseRequestUrl()`, which keeps port `0` and
   defaults the scheme to `http` instead of applying the TCP default ports.
-- **Pooling:** the pool key is `getPoolKey()` = `host:port`, i.e. `<path>:0`, so all pool, protocol-cache,
+- **Pooling:** the pool key is `getPoolKey()` = `<path>:0`, so all pool, protocol-cache,
   race and eviction lookups use the same key for a socket.
 - **Transport:** plain HTTP/1.1 only.  `https` URLs and a proxy are rejected in `parseRequestUrl()`
   (`HTTPCLIENT-URL-ERROR` / `HTTPCLIENT-PROXY-ERROR`), a forced `h2`/`h3` protocol in `resolveProtocol()`
@@ -496,6 +496,16 @@ is sent again on a new connection of the same protocol, whatever its method (qor
   applies the same counts and bound, and its ping operation counts it as a failed connection attempt past
   `MaxRecycledResends`.  They took a connection again without counting before; a busy or connecting connection is
   still taken again without counting (qore#8955).
+
+A request counts as sent from the moment its protocol took it, whatever fails after that in its submission (the end of
+an HTTP/3 connection before the stream of the request is registered, a wake of the I/O thread that raises an error):
+the submit methods of a connection set their `sent` argument, a reference that the stream handle passes on to its
+`request_sent` member, right after the protocol took the request, and `HttpClientStreamHandle::isSubmitted()` is
+`True` for such a request although it has no stream ID.  `canRetryRequest()` then sends it again only for an
+idempotent method, and `checkSubmissionRefused()` leaves its error as it is instead of raising
+`HTTPCLIENT-NOT-READY`, for which a caller submits the request on another connection.  The operations of RestClientIo
+get the stream of a failed submission from `RestClientIoSubmitScope`, as the submit methods of the client return it
+only when they succeed (qore#10254).  A request that its protocol did not take is still sent again for any method.
 
 A readiness wait that expires without an error raises `HTTPCLIENT-TIMEOUT` with the time actually waited
 (`waited_ms`) besides the limit of the wait (`timeout_ms`).

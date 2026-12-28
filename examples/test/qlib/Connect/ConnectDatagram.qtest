@@ -162,6 +162,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         # ---- Integration tests (require HTTP/3 via HttpClientIo + HttpServerAsyncIo) ----
         addTestCase("H3 fire-and-forget datagram", \testH3FireAndForget());
         addTestCase("H3 datagram bidi exchange", \testH3DatagramBidi());
+        addTestCase("H3 datagram bidi empty/null messages", \testH3DatagramNullMessage());
         addTestCase("H3 datagram: a message that the handler refuses", \testH3Refused());
         addTestCase("H3 datagram bidi multiple messages", \testH3DatagramBidiMultiple());
         addTestCase("H3 datagram bidi handler error", \testH3DatagramBidiHandlerError());
@@ -207,6 +208,18 @@ l50Xb2GWQesIt9k5jF5IOw==
             sub (Connect::ConnectServerDatagramStream stream, hash<auto> metadata) {
                 while (*auto msg = stream.read(5s)) {
                     stream.send({"echo": msg});
+                }
+            });
+
+        # Bidi raw echo handler: echoes every message (including NULL) directly using exists
+        handler.registerDatagramBidi("Sensor", "RawEcho",
+            sub (Connect::ConnectServerDatagramStream stream, hash<auto> metadata) {
+                while (exists (*auto msg = stream.read(5s))) {
+                    if (msg === NULL) {
+                        stream.send(NOTHING);
+                    } else {
+                        stream.send({"echo": msg});
+                    }
                 }
             });
 
@@ -704,6 +717,34 @@ l50Xb2GWQesIt9k5jF5IOw==
         *auto reply = dg.read(10s);
         assertTrue(exists reply, "bidi: got reply");
         assertEq(99.1, reply.echo.reading, "bidi: echo value");
+    }
+
+    testH3DatagramNullMessage() {
+        if (!m_h3_available) {
+            testSkip("HTTP/3 not available");
+        }
+
+        Connect::ConnectClient client(url(), NOTHING,
+            <Connect::ConnectClientOptions>{
+                "protocol": "h3",
+                "accept_all_certs": True,
+            });
+        on_exit client.shutdown();
+
+        Connect::ConnectDatagramStream dg = client.datagramBidi("Sensor", "RawEcho");
+        on_exit dg.close();
+
+        # Send null datagram -> server receives NULL (exists==True) and echoes null -> client receives NULL (exists==True)
+        dg.send(NOTHING);
+        *auto r1 = dg.read(10s);
+        assertTrue(exists r1, "datagram null reply exists (distinguishable from timeout NOTHING)");
+        assertTrue(r1 === NULL, "datagram null reply is Qore NULL");
+
+        # Subsequent datagram after null is still delivered
+        dg.send({"after": 2});
+        *auto r2 = dg.read(10s);
+        assertTrue(exists r2, "datagram after null delivered");
+        assertEq(2, r2.echo.after, "datagram after null value");
     }
 
     # ---- A message that ConnectHandler::checkMessage() refuses ----

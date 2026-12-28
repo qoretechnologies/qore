@@ -426,6 +426,12 @@ const EVP_MD* q_get_digest(const QoreString& digest, ExceptionSink* xsink) {
     if (!md) {
         xsink->raiseException("DIGEST-ERROR", "unknown digest '%s'; check DigestMap for supported digests",
             digest.c_str());
+        return nullptr;
+    }
+    if (!q_digest_has_length(md)) {
+        xsink->raiseException("DIGEST-ERROR", "the digest '%s' has no fixed length and is not supported; check "
+            "DigestMap for supported digests", digest.c_str());
+        return nullptr;
     }
     return md;
 }
@@ -614,6 +620,8 @@ const CRYPTO_ALG_CAST5_OFB = "cast5-ofb";
     - This algorithm makes a tag, a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a>, when encrypting, which is required for decryption (see @ref authenticated_encryption)
     - The size of the tag is 16 bytes; sizes of 4, 8, and 12 - 15 bytes can also be used
     - This algorithm also supports Additional Authenticated Data (AAD) for encryption and decryption
+    - The name is compared exactly: \c "AES128" is AES-128 in CBC mode, which has no authentication (see
+      @ref cipher_names)
  */
 const CRYPTO_ALG_AES_128 = "aes128";
 
@@ -624,6 +632,8 @@ const CRYPTO_ALG_AES_128 = "aes128";
     - This algorithm makes a tag, a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a>, when encrypting, which is required for decryption (see @ref authenticated_encryption)
     - The size of the tag is 16 bytes; sizes of 4, 8, and 12 - 15 bytes can also be used
     - This algorithm also supports Additional Authenticated Data (AAD) for encryption and decryption
+    - The name is compared exactly: \c "AES192" is AES-192 in CBC mode, which has no authentication (see
+      @ref cipher_names)
  */
 const CRYPTO_ALG_AES_192 = "aes192";
 
@@ -634,6 +644,8 @@ const CRYPTO_ALG_AES_192 = "aes192";
     - This algorithm makes a tag, a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a>, when encrypting, which is required for decryption (see @ref authenticated_encryption)
     - The size of the tag is 16 bytes; sizes of 4, 8, and 12 - 15 bytes can also be used
     - This algorithm also supports Additional Authenticated Data for encryption and decryption
+    - The name is compared exactly: \c "AES256" is AES-256 in CBC mode, which has no authentication (see
+      @ref cipher_names)
  */
 const CRYPTO_ALG_AES_256 = "aes256";
 ///@}
@@ -743,8 +755,14 @@ const CRYPTO_DIGEST_RIPEMD160 = "ripemd160";
 //! A hash keyed by supported digest name where each value is @ref True "True"
 /** @since %Qore 0.9.3
 
-    @note %Qore uses dynamic lookups of all digests known to the OpenSSL library, so digest names not included as keys
-    in this hash may also be recognized as aliases for known digests
+    @note
+    - %Qore uses dynamic lookups of all digests known to the OpenSSL library, so digest names not included as keys
+      in this hash may also be recognized as aliases for known digests
+    - The hash has the digests that the OpenSSL library provides at run time; without its
+      @ref openssl_legacy_provider "legacy provider", for example, \c "md4" is missing
+    - \c "shake128" and \c "shake256" have no fixed length and are not supported
+    - @ref Qore::digest() "digest()" accepts all digests in this hash; @ref Qore::hmac() "hmac()" accepts all but the
+      Keccak digests for KMAC, \c "keccak-kmac128" and \c "keccak-kmac256"
 */
 const DigestMap = qore(init_digest_map_hash());
 
@@ -752,6 +770,9 @@ const DigestMap = qore(init_digest_map_hash());
 /**
     @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library, so cipher names not included as keys
     in this hash may also be recognized as aliases for known ciphers
+
+    @note The keys are the short names of %Qore and one name of the OpenSSL library in lower case for each cipher (see
+    @ref cipher_names)
 
     @since %Qore 1.4
 */
@@ -812,6 +833,8 @@ binary sub get_key(int size) {
     - With CCM the size of the nonce limits the size of the data: less than 64 KiB with 13 bytes, and less than 16 MiB
       with 12 bytes; more data raises an exception.
     - An algorithm without authentication, such as CBC or CTR, refuses a tag and AAD.
+    - The short names \c "aes128", \c "aes192" and \c "aes256" are GCM algorithms only in lower case (see
+      @ref cipher_names).
     - The algorithms that combine a cipher with an HMAC (ex: \c "aes-256-cbc-hmac-sha256") process only TLS records
       and are refused.
 
@@ -823,6 +846,27 @@ binary tag;
 binary encrypted = encrypt("chacha20-poly1305", data, key, nonce, \tag, 16, "order 17");
 binary decrypted = decrypt_to_binary("chacha20-poly1305", encrypted, key, nonce, tag, "order 17");
     @endcode
+
+    @section cipher_names Names of Algorithms
+
+    The names of algorithms are those of the OpenSSL library, which are compared without regard to case:
+    \c "aes-256-gcm" and \c "AES-256-GCM" are the same algorithm.  %Qore has the following short names in addition,
+    which are compared exactly.  With any other capitalization, a short name is not replaced, and OpenSSL looks up the
+    name as it is given:
+
+    |!Short name|!Algorithm|!In capitals
+    |\c "aes128"|AES-128 in GCM mode, with authentication|\c "AES128" is AES-128 in CBC mode, without authentication
+    |\c "aes192"|AES-192 in GCM mode, with authentication|\c "AES192" is AES-192 in CBC mode, without authentication
+    |\c "aes256"|AES-256 in GCM mode, with authentication|\c "AES256" is AES-256 in CBC mode, without authentication
+    |\c "blowfish-cfb", \c "blowfish-ofb"|Blowfish in CFB and OFB mode|unknown
+    |\c "cast5"|CAST5 in CBC mode|unknown
+    |\c "desede", \c "desede-cfb", \c "desede-ofb"|two-key triple DES in CBC, CFB and OFB mode|unknown
+    |\c "desede3", \c "desede3-cfb", \c "desede3-ofb"|three-key triple DES in CBC, CFB and OFB mode|unknown
+
+    @ref Qore::get_cipher_info() "get_cipher_info()" returns the information about the algorithm that the functions use
+    for a name.  @ref Qore::CipherMap "CipherMap" and the result of @ref Qore::get_crypto_info() "get_crypto_info()"
+    have the same information for each algorithm under one of its OpenSSL names in lower case, and under the short
+    names.
 
     @section encryption_streams Encryption in Streams
 
@@ -3152,7 +3196,8 @@ binary bin = digest("md2", "Hello There This is a Test - 1234567890");
 
     @return the binary value of the digest
 
-    @throw DIGEST-ERROR unknown digest, or the digest name contains a NUL character
+    @throw DIGEST-ERROR unknown digest, a digest without a fixed length (\c "shake128" and \c "shake256"), or the digest
+    name contains a NUL character
     @throw DIGEST-CALCULATION-ERROR error calculating digest (should not normally happen)
 
     @note %Qore uses dynamic lookups of all digests known to the OpenSSL library; use @ref DigestMap for a list of
@@ -3186,7 +3231,8 @@ binary bin = hmac("ripemd160", "Hello There This is a Test - 1234567890", "a key
 
     @return the binary value of the HMAC
 
-    @throw DIGEST-ERROR unknown digest, or the digest name contains a NUL character
+    @throw DIGEST-ERROR unknown digest, a digest that cannot be used for an HMAC (\c "shake128", \c "shake256",
+    \c "keccak-kmac128" and \c "keccak-kmac256"), or the digest name contains a NUL character
     @throw HMAC-CALCULATION-ERROR error calculating digest (should not normally happen)
 
     @see @ref Qore::DigestMap "DigestMap"
@@ -3197,9 +3243,14 @@ binary bin = hmac("ripemd160", "Hello There This is a Test - 1234567890", "a key
     @since %Qore 0.9.3
 */
 binary hmac(string digest, data data, data key) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    // the name is looked up as a C string, which would be cut at a NUL character
-    if (q_check_no_nul(digest->c_str(), digest->size(), "digest name", "digest names", "DIGEST-ERROR", xsink)) {
+    const EVP_MD* md = q_get_digest(*digest, xsink);
+    if (!md) {
         return QoreValue();
+    }
+    // OpenSSL has no HMAC with a digest of variable length
+    if (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) {
+        return xsink->raiseException("DIGEST-ERROR", "the digest '%s' has a variable length and cannot be used for an "
+            "HMAC", digest->c_str());
     }
     HMACHelper dh(data);
 
@@ -3213,16 +3264,19 @@ binary hmac(string digest, data data, data key) [flags=RET_VALUE_ONLY,NAMED_ARGS
         : dh.getBinary();
 }
 
-//! Returns a list of supported digest algorithms for @ref hmac()
+//! Returns a list of supported digest algorithms for @ref digest()
 /** @par Example:
     @code{.py}
 # make a map of supported digests
 hash<string, bool> digest_map = map {$1: True}, get_digests();
     @endcode
 
-    @return a list of supported digest algorithms for @ref hmac()
+    @return a list of supported digest algorithms for @ref digest(); @ref hmac() accepts most of them (see
+    @ref DigestMap)
 
-    @see hmac()
+    @see
+    - digest()
+    - hmac()
 
     @note This function returns the same value as the keys of @ref DigestMap
 
@@ -3620,6 +3674,9 @@ hash<auto> h = get_crypto_info();
     - \c aead: @ref True if the algorithm has authentication: it accepts AAD, makes a tag (MAC) when data is encrypted
       and requires the tag to decrypt the data (see @ref authenticated_encryption); @ref False if it takes neither
 
+    @note The keys are the short names of %Qore and one name of the OpenSSL library in lower case for each algorithm;
+    each value is that of @ref Qore::get_cipher_info() "get_cipher_info()" for the key (see @ref cipher_names)
+
     @see
     - @ref Qore::decrypt_to_binary()
     - @ref Qore::decrypt_to_string()
@@ -3665,7 +3722,14 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
 }
 
 //! Returns information about the given cipher or @ref NOTHING if the cipher is unknown
-/** @param cipher the cipher to look up
+/** @par Example:
+    @code{.py}
+get_cipher_info("aes256").type;     # "GCM", with authentication
+get_cipher_info("AES256").type;     # "CBC", without authentication
+    @endcode
+
+    @param cipher the cipher to look up; the short names of %Qore, such as \c "aes256", are compared exactly, and all
+    other names without regard to case (see @ref cipher_names)
 
     @return a hash with information about the cipher, with the keys described for
     @ref Qore::get_crypto_info() "get_crypto_info()", or @ref NOTHING if the cipher is unknown
@@ -3701,7 +3765,8 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
 //! Returns @ref True if the given digest is supported, @ref False if not
 /** @param digest the digest to check
 
-    @return @ref True if the given digest is supported, @ref False if not
+    @return @ref True if the given digest is supported, @ref False if not; \c "shake128" and \c "shake256", which
+    have no fixed length, are not supported
 
     @note %Qore uses dynamic lookups of all digests known to the OpenSSL library; use @ref DigestMap for a list of
     known digests
@@ -3724,7 +3789,8 @@ bool has_digest(string digest) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
         return false;
     }
 
-    return q_lookup_digest(temp->c_str()) ? true : false;
+    const EVP_MD* md = q_lookup_digest(temp->c_str());
+    return md && q_digest_has_length(md);
 }
 
 //! Returns the derived key from PBKDF2 (Password-Based Key Derivation Function 2)

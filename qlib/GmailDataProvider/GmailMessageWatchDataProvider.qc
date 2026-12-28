@@ -234,7 +234,7 @@ public class GmailMessageEventDataType inherits HashDataType {
                 "display_name": "Client send date",
                 "short_desc": "The date the client sets in the email that should indicate when the email was sent",
                 "desc": "The date the client sets in the email that should indicate when the email was sent",
-                "type": AbstractDataProviderTypeMap."date",
+                "type": AbstractDataProviderTypeMap."*date",
             },
             "Delivered-To": {
                 "display_name": "Delivered to",
@@ -324,6 +324,8 @@ public class GmailMessageEventDataType inherits HashDataType {
 
                 part_type = part_type.copyWithElementType(part_element_type);
                 parts.updateFieldType(part_type);
+                # parts can be nested to any depth: the parts of a part have the changed type as well
+                part_element_type.replaceField(parts);
                 pt.replaceField(parts);
             }
 

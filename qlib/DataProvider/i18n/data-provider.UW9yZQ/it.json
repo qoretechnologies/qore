@@ -3472,8 +3472,8 @@
           "message": "Crittografa i dati"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.desc": {
-          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as AES-256, a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
-          "message": "Restituisce i dati cifrati come stringa esadecimale; con un algoritmo autenticato come AES-256, viene aggiunto un tag alla fine e, se non è indicato un vettore di inizializzazione, un nonce casuale all'inizio"
+          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as aes256 (recommended), a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
+          "message": "Restituisce i dati cifrati come stringa esadecimale; con un algoritmo autenticato come aes256 (consigliato), viene aggiunto un tag alla fine e, se non è indicato un vettore di inizializzazione, un nonce casuale all'inizio"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.arg.0.display_name": {
           "source": "Value",
@@ -3532,8 +3532,8 @@
           "message": "Decritta i dati"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.desc": {
-          "source": "Returns decrypted binary data; with an authenticated algorithm such as AES-256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
-          "message": "Restituisce i dati binari decifrati; con un algoritmo autenticato come AES-256, il valore deve contenere il tag e, se non è indicato un vettore di inizializzazione, il nonce aggiunti dalla cifratura"
+          "source": "Returns decrypted binary data; with an authenticated algorithm such as aes256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
+          "message": "Restituisce i dati binari decifrati; con un algoritmo autenticato come aes256, il valore deve contenere il tag e, se non è indicato un vettore di inizializzazione, il nonce aggiunti dalla cifratura"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.arg.0.display_name": {
           "source": "Value",

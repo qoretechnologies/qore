@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in a worker with explicit execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%exec-class RestHandlerAddClassLibraryTest
+
+#! Code of a sandboxed Program cannot add a REST class to a handler that library code created for everybody
+/** Library code is code of a module in the process-wide module path, which is set when the process starts: the checks
+    are in add-class-caller/library-worker.q, which runs with add-class-caller/lib in that path.  The worker prints
+    whether the code of its two modules counts as library code (SandboxManager::getImmediateCaller()), and
+    what a sandbox restricts and which isolation domain counts while a handler is created: in a trusted build that
+    code of domain "a" enters, in the same build by an object of a sandbox that has no domain, and in the
+    initialization of a module that code of domain "a" loads first.
+*/
+class RestHandlerAddClassLibraryTest inherits QUnit::Test {
+    public {
+        #! the output of the worker
+        const Expected = (
+            "module-build=module=AddClassTrusted library=True",
+            "build-state=restricted=False domain=a caller=unknown",
+            "build-a=PERMISSION-DENIED",
+            "build-a2=PERMISSION-DENIED",
+            "build-host=added",
+            "build-other-state=restricted=True domain=a caller=unknown",
+            "build-other-a=PERMISSION-DENIED",
+            "build-other-a2=PERMISSION-DENIED",
+            "build-other-host=added",
+            "module-init=module=AddClassInit library=True",
+            "init-state=restricted=False domain=none caller=unknown",
+            "init-a=PERMISSION-DENIED",
+            "init-a2=PERMISSION-DENIED",
+            "init-host=added",
+            "own-a=added",
+            "own-a2=added",
+            "own-other=PERMISSION-DENIED",
+            "closure-direct=added",
+            "closure-library=PERMISSION-DENIED",
+            "closure-library-host-class=added",
+            "closure-names=direct,host",
+            "threads=added=50 refused=150 served=50",
+        );
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + DirSep + "add-class-caller";
+    }
+
+    constructor() : QUnit::Test("RestHandlerAddClassLibraryTest", "1.0", \ARGV) {
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    testModes() {
+        string expected = (map $1 + "\n", Expected).join("");
+        string prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " QORE_MODULE_DIR=" + quote(dir + DirSep + "lib") + ":$QORE_MODULE_DIR ";
+        string worker = quote(dir + DirSep + "library-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # the Programs of the worker run in the same execution mode
+            assertEq(expected, ExecModeHarness::run(prefix + quote(qore_bin) + " -b --exec-mode=" + mode + " "
+                + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(prefix + quote(qore_bin) + " -b --exec-mode=tiered "
+            + worker + " ir"), ExecModeHarness::IRTierName);
+    }
+}

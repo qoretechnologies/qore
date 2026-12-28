@@ -1749,6 +1749,22 @@ static constexpr uint8_t QORE_IR_KEEP_GIVES_REFSELF = 4;
 static constexpr uint8_t QORE_IR_STEPS_OVER_CHECK = 8;
 //! UninstantiateLocal releases a function body's local that may run a destructor in the caller's statement.
 static constexpr uint8_t QORE_IR_BODY_LOCAL_CLEANUP = 16;
+//! QoreIRInstruction::interpreter_gives_call_args of a Phi or AddInt: loop element counter used only by a fused
+//! CheckCancelEvery (qore#10249); skipped by the IR interpreter
+static constexpr uint8_t QORE_IR_SKIP_DEAD_COUNTER = 1;
+
+//! Says if a generic += of an untyped local gives the value that the local holds after the store of its result
+/** The store of the result can change it: a local of type any or auto! that held no list or hash takes one without its
+    complex type, and a container that a weak reference designates and that another holder holds is stored as a copy
+    (qore#7342).  The operation makes these changes itself, and the store takes its result as it is
+    (qore_rt_add_assign_stored_value(), qore#9670): for a local of type any or auto!, as only the operation knows if the
+    container is that of the local, which keeps its type, and for one of type auto when the value of the += is used.
+*/
+enum class QoreIRAddAssignValue : uint8_t {
+    None,       //!< the value of a += of an auto local is not used, or the instruction is no such += or store
+    Stored,     //!< the local has the type auto: only the copy of a weakly designated container
+    Stripped,   //!< the local has the type any or auto!: the complex type of the container is removed, too
+};
 
 //! The check of a call's target made by the load of the target (QoreIRInstruction::fused_call_target_check)
 enum class QoreIRFusedCallTargetCheck : uint8_t {
@@ -1932,16 +1948,29 @@ public:
     bool list_push_in_place = false;  // Transient: assigned local list can be mutated without a store-back
     bool list_push_local_cow = false;  // Transient: paired local push can run CoW after compiler refs are cleared
     bool string_append_in_place = false;  // Transient: uniquely owned local string can be mutated without store-back
-    bool auto_local_string_append = false;  // Transient: paired auto-local load or generic +=, guarded by runtime type
-    // Transient: the StoreLocal of the result of a generic += of an "auto" local back to the local, paired with its load
-    // and operation (qore_ir_mark_auto_string_appends()); it stores nothing after an operation made through a
-    // reference that the local holds, and it gives a container that the operation changed in place back to the local
-    // without a share copy (qore#7421)
+    // Transient: a load of an untyped local (auto, any or auto!) or the generic += paired with it, guarded by the
+    // runtime type
+    bool auto_local_string_append = false;
+    // Transient: the StoreLocal of the result of a generic += of an untyped local back to the local, paired with its
+    // load and operation (qore_ir_mark_auto_string_appends()); it stores nothing after an operation made through a
+    // reference that the local holds (qore#7421), or if the operation changed the container that the local held in
+    // place: the local holds it still, or the value that a destructor run by the operation assigned to it (qore#9670)
     bool paired_auto_add_store = false;
     // The StoreLocal paired with ListPush on the same local (qore#9614): when the push mutates the local's own
     // weakly-shared container in place and returns it, storing it back replaces the local's reference without copying
     bool paired_list_push_store = false;
     bool string_append_local_cow = false;  // Transient: instruction belongs to a paired local append with alias guard
+    // Transient: a generic += of an untyped local, and the StoreLocal of its result to the local: the operation gives
+    // the value that the local holds after the store, so that no other read of the local is made; set by the lowering,
+    // and by qore_ir_mark_auto_string_appends() for the IR of an AOT image (qore#9670)
+    QoreIRAddAssignValue add_assign_value = QoreIRAddAssignValue::None;
+    //! returns true for the store of a += that has made the conversion of an any or auto! local itself (qore#9670)
+    /** Not without the pairing: the operation is then not made through a reference that the local holds, and the store
+        converts the value for the referenced lvalue
+    */
+    bool addAssignStoreTakesValue() const {
+        return paired_auto_add_store && add_assign_value == QoreIRAddAssignValue::Stripped;
+    }
     // Transient: AppendStringCow whose right operand the lowering proved to be a string with a value; only such an
     // append can be marked in place, as qore_rt_string_append_in_place() requires a string (issue #6266)
     bool string_append_string_operand = false;
@@ -1980,7 +2009,9 @@ public:
     // issue #5958, see design/param-take-over.md); 0 for a call that gives nothing; set with the interpreter's analysis
     // of the function, before the function runs.  A byte with bits, not two bools: the next member follows it without
     // padding, so a second bool would change the layout of every instruction.  For a DiscardTempsKeep:
-    // QORE_IR_KEEP_GIVES_REFSELF; for an UninstantiateLocal: QORE_IR_STEPS_OVER_CHECK
+    // QORE_IR_KEEP_GIVES_REFSELF; for an UninstantiateLocal: QORE_IR_STEPS_OVER_CHECK / QORE_IR_BODY_LOCAL_CLEANUP;
+    // for a Phi or AddInt: QORE_IR_SKIP_DEAD_COUNTER; for a CheckCancelEvery: 1-based index into
+    // QoreIRFunction::interpreter_fused_element_limits (qore#10249)
     uint8_t interpreter_gives_call_args = 0;
     AOTStringCaseComparisonKind aot_string_case_comparison =
         AOTStringCaseComparisonKind::None;
@@ -6692,6 +6723,30 @@ public:
         uint32_t skip_steps;
     };
     mutable std::unordered_map<const QoreIRInstruction*, InterpreterCheckPinSkip> interpreter_check_pin_skip;
+    //! Transient IR interpreter fusion descriptor for a QoreIROpcode::CheckCancelEvery element-limit check (qore#10249)
+    struct InterpreterFusedElementLimit {
+        enum class Kind : uint8_t {
+            //! CheckCancelEvery immediately before IteratorNext or IteratorNextSelectors:
+            //! arms FunctionalOperatorInterface::setElementLimitCheck() once and steps directly into IteratorNext
+            IteratorNext = 0,
+            //! CheckCancelEvery immediately before single-use GeInt/LtInt and BrIf:
+            //! checks the element limit and branches in a single interpreter dispatch
+            ListLoopBranch = 1,
+        };
+        Kind kind = Kind::IteratorNext;
+        bool cmp_is_lt = false;
+        bool is_fold_reverse = false;
+        bool is_drop_element = false;
+        uint8_t initial_taken = 0;
+        const char* operation = nullptr;
+        QoreIRIteratorNextInstruction* iter_inst = nullptr;
+        QoreIRBasicBlock* true_target = nullptr;
+        QoreIRBasicBlock* false_target = nullptr;
+        uint32_t idx_id = UINT32_MAX;
+        uint32_t bound_id = UINT32_MAX;
+        uint32_t limit_id = UINT32_MAX;
+    };
+    mutable std::vector<InterpreterFusedElementLimit> interpreter_fused_element_limits;
     mutable std::vector<uint8_t> interpreter_return_protected_slots;
     //! Slots whose definition and uses are not all in the same basic block.
     /** The interpreter's scope-exit cleanup decides whether a value slot is

@@ -2451,11 +2451,27 @@ private:
         //! completion when this is still false at teardown so a waiting
         //! Queue::get() can never block forever on a lost completion.
         bool completion_delivered;
+        //! True if module cleanup woke this operation's socket before the cleanup deadline (qore#10187)
+        /** Holds until the end of the cleanup wait (cancelModuleCleanupUncounted()) in which the wake was
+            made, and is kept uncounted while the operation continues polling so a long-lived connection woken
+            to send data is not waited for by an earlier module's cleanup drain.  Promoted to
+            QoreSandboxContext::ModuleCleanupWork::Submitted only when the operation actually completes before
+            that wait ends.
+        */
+        bool module_cleanup_woken = false;
 #ifdef DEBUG
         //! Debug-only: true if the operation is counted for its socket's debug hook (dbgNoteControllerOp())
         bool dbg_counted = false;
 #endif
         bool continue_poll_in_flight;   //!< True when continuePoll() dispatched to worker
+        //! True if the operation was woken while its step ran on a worker (continue_poll_in_flight)
+        /** Set for a wake of its socket (a WakeSocket command, a close wake), which cannot queue the operation then;
+            the result of the step queues it once more if it still waits, and clears it.  A step that wakes its own
+            operation thus gets one further step, not more: the mark is not counted.  A wake of another object than
+            the one that the operation waited for last (one that its step starts to wait for) finds no operation, and
+            is lost as before, unless the result of the step finds the object ready
+        */
+        bool woken_in_flight = false;
         bool socket_async_io;           //!< True if this operation owns a Socket async I/O claim
         int64 poll_timeout_deadline_us; //!< Absolute deadline for protocol-level poll timeout (QUIC)
         //! The earliest deadline of this operation's entries in the timeout heap; 0 if it has none
@@ -3150,6 +3166,13 @@ private:
         //! IDs of the operations needing their first continuePoll (empty cached_sock_hash)
         std::vector<uint64_t> new_entry_ids;
 
+        //! IDs of the operations that were woken while their step ran on a worker, and still wait (see
+        //! PollInfo::woken_in_flight): queued again as for a wake of their socket
+        std::vector<uint64_t> woken_op_ids;
+        //! True if an operation could not be added to woken_op_ids: Phase 1 then queues every operation whose mark
+        //! (PollInfo::woken_in_flight) is set while its step is no longer in flight
+        bool woken_op_scan = false;
+
         //! Timeout min-heap entry
         struct TimeoutEntry {
             int64 deadline_us;
@@ -3168,6 +3191,11 @@ private:
         std::unordered_map<uint64_t, QoreObject*> registered_sockets;
         //! Descriptorless waits on native sockets, indexed by operation ID (qore#7371).
         std::unordered_map<uint64_t, std::shared_ptr<void>> generation_holds;
+        //! The close wakes of operations that wait for no event of their open native socket, by operation ID
+        /** Such an operation waits only for a wake or a timer. Its wait does not register the descriptor, whose hold
+            would have the wake for a close that bypasses the controller (see holdOpenSocketWake()).
+        */
+        std::unordered_map<uint64_t, std::shared_ptr<void>> open_socket_holds;
         //! The hash each operation in @ref registered_sockets is registered under
         /** Recorded with the registration, because the object cannot be asked when the registration is removed: a
             deleted object has no private data, and without the hash the registration of its descriptor would stay
@@ -4165,7 +4193,9 @@ public:
     //! Debug-only: the held test-hook work that the drain of the module cleanup releases (QDMCDP_* flags, qore#7027)
     /** QDMCDP_BEFORE_CANCEL_ROUND: the step results held by dbg_async_io_hold_step_results(), before the drain's cancel
         round; QDMCDP_WAIT_AFTER_CANCEL: the same, when the drain waits after a cancel round; QDMCDP_AFTER_TIMER_SCAN:
-        the timer callbacks held by dbg_async_io_hold_timer_callbacks(), after the round's scan of the timers
+        the timer callbacks held by dbg_async_io_hold_timer_callbacks(), after the round's scan of the timers;
+        QDMCDP_MODULE_CLASS_RELEASE: the same, when the Program of a module that is deleted is about to release its
+        classes; QDMCDP_USER_MODULES_DELETED: the same, after the user modules have been deleted
     */
     DLLLOCAL static void dbgModuleCleanupDrainReleases(int flags);
 
@@ -4243,6 +4273,25 @@ private:
         (pending_aborts); keeps the context if the copy cannot be allocated
     */
     DLLLOCAL void applyModuleCleanupCancel(PollInfo& pinfo);
+
+    //! Notes that module cleanup woke \a sock_hash before the cleanup deadline (qore#10187)
+    /** Only marks matching operations with PollInfo::module_cleanup_woken without promoting their sandbox context
+        yet, so a long-lived operation woken to send data is not counted as work of the waking module's cleanup drain.
+        When a marked operation actually completes, applyModuleCleanupWokenCompletion() promotes it before its
+        completion callback is queued.
+    */
+    DLLLOCAL void noteModuleCleanupWake(IoThreadContext& t, const std::string& sock_hash);
+
+    //! Promotes a module-cleanup-woken operation to ModuleCleanupWork::Submitted when it completes (qore#10187)
+    /** Called on the I/O thread outside lock \a m right before queuing the completion callback or releasing the
+        operation's references, preserving its sandbox and restrictions while allowing its onComplete() and release
+        to enter module Programs closed by cleanup.  Does nothing once the cleanup deadline has passed (an operation
+        woken in time that completes after the deadline is refused, and a stop waiting for it ends by its own time
+        limit, as before).  C++ poll operations (such as Http3ServerPollOperation) run continuePoll() on the I/O
+        thread without entering a Qore Program; Qore-implemented poll operations that must stop during cleanup are
+        canceled via applyModuleCleanupCancel().
+    */
+    DLLLOCAL void applyModuleCleanupWokenCompletion(PollInfo& pinfo);
 
     //! Cancels the operation of \a key that the I/O thread has just admitted, if work that the module cleanup handed
     //! over submitted it (\a handed_over), the cleanup has not canceled it and the cleanup has reached its deadline
@@ -4528,6 +4577,19 @@ private:
     DLLLOCAL WaitRegistration updateEventLoopRegistration(IoThreadContext& t, uint64_t op_id,
         QoreObject* socket, const std::string& sock_hash, int events, bool force_fd_reregister,
         ExceptionSink* xsink);
+
+    //! Has a close of the open native socket wake an operation that waits for no event of the socket
+    /** A close that bypasses the controller wakes an operation that waits for events through the hold of the registered
+        descriptor; one that waits only for a wake or a timer has a wake on the socket itself. The wake of the last
+        registration is released.
+
+        @return 0 for OK, -1 if memory could not be allocated
+    */
+    DLLLOCAL int holdOpenSocketWake(IoThreadContext& t, uint64_t op_id, int ev_flags, QoreObject* socket,
+        const std::string& sock_hash, ExceptionSink* xsink);
+
+    //! Returns the native socket that the object waits for, or nullptr if it has none (an EventNotifier, a File)
+    DLLLOCAL static struct qore_socket_private* getNativePollSocket(AbstractPollableIoObjectBase* pollable);
 
     //! Changes the event loop registration of the object for the operation; see updateEventLoopRegistration()
     DLLLOCAL void updateEventLoopRegistrationIntern(IoThreadContext& t, uint64_t op_id, int ev_flags,

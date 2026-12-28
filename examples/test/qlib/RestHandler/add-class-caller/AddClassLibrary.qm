@@ -1,0 +1,75 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file AddClassLibrary.qm library code for RestHandlerAddClassCaller.qtest
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    A class of a library module that adds a REST class to an object that it was given.
+*/
+
+%modern
+%requires RestHandler
+
+module AddClassLibrary {
+    version = "1.0";
+    desc = "test module: library code that adds a REST class";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace AddClassLibrary {
+#! Creates a handler for the caller
+public RestHandler::RestHandler sub make_handler() {
+    return new RestHandler::RestHandler();
+}
+
+#! Adds a REST class to another one when it is run
+public class Adder {
+    private {
+        RestHandler::AbstractRestClass to;
+        RestHandler::AbstractRestClass cls;
+    }
+
+    constructor(RestHandler::AbstractRestClass to, RestHandler::AbstractRestClass cls) {
+        self.to = to;
+        self.cls = cls;
+    }
+
+    bool run() {
+        to.addClass(cls);
+        return True;
+    }
+}
+
+#! Runs code in a thread pool task of the code that calls run(), with no other code on the stack of the task
+public class Task {
+    private {
+        code c;
+        Queue done();
+    }
+
+    constructor(code c) {
+        self.c = c;
+    }
+
+    #! Returns the result of the code, or raises its exception
+    auto run() {
+        ThreadPool tp();
+        on_exit tp.stopWait();
+        tp.submit(\task());
+        hash<auto> h = done.get(30s);
+        if (h.err) {
+            throw h.err, h.desc;
+        }
+        return h.rv;
+    }
+
+    private nothing task() {
+        try {
+            done.push({"rv": c()});
+        } catch (hash<ExceptionInfo> ex) {
+            done.push({"err": ex.err, "desc": ex.desc});
+        }
+    }
+}
+}

@@ -6388,6 +6388,12 @@ DLLLOCAL void qore_program_set_module_lifetime(QoreProgram& pgm);
 */
 DLLLOCAL bool qore_program_has_module_lifetime(const QoreProgram* pgm);
 
+//! Returns true if \a id is the ID of a Program with module lifetime while module lifetime is in effect
+/** Also for a Program that has been deleted, which stays allocated until qore_release_module_program_pins(); takes a
+    lock and compares the ID with those of all such Programs, so it is for the paths of errors
+*/
+DLLLOCAL bool qore_program_id_has_module_lifetime(qore_program_id_t id);
+
 //! true while module lifetime is in effect; see qore_module_lifetime_active()
 DLLLOCAL extern std::atomic<bool> qore_module_lifetime_flag;
 
@@ -6555,6 +6561,10 @@ enum : int {
     QDMCDP_WAIT_AFTER_CANCEL = 2,
     //! after the scan of the timers in its cancel round: the timer callbacks held
     QDMCDP_AFTER_TIMER_SCAN = 4,
+    //! before the Program of a user module that is deleted releases the first of its classes: the timer callbacks held
+    QDMCDP_MODULE_CLASS_RELEASE = 8,
+    //! after the user modules have been deleted: the timer callbacks held
+    QDMCDP_USER_MODULES_DELETED = 16,
 };
 
 //! Debug-only: the module cleanup's drain reaches \a point (a QDMCDP_* value); see
@@ -9852,7 +9862,8 @@ private:
     was running when the floor was set returns, which restores the limit.  A destructor that recurses without end
     raises STACK-LIMIT-EXCEEDED at the floor, and once the slice is used up, a destructor fails as it did without it.
     The rest of the guard, below the floor, remains for raising the exception and the native frames of the functions
-    called.  Nothing is done until a check fails, so that a destructor costs nothing more.
+    called.  Nothing is done until a check fails, so that a destructor costs nothing more.  The call of a builtin
+    destructor makes no check of its own, at any limit, see @ref QCEF_BUILTIN_DESTRUCTOR.
 
     The limit is never moved in a call into a sandbox with a stack size limit, whatever the object (also one of
     trusted code, whose destructor runs within the sandbox's limit), or where a sandbox's stack is closed: a sandbox's

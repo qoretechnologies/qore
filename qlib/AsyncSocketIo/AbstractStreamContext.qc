@@ -628,6 +628,14 @@ if (ctx.endSendWaits() && drop) {
         return False;
     }
 
+    #! Returns True if decoded WebSocket frames wait for the handler to read them (only with usesFrameState())
+    /** The transport takes a stream's data only as fast as the handler takes its messages: while frames wait, the
+        client can send nothing more on the stream, also no answer to a heartbeat PING.  The default is False.
+    */
+    bool hasUnreadFrames() {
+        return False;
+    }
+
     #! Drains one pre-decoded WebSocket frame hash (only valid when usesFrameState())
     /** Default implementation throws — concrete classes that return True from
         @ref usesFrameState() must override.

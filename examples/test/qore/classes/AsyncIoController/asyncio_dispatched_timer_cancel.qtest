@@ -87,12 +87,13 @@ class StubHcioConn inherits HttpClientIo::HttpClientConnection {
         throw "UNSUPPORTED", "stub connection has no socket";
     }
 
-    int submitRequestImpl(string method, string path, *hash<auto> headers, *data body, Promise promise) {
+    int submitRequestImpl(string method, string path, *hash<auto> headers, *data body, Promise promise,
+            *reference<bool> sent) {
         throw "UNSUPPORTED", "stub connection cannot submit requests";
     }
 
     int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers, *data body, Promise promise,
-            EventNotifier notifier) {
+            EventNotifier notifier, *reference<bool> sent) {
         throw "UNSUPPORTED", "stub connection cannot submit requests";
     }
 

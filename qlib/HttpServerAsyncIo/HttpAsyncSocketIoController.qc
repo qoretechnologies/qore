@@ -1333,7 +1333,7 @@ public class HttpAsyncSocketIoController {
                     # stopped accepting (whose target was deleted, for example) ends when its sessions have ended,
                     # and may have ended already: it is not waited for then (see markH3OperationEnded(), qore#8016)
                     if (!listener_states{i.key}.h3_op_ended) {
-                        h3_drain_tokens{i.key} = new HttpDrainToken(drain_conns);
+                        h3_drain_tokens{i.key} = HttpDrainToken::make(drain_conns);
                     }
                     if (ls) {
                         push h3_socks, ls;
@@ -1423,7 +1423,7 @@ public class HttpAsyncSocketIoController {
             }
             push conn_keys, uh;
             if (!ci.drain_token) {
-                ci.drain_token = new HttpDrainToken(c);
+                ci.drain_token = HttpDrainToken::make(c);
                 (connections{uh} @= (draining ? withDrainToken(uh, ci) : ci));
             } else if (!ci.drain_token.counts(c)) {
                 # the token is shared by every copy of the entry
@@ -1718,7 +1718,7 @@ public class HttpAsyncSocketIoController {
                 break;
         }
         if (!ci.drain_token) {
-            ci.drain_token = connections{uh}.drain_token ?? new HttpDrainToken();
+            ci.drain_token = connections{uh}.drain_token ?? HttpDrainToken::make();
         }
         addDrainCountersUnlocked(ci.drain_token, lds, uh);
         return ci;
@@ -2759,6 +2759,9 @@ public class HttpAsyncSocketIoController {
 
         @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the poll operation, which refuses the
         callback (see @ref sandbox_registered_objects)
+        @throw PERMISSION-DENIED the poll operation refuses the code that \a watch gives it, as code that may not
+        control threads created it (see @ref sandbox_thread_callables); \a callback itself may be the code of any
+        %Program, as a thread of the handler pool calls it with the restrictions of its %Program
     */
     private watchMultiplexedResponseSend(HttpAsyncTarget target, code<nothing(bool)> callback,
             code<bool(code<nothing(bool)>)> watch) {
@@ -2770,7 +2773,7 @@ public class HttpAsyncSocketIoController {
                 dispatchResponseSendResult(target, after_send, sent);
             });
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR" || ex.err == "PERMISSION-DENIED") {
                 # not a result of the transmission: the code that gave the callback has to know that it is not called
                 # (qore#9746)
                 rethrow;
@@ -2849,9 +2852,12 @@ public class HttpAsyncSocketIoController {
             # this background thread still holds them and their hashes (qore#10250).  Each release has its own on_exit
             # block declared after w.setDone() (LIFO) so w.setDone() always runs even if stop_logger's or pool's
             # destructor throws.
-            on_exit {
+            # in every case, or waitPoolStop() waits without end: also if this thread is canceled, or if the sandboxed
+            # code that stops the controller, whose sandbox this thread and the wait object belong to, is interrupted
+            # (qore#10329)
+            on_exit defer_thread_cancel(sub () {
                 (remove w).setDone();
-            }
+            });
             on_exit {
                 remove pool;
             }
@@ -3915,6 +3921,9 @@ public class HttpAsyncSocketIoController {
         @param max_request_body_size maximum request body size in bytes (0 = unlimited)
         @param http_listener optional HttpListenerInterface for handler dispatch and logging;
         when provided, this is passed to callbacks instead of the raw socket
+
+        @throw PERMISSION-DENIED the class of \a target was authored by code restricted from the \c THREAD_CONTROL domain
+        (see @ref Qore::check_thread_callable() "check_thread_callable()"); nothing is registered then
     */
     addListener(Socket listener, HttpAsyncTarget target, bool ssl = False,
             *union<SSLCertificate, string, binary> cert = NOTHING,
@@ -3927,6 +3936,8 @@ public class HttpAsyncSocketIoController {
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
+        # the target's methods are called on other threads: checked before the listener is registered
+        check_thread_callable(target, "HttpAsyncSocketIoController::addListener()");
         # as for an HTTP/3 listener: the server requests a certificate only with this flag
         if (ssl && get_remote_certs) {
             ssl_verify_flags |= SSL_VERIFY_PEER;
@@ -4096,6 +4107,9 @@ public class HttpAsyncSocketIoController {
 
         @note QUIC uses UDP and handles TLS 1.3 as part of the QUIC handshake.
         The socket must already be bound to a UDP port before calling this method.
+
+        @throw PERMISSION-DENIED the class of \a target was authored by code restricted from the \c THREAD_CONTROL domain
+        (see @ref Qore::check_thread_callable() "check_thread_callable()"); nothing is registered then
     */
     addQuicListener(Socket listener, HttpAsyncTarget target, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
@@ -4107,6 +4121,8 @@ public class HttpAsyncSocketIoController {
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(cert && key, "QUIC requires certificate and key for TLS 1.3");
+        # as in addListener()
+        check_thread_callable(target, "HttpAsyncSocketIoController::addQuicListener()");
         string lhash = get_object_unique_hash(listener);
 
         # Set up SSL certificate and key BEFORE registering the listener,
@@ -4313,7 +4329,7 @@ public class HttpAsyncSocketIoController {
                 *HttpListenerDrainState lds = listener_states{lhash};
                 # an operation that has ended already is not waited for (qore#8016)
                 if (linfo.http_version == HttpVersionMode::H3 && lds && !lds.h3_token && !lds.h3_op_ended) {
-                    lds.h3_token = new HttpDrainToken(lds.drain_conns);
+                    lds.h3_token = HttpDrainToken::make(lds.drain_conns);
                     ++h3_stop_tokens;
                 }
             }
@@ -15100,10 +15116,48 @@ class HttpDrainToken {
         list<Counter> exempt_cs = ();
     }
 
+    private:internal {
+        #! makes a token that belongs to the module, whoever calls make()
+        /** Created when the module is initialized; nothing if it was initialized by code that cannot create it
+        */
+        static *code make_call = HttpDrainToken::initMakeCall();
+    }
+
     constructor(*Counter c) {
         if (c) {
             add(c);
         }
+    }
+
+    #! Returns a new token; tokens are only made here
+    /** An object belongs to the code that makes it: if that code is sandboxed and is interrupted, the methods of the
+        object fail from then on in every thread.  The thread that makes a token is often the one that stops the server
+        or the listener, while the threads that serve the connection use the token (qore#10329)
+    */
+    static HttpDrainToken make(*Counter c) {
+        # nothing also if the static variables of the module were released when the program ends
+        *code make = make_call;
+        HttpDrainToken rv = make ? make() : new HttpDrainToken();
+        if (c) {
+            # not in the build: the counter can belong to code of another isolation domain than the caller's
+            rv.add(c);
+        }
+        return rv;
+    }
+
+    private:internal static *code initMakeCall() {
+        try {
+            # by name: a direct call is refused when the module is parsed, if it is loaded with restrictions
+            return call_static_method("SandboxManager", "createTrustedBuildCall", \HttpDrainToken::makeIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    private:internal static HttpDrainToken makeIntern() {
+        return new HttpDrainToken();
     }
 
     #! Counts the connection for another drain; the controller's lock must be held

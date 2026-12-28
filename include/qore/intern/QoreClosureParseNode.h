@@ -94,6 +94,13 @@ public:
 
     DLLLOCAL ~QoreClosureParseNode();
 
+    //! returned by parseInitDeferred() if the Program of the closure could not be entered
+    static constexpr int DeferredInitNotEntered = -2;
+
+    //! Initializes a closure whose initialization is deferred
+    /** @return 0 if the closure is initialized or this thread is initializing it, -1 if its initialization failed, now
+        or before, DeferredInitNotEntered if its Program could not be entered; the next call tries again then
+    */
     DLLLOCAL virtual int parseInitDeferred();
 
     DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const;
@@ -200,6 +207,9 @@ private:
     //! true while parseInitDeferred() initializes the closure; read and written with the lock of the deferred
     //! initialization held
     bool deferred_init_running = false;
+    //! true if the deferred initialization failed: is_deferred stays set, so that no call runs the closure's code
+    /** Read and written with the lock of the deferred initialization held */
+    bool deferred_init_failed = false;
     bool lambda, in_method,
         //! true if the closure is in generic code, whose type arguments it is created with (qore#5733)
         needs_type_context = false,

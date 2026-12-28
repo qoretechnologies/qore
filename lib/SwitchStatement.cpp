@@ -50,8 +50,10 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 CaseNode::~CaseNode() {
     if (value_pgm) {
@@ -173,12 +175,30 @@ bool CaseNode::isCaseNode() const {
     return isCaseNodeImpl();
 }
 
+static const QoreDeferredCaseValueNode* get_deferred_case_value(const QoreValue& val) {
+    return val.hasNode() ? dynamic_cast<const QoreDeferredCaseValueNode*>(val.getInternalNode()) : nullptr;
+}
+
+const QoreValue& CaseNode::getValue() const {
+    const QoreDeferredCaseValueNode* n = get_deferred_case_value(val);
+    return n ? n->getValueOrExp() : val;
+}
+
+bool CaseNode::hasPendingValue() const {
+    const QoreDeferredCaseValueNode* n = get_deferred_case_value(val);
+    return n && !n->hasValue();
+}
+
 // start and end line are set later
 SwitchStatement::SwitchStatement(CaseNode *f) : AbstractStatement(-1, -1), head(f), tail(f),
     deflt(f->isDefault() ? f : nullptr) {
 }
 
 SwitchStatement::~SwitchStatement() {
+    if (commit_pgm) {
+        // the parse is rolled back, or its Program is deleted before the commit
+        qore_program_private::get(*commit_pgm)->removeDeferredSwitch(commit_key);
+    }
     while (head) {
         CaseNode *w = head->next;
         delete head;
@@ -470,6 +490,21 @@ int SwitchStatement::execImpl(RuntimeConfig& rc, QoreValue& return_value, Except
     return rc_state;
 }
 
+//! clears the exception and returns true if qcc evaluates a case whose value needs a constant that another source file
+//! of the build initializes: the case is evaluated when it is matched
+static bool clear_aot_pending_constant(ExceptionSink& xsink) {
+    if (!qore_aot_source_parse_active()) {
+        return false;
+    }
+    QoreValue ex_err = xsink.getExceptionErr();
+    // note: the data helper reads an inline short string without allocating
+    if (ex_err.getType() != NT_STRING || QoreStringDataHelper(ex_err) != "AOT-PENDING-CONSTANT") {
+        return false;
+    }
+    xsink.clear();
+    return true;
+}
+
 // raises a warning if the switch operand has an enum type, there is no default case, and one or
 // more enum members are not handled by a simple (non-relational) case value; helps human and AI
 // coders catch unhandled cases when an enum gains a new member
@@ -500,7 +535,7 @@ static void warnNonExhaustiveSwitch(QoreProgram* pgm, const QoreProgramLocation*
             if (w->isDefault() || !w->isCaseNode()) {
                 continue;
             }
-            if (qore_switch_case_equal(mval, w->val, &xsink)) {
+            if (qore_switch_case_equal(mval, w->getValue(), &xsink)) {
                 covered = true;
                 break;
             }
@@ -568,6 +603,8 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
 
     CaseNode* w = head;
     ExceptionSink xsink;
+    // if the value of a case is computed when the parse is committed
+    bool deferred = false;
     while (w) {
         // if the parse initialization of the case expression met a date literal without a zone
         bool has_ambient_date = false;
@@ -599,34 +636,32 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
         // evaluate case expression if necessary and no parse expressions have been raised; in qcc, a case expression
         // with no effect that has a date literal without a zone, which qcc keeps for the zone of the process that runs
         // the code (QoreAmbientDateLiteral), is evaluated when the case is matched, as an evaluation here would use the
-        // zone of the compiler; any other case expression is evaluated here, also in qcc, where its errors are parse
-        // errors (ex: a class constant whose construction is illegal there, qore#7424) (qore#8045)
+        // zone of the compiler (qore#8045); any other case expression is evaluated by the commit of the parse, or here
+        // if no commit follows, also in qcc, where its errors are errors of the parse
         if (!w->val.isValue() && !(has_ambient_date && qore_aot_is_compiler_process() && !w->val.hasEffect())) {
             if (err || qore_program_ops(parse_context.pgm).parseExceptionRaised()) {
                 w = w->next;
                 continue;
             }
 
-            ValueEvalOptimizedRefHolder se(w->val, &xsink);
-            if (!xsink) {
-                QoreValue nv = se.takeReferencedValue();
-                w->val.discard(nullptr);
-                w->val = nv;
-                qore_program_private::get(*parse_context.pgm)->addPendingCaseValue(w);
-            } else if (qore_aot_source_parse_active()) {
-                QoreValue ex_err = xsink.getExceptionErr();
-                bool defer_case = false;
-                if (ex_err.getType() == NT_STRING) {
-                    // note: the data helper reads an inline short string without allocating
-                    defer_case = QoreStringDataHelper(ex_err) == "AOT-PENDING-CONSTANT";
-                }
-                if (defer_case) {
-                    xsink.clear();
-                } else {
+            // a default case, a case with a regular expression and "case NOTHING" have no expression to compute
+            if (!w->val.isNothing() && qore_program_private::get(*parse_context.pgm)->defersCaseValues()) {
+                // the expression can use a constant of this parse: the commit computes the value after the constants
+                // (commitCaseValues())
+                QoreDeferredCaseValueNode* n = new QoreDeferredCaseValueNode(w->loc, w->val);
+                w->val = n;
+                n->setParseInfo(parse_context);
+                deferred = true;
+            } else {
+                ValueEvalOptimizedRefHolder se(w->val, &xsink);
+                if (!xsink) {
+                    QoreValue nv = se.takeReferencedValue();
+                    w->val.discard(nullptr);
+                    w->val = nv;
+                    qore_program_private::get(*parse_context.pgm)->addPendingCaseValue(w);
+                } else if (!clear_aot_pending_constant(xsink)) {
                     qore_program_private::addParseException(parse_context.pgm, xsink);
                 }
-            } else {
-                qore_program_private::addParseException(parse_context.pgm, xsink);
             }
         }
         //printd(5, "SwitchStatement::parseInit() this=%p case exp: %p %s\n", this, w->val, get_type_name(w->val));
@@ -717,15 +752,91 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
 
     // warn if the switch is over an enum value, has no default case, and does not handle all
     // enum members (only when the switch parsed cleanly, to avoid noise on broken code)
-    if (!err && !deflt && !qore_program_ops(parse_context.pgm).parseExceptionRaised()) {
+    if (!err && !deflt && !deferred && !qore_program_ops(parse_context.pgm).parseExceptionRaised()) {
         warnNonExhaustiveSwitch(parse_context.pgm, loc, switch_type_info, head);
     }
 
     if (!err && !qore_program_ops(parse_context.pgm).parseExceptionRaised()) {
         buildStringCaseTable();
+        if (deferred) {
+            commit_type_info = switch_type_info;
+            commit_pgm = parse_context.pgm;
+            commit_class = parse_get_class_priv();
+            commit_ns = parse_get_ns();
+            commit_key = qore_program_private::get(*commit_pgm)->deferSwitch(this);
+        }
     }
 
     return err;
+}
+
+void SwitchStatement::commitCaseValues(QoreProgram* pgm) {
+    assert(commit_pgm == pgm);
+    // the statement is no longer in the list of the Program
+    commit_pgm = nullptr;
+
+    // the cases whose values are computed here; code that the commit ran can have computed some of them already
+    std::vector<const CaseNode*> deferred;
+    bool err = false;
+    // a case that qcc leaves to the run (see clear_aot_pending_constant())
+    bool pending = false;
+    ExceptionSink xsink;
+    {
+        // the expressions are evaluated with the parse options of the statement, as the initializer of a constant is
+        // with those of the code that declares it (ConstantEntry::parseCommitRuntimeInit())
+        SourceValueInitParseOptionsHelper init_po(pwo.parse_options);
+        // and with the private access of the class that the statement is in, not with that of the code that parses it;
+        // an open update scope records the class, as it does for a call of a method of the class (qore#7795)
+        ClassOnlySubstitutionHelper class_helper(commit_class);
+        NamespaceParseContextHelper ns_helper(commit_ns);
+        for (const CaseNode* w = head; w; w = w->next) {
+            if (!get_deferred_case_value(w->val)) {
+                continue;
+            }
+            deferred.push_back(w);
+            {
+                ValueEvalOptimizedRefHolder v(w->val, &xsink);
+            }
+            if (!xsink) {
+                continue;
+            }
+            if (clear_aot_pending_constant(xsink)) {
+                pending = true;
+                continue;
+            }
+            qore_module_load_mark_user_code_ran();
+            qore_program_private::addParseException(pgm, xsink, w->loc);
+            err = true;
+        }
+    }
+
+    // the duplicate check of parseInitImpl() for each pair with a value that is computed here
+    for (const CaseNode* w = head; w; w = w->next) {
+        if (!w->isCaseNode() || !w->getValue().isValue()) {
+            continue;
+        }
+        const bool w_deferred = std::find(deferred.begin(), deferred.end(), w) != deferred.end();
+        for (const CaseNode* cw = head; cw != w; cw = cw->next) {
+            if (!cw->isCaseNode() || !cw->getValue().isValue()
+                    || (!w_deferred && std::find(deferred.begin(), deferred.end(), cw) == deferred.end())) {
+                continue;
+            }
+            bool duplicate = qore_switch_case_equal(w->getValue(), cw->getValue(), &xsink);
+            if (xsink) {
+                qore_program_private::addParseException(pgm, xsink, w->loc);
+                err = true;
+            } else if (duplicate) {
+                parse_error(*w->loc, "duplicate case values in switch");
+                err = true;
+            }
+        }
+    }
+
+    if (!err && !pending && !deflt && !qore_program_ops(pgm).parseExceptionRaised()) {
+        // with the warning options of the statement
+        ParseWarnHelper pwh(pwo);
+        warnNonExhaustiveSwitch(pgm, loc, commit_type_info, head);
+    }
 }
 
 void SwitchStatement::parseCommit(QoreProgram* pgm) {
@@ -762,6 +873,61 @@ QoreValue QoreSwitchValueOperatorNode::evalImpl(bool& needs_deref, ExceptionSink
     // the switch statement holds the value while its cases are matched
     needs_deref = false;
     return qore_switch_case_value ? *qore_switch_case_value : QoreValue();
+}
+
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreDeferredCaseValueNode_op_str_storage("switch case value");
+QoreString& QoreDeferredCaseValueNode::op_str = QoreDeferredCaseValueNode_op_str_storage.value;
+
+namespace {
+//! a case value that this thread is computing
+struct QoreCaseValueEvaluation {
+    const QoreDeferredCaseValueNode* node;
+    const QoreCaseValueEvaluation* prev;
+
+    static thread_local constinit const QoreCaseValueEvaluation* top;
+
+    QoreCaseValueEvaluation(const QoreDeferredCaseValueNode* node) : node(node), prev(top) {
+        top = this;
+    }
+
+    ~QoreCaseValueEvaluation() {
+        top = prev;
+    }
+};
+
+thread_local constinit const QoreCaseValueEvaluation* QoreCaseValueEvaluation::top = nullptr;
+}
+
+QoreValue QoreDeferredCaseValueNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
+    needs_deref = false;
+    if (const QoreValue* v = value.load(std::memory_order_acquire)) {
+        return *v;
+    }
+    // the evaluation runs code (ex: the initializer of a constant or of a hashdecl member), which can match the case
+    for (const QoreCaseValueEvaluation* e = QoreCaseValueEvaluation::top; e; e = e->prev) {
+        if (e->node == this) {
+            xsink->raiseException("RECURSIVE-CASE-REFERENCE", "recursive reference detected while computing the value "
+                "of a switch case");
+            return QoreValue();
+        }
+    }
+    std::unique_ptr<QoreValue> nv;
+    {
+        QoreCaseValueEvaluation evaluation(this);
+        ValueEvalOptimizedRefHolder v(exp, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        nv.reset(new QoreValue(v.takeReferencedValue()));
+    }
+    QoreValue* published = nullptr;
+    if (value.compare_exchange_strong(published, nv.get(), std::memory_order_acq_rel, std::memory_order_acquire)) {
+        return *nv.release();
+    }
+    // the code of the evaluation or another thread has published a value: the case has one value
+    nv->discard(xsink);
+    return *published;
 }
 
 CaseNodeWithOperator::~CaseNodeWithOperator() {

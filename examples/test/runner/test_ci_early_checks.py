@@ -118,6 +118,29 @@ class CiEarlyChecksConfigTest(unittest.TestCase):
                 self.assertNotRegex(self.blocks[job], r"(?m)^    - job: test-macos\n(?:      .*\n)*?      parallel:")
                 self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks[job])["test-macos"])
 
+    def test_macos_trial_does_not_gate_or_replace_the_existing_shards(self):
+        for job in ("build-macos", "test-macos-trial"):
+            block = self.blocks[job]
+            self.assertIn("  allow_failure: true\n", block)
+            self.assertIn("  extends: .macos-trial\n", block)
+            self.assertNotIn(job, needs(self.blocks["pipeline-passed"]))
+            self.assertNotIn(job, needs(self.blocks["check-build-warnings"]))
+            self.assertIn("tree-already-tested", needs(block))
+        build = self.blocks["build-macos"]
+        self.assertNotIn("parallel:", build)
+        self.assertIn("test-macos.sh --build", build)
+        self.assertIn("expire_in: 1 day", build)
+        self.assertIn("macos-build.tar.*", build)
+        # No trial job may override the referenced mapping. GitLab merges extends before resolving
+        # !reference, so even one variable in a child would drop all of the control's variables.
+        self.assertIn("  variables: !reference [test-macos, variables]\n", self.blocks[".macos-trial"])
+        self.assertIn("    QORE_TEST_DURATION_PROFILE: test-macos\n", self.blocks["test-macos"])
+        for job in ("build-macos", "test-macos-trial"):
+            self.assertNotRegex(self.blocks[job], r"(?m)^  variables:")
+        trial = self.blocks["test-macos-trial"]
+        self.assertIn("  parallel: 2\n", trial)
+        self.assertIn("test-macos.sh --test", trial)
+
     def test_test_stage_does_not_wait_for_early_checks(self):
         jobs = [name for name, body in self.blocks.items() if not name.startswith(".") and name not in NOT_JOBS
                 and re.search(r"(?m)^  stage:\s*test$", body)]

@@ -1,0 +1,1663 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# tests that only methods that are meant as REST actions are called
+
+# the Program objects of the privilege tests have options that this script does not have
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires reflection
+%requires FsUtil
+%requires HttpServer
+%requires RestHandler
+%requires ../../TestInterpreter.qm
+%try-module python
+%define NoPython
+%endtry
+%try-module jni
+%define NoJni
+%endtry
+
+%exec-class RestHandlerActionsTest
+
+#! records the names of the methods that were run
+class Runs {
+    public {
+        static list<string> runs;
+        static Mutex lck();
+    }
+
+    static add(string name) {
+        AutoLock al(lck);
+        runs += name;
+    }
+
+    static list<string> take() {
+        AutoLock al(lck);
+        list<string> rv = runs ?? ();
+        runs = ();
+        return rv;
+    }
+}
+
+hash<HttpHandlerResponseInfo> sub ran(string name) {
+    Runs::add(name);
+    return RestHandler::makeResponse(200, name);
+}
+
+list<string> sub take_runs() {
+    return Runs::take();
+}
+
+hashdecl CodeBodyInfo {
+    int code;
+    auto body;
+}
+
+hashdecl OwnResponseInfo inherits HttpHandlerResponseInfo {
+    *string note;
+}
+
+#! a hashdecl with members that a response does not have, but with a code
+hashdecl CodeNoteInfo inherits CodeBodyInfo {
+    *string note;
+}
+
+hashdecl ItemInfo {
+    *string item;
+}
+
+#! every kind of declared return type
+class TypesRestClass inherits AbstractRestClass {
+    string name() {
+        return "types";
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return ran("get");
+    }
+
+    # types that can hold a response
+    auto getAuto(hash<auto> cx, *hash<auto> ah) {
+        return ran("getAuto");
+    }
+    any getAny(hash<auto> cx, *hash<auto> ah) {
+        return ran("getAny");
+    }
+    hash<auto> getHashAuto(hash<auto> cx, *hash<auto> ah) {
+        return {"code": 200, "body": ran("getHashAuto").body};
+    }
+    *hash<auto> getHashOrNothing(hash<auto> cx, *hash<auto> ah) {
+        return ran("getHashOrNothing");
+    }
+    hash<string, int> getHashInt(hash<auto> cx, *hash<auto> ah) {
+        ran("getHashInt");
+        return {"code": 204};
+    }
+    hash<HttpResponseInfo> getServerResponse(hash<auto> cx, *hash<auto> ah) {
+        return <HttpResponseInfo>{"code": 200, "body": ran("getServerResponse").body};
+    }
+    hash<CodeBodyInfo> getCodeBody(hash<auto> cx, *hash<auto> ah) {
+        return <CodeBodyInfo>{"code": 200, "body": ran("getCodeBody").body};
+    }
+    hash<CodeNoteInfo> getCodeNote(hash<auto> cx, *hash<auto> ah) {
+        return <CodeNoteInfo>{"code": 200, "body": ran("getCodeNote").body};
+    }
+    hash<OwnResponseInfo> getOwnResponse(hash<auto> cx, *hash<auto> ah) {
+        return <OwnResponseInfo>{"code": 200, "body": ran("getOwnResponse").body};
+    }
+    *union<string, hash<auto>> getUnion(hash<auto> cx, *hash<auto> ah) {
+        return ran("getUnion");
+    }
+
+    # types that can never hold one
+    getUndeclared(hash<auto> cx, *hash<auto> ah) {
+        ran("getUndeclared");
+    }
+    nothing getNothing(hash<auto> cx, *hash<auto> ah) {
+        ran("getNothing");
+    }
+    string getString(hash<auto> cx, *hash<auto> ah) {
+        return ran("getString").body;
+    }
+    *string getStringOrNothing(hash<auto> cx, *hash<auto> ah) {
+        return ran("getStringOrNothing").body;
+    }
+    int getInt(hash<auto> cx, *hash<auto> ah) {
+        return ran("getInt").code;
+    }
+    list<auto> getList(hash<auto> cx, *hash<auto> ah) {
+        return (ran("getList"),);
+    }
+    softlist<auto> getSoftList(hash<auto> cx, *hash<auto> ah) {
+        return ran("getSoftList");
+    }
+    Mutex getObject(hash<auto> cx, *hash<auto> ah) {
+        ran("getObject");
+        return new Mutex();
+    }
+    union<string, int> getScalarUnion(hash<auto> cx, *hash<auto> ah) {
+        return ran("getScalarUnion").body;
+    }
+    hash<ItemInfo> getItem(hash<auto> cx, *hash<auto> ah) {
+        return <ItemInfo>{"item": ran("getItem").body};
+    }
+}
+
+const TypesActions = ("Auto", "Any", "HashAuto", "HashOrNothing", "HashInt", "ServerResponse", "CodeBody",
+    "CodeNote", "OwnResponse", "Union");
+const TypesNoActions = ("Undeclared", "Nothing", "String", "StringOrNothing", "Int", "List", "SoftList", "Object",
+    "ScalarUnion", "Item");
+
+class AccessBase inherits AbstractRestClass {
+    private hash<HttpHandlerResponseInfo> getInheritedPrivate(hash<auto> cx, *hash<auto> ah) {
+        return ran("getInheritedPrivate");
+    }
+    private:internal hash<HttpHandlerResponseInfo> getInheritedInternal(hash<auto> cx, *hash<auto> ah) {
+        return ran("getInheritedInternal");
+    }
+    hash<HttpHandlerResponseInfo> getInheritedPublic(hash<auto> cx, *hash<auto> ah) {
+        return ran("getInheritedPublic");
+    }
+}
+
+class Helper {
+    hash<HttpHandlerResponseInfo> getHelped(hash<auto> cx, *hash<auto> ah) {
+        return ran("getHelped");
+    }
+}
+
+#! every kind of access; no plain GET method that can be called
+class AccessRestClass inherits AccessBase, private Helper {
+    string name() {
+        return "access";
+    }
+
+    private hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return ran("get");
+    }
+    hash<HttpHandlerResponseInfo> put(hash<auto> cx, *hash<auto> ah) {
+        return ran("put");
+    }
+    private hash<HttpHandlerResponseInfo> getPrivate(hash<auto> cx, *hash<auto> ah) {
+        return ran("getPrivate");
+    }
+    private:internal hash<HttpHandlerResponseInfo> getInternal(hash<auto> cx, *hash<auto> ah) {
+        return ran("getInternal");
+    }
+    static hash<HttpHandlerResponseInfo> getStatic(hash<auto> cx, *hash<auto> ah) {
+        return ran("getStatic");
+    }
+    # the only method of the name that is an action is for another HTTP method
+    string getMixed(hash<auto> cx, *hash<auto> ah) {
+        return ran("getMixed").body;
+    }
+    hash<HttpHandlerResponseInfo> putMixed(hash<auto> cx, *hash<auto> ah) {
+        return ran("putMixed");
+    }
+    private hash<HttpHandlerResponseInfo> postMixed(hash<auto> cx, *hash<auto> ah) {
+        return ran("postMixed");
+    }
+}
+
+#! variants of a method
+class VariantsRestClass inherits AbstractRestClass {
+    string name() {
+        return "variants";
+    }
+
+    # the variant for a request returns a response, the helper something else
+    string getFirst(int i) {
+        return ran("getFirst(int)").body;
+    }
+    hash<HttpHandlerResponseInfo> getFirst(hash<auto> cx, *hash<auto> ah) {
+        return ran("getFirst");
+    }
+
+    # only the helper returns what could be a response
+    hash<auto> getSecond(string str) {
+        return ran("getSecond(string)");
+    }
+    string getSecond(hash<auto> cx, *hash<auto> ah) {
+        return ran("getSecond").body;
+    }
+
+    # the public variant is no action
+    private hash<HttpHandlerResponseInfo> getThird(hash<auto> cx, *hash<auto> ah) {
+        return ran("getThird");
+    }
+    string getThird(int i) {
+        return ran("getThird(int)").body;
+    }
+}
+
+#! every kind of parameters
+class ParamsRestClass inherits AbstractRestClass {
+    string name() {
+        return "params";
+    }
+
+    # can be called with the arguments of a request
+    hash<HttpHandlerResponseInfo> getAny(auto cx, auto ah) {
+        return ran("getAny");
+    }
+    hash<HttpHandlerResponseInfo> getAll(...) {
+        return ran("getAll");
+    }
+    hash<HttpHandlerResponseInfo> getRest(hash<auto> cx, ...) {
+        return ran("getRest");
+    }
+    hash<HttpHandlerResponseInfo> getStrings(hash<auto> cx, *hash<string, string> ah) {
+        return ran("getStrings");
+    }
+    hash<HttpHandlerResponseInfo> getSoftArgs(hash<auto> cx, softlist<auto> ah) {
+        return ran("getSoftArgs");
+    }
+    hash<HttpHandlerResponseInfo> getThirdAny(hash<auto> cx, *hash<auto> ah, auto x) {
+        return ran("getThirdAny");
+    }
+    hash<HttpHandlerResponseInfo> getThirdOptional(hash<auto> cx, *hash<auto> ah, *string x) {
+        return ran("getThirdOptional");
+    }
+    hash<HttpHandlerResponseInfo> getThirdDefault(hash<auto> cx, *hash<auto> ah, string x = get_default()) {
+        return ran("getThirdDefault");
+    }
+
+    # can be called only with some requests
+    hash<HttpHandlerResponseInfo> getContext(hash<auto> cx) {
+        return ran("getContext");
+    }
+    hash<HttpHandlerResponseInfo> getUnionContext(union<int, hash<auto>> cx) {
+        return ran("getUnionContext");
+    }
+    hash<HttpHandlerResponseInfo> getSecondOptional(hash<auto> cx, *string x) {
+        return ran("getSecondOptional");
+    }
+    hash<HttpHandlerResponseInfo> getSecondDefault(hash<auto> cx, string x = get_default()) {
+        return ran("getSecondDefault");
+    }
+    hash<HttpHandlerResponseInfo> getArguments(hash<auto> cx, hash<auto> ah) {
+        return ran("getArguments");
+    }
+
+    # can never be called with a request
+    hash<HttpHandlerResponseInfo> getNumber(int i) {
+        return ran("getNumber");
+    }
+    hash<HttpHandlerResponseInfo> getNumberDefault(int i = 1) {
+        return ran("getNumberDefault");
+    }
+    hash<HttpHandlerResponseInfo> getSoftNumber(softint i) {
+        return ran("getSoftNumber");
+    }
+    hash<HttpHandlerResponseInfo> getObject(object o) {
+        return ran("getObject");
+    }
+    hash<HttpHandlerResponseInfo> getList(list<auto> l) {
+        return ran("getList");
+    }
+    hash<HttpHandlerResponseInfo> getSoftStrings(softlist<string> l) {
+        return ran("getSoftStrings");
+    }
+    hash<HttpHandlerResponseInfo> getScalars(union<int, string> x) {
+        return ran("getScalars");
+    }
+    hash<HttpHandlerResponseInfo> getSecondList(hash<auto> cx, list<hash<auto>> l) {
+        return ran("getSecondList");
+    }
+    hash<HttpHandlerResponseInfo> getSecondScalars(hash<auto> cx, union<int, string> x) {
+        return ran("getSecondScalars");
+    }
+    hash<HttpHandlerResponseInfo> getSecondString(hash<auto> cx, string x) {
+        return ran("getSecondString");
+    }
+    hash<HttpHandlerResponseInfo> getThirdString(hash<auto> cx, *hash<auto> ah, string x) {
+        return ran("getThirdString");
+    }
+    hash<HttpHandlerResponseInfo> getThirdHash(hash<auto> cx, *hash<auto> ah, hash<auto> x, ...) {
+        return ran("getThirdHash");
+    }
+}
+
+const ParamsActions = ("Any", "All", "Rest", "Strings", "SoftArgs", "ThirdAny", "ThirdOptional", "ThirdDefault");
+const ParamsNoArgsActions = ("Context", "UnionContext", "SecondOptional", "SecondDefault");
+const ParamsNoActions = ("Number", "NumberDefault", "SoftNumber", "Object", "List", "SoftStrings", "Scalars",
+    "SecondList", "SecondScalars", "SecondString", "ThirdString", "ThirdHash");
+
+#! the value of a default argument, which is only evaluated for a call
+string sub get_default() {
+    Runs::add("default");
+    return "default";
+}
+
+hashdecl NeededArgsInfo {
+    string a;
+    *string action;
+}
+
+hashdecl OptionalArgsInfo {
+    *string c;
+    *string action;
+}
+
+hashdecl DefaultArgsInfo {
+    string b = "default";
+    *string action;
+}
+
+#! the context of an internal request
+hashdecl ContextInfo {
+    *hash<auto> hdr;
+    *hash<auto> url;
+    auto body;
+    *string rest_action_method;
+    auto arg_path;
+    auto socketobject;
+}
+
+#! methods whose parameters take only hashes of certain types
+class TypedParamsRestClass inherits AbstractRestClass {
+    string name() {
+        return "typed";
+    }
+
+    # the arguments
+    hash<HttpHandlerResponseInfo> getNeeded(hash<auto> cx, hash<NeededArgsInfo> ah) {
+        return ran("getNeeded");
+    }
+    hash<HttpHandlerResponseInfo> getNeededOrNothing(hash<auto> cx, *hash<NeededArgsInfo> ah) {
+        return ran("getNeededOrNothing");
+    }
+    hash<HttpHandlerResponseInfo> getNeededUnion(hash<auto> cx, union<int, hash<NeededArgsInfo>> ah) {
+        return ran("getNeededUnion");
+    }
+    hash<HttpHandlerResponseInfo> getNeededList(hash<auto> cx, softlist<hash<NeededArgsInfo>> ah) {
+        return ran("getNeededList");
+    }
+    hash<HttpHandlerResponseInfo> getOptional(hash<auto> cx, hash<OptionalArgsInfo> ah) {
+        return ran("getOptional");
+    }
+    hash<HttpHandlerResponseInfo> getDefaults(hash<auto> cx, hash<DefaultArgsInfo> ah) {
+        return ran("getDefaults");
+    }
+    hash<HttpHandlerResponseInfo> getIntegers(hash<auto> cx, hash<string, int> ah) {
+        return ran("getIntegers");
+    }
+    hash<HttpHandlerResponseInfo> getStrings(hash<auto> cx, hash<string, string> ah) {
+        return ran("getStrings");
+    }
+
+    # the context
+    hash<HttpHandlerResponseInfo> getContext(hash<ContextInfo> cx, *hash<auto> ah) {
+        return ran("getContext");
+    }
+    hash<HttpHandlerResponseInfo> getContextOrNothing(*hash<ContextInfo> cx, *hash<auto> ah) {
+        return ran("getContextOrNothing");
+    }
+    hash<HttpHandlerResponseInfo> getContextUnion(union<int, hash<ContextInfo>> cx, *hash<auto> ah) {
+        return ran("getContextUnion");
+    }
+    hash<HttpHandlerResponseInfo> getContextList(softlist<hash<ContextInfo>> cx, *hash<auto> ah) {
+        return ran("getContextList");
+    }
+    hash<HttpHandlerResponseInfo> getStringContext(hash<string, string> cx, *hash<auto> ah) {
+        return ran("getStringContext");
+    }
+}
+
+#! gives its methods a context and arguments of its own types
+class OwnTypesRestClass inherits TypedParamsRestClass {
+    string name() {
+        return "own";
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        hash<ContextInfo> own_cx();
+        map own_cx{$1.key} = $1.value, cx.pairIterator();
+        *hash<auto> own = args;
+        if (args.a) {
+            own = <NeededArgsInfo>{"a": args.a};
+        } else if (args.b) {
+            own = <DefaultArgsInfo>{"b": args.b};
+        } else if (args.c) {
+            own = <OptionalArgsInfo>{"c": args.c};
+        }
+        return AbstractRestClass::handleRequest(listener, rh, s, cl, mn, own_cx, own);
+    }
+}
+
+typedef ContextType = hash<auto>;
+typedef ArgumentsType = *hash<auto>;
+typedef ResponseType = hash<HttpHandlerResponseInfo>;
+typedef TextType = string;
+typedef ConverterType = code<auto (hash<auto>)>;
+
+#! typedefs and code types
+class TypedefRestClass inherits AbstractRestClass {
+    string name() {
+        return "typedef";
+    }
+
+    ResponseType getResponse(ContextType cx, ArgumentsType ah) {
+        return ran("getResponse");
+    }
+    TextType getText(ContextType cx, ArgumentsType ah) {
+        return ran("getText").body;
+    }
+    ResponseType getTextContext(TextType cx) {
+        return ran("getTextContext");
+    }
+    ResponseType getConverterContext(ConverterType cx, ArgumentsType ah) {
+        return ran("getConverterContext");
+    }
+    ConverterType getConverter(ContextType cx, ArgumentsType ah) {
+        ran("getConverter");
+        return auto sub (hash<auto> h) { return h; };
+    }
+}
+
+#! a generic class: reflection does not give the type that the type parameter has in the class of an object
+class GenericRestClass<T> inherits AbstractRestClass {
+    string name() {
+        return "generic";
+    }
+
+    hash<HttpHandlerResponseInfo> getContext(T cx, *hash<auto> ah) {
+        return ran("getContext");
+    }
+    hash<HttpHandlerResponseInfo> getContextList(softlist<T> cx, *hash<auto> ah) {
+        return ran("getContextList");
+    }
+    hash<HttpHandlerResponseInfo> getArguments(hash<auto> cx, T ah) {
+        return ran("getArguments");
+    }
+    T getValue(hash<auto> cx, *hash<auto> ah) {
+        return {"code": 200, "body": ran("getValue").body};
+    }
+    *T getOptionalValue(hash<auto> cx, *hash<auto> ah) {
+        return {"code": 200, "body": ran("getOptionalValue").body};
+    }
+    hash<HttpHandlerResponseInfo> getUnionContext(union<int, T> cx, *hash<auto> ah) {
+        return ran("getUnionContext");
+    }
+    union<int, T> getUnionValue(hash<auto> cx, *hash<auto> ah) {
+        return {"code": 200, "body": ran("getUnionValue").body};
+    }
+
+    # no actions
+    getUndeclared(hash<auto> cx, *hash<auto> ah) {
+        ran("getUndeclared");
+    }
+    string getText(T cx, *hash<auto> ah) {
+        return ran("getText").body;
+    }
+    softlist<T> getList(hash<auto> cx, *hash<auto> ah) {
+        return ran("getList");
+    }
+    hash<HttpHandlerResponseInfo> getNumber(int i, T ah) {
+        return ran("getNumber");
+    }
+    private T getPrivate(T cx, *hash<auto> ah) {
+        return {"code": 200, "body": ran("getPrivate").body};
+    }
+}
+
+#! type parameters that accept no value or values of any type
+class GenericAutoRestClass inherits GenericRestClass<auto> {
+    string name() {
+        return "auto";
+    }
+}
+
+class GenericPartsRestClass<T> inherits AbstractRestClass {
+    string name() {
+        return "parts";
+    }
+
+    hash<HttpHandlerResponseInfo> getHashContext(hash<string, T> cx, *hash<auto> ah) {
+        return ran("getHashContext");
+    }
+    hash<HttpHandlerResponseInfo> getThird(hash<auto> cx, *hash<auto> ah, T x) {
+        return ran("getThird");
+    }
+    hash<string, T> getHashValue(hash<auto> cx, *hash<auto> ah) {
+        return {"code": 200, "body": ran("getHashValue").body};
+    }
+}
+
+class GenericTextRestClass<T> inherits AbstractRestClass {
+    string name() {
+        return "text";
+    }
+
+    T getValue(hash<auto> cx, *hash<auto> ah) {
+        return ran("getValue").body;
+    }
+}
+
+#! a generic handler that reimplements a hook of its base class
+class GenericRestHandler<T> inherits RestHandler {
+    T getStatus(T cx, *hash<auto> ah) {
+        return {"code": 200, "body": ran("getStatus").body};
+    }
+    T getRestSchemaValidator(T cx, *hash<auto> ah, *int x) {
+        return {"code": 200, "body": ran("getRestSchemaValidator").body};
+    }
+    private T getPrivate(T cx, *hash<auto> ah) {
+        return {"code": 200, "body": ran("getPrivate").body};
+    }
+}
+
+#! code with a REST class and a handler, for a Program
+const PrivilegeClasses = "%requires HttpServer
+%requires RestHandler
+class PrivilegeRestClass inherits AbstractRestClass {
+    string name() { return \"c\"; }
+    hash<auto> r(string v) { return {\"code\": 200, \"body\": v}; }
+    hash<auto> getPlain(hash<auto> cx, *hash<auto> ah) { return r(\"plain\"); }
+    hash<auto> getDefault(hash<auto> cx, *hash<auto> ah, string x = \"x\") { return r(\"default\"); }
+    hash<auto> getSecondDefault(hash<auto> cx, string x = \"x\") { return r(\"secondDefault\"); }
+    hash<auto> getThirdString(hash<auto> cx, *hash<auto> ah, string x) { return r(\"thirdString\"); }
+    private hash<auto> getPrivate(hash<auto> cx, *hash<auto> ah, string x = \"x\") { return r(\"private\"); }
+    string getText(hash<auto> cx, *hash<auto> ah) { return \"text\"; }
+    string getTextDefault(hash<auto> cx, *hash<auto> ah, string x = \"x\") { return \"textDefault\"; }
+    hash<auto> getNumber(int i = 1) { return r(\"number\"); }
+    hash<auto> getWord(string word = \"default-text\", ...) { return r(\"word\"); }
+}
+class PrivilegeHandler inherits RestHandler {
+    constructor() { addClass(new PrivilegeRestClass()); }
+    hash<auto> getStatus(hash<auto> cx, *hash<auto> ah, int i = 1) { return {\"code\": 200, \"body\": \"status\"}; }
+    # a hook of the base class
+    hash<auto> getRestSchemaValidator(hash<auto> cx, *hash<auto> ah, string x = \"x\") {
+        return {\"code\": 200, \"body\": \"restSchemaValidator\"};
+    }
+}
+object sub get_class() { return new PrivilegeRestClass(); }
+object sub get_handler() { return new PrivilegeHandler(); }
+auto sub request(object obj, string path) {
+    RestHandler h();
+    h.addClass(obj);
+    try {
+        return h.handleExternalRequest(\"GET\", path);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.arg ?? ex.err;
+    }
+}
+";
+
+#! code that makes requests, for a Program that loads RestHandler
+const PrivilegeLoader = "%requires HttpServer
+%requires RestHandler
+class LoaderHandler inherits RestHandler {
+    public { list<string> reasons = (); }
+    logDebug(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        if (msg =~ /no REST action/) { reasons += msg; }
+    }
+}
+class Loader {
+    public { RestHandler h; HttpServer s(); int port; }
+    constructor(*object cls, *object handler) {
+        h = handler ?? new LoaderHandler();
+        if (cls) { h.addClass(cls); }
+        s.setDefaultHandler(\"rest\", h);
+        port = s.addListener(<HttpListenerOptionInfo>{\"node\": \"127.0.0.1\", \"service\": 0}).port;
+    }
+    stop() { s.stop(); }
+    auto http(string path) {
+        HTTPClient c({\"url\": \"http://127.0.0.1:\" + port, \"timeout\": 30s, \"error_passthru\": True});
+        hash<auto> info;
+        return c.send(NOTHING, \"GET\", \"/\" + path, {\"Accept\": \"*/*\", \"Connection\": \"close\"}, True,
+            \\info).status_code;
+    }
+    auto internal(string path) {
+        try {
+            return h.handleExternalRequest(\"GET\", path);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.arg ?? ex.err;
+        }
+    }
+}
+object sub get_loader(*object cls, *object handler) { return new Loader(cls, handler); }
+";
+
+#! a REST class with a builtin class as second base class
+class ClientRestClass inherits AbstractRestClass, HTTPClient {
+    string name() {
+        return "client";
+    }
+
+    hash<HttpHandlerResponseInfo> getOwn(hash<auto> cx, *hash<auto> ah) {
+        return ran("getOwn");
+    }
+}
+
+#! a REST class with a class of the module RestSchemaValidator as second base class
+class ValidatorRestClass inherits AbstractRestClass, NullRestSchemaValidator {
+    string name() {
+        return "validator";
+    }
+
+    hash<HttpHandlerResponseInfo> getOwn(hash<auto> cx, *hash<auto> ah) {
+        return ran("getOwn");
+    }
+}
+
+#! a class that answers for names that no method has
+class GateRestClass inherits AbstractRestClass {
+    string name() {
+        return "gate";
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return ran("get");
+    }
+
+    string getText(hash<auto> cx, *hash<auto> ah) {
+        return ran("getText").body;
+    }
+
+    auto methodGate(string method, auto cx, auto ah) {
+        # there is no stream handler
+        if (method =~ /^stream/) {
+            throw "METHOD-DOES-NOT-EXIST", method;
+        }
+        return ran("gate:" + method);
+    }
+}
+
+class TextStream inherits AbstractRestStreamRequestHandler {
+    private {
+        string text;
+    }
+
+    constructor(string text, hash<auto> cx, *hash<auto> ah) : AbstractRestStreamRequestHandler(cx, ah) {
+        self.text = text;
+    }
+
+    hash<HttpHandlerResponseInfo> getResponseHeaderMessageImpl() {
+        return <HttpHandlerResponseInfo>{"code": 200, "body": text};
+    }
+
+    nothing recvImpl(hash<auto> v) {
+    }
+
+    auto sendImpl() {
+    }
+}
+
+class StreamRestClass inherits AbstractRestClass {
+    string name() {
+        return "stream";
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return ran("get");
+    }
+    AbstractRestStreamRequestHandler streamGet(hash<auto> cx, *hash<auto> ah) {
+        ran("streamGet");
+        return new TextStream("streamGet", cx, ah);
+    }
+
+    # an action with a stream handler that is used
+    hash<HttpHandlerResponseInfo> getData(hash<auto> cx, *hash<auto> ah) {
+        return ran("getData");
+    }
+    TextStream streamGetData(hash<auto> cx, *hash<auto> ah) {
+        ran("streamGetData");
+        return new TextStream("streamGetData", cx, ah);
+    }
+
+    # actions whose stream methods are no stream handlers
+    hash<HttpHandlerResponseInfo> getHidden(hash<auto> cx, *hash<auto> ah) {
+        return ran("getHidden");
+    }
+    private AbstractRestStreamRequestHandler streamGetHidden(hash<auto> cx, *hash<auto> ah) {
+        ran("streamGetHidden");
+        return new TextStream("streamGetHidden", cx, ah);
+    }
+    hash<HttpHandlerResponseInfo> getCount(hash<auto> cx, *hash<auto> ah) {
+        return ran("getCount");
+    }
+    int streamGetCount(hash<auto> cx, *hash<auto> ah) {
+        ran("streamGetCount");
+        return 1;
+    }
+}
+
+#! a REST class can have actions with names that only a base class of the handler declares
+class NamesRestClass inherits AbstractRestClass {
+    string name() {
+        return "names";
+    }
+
+    hash<HttpHandlerResponseInfo> getRestClassContext(hash<auto> cx, *hash<auto> ah) {
+        return ran("getRestClassContext");
+    }
+    hash<HttpHandlerResponseInfo> getArgs(hash<auto> cx, *hash<auto> ah) {
+        return ran("getArgs");
+    }
+}
+
+class ActionsRestHandler inherits RestHandler {
+    public {
+        list<string> messages;
+    }
+
+    constructor() {
+        addClass(new TypesRestClass());
+        addClass(new AccessRestClass());
+        addClass(new VariantsRestClass());
+        addClass(new GateRestClass());
+        addClass(new StreamRestClass());
+        addClass(new NamesRestClass());
+        addClass(new ParamsRestClass());
+        addClass(new ClientRestClass());
+    }
+
+    # actions of the handler itself
+    hash<HttpHandlerResponseInfo> getStatus(hash<auto> cx, *hash<auto> ah) {
+        return ran("getStatus");
+    }
+    string getVersion(hash<auto> cx, *hash<auto> ah) {
+        return ran("getVersion").body;
+    }
+
+    # the name of a private:internal method of the base class, which clashes with nothing
+    hash<HttpHandlerResponseInfo> getRequestPath(hash<auto> cx, *hash<auto> ah) {
+        return ran("getRequestPath");
+    }
+
+    logDebug(string fmt, ...) {
+        AutoLock al(Runs::lck);
+        messages += vsprintf(fmt, argv);
+    }
+
+    list<string> takeReasons() {
+        AutoLock al(Runs::lck);
+        list<string> rv = map $1.substr(26), messages, $1.equalPartial("REST DBG: no REST action: ");
+        messages = ();
+        return rv;
+    }
+}
+
+class RestHandlerActionsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ActionsRestHandler handler();
+        int port;
+    }
+
+    constructor() : QUnit::Test("RestHandlerActionsTest", "1.0", \ARGV) {
+        addTestCase("return types", \returnTypeTest());
+        addTestCase("private method", \privateTest());
+        addTestCase("private:internal method", \internalTest());
+        addTestCase("inherited private method", \inheritedPrivateTest());
+        addTestCase("public static method", \staticTest());
+        addTestCase("inherited public method", \inheritedPublicTest());
+        addTestCase("undeclared return type", \undeclaredTest());
+        addTestCase("other HTTP methods", \otherMethodsTest());
+        addTestCase("variants", \variantsTest());
+        addTestCase("parameters", \paramsTest());
+        addTestCase("parameters with types of hashes", \typedParamsTest());
+        addTestCase("typedefs and code types", \typedefTest());
+        addTestCase("generic class", \genericTest());
+        addTestCase("class of a Program with more privileges", \privilegeTest());
+        addTestCase("handler of a Program with more privileges", \privilegeHandlerTest());
+        addTestCase("first request with fewer privileges", \privilegeOrderTest());
+        addTestCase("restricted Program", \restrictedTest());
+        addTestCase("builtin class as second base class", \builtinBaseTest());
+        addTestCase("methodGate()", \gateTest());
+        addTestCase("stream handlers", \streamTest());
+        addTestCase("the handler's own actions", \handlerTest());
+        addTestCase("names of base classes", \baseNamesTest());
+        addTestCase("base classes of all classes of the library", \familyTest());
+        addTestCase("reimplemented names of base classes", \reimplementedTest());
+        addTestCase("names in a REST class", \namesTest());
+        addTestCase("internal requests", \internalRequestTest());
+        addTestCase("classes of one name", \sameNameTest());
+        addTestCase("concurrent first requests", \concurrentTest());
+        addTestCase("old-style code", \oldStyleTest());
+        addTestCase("class in Python", \pythonTest());
+        addTestCase("class in Java", \javaTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer();
+        server.setDefaultHandler("rest", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+        delete server;
+    }
+
+    #! makes a request; returns the status code and the text of the body
+    private hash<auto> call(string method, string path) {
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "timeout": 30s, "error_passthru": True});
+        hash<auto> info;
+        hash<auto> h = client.send(NOTHING, method, "/" + path, {"Accept": "*/*", "Connection": "close"}, True,
+            \info);
+        return {"code": h.status_code, "body": h.body ? h.body.toString() : ""} + (h.allow ? {"allow": h.allow} : {});
+    }
+
+    #! an action is called with its name in the path and as an argument
+    private checkAction(string cls, string action, *string text, int code = 200) {
+        take_runs();
+        foreach string path in (cls + "/" + action, cls + "?action=" + action) {
+            hash<auto> h = call("GET", path);
+            assertEq(code, h.code, path);
+            assertRegex(text ?? ("get" + action), h.body, path);
+            assertEq((text ?? ("get" + action),), take_runs(), path);
+        }
+    }
+
+    #! a name that is no action is answered like an unknown name and nothing is run
+    private checkNoAction(string cls, string action, string method = "GET") {
+        take_runs();
+        string unknown = "UnknownName";
+        string prefix = cls ? cls + "/" : "";
+        hash<auto> h = call(method, prefix + action);
+        hash<auto> u = call(method, prefix + unknown);
+        assertEq(404, h.code, prefix + action);
+        assertEq(replace(u.body, unknown, action), h.body, prefix + action);
+        h = call(method, cls + "?action=" + action);
+        u = call(method, cls + "?action=" + unknown);
+        assertEq(501, h.code, cls + "?action=" + action);
+        assertEq(replace(u.body, unknown, action), h.body, cls + "?action=" + action);
+        assertEq((), take_runs(), cls + " " + action);
+        # and it is not in the list of known names
+        u = call(method, prefix + unknown);
+        assertEq(-1, u.body.lwr().find("\"" + action.lwr() + "\\\""), cls + " " + action);
+        assertEq(-1, u.body.lwr().find("\"" + action.lwr() + "\""), cls + " " + action);
+    }
+
+    returnTypeTest() {
+        foreach string action in (TypesActions) {
+            if (action == "HashInt") {
+                take_runs();
+                assertEq(204, call("GET", "types/HashInt").code);
+                assertEq(("getHashInt",), take_runs());
+                continue;
+            }
+            checkAction("types", action);
+        }
+        foreach string action in (TypesNoActions) {
+            checkNoAction("types", action);
+        }
+        # each refusal gives its reason in a debug message
+        handler.takeReasons();
+        call("GET", "types/string");
+        assertEq(("the return type of method TypesRestClass::getString() can never be a response: string",),
+            handler.takeReasons());
+        # an unknown name and an action give none
+        call("GET", "types/nothingThere");
+        call("GET", "types/auto");
+        assertEq((), handler.takeReasons());
+    }
+
+    undeclaredTest() {
+        checkNoAction("types", "Undeclared");
+        handler.takeReasons();
+        call("GET", "types/undeclared");
+        assertEq(("the return type of method TypesRestClass::getUndeclared() can never be a response: nothing",),
+            handler.takeReasons());
+        call("GET", "types?action=undeclared");
+        assertEq(("the return type of method TypesRestClass::getUndeclared() can never be a response: nothing",),
+            handler.takeReasons());
+    }
+
+    privateTest() {
+        checkNoAction("access", "Private");
+        handler.takeReasons();
+        call("GET", "access/private");
+        assertEq(("method AccessRestClass::getPrivate() is private",), handler.takeReasons());
+        call("GET", "access?action=private");
+        assertEq(("method AccessRestClass::getPrivate() is private",), handler.takeReasons());
+        # a private plain method
+        take_runs();
+        assertEq(405, call("GET", "access").code);
+        assertEq((), take_runs());
+        assertEq(200, call("PUT", "access").code);
+        assertEq(("put",), take_runs());
+    }
+
+    internalTest() {
+        checkNoAction("access", "Internal");
+        checkNoAction("access", "InheritedInternal");
+    }
+
+    inheritedPrivateTest() {
+        checkNoAction("access", "InheritedPrivate");
+        handler.takeReasons();
+        call("GET", "access/inheritedPrivate");
+        assertEq(("method AccessBase::getInheritedPrivate() is private",), handler.takeReasons());
+        # a public method of a class that is inherited privately
+        checkNoAction("access", "Helped");
+    }
+
+    staticTest() {
+        checkAction("access", "Static");
+    }
+
+    inheritedPublicTest() {
+        checkAction("access", "InheritedPublic");
+    }
+
+    otherMethodsTest() {
+        take_runs();
+        # only putMixed() is an action
+        foreach string method in ("GET", "POST") {
+            hash<auto> h = call(method, "access?action=mixed");
+            assertEq(405, h.code, method);
+            assertEq("PUT", h.allow, method);
+            assertRegex("available methods: PUT\\b", h.body, method);
+            assertEq(404, call(method, "access/mixed").code, method);
+        }
+        assertEq((), take_runs());
+        assertEq(200, call("PUT", "access?action=mixed").code);
+        assertEq(200, call("PUT", "access/mixed").code);
+        assertEq(("putMixed", "putMixed"), take_runs());
+    }
+
+    variantsTest() {
+        checkAction("variants", "First");
+        checkNoAction("variants", "Second");
+        # the reason names the return type of the variant for a request
+        handler.takeReasons();
+        call("GET", "variants/second");
+        assertEq(("the return type of method VariantsRestClass::getSecond() can never be a response: string",),
+            handler.takeReasons());
+        checkNoAction("variants", "Third");
+    }
+
+    paramsTest() {
+        foreach string action in (ParamsActions) {
+            if (action == "ThirdDefault") {
+                continue;
+            }
+            checkAction("params", action);
+        }
+        # the default argument is evaluated once for each call and not to find out if the method is an action
+        take_runs();
+        assertEq(200, call("GET", "params/thirdDefault").code);
+        assertEq(("default", "getThirdDefault"), take_runs());
+
+        foreach string action in (ParamsNoArgsActions) {
+            hash<auto> h = call("GET", "params/" + action);
+            assertEq(200, h.code, action);
+            assertRegex("get" + action, h.body, action);
+            assertEq("get" + action, take_runs().last(), action);
+        }
+        # arguments that must be given
+        assertEq(200, call("GET", "params/arguments?a=1").code);
+        assertEq(("getArguments",), take_runs());
+
+        foreach string action in (ParamsNoActions) {
+            checkNoAction("params", action);
+        }
+        handler.takeReasons();
+        call("GET", "params/number");
+        call("GET", "params?action=thirdString");
+        assertEq(("method ParamsRestClass::getNumber() cannot take the arguments of a request: (int i)",
+            "method ParamsRestClass::getThirdString() cannot take the arguments of a request: "
+            "(hash<auto> cx, *hash<auto> ah, string x)"), handler.takeReasons());
+    }
+
+    #! returns the answer of an internal request or the code of its error
+    private auto requestError(object h, string path, *hash<auto> args) {
+        try {
+            return h.handleExternalRequest("GET", path, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! a method that takes only hashes of a certain type is an action, as there can be requests that it takes
+    typedParamsTest() {
+        RestHandler h();
+        h.addClass(new TypedParamsRestClass());
+        h.addClass(new OwnTypesRestClass());
+        foreach string name in ("needed", "neededOrNothing", "neededUnion", "neededList") {
+            string method = "get" + name[0].upr() + name[1..];
+            assertEq(method, requestError(h, "own/" + name + "?a=1"), name);
+            # not an unknown name, also if the arguments have the wrong type
+            assertEq("RUNTIME-OVERLOAD-ERROR", requestError(h, "own/" + name + "?b=1"), name);
+            assertEq("RUNTIME-OVERLOAD-ERROR", requestError(h, "typed/" + name + "?a=1"), name);
+        }
+        assertEq("getNeededOrNothing", requestError(h, "typed/neededOrNothing"));
+        assertEq("getNeededList", requestError(h, "typed/neededList"));
+        assertEq("getDefaults", requestError(h, "own/defaults?b=1"));
+        assertEq("RUNTIME-OVERLOAD-ERROR", requestError(h, "typed/defaults?b=1"));
+        assertEq("getOptional", requestError(h, "own/optional?c=1"));
+        assertEq("RUNTIME-OVERLOAD-ERROR", requestError(h, "typed/optional?c=1"));
+        assertEq("getIntegers", requestError(h, "typed/integers", {"n": 1}));
+        assertEq("RUNTIME-OVERLOAD-ERROR", requestError(h, "typed/integers?n=1"));
+        assertEq("getStrings", requestError(h, "typed/strings?n=1"));
+        assertEq("RUNTIME-OVERLOAD-ERROR", requestError(h, "typed/strings", {"n": 1}));
+        foreach string name in ("context", "contextOrNothing", "contextUnion", "contextList") {
+            string method = "get" + name[0].upr() + name[1..];
+            assertEq(method, requestError(h, "own/" + name), name);
+            assertEq("RUNTIME-OVERLOAD-ERROR", requestError(h, "typed/" + name), name);
+        }
+        assertEq("RUNTIME-OVERLOAD-ERROR", requestError(h, "typed/stringContext"));
+        assertEq("REST-ERROR", requestError(h, "typed/unknown"));
+        assertEq("REST-ERROR", requestError(h, "own/unknown"));
+        take_runs();
+    }
+
+    typedefTest() {
+        RestHandler h();
+        h.addClass(new TypedefRestClass());
+        assertEq("getResponse", requestError(h, "typedef/response?a=1"));
+        take_runs();
+        foreach string name in ("text", "textContext", "converterContext", "converter") {
+            assertEq("REST-ERROR", requestError(h, "typedef/" + name), name);
+        }
+        assertEq((), take_runs());
+    }
+
+    genericTest() {
+        RestHandler h();
+        h.addClass(new GenericRestClass<hash<auto>>());
+        h.addClass(new GenericAutoRestClass());
+        h.addClass(new GenericPartsRestClass<auto>());
+        code check = sub (string cls, string name) {
+            string method = "get" + name[0].upr() + name[1..];
+            assertEq(method, requestError(h, cls + "/" + name + "?a=1"), cls + " " + name);
+            assertEq(method, requestError(h, cls + "?a=1&action=" + name), cls + " " + name);
+        };
+        foreach string cls in ("generic", "auto") {
+            foreach string name in ("context", "contextList", "arguments", "value", "optionalValue", "unionContext",
+                "unionValue") {
+                check(cls, name);
+            }
+            take_runs();
+            foreach string name in ("undeclared", "text", "list", "number", "private", "callReference",
+                "unknown") {
+                assertEq("REST-ERROR", requestError(h, cls + "/" + name + "?a=1"), cls + " " + name);
+                assertEq("REST-ERROR", requestError(h, cls + "?a=1&action=" + name), cls + " " + name);
+            }
+            assertEq((), take_runs(), cls);
+        }
+        foreach string name in ("hashContext", "third", "hashValue") {
+            check("parts", name);
+        }
+        take_runs();
+
+        # a method whose result is not a response has run when the request fails
+        RestHandler sh();
+        sh.addClass(new GenericTextRestClass<string>());
+        assertEq("RUNTIME-CAST-ERROR", requestError(sh, "text/value"));
+        assertEq(("getValue",), take_runs());
+
+        # the names of the base classes and the private methods are no actions in a generic class either, nor are the
+        # methods that every object has
+        GenericRestHandler<hash<auto>> gh();
+        assertEq("getStatus", requestError(gh, "status"));
+        take_runs();
+        foreach string name in ("restSchemaValidator", "restClassContext", "private", "callReference") {
+            assertEq(404, request(gh, "GET", name), name);
+            assertEq(501, request(gh, "GET", "?action=" + name), name);
+        }
+        assertEq((), take_runs());
+    }
+
+    #! returns a Program with the REST class and a Program that makes requests, neither of which created the other
+    private list<Program> getPrivilegePrograms(int options) {
+        Program loader(PO_NEW_STYLE);
+        loader.parse(PrivilegeLoader, "loader");
+        Program classes(PO_NEW_STYLE | options);
+        classes.parse(PrivilegeClasses, "classes");
+        # the default arguments cannot be read
+        Program reader(PO_NEW_STYLE);
+        reader.parse("%requires reflection\nstring sub read(object obj) { try {\n"
+            "    Class::getClass(obj).getMethod(\"getDefault\").getVariants()[0].getDefaultArgs();\n"
+            "    return \"read\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n", "reader");
+        assertEq("REFLECTION-ACCESS-ERROR", reader.callFunction("read", classes.callFunction("get_class")));
+        return (loader, classes);
+    }
+
+    #! the code that makes the requests has fewer privileges than the Program of the class
+    privilegeTest() {
+        foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
+            list<Program> programs = getPrivilegePrograms(options);
+            object loader = programs[0].callFunction("get_loader", programs[1].callFunction("get_class"));
+            on_exit loader.stop();
+            foreach string name in ("plain", "default", "secondDefault") {
+                assertEq(200, loader.http("c/" + name), name);
+                assertEq(name, loader.internal("c/" + name), name);
+            }
+            # the default argument is not needed for a request with arguments
+            assertEq(200, loader.http("c?action=default&a=1"));
+            loader.h.reasons = ();
+            foreach string name in ("private", "text", "textDefault", "number", "word", "unknown") {
+                assertEq(404, loader.http("c/" + name), name);
+                assertEq(501, loader.http("c?action=" + name), name);
+                assertEq(404, loader.internal("c/" + name), name);
+                assertEq(501, loader.internal("c?action=" + name), name);
+            }
+            string prefix = "REST DBG: no REST action: ";
+            foreach string reason in ("method PrivilegeRestClass::getPrivate() is private",
+                "the return type of method PrivilegeRestClass::getText() can never be a response: string",
+                "the return type of method PrivilegeRestClass::getTextDefault() can never be a response: string",
+                "method PrivilegeRestClass::getNumber() cannot take the arguments of a request: (int i)",
+                "method PrivilegeRestClass::getWord() cannot take the arguments of a request: (string word, ...)") {
+                assertEq(4, elements (map True, loader.h.reasons, $1 == prefix + reason), reason);
+            }
+            assertEq(20, loader.h.reasons.size());
+            # the text of the default values is not in the messages
+            assertEq((), (select loader.h.reasons, $1 =~ /=|default-text/));
+            # if the default arguments cannot be read, the call decides
+            assertEq("RUNTIME-OVERLOAD-ERROR", loader.internal("c/thirdString"));
+            assertEq(409, loader.http("c/thirdString"));
+        }
+    }
+
+    #! hooks of the base class and private methods stay unknown names
+    privilegeHandlerTest() {
+        foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
+            list<Program> programs = getPrivilegePrograms(options);
+            object loader = programs[0].callFunction("get_loader", NOTHING, programs[1].callFunction("get_handler"));
+            on_exit loader.stop();
+            assertEq(200, loader.http("status"));
+            assertEq("status", loader.internal("?action=status"));
+            assertEq(200, loader.http("c/default"));
+            foreach string name in ("restSchemaValidator", "restClassContext", "c/private", "c/textDefault",
+                "c/unknown", "unknown") {
+                assertEq(404, loader.http(name), name);
+                assertEq(404, loader.internal(name), name);
+            }
+        }
+    }
+
+    #! the answers do not depend on the privileges of the code that makes the first request for a class
+    privilegeOrderTest() {
+        foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
+            foreach bool loader_first in (True, False) {
+                list<Program> programs = getPrivilegePrograms(options);
+                object cls = programs[1].callFunction("get_class");
+                object loader = programs[0].callFunction("get_loader", cls);
+                on_exit loader.stop();
+                # a request of the Program of the class itself, which can read its default arguments
+                code own_request = auto sub (string path) {
+                    return programs[1].callFunction("request", cls, path);
+                };
+                if (loader_first) {
+                    for (int i = 0; i < 2; ++i) {
+                        assertEq("RUNTIME-OVERLOAD-ERROR", loader.internal("c/thirdString"));
+                        assertEq("default", loader.internal("c/default"));
+                        # does not make the information of the class complete
+                        assertEq("plain", own_request("c/plain"));
+                    }
+                }
+                assertEq(404, own_request("c/thirdString"));
+                assertEq("default", own_request("c/default"));
+                # and the information stays complete
+                assertEq(404, loader.internal("c/thirdString"));
+                assertEq(404, loader.http("c/thirdString"));
+                assertEq("default", loader.internal("c/default"));
+                assertEq(404, loader.internal("c/private"));
+                assertEq(404, own_request("c/thirdString"));
+            }
+        }
+    }
+
+    #! the answers are the same for a class and a handler of a Program with restrictions
+    restrictedTest() {
+        foreach bool sandbox in (False, True) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (PO_LOCKDOWN & ~PO_NO_MODULES));
+            if (sandbox) {
+                p.setSandboxManager(new SandboxManager());
+            }
+            p.parse(PrivilegeClasses, "restricted");
+            # the Program itself cannot use reflection
+            Program control(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (PO_LOCKDOWN & ~PO_NO_MODULES));
+            assertThrows("INVALID-METHOD", "PO_NO_REFLECTION", \control.parse(), ("%requires reflection\n"
+                "auto sub get(object obj) { return Reflection::Class::getClass(obj).getName(); }\n", "control"));
+
+            Program loader_pgm(PO_NEW_STYLE);
+            loader_pgm.parse(PrivilegeLoader, "loader");
+            object cls = p.callFunction("get_class");
+            object loader = loader_pgm.callFunction("get_loader", cls);
+            on_exit loader.stop();
+            object own = loader_pgm.callFunction("get_loader", NOTHING, p.callFunction("get_handler"));
+            on_exit own.stop();
+            foreach string name in ("plain", "default", "secondDefault") {
+                assertEq(name, p.callFunction("request", cls, "c/" + name), name);
+                assertEq(name, loader.internal("c/" + name), name);
+                assertEq(200, loader.http("c/" + name), name);
+                assertEq(200, own.http("c/" + name), name);
+            }
+            assertEq(200, own.http("status"));
+            foreach string name in ("private", "text", "textDefault", "number", "word", "thirdString", "unknown") {
+                assertEq(404, p.callFunction("request", cls, "c/" + name), name);
+                assertEq(404, loader.internal("c/" + name), name);
+                assertEq(404, loader.http("c/" + name), name);
+                assertEq(404, own.http("c/" + name), name);
+            }
+            foreach string name in ("restSchemaValidator", "restClassContext") {
+                assertEq(404, own.http(name), name);
+            }
+        }
+    }
+
+    #! methods of a builtin base class that cannot take the arguments of a request are answered like unknown names
+    builtinBaseTest() {
+        checkAction("client", "Own");
+        list<string> checked = ();
+        foreach Class c in (Class::forName("HTTPClient").getClassHierarchy()) {
+            foreach AbstractMethod m in (c.getMethods()) {
+                string name = m.getName();
+                foreach hash<auto> i in (RestHandler::Methods.pairIterator()) {
+                    string action = name.equalPartial(i.value) ? name.substr(i.value.size()) : "";
+                    if (action && action[0] == action[0].upr() && !inlist(name, checked)) {
+                        checked += name;
+                        checkNoAction("client", action, i.key);
+                    }
+                }
+            }
+        }
+        foreach string name in ("getHttpConfig", "getPeerInfo", "getUsageInfo", "getDefaultHeaders",
+            "getHttp2StreamTrailers") {
+            assertTrue(inlist(name, checked), name);
+        }
+        # the answer has no signature
+        foreach string path in ("client/httpConfig", "client?action=httpConfig", "client/peerInfo?a=1") {
+            hash<auto> h = call("GET", path);
+            assertEq(-1, h.body.find("variant"), path);
+            assertEq(-1, h.body.find("hash<"), path);
+        }
+        handler.takeReasons();
+        call("GET", "client/peerInfo");
+        assertRegex("^method .*getPeerInfo\\(\\) cannot take the arguments of a request: \\(bool host_lookup",
+            handler.takeReasons()[0]);
+    }
+
+    gateTest() {
+        take_runs();
+        # methodGate() answers for a name that no method has, when it is an argument
+        assertEq(200, call("GET", "gate?action=other").code);
+        assertEq(("gate:getOther",), take_runs());
+        # but not for a method that is no action
+        assertEq(501, call("GET", "gate?action=text").code);
+        assertEq(404, call("GET", "gate/text").code);
+        assertEq((), take_runs());
+    }
+
+    streamTest() {
+        take_runs();
+        foreach hash<auto> i in ({
+            "stream": "streamGet",
+            "stream/data": "getData",
+            "stream?action=data": "streamGetData",
+            "stream/hidden": "getHidden",
+            "stream?action=hidden": "getHidden",
+            "stream/count": "getCount",
+            "stream?action=count": "getCount",
+        }.pairIterator()) {
+            hash<auto> h = call("GET", i.key);
+            assertEq(200, h.code, i.key);
+            assertRegex("^\"?" + i.value + "\"?$", trim(h.body), i.key);
+            assertEq((i.value,), take_runs(), i.key);
+        }
+        handler.takeReasons();
+        call("GET", "stream?action=count");
+        assertEq(("the return type of method StreamRestClass::streamGetCount() can never be a response: int",),
+            handler.takeReasons());
+    }
+
+    handlerTest() {
+        foreach string name in ("Status", "RequestPath") {
+            checkAction("", name);
+        }
+        checkNoAction("", "Version");
+        # the methods that every object has
+        checkNoAction("", "CallReference");
+        checkNoAction("types", "CallReference");
+        # a name with a NUL character
+        take_runs();
+        foreach string name in ("version%00", "restClassContext%00x") {
+            assertNeq(200, call("GET", "?action=" + name).code, name);
+        }
+        assertEq((), take_runs());
+    }
+
+    #! returns the names of the methods of the base classes that a request could give: HTTP method -> list of names
+    private hash<string, list<string>> getBaseNames(*bool reimplement) {
+        hash<string, list<string>> rv();
+        foreach Class c in (Class::forName("RestHandler::RestHandler").getClassHierarchy()) {
+            foreach AbstractMethod m in (c.getMethods()) {
+                if (reimplement && (m.isStatic() || m.getVariants()[0].isFinal())) {
+                    continue;
+                }
+                # private:internal methods clash with no method of another class
+                if (!(map $1, m.getVariants(), $1.getAccessModifierString() != "private:internal")) {
+                    continue;
+                }
+                foreach hash<auto> i in (RestHandler::Methods.pairIterator()) {
+                    string action = m.getName().equalPartial(i.value) ? m.getName().substr(i.value.size()) : "";
+                    if (action && action[0] == action[0].upr() && !inlist(action, rv{i.key} ?? ())) {
+                        rv{i.key} = (rv{i.key} ?? ()) + action;
+                    }
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! no method of a base class of the library is an action, also one that is added later
+    baseNamesTest() {
+        hash<string, list<string>> names = getBaseNames();
+        # the names are found
+        foreach string name in ("RestClassContext", "RestClassArgs", "RestSchemaValidator", "Authenticator", "Level",
+            "Logger") {
+            assertTrue(inlist(name, names."GET"), name);
+        }
+        foreach hash<auto> i in (names.pairIterator()) {
+            map checkNoAction("", $1, i.key), i.value;
+        }
+        # the plain method is one
+        assertEq(200, call("GET", "").code);
+    }
+
+    #! every class of the library that a REST class could inherit, with its base classes from other modules
+    /** The table of the library's modules in RestHandler has these modules.  A class of another module with a method
+        that a request could name must be found here, so that somebody decides if its module belongs in the table.
+    */
+    familyTest() {
+        hash<string, bool> modules = map {$1: True}, ("HttpServer", "HttpServerUtil", "Logger", "logger_bin",
+            "RestHandler", "RestSchemaValidator");
+        list<string> prefixes = map $1, RestHandler::Methods.iterator();
+        prefixes += map "stream" + $1[0].upr() + $1[1..], prefixes;
+        hash<string, bool> found_modules();
+        # classes of other modules, and those of them with a method that a request could name
+        hash<string, bool> others();
+        hash<string, bool> named();
+        foreach Class c in (Class::findAllRegex(".*")) {
+            *string mod = c.getModuleName();
+            if (!mod || !modules{mod}) {
+                continue;
+            }
+            found_modules{mod} = True;
+            foreach Class b in (c.getClassHierarchy()) {
+                *string base_mod = b.getModuleName();
+                # for the classes of the core, see builtinBaseTest()
+                if (!base_mod || modules{base_mod}) {
+                    continue;
+                }
+                others{b.getPathName()} = True;
+                foreach AbstractMethod m in (b.getMethods()) {
+                    if ((map True, m.getVariants(), $1.getAccessModifierString() != "private:internal")
+                        && (map True, prefixes, m.getName().equalPartial($1))) {
+                        named{b.getPathName()} = True;
+                    }
+                }
+            }
+        }
+        assertEq(sort(keys modules), sort(keys found_modules));
+        assertTrue(others{"DataProvider::PublishedSchemaObject"} ?? False);
+        # the base classes of RestSchemaValidator::RestSchemaExampleDataField, a data field and no part of a handler
+        assertEq(("DataProvider::AbstractDataField", "DataProvider::QoreDataField"), sort(keys named));
+
+        # a class of the library that is no base class of RestHandler
+        RestHandler h();
+        h.addClass(new ValidatorRestClass());
+        take_runs();
+        assertEq("getOwn", h.handleExternalRequest("GET", "validator/own"));
+        assertEq(("getOwn",), take_runs());
+        list<string> names = ();
+        foreach Class c in (Class::forName("RestSchemaValidator::NullRestSchemaValidator").getClassHierarchy()) {
+            names += map $1.getName().substr(3), c.getMethods(), $1.getName() =~ /^get[A-Z]/
+                && $1.getVariants()[0].getAccessModifierString() != "private:internal";
+        }
+        foreach string name in ("PathOperationHash", "StagedBatchValue", "ExampleRequest", "Hash", "FieldForHeaders") {
+            assertTrue(inlist(name, names), name);
+        }
+        foreach string name in (names) {
+            assertEq(404, request(h, "GET", "validator/" + name + "?a=1"), name);
+            assertEq(501, request(h, "GET", "validator?a=1&action=" + name), name);
+        }
+    }
+
+    #! a method of the name of a base class method is a hook, never an action, whatever it returns
+    reimplementedTest() {
+        # returns the handler and its Program, or nothing if a subclass cannot declare the method
+        code get_handler = *hash<auto> sub (string method) {
+            Program p(PO_NEW_STYLE);
+            try {
+                p.parse("%requires HttpServer\n%requires RestHandler\nclass H inherits RestHandler {\n"
+                    "    hash<HttpHandlerResponseInfo> " + method + "(hash<auto> cx, hash<auto> ah, *int x) {\n"
+                    "        return RestHandler::makeResponse(200, \"RAN\");\n    }\n}\n"
+                    "object sub get_handler() { return new H(); }\n", "reimplemented");
+            } catch (hash<ExceptionInfo> ex) {
+                # the return type of the method of the base class does not allow the variant
+                assertEq("PARSE-TYPE-ERROR", ex.err, method);
+                return;
+            }
+            return {"program": p, "handler": p.callFunction("get_handler")};
+        };
+        hash<auto> own = get_handler("getOwn");
+        assertEq("RAN", own.handler.handleExternalRequest("GET", "own?a=1"));
+        assertEq("RAN", own.handler.handleExternalRequest("GET", "?action=own&a=1"));
+        list<string> checked = ();
+        foreach hash<auto> i in (getBaseNames(True).pairIterator()) {
+            foreach string action in (i.value) {
+                if (*hash<auto> h = get_handler(RestHandler::Methods{i.key} + action)) {
+                    assertEq(404, request(h.handler, i.key, action + "?a=1"), action);
+                    assertEq(501, request(h.handler, i.key, "?a=1&action=" + action), action);
+                    checked += action;
+                }
+            }
+        }
+        foreach string action in ("RestSchemaValidator", "Logger", "Level", "RawRequest") {
+            assertTrue(inlist(action, checked), action);
+        }
+    }
+
+    #! returns the answer of an internal request or the status of its error
+    private auto request(object h, string method, string path) {
+        try {
+            return h.handleExternalRequest(method, path);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.arg;
+        }
+    }
+
+    namesTest() {
+        checkAction("names", "RestClassContext");
+        checkAction("names", "Args");
+    }
+
+    internalRequestTest() {
+        take_runs();
+        assertEq("getStatic", handler.handleExternalRequest("GET", "access/static"));
+        assertEq("getStatus", handler.handleExternalRequest("GET", "status"));
+        assertEq("getStatus", handler.handleExternalRequest("GET", "?action=status"));
+        assertEq(("getStatic", "getStatus", "getStatus"), take_runs());
+        foreach string name in ("access/private", "types/string", "version", "restClassContext", "loggerForObject") {
+            assertEq(404, request(handler, "GET", name), name);
+        }
+        foreach string name in ("access?action=private", "types?action=string", "?action=version",
+            "?action=restClassContext", "?action=loggerForObject") {
+            assertEq(501, request(handler, "GET", name), name);
+        }
+        assertEq((), take_runs());
+        try {
+            handler.handleExternalRequest("GET", "version");
+            fail("an unknown name is answered");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-CLASS-ERROR", ex.err);
+            assertRegex("valid classes: \\[\"access\", \"client\", \"gate\", \"names\", \"params\", \"requestPath\", "
+                "\"status\", \"stream\", \"types\", \"variants\"\\]", ex.desc);
+        }
+    }
+
+    #! classes of the same name in different Program objects are told apart
+    sameNameTest() {
+        # the Program objects must live as long as their classes are used
+        list<Program> programs = ();
+        code get_handler = object sub (string type, string value) {
+            Program p(PO_NEW_STYLE);
+            p.parse(sprintf("%%requires HttpServer\n%%requires RestHandler\nclass Same inherits AbstractRestClass {\n"
+                "    string name() { return \"same\"; }\n"
+                "    %s getValue(hash<auto> cx, *hash<auto> ah) { return %s; }\n}\n"
+                "object sub get_handler() { RestHandler h(); h.addClass(new Same()); return h; }\n", type, value),
+                "same");
+            programs += p;
+            return p.callFunction("get_handler");
+        };
+        object h0 = get_handler("hash<auto>", "{\"code\": 200, \"body\": \"response\"}");
+        object h1 = get_handler("string", "\"text\"");
+        for (int i = 0; i < 2; ++i) {
+            assertEq("response", h0.handleExternalRequest("GET", "same/value"));
+            assertEq(404, request(h1, "GET", "same/value"));
+        }
+    }
+
+    #! the first requests for a class at the same time get the same answers
+    concurrentTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires HttpServer\n%requires RestHandler\nclass First inherits AbstractRestClass {\n"
+            "    string name() { return \"first\"; }\n"
+            "    hash<auto> getValue(hash<auto> cx, *hash<auto> ah) { return {\"code\": 200, \"body\": \"value\"}; }\n"
+            "    string getText(hash<auto> cx, *hash<auto> ah) { return \"text\"; }\n}\n"
+            "object sub get_handler() { RestHandler h(); h.addClass(new First()); return h; }\n", "first");
+        object h = p.callFunction("get_handler");
+        Counter start(1);
+        Queue results();
+        int threads = 8;
+        for (int i = 0; i < threads; ++i) {
+            background sub () {
+                start.waitForZero();
+                results.push(request(h, "GET", "first/value") + " " + request(h, "GET", "first/text"));
+            }();
+        }
+        start.dec();
+        for (int i = 0; i < threads; ++i) {
+            assertEq("value 404", results.get(30s));
+        }
+    }
+
+    #! the methods of a REST class written in Python are actions
+    pythonTest() {
+%ifdef NoPython
+        testSkip("the python module is not available");
+%else
+        PythonProgram p("import qoreloader
+from qore.RestHandler import AbstractRestClass, RestHandler
+class PythonRestClass(AbstractRestClass):
+    def name(self):
+        return 'python'
+    def get(self, cx, ah):
+        return RestHandler.makeResponse(200, 'plain')
+    def getValue(self, cx, ah):
+        return {'code': 200, 'body': 'value'}
+    def getAll(self, *args):
+        return {'code': 200, 'body': 'all'}
+def get_class():
+    return PythonRestClass()
+", "python-rest-class.py");
+        RestHandler h();
+        h.addClass(p.callFunction("get_class"));
+        assertEq("plain", request(h, "GET", "python"));
+        assertEq("value", request(h, "GET", "python/value"));
+        assertEq("value", request(h, "GET", "python?action=value"));
+        assertEq("all", request(h, "GET", "python/all?a=1"));
+        assertEq("all", request(h, "GET", "python?action=all"));
+        assertEq(404, request(h, "GET", "python/unknown"));
+%endif
+    }
+
+    #! the methods of a REST class written in Java are actions if their types allow it
+    javaTest() {
+%ifdef NoJni
+        testSkip("the jni module is not available");
+%else
+        TmpDir tmp();
+        Program p(PO_MODERN);
+        p.issueModuleCmd("jni", "import org.qore.jni.compiler.QoreJavaCompiler");
+        p.parse("%requires RestHandler
+binary sub compile(string name, string source) {
+    CompilerOutput out = (new QoreJavaCompiler()).compile(name, source);
+    return out.file.openInputStream().readAllBytes();
+}
+", "compiler");
+        binary b = p.callFunction("compile", "JavaRestClass", "import org.qore.jni.Hash;
+import java.util.Map;
+import qoremod.RestHandler.AbstractRestClass;
+public class JavaRestClass extends AbstractRestClass {
+    public JavaRestClass() throws Throwable { super(); }
+    public String name() { return \"java\"; }
+    private static Hash response(String body) {
+        Hash h = new Hash();
+        h.put(\"code\", 200);
+        h.put(\"body\", body);
+        return h;
+    }
+    public Hash get(Hash cx, Hash ah) { return response(\"plain\"); }
+    public Hash getValue(Hash cx, Hash ah) { return response(\"value\"); }
+    public Map<String, Object> getMap(Hash cx, Hash ah) { return response(\"map\"); }
+    public Object getObject(Hash cx, Hash ah) { return response(\"object\"); }
+    public static Hash getStatic(Hash cx, Hash ah) { return response(\"static\"); }
+    public String getText(Hash cx, Hash ah) { return \"text\"; }
+    public Hash getNone() { return response(\"none\"); }
+    public Hash getNumber(int i) { return response(\"number\"); }
+}
+");
+        File f();
+        f.open2(tmp.path + "/JavaRestClass.class", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(b);
+        f.close();
+        Program jp(PO_MODERN);
+        jp.issueModuleCmd("jni", "add-classpath " + tmp.path);
+        jp.issueModuleCmd("jni", "import JavaRestClass");
+        jp.parse("%requires RestHandler\nobject sub get_class() { return new JavaRestClass(); }\n", "java");
+        RestHandler h();
+        h.addClass(jp.callFunction("get_class"));
+        assertEq("plain", request(h, "GET", "java"));
+        foreach string name in ("value", "map", "object", "static") {
+            assertEq(name, request(h, "GET", "java/" + name));
+            assertEq(name, request(h, "GET", "java/" + name + "?a=1"));
+            assertEq(name, request(h, "GET", "java?action=" + name));
+        }
+        # getClass() is a method of every Java object
+        foreach string name in ("text", "none", "number", "class", "unknown") {
+            assertEq(404, request(h, "GET", "java/" + name), name);
+            assertEq(501, request(h, "GET", "java?action=" + name), name);
+        }
+%endif
+    }
+
+    #! code without %modern: a method without a declared return type can return a response, and one with fewer
+    #! parameters than arguments is called
+    oldStyleTest() {
+        string module_dir = realpath(get_script_dir() + "/../../../../qlib");
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        code quote = string sub (string s) { return "'" + replace(s, "'", "'\\''") + "'"; };
+        int rc;
+        string out = backquote(sprintf("QORE_MODULE_DIR=%s %s %s", quote(module_dir),
+            quote(TestInterpreter::qore_interpreter()), quote(get_script_dir()
+                + "/RestHandlerActions/old-style.q")), \rc);
+        assertEq(0, rc);
+        assertEq("old: plain\nold/untyped: untyped\nold?action=untyped: untyped\nold/hash: hash\n"
+            "old/string: REST-ERROR 404\nold?action=string: REST-ERROR 501\n"
+            "old/none: none\nold/none?a=1: none\nold?action=none: none\n"
+            "old/noneUntyped: none untyped\nold?action=noneUntyped: none untyped\n"
+            "old/staticNone: static none\nold?action=staticNone: static none\n"
+            "old/context: context\nold?action=context: context\n"
+            "old/untypedParams: untyped params\nold?action=untypedParams: untyped params\n"
+            "old?action=all: all 2\nold/number: REST-ERROR 404\nold?action=number: REST-ERROR 501\n", out);
+    }
+}

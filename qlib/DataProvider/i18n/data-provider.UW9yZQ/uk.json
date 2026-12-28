@@ -3472,8 +3472,8 @@
           "message": "Шифрує дані"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.desc": {
-          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as AES-256, a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
-          "message": "Повертає зашифровані дані як шістнадцятковий рядок; для автентифікованого алгоритму, такого як AES-256, у кінець додається тег, а на початок — випадковий nonce, якщо вектор ініціалізації не вказано"
+          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as aes256 (recommended), a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
+          "message": "Повертає зашифровані дані як шістнадцятковий рядок; для автентифікованого алгоритму, такого як aes256 (рекомендовано), у кінець додається тег, а на початок — випадковий nonce, якщо вектор ініціалізації не вказано"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.arg.0.display_name": {
           "source": "Value",
@@ -3532,8 +3532,8 @@
           "message": "Розшифровує дані"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.desc": {
-          "source": "Returns decrypted binary data; with an authenticated algorithm such as AES-256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
-          "message": "Повертає розшифровані двійкові дані; для автентифікованого алгоритму, такого як AES-256, значення має містити тег і, якщо вектор ініціалізації не вказано, nonce, які додало шифрування"
+          "source": "Returns decrypted binary data; with an authenticated algorithm such as aes256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
+          "message": "Повертає розшифровані двійкові дані; для автентифікованого алгоритму, такого як aes256, значення має містити тег і, якщо вектор ініціалізації не вказано, nonce, які додало шифрування"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.arg.0.display_name": {
           "source": "Value",

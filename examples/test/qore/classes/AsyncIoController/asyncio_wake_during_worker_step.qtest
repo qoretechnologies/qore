@@ -1,0 +1,242 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - socket wakes of the async I/O controller while a step runs on a callback worker
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A wake of the socket of an operation whose step runs on a callback worker (AsyncIoController::wakeSocket(), or
+    SocketPollOperationBase::wakeIoThread() of a C++ operation) found the operation in its step and was dropped: the
+    result of the step then registered what the step had asked to wait for, and an operation that waits for an event
+    that does not come (as a WebSocket server connection that stopped receiving and has nothing to send) never ran
+    again.  The wake is now kept until the result of the step, which then queues the operation once more.
+
+    The results of the steps are held (dbg_async_io_hold_step_results()) while the wakes are processed, so that the
+    wakes find the operation in its step; the test synchronizes on the hooks and on waitForProcessing(), never on time,
+    and timeouts only bound a failing run.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoWakeDuringWorkerStepTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! The number of steps of the self-waking operation that wake its own socket
+const SelfWakes = 2;
+
+#! Waits for its socket to become readable, which it never does, until it is told to complete
+/** Implemented in %Qore, so that its steps run on a callback worker.  Each of its first \c wakes steps wakes its own
+    socket twice
+*/
+class WakeWaitOp inherits Qore::AbstractPollOperation {
+    public {
+        #! the number of steps made
+        int steps = 0;
+        #! set to complete at the next step
+        bool go = False;
+    }
+
+    private {
+        Socket sock;
+        int wakes;
+    }
+
+    constructor(Socket sock, int wakes = 0) {
+        self.sock = sock;
+        self.wakes = wakes;
+    }
+
+    string getGoal() {
+        return "go";
+    }
+
+    string getState() {
+        return go ? "done" : "waiting";
+    }
+
+    bool goalReached() {
+        return go;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        ++steps;
+        if (go) {
+            return NOTHING;
+        }
+        if (steps <= wakes) {
+            # a wake of its own operation in its step, which is not counted: one further step follows
+            AsyncIoController::wakeSocket(sock);
+            AsyncIoController::wakeSocket(sock);
+        }
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": sock};
+    }
+
+    abort() {
+    }
+}
+
+class AsyncIoWakeDuringWorkerStepTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AsyncIoWakeDuringWorkerStepTest", "1.0", \ARGV) {
+        addTestCase("a wake while the step runs on a worker runs the operation again", \wakeInStepTest());
+        addTestCase("a step that wakes its own operation gets one further step", \selfWakeTest());
+        addTestCase("a wake kept for a step is taken over by a submission of the same operation", \resubmitTest());
+        set_return_value(main());
+    }
+
+    #! An operation that waits for an event that does not come is woken while its step is in flight
+    wakeInStepTest() {
+        checkDebug();
+        hash<auto> pair = socketPair();
+        on_exit map $1.close(), (pair.listener, pair.client, pair.accepted);
+        WakeWaitOp op(pair.accepted);
+        string owner = sprintf("asyncio-wake-during-worker-step-%s", pair.accepted.uniqueHash());
+        on_exit AsyncIoController::cancelByOwner(owner);
+        holdResults();
+        on_exit releaseResults();
+
+        Queue q = submit(pair.accepted, op, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_step_results", 1, HangTimeout),
+            "the first step's result is held");
+        op.go = True;
+        AsyncIoController::wakeSocket(pair.accepted);
+        # the I/O thread has seen the wake while the step is in flight
+        assertTrue(AsyncIoController::waitForProcessing(HangTimeout), "the wake is processed");
+        call_function("dbg_async_io_hold_step_results", False);
+        assertEq(1, call_function("dbg_async_io_release_held_step_results"), "the first step's result is released");
+
+        *hash<auto> result = q.get(HangTimeout);
+        assertEq(Type::Hash, result.type(), "the operation runs again for the wake and completes");
+        assertNothing(result.ex, "the operation completes without an error");
+        assertEq(2, op.steps, "the wake gives one further step");
+    }
+
+    #! A step that wakes its own operation twice gets one further step; then the operation waits
+    selfWakeTest() {
+        checkDebug();
+        hash<auto> pair = socketPair();
+        on_exit map $1.close(), (pair.listener, pair.client, pair.accepted);
+        WakeWaitOp op(pair.accepted, SelfWakes);
+        string owner = sprintf("asyncio-wake-during-worker-step-self-%s", pair.accepted.uniqueHash());
+        on_exit AsyncIoController::cancelByOwner(owner);
+        holdResults();
+        on_exit releaseResults();
+
+        Queue q = submit(pair.accepted, op, owner);
+        # each self-waking step and the one that follows it, whose wakes are processed while the step is in flight
+        for (int i = 1; i <= SelfWakes + 1; ++i) {
+            assertTrue(call_function("dbg_async_io_wait_held_step_results", 1, HangTimeout),
+                sprintf("the result of step %d is held", i));
+            assertEq(i, op.steps, sprintf("step %d has run", i));
+            assertTrue(AsyncIoController::waitForProcessing(HangTimeout),
+                sprintf("the wakes of step %d are processed", i));
+            assertEq(1, call_function("dbg_async_io_release_held_step_results"),
+                sprintf("the result of step %d is released", i));
+            assertTrue(AsyncIoController::waitForProcessing(HangTimeout),
+                sprintf("the result of step %d is processed", i));
+        }
+        # the step after the last self-waking one did not wake: the operation waits, and no further step was made
+        assertEq(SelfWakes + 1, op.steps, "each self-waking step gives one further step, and no more");
+
+        op.go = True;
+        AsyncIoController::wakeSocket(pair.accepted);
+        assertTrue(call_function("dbg_async_io_wait_held_step_results", 1, HangTimeout),
+            "the last step's result is held");
+        call_function("dbg_async_io_hold_step_results", False);
+        assertEq(1, call_function("dbg_async_io_release_held_step_results"), "the last step's result is released");
+        *hash<auto> result = q.get(HangTimeout);
+        assertEq(Type::Hash, result.type(), "the operation completes");
+        assertNothing(result.ex, "the operation completes without an error");
+        assertEq(SelfWakes + 2, op.steps, "the operation made one step for each wake");
+    }
+
+    #! The same operation is submitted again with its key while its step is in flight and its wake is kept
+    resubmitTest() {
+        checkDebug();
+        hash<auto> pair = socketPair();
+        on_exit map $1.close(), (pair.listener, pair.client, pair.accepted);
+        WakeWaitOp op(pair.accepted);
+        string owner = sprintf("asyncio-wake-during-worker-step-resubmit-%s", pair.accepted.uniqueHash());
+        on_exit AsyncIoController::cancelByOwner(owner);
+        holdResults();
+        on_exit releaseResults();
+
+        submit(pair.accepted, op, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_step_results", 1, HangTimeout),
+            "the first step's result is held");
+        op.go = True;
+        AsyncIoController::wakeSocket(pair.accepted);
+        assertTrue(AsyncIoController::waitForProcessing(HangTimeout), "the wake is processed");
+        # the new submission waits for the step in flight, and takes its result and its wake over
+        Queue q = submit(pair.accepted, op, owner, True);
+        assertTrue(AsyncIoController::waitForProcessing(HangTimeout), "the submission is processed");
+        call_function("dbg_async_io_hold_step_results", False);
+        assertEq(1, call_function("dbg_async_io_release_held_step_results"), "the first step's result is released");
+
+        *hash<auto> result = q.get(HangTimeout);
+        assertEq(Type::Hash, result.type(), "the operation runs again for the wake and completes");
+        assertNothing(result.ex, "the operation completes without an error");
+        assertEq(2, op.steps, "the wake gives one further step");
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_hold_step_results() is only registered in a library-debug build");
+        }
+    }
+
+    #! Holds the results of the steps on callback workers
+    private holdResults() {
+        call_function("dbg_async_io_hold_step_results", True);
+    }
+
+    #! Results are not held after a case, also if it fails
+    private releaseResults() {
+        call_function("dbg_async_io_hold_step_results", False);
+        call_function("dbg_async_io_release_held_step_results");
+    }
+
+    #! Returns a connected pair of sockets on which nothing is sent: the accepted one never becomes readable
+    private hash<auto> socketPair() {
+        Socket listener();
+        listener.bind("localhost:0");
+        listener.listen();
+        Socket client();
+        client.connect("localhost:" + listener.getSocketInfo().port, HangTimeout);
+        Socket accepted = listener.accept(HangTimeout);
+        return {"listener": listener, "client": client, "accepted": accepted};
+    }
+
+    #! Submits the operation
+    private Queue submit(Socket sock, WakeWaitOp op, string owner, *bool replace) {
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": sock,
+            "spop": op,
+            "key": owner,
+            "owner": owner,
+            "to": -1,
+        }, replace);
+        assertEq(Type::Object, q.type(), "the operation is submitted");
+        return q;
+    }
+}

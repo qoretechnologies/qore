@@ -1,0 +1,682 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class UndecidedConnectionAtLimitTest
+
+#! The longest wait of the test for an event that must come; it decides no result
+const HangGuard = 60s;
+
+#! Answers each request; a request for \c /hold is answered only when the test allows it
+class TestHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! zero when the held request was received
+        Counter received(1);
+        #! zero when the held request may be answered
+        Counter answer(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.url.path == "hold") {
+            received.dec();
+            answer.waitForZero(HangGuard);
+        }
+        return makeResponse(200, "reached", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Notes when a request waits for a connection that its sandbox cannot decide on yet
+class WaitAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the waits seen
+        Queue waits();
+    }
+
+    constructor() : LoggerAppenderWithLayout("waits", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /still being made for code under another sandbox/) {
+            waits.push(params);
+        }
+    }
+}
+
+#! A TCP relay in front of the server that takes connections at once and passes no data on before it is released
+/** The client's TLS handshake cannot end before that, so its connection is not made until the test decides
+*/
+class LateRelay {
+    public {
+        int port;
+        #! the connections taken
+        Queue taken();
+    }
+
+    private {
+        Socket listener();
+        int server_port;
+        Counter released(1);
+        #! the gates of the connections, in the order of arrival, each of which the test can open alone
+        list<Counter> gates = ();
+        #! set if the connections taken before the release are closed instead of being passed on
+        bool refuse = False;
+        Mutex m();
+        list<Socket> sockets = ();
+        Counter threads(1);
+    }
+
+    constructor(int server_port) {
+        self.server_port = server_port;
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    #! Passes the data of all connections on, or closes those that were taken until now
+    release(bool refuse = False) {
+        self.refuse = refuse;
+        released.dec();
+        AutoLock al(m);
+        foreach Counter gate in (gates) {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+        }
+    }
+
+    #! Passes the data of one connection on
+    releaseOne(int index) {
+        AutoLock al(m);
+        gates[index].dec();
+    }
+
+    stop() {
+        if (released.getCount()) {
+            release(True);
+        }
+        listener.shutdown();
+        listener.close();
+        {
+            AutoLock al(m);
+            map $1.shutdown(), sockets;
+        }
+        threads.waitForZero();
+    }
+
+    private run() {
+        on_exit threads.dec();
+        while (True) {
+            Socket client;
+            try {
+                client = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            bool held;
+            Counter gate(0);
+            {
+                AutoLock al(m);
+                held = released.getCount() > 0;
+                if (held) {
+                    gate.inc();
+                }
+                push gates, gate;
+            }
+            threads.inc();
+            background relay(client, held, gate);
+        }
+    }
+
+    private relay(Socket client, bool held, Counter gate) {
+        on_exit threads.dec();
+        taken.push(True);
+        gate.waitForZero();
+        if (held && refuse) {
+            client.close();
+            return;
+        }
+        Socket server();
+        try {
+            server.connectINET("127.0.0.1", server_port, HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            client.close();
+            return;
+        }
+        {
+            AutoLock al(m);
+            push sockets, client;
+            push sockets, server;
+        }
+        threads.inc();
+        background pump(server, client);
+        pump(client, server, False);
+    }
+
+    private pump(Socket from, Socket to, bool counted = True) {
+        on_exit if (counted) {
+            threads.dec();
+        }
+        try {
+            while (*binary data = from.recvBinary(0)) {
+                to.send(data);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # one side closed the connection
+        }
+        to.shutdown();
+    }
+}
+
+#! A connection manager in whose pool the test puts a connection itself
+class TestManager inherits HttpClientIo::HttpClientConnectionManager {
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientIo::HttpClientConnectionManager(opts) {
+    }
+
+    bool http3Available() {
+        return canUseHttp3();
+    }
+
+    #! Creates a connection for the calling code and adds it to the pool, whatever the pool holds
+    HttpClientIo::HttpClientConnection poolConnection(string url, string protocol) {
+        hash<auto> url_info = parse_url(url);
+        string key = getPoolKey(url_info);
+        HttpClientIo::HttpClientConnection conn = createConnection(url_info, key, protocol);
+        pool_lock.writeLock();
+        on_exit pool_lock.writeUnlock();
+        pool{key} += (conn,);
+        conn.setControllerRef(controller);
+        submitConnectionToController(key, conn);
+        return conn;
+    }
+}
+
+#! A REST connection whose client uses the given connection manager
+class SharedMgrConnection inherits RestClient::RestConnection {
+    private:internal {
+        HttpClientIo::HttpClientConnectionManager mgr;
+    }
+
+    constructor(string url, HttpClientIo::HttpClientConnectionManager mgr)
+            : RestConnection("undecided-ping", "test", url, {}, {}) {
+        self.mgr = mgr;
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new RestClientIo::RestClientIo({"url": url, "data": "text"}, mgr);
+    }
+}
+
+#! What a case needs: a full pool whose only connection is still being made for code without a sandbox
+class Fixture {
+    public {
+        LateRelay relay;
+        TestManager mgr;
+        WaitAppender appender();
+        string url;
+        #! makes a request and returns the body
+        code<string(string)> request;
+        #! the connection being made
+        *HttpClientIo::HttpClientConnection conn;
+    }
+
+    #! With \a make False, the pool stays empty; \a options replace those of the connection manager
+    constructor(int server_port, string protocol, bool async, *timeout time_limit, bool make = True,
+            *hash<auto> options) {
+        relay = new LateRelay(server_port);
+        url = sprintf("https://127.0.0.1:%d", relay.port);
+        Logger logger("undecided", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            # "auto" is a choice between HTTP/2 and HTTP/1.1 here, as the relay takes TCP connections only
+            "enable_http3": False,
+            "accept_all_certs": True,
+            # an error of the other connection must not reach the request, where a retry would hide it
+            "max_request_retries": 0,
+            "connect_timeout": 60s,
+            "request_timeout": time_limit ?? 60s,
+            "max_connections_per_host": 1,
+            "logger": logger,
+        };
+        map opts{$1.key} = $1.value, options.pairIterator();
+        mgr = new TestManager(opts);
+        request = async
+            ? string sub (string path) { return mgr.requestAsync(url, "GET", path).get(HangGuard).body; }
+            : string sub (string path) { return mgr.request(url, "GET", path).body; };
+        if (!make) {
+            return;
+        }
+        *HttpClientIo::HttpClientConnection c;
+        mgr.acquireConnectionAsync(url, \c);
+        conn = c;
+        relay.taken.get(HangGuard);
+    }
+
+    stop() {
+        mgr.closeAll();
+        relay.stop();
+    }
+}
+
+#! A request at the limit of connections waits for a connection that its sandbox cannot decide on yet (qore#10221)
+/** The address of a connection that is still being made is not known, so the sandbox of code that did not open it
+    decides when it is made
+*/
+public class UndecidedConnectionAtLimitTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        TestHandler handler();
+        int server_port;
+        #! a port that no connection of the test leads to
+        const OtherPort = 1;
+    }
+
+    constructor() : Test("UndecidedConnectionAtLimitTest", "1.0") {
+        foreach string protocol in (("h1", "h2", "auto")) {
+            foreach bool async in ((False, True)) {
+                string label = sprintf("%s %s: ", protocol, async ? "async" : "sync");
+                addTestCase(label + "a sandbox that allows the server uses the connection once it is made",
+                    \allowedTest(), (protocol, async));
+                addTestCase(label + "a sandbox that denies the server is refused once the connection is made",
+                    \deniedTest(), (protocol, async));
+                addTestCase(label + "a request makes its own connection when the other one fails",
+                    \failedTest(), (protocol, async));
+                addTestCase(label + "the time limit of the request ends its wait", \timeoutTest(), (protocol, async));
+                addTestCase(label + "several requests wait", \severalTest(), (protocol, async));
+            }
+        }
+        foreach string protocol in (("h1", "h2")) {
+            addTestCase(protocol + " async: the pool is full when the request has created its connection",
+                \lateFullTest(), protocol);
+        }
+        foreach bool async in ((False, True)) {
+            string label = async ? "async: " : "sync: ";
+            foreach string protocol in (("h1", "h2")) {
+                addTestCase(protocol + " " + label + "the request uses the first connection that is made",
+                    \firstMadeTest(), (protocol, async));
+            }
+            addTestCase("race " + label + "a request that would race HTTP/3 and HTTP/2 waits", \raceTest(), async);
+            addTestCase("h3 " + label + "a request waits for an HTTP/3 connection", \http3Test(), async);
+            addTestCase(label + "without a connect timeout, the request does not wait", \noTimeoutTest(), async);
+            addTestCase(label + "with an unlimited connect timeout, the request waits", \unlimitedTest(), async);
+            addTestCase(label + "the shutdown of the manager ends the wait", \shutdownTest(), async);
+        }
+        addTestCase("sync: a cancellation ends the wait", \cancelTest());
+        addTestCase("the status of an async acquisition is that of the wait", \statusTest());
+        addTestCase("RestClientIo sync: the request waits", \restTest(), False);
+        addTestCase("RestClientIo async: the request waits with one notifier", \restTest(), True);
+        addTestCase("RestClientIo ping: the operation waits with one notifier", \pingTest());
+        addTestCase("h1: a connection that is busy once it is made takes no request", \busyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("undecided-server", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("test", handler);
+        server.waitForAsyncIo();
+        server_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    allowedTest(string protocol, bool async) {
+        Fixture f(server_port, protocol, async);
+        on_exit f.stop();
+        Queue result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        f.relay.release();
+        hash<auto> h = result.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+        assertEq(0, f.relay.taken.size(), "no other connection was made");
+        assertFalse(f.conn.isClosed(), "the connection of the other code is still open");
+    }
+
+    deniedTest(string protocol, bool async) {
+        Fixture f(server_port, protocol, async);
+        on_exit f.stop();
+        Queue result = start(f, OtherPort);
+        assertWaiting(f, result);
+        f.relay.release();
+        hash<auto> h = result.get(HangGuard);
+        assertEq("NETWORK-ACCESS-DENIED", h.err, sprintf("%y", h));
+        assertRegex(sprintf("port %d", f.relay.port), h.desc, "the sandbox decided on the address");
+        assertEq(0, f.relay.taken.size(), "no other connection was made");
+        assertFalse(f.conn.isClosed(), "the connection of the other code is still open");
+    }
+
+    failedTest(string protocol, bool async) {
+        Fixture f(server_port, protocol, async);
+        on_exit f.stop();
+        Queue result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        f.relay.release(True);
+        hash<auto> h = result.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+        assertTrue(f.conn.isClosed(), "the other connection failed");
+        assertEq(1, f.relay.taken.size(), "the request made a connection");
+    }
+
+    #! The connection is not made before the request ends, so only the time limit can end the request
+    timeoutTest(string protocol, bool async) {
+        Fixture f(server_port, protocol, async, 1s);
+        on_exit f.stop();
+        # the time can run out before the request waits, on a loaded machine
+        hash<auto> h = start(f, f.relay.port).get(HangGuard);
+        assertEq("HTTPCLIENT-TIMEOUT", h.err, sprintf("%y", h));
+        assertFalse(f.conn.isClosed(), "the connection of the other code is not affected");
+        assertEq(0, f.relay.taken.size(), "no other connection was made");
+    }
+
+    #! Each request gets the decision of its own sandbox
+    severalTest(string protocol, bool async) {
+        Fixture f(server_port, protocol, async);
+        on_exit f.stop();
+        Queue denied = start(f, OtherPort);
+        assertWaiting(f, denied);
+        Queue allowed = start(f, f.relay.port);
+        assertWaiting(f, allowed);
+        f.relay.release();
+        hash<auto> h = allowed.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+        h = denied.get(HangGuard);
+        assertEq("NETWORK-ACCESS-DENIED", h.err, sprintf("%y", h));
+        assertEq(0, f.relay.taken.size(), "no other connection was made");
+    }
+
+    #! Other code pools a connection while the request creates its own, which is not pooled then
+    lateFullTest(string protocol) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        Fixture f(server_port, protocol, True, NOTHING, False);
+        on_exit f.stop();
+        Queue reached();
+        Queue go();
+        # called by name, as the method is only there with a debug library, and the test must also parse without it
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook",
+                sub (string key, string point) {
+            if (point == "single") {
+                reached.push(key);
+                go.get(HangGuard);
+            }
+        });
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook");
+        Queue result = start(f, f.relay.port);
+        reached.get(HangGuard);
+        HttpClientIo::HttpClientConnection conn = f.mgr.poolConnection(f.url, protocol);
+        go.push(True);
+        assertWaiting(f, result);
+        f.relay.release();
+        hash<auto> h = result.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+        assertFalse(conn.isClosed(), "the connection of the other code is still open");
+        assertEq(1, f.relay.taken.size(), "one connection was made");
+    }
+
+    #! The pool holds two connections being made, and the first one is not made before the request ends
+    firstMadeTest(string protocol, bool async) {
+        Fixture f(server_port, protocol, async, NOTHING, False, {"max_connections_per_host": 2});
+        on_exit f.stop();
+        HttpClientIo::HttpClientConnection first = f.mgr.poolConnection(f.url, protocol);
+        f.relay.taken.get(HangGuard);
+        HttpClientIo::HttpClientConnection second = f.mgr.poolConnection(f.url, protocol);
+        f.relay.taken.get(HangGuard);
+        Queue result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        f.relay.releaseOne(1);
+        hash<auto> h = result.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+        assertEq(HttpClientConnectionState::Connecting, first.getConnectionState(), "the first one is not made yet");
+        assertFalse(second.isClosed(), "the second one is still open");
+        assertEq(0, f.relay.taken.size(), "no other connection was made");
+    }
+
+    #! The protocol of the origin is not known, so a request that made a connection would race HTTP/3 and HTTP/2
+    raceTest(bool async) {
+        Fixture f(server_port, "auto", async, NOTHING, False, {"enable_http3": True});
+        on_exit f.stop();
+        if (!f.mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no race");
+        }
+        f.mgr.poolConnection(f.url, "h2");
+        f.relay.taken.get(HangGuard);
+        Queue result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        f.relay.release();
+        hash<auto> h = result.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+        assertEq(0, f.relay.taken.size(), "no other connection was made");
+    }
+
+    #! The HTTP/3 connection leads to a UDP port that never answers, and is closed by its owner
+    http3Test(bool async) {
+        Fixture f(server_port, "h3", async, NOTHING, False, {"enable_http3": True});
+        on_exit f.stop();
+        if (!f.mgr.http3Available()) {
+            testSkip("HTTP/3 is not available");
+        }
+        Socket silent();
+        silent.bindINET("127.0.0.1", 0, False, AF_INET, SOCK_DGRAM);
+        f.url = sprintf("https://127.0.0.1:%d", silent.getSocketInfo().port);
+        HttpClientIo::HttpClientConnection conn = f.mgr.poolConnection(f.url, "h3");
+        Queue result = start(f, OtherPort);
+        assertWaiting(f, result);
+        conn.close();
+        # the request makes its own connection then, which its sandbox denies
+        hash<auto> h = result.get(HangGuard);
+        assertEq("NETWORK-ACCESS-DENIED", h.err, sprintf("%y", h));
+    }
+
+    #! With a connect timeout of 0, no request waits for the connection of another one
+    noTimeoutTest(bool async) {
+        Fixture f(server_port, "h1", async, NOTHING, True, {"connect_timeout": 0s});
+        on_exit f.stop();
+        hash<auto> h = start(f, f.relay.port).get(HangGuard);
+        assertEq("NETWORK-ACCESS-DENIED", h.err, sprintf("%y", h));
+        assertEq(0, f.appender.waits.size(), "the request did not wait");
+        assertFalse(f.conn.isClosed(), "the connection of the other code is not affected");
+    }
+
+    unlimitedTest(bool async) {
+        Fixture f(server_port, "h1", async, NOTHING, True, {"connect_timeout": -1, "request_timeout": 0s});
+        on_exit f.stop();
+        Queue result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        f.relay.release();
+        hash<auto> h = result.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+    }
+
+    shutdownTest(bool async) {
+        Fixture f(server_port, "h1", async);
+        on_exit f.stop();
+        Queue result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        f.mgr.closeAll();
+        hash<auto> h = result.get(HangGuard);
+        assertEq("HTTPCLIENT-SHUTDOWN", h.err, sprintf("%y", h));
+    }
+
+    cancelTest() {
+        Fixture f(server_port, "h1", False);
+        on_exit f.stop();
+        Queue tid();
+        code<string(string)> request = f.request;
+        f.request = string sub (string path) {
+            tid.push(gettid());
+            return request(path);
+        };
+        Queue result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        cancel_thread(tid.get(HangGuard));
+        hash<auto> h = result.get(HangGuard);
+        assertEq("THREAD-CANCELLED", h.err, sprintf("%y", h));
+        assertFalse(f.conn.isClosed(), "the connection of the other code is not affected");
+        # nothing is left behind that keeps a later request from the connection
+        f.request = request;
+        result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        f.relay.release();
+        h = result.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+    }
+
+    #! The status of the acquisition says that the wait is pending, and nothing about the connection's end
+    statusTest() {
+        Fixture f(server_port, "h1", True);
+        on_exit f.stop();
+        *HttpClientConnectionStatus status;
+        *EventNotifier notifier;
+        f.request = string sub (string path) {
+            notifier = f.mgr.acquireConnectionStatusAsync(f.url, \status);
+            return "called";
+        };
+        hash<auto> h = start(f, f.relay.port).get(HangGuard);
+        assertEq("called", h.body, sprintf("%y", h));
+        assertTrue(exists notifier && exists status, "a notifier and a status are given");
+        assertEq("h1", status.getProtocol());
+        assertFalse(status.isReady(), "the wait is pending");
+        assertTrue(status.isUnresolvedRaceLeg(f.mgr), "the wait is pending as a race is");
+        f.relay.release(True);
+        assertTrue(getGlobalAsyncIoController().waitForNotifier(notifier, HangGuard), "the notifier is signaled");
+        assertTrue(status.isReady(), "the wait has ended");
+        assertFalse(status.isUnresolvedRaceLeg(f.mgr));
+        assertFalse(status.failed() || status.isClosed() || status.lostRace(), "no attempt of the caller failed");
+        assertEq((NOTHING, NOTHING, NOTHING), (status.getError(), status.getRaceError(), status.getFailedLegError()));
+    }
+
+    #! The poll operation of an async request is entered every second also without an event
+    restTest(bool async) {
+        Fixture f(server_port, "h1", async, NOTHING, False);
+        on_exit f.stop();
+        RestClientIo rest({"url": f.url}, f.mgr);
+        *HttpClientIo::HttpClientConnection conn;
+        f.mgr.acquireConnectionAsync(f.url, \conn);
+        f.relay.taken.get(HangGuard);
+        f.request = async
+            ? string sub (string path) { return rest.restDoRequestAsync("GET", path).get(HangGuard).body; }
+            : string sub (string path) { return rest.restDoRequest("GET", path).body; };
+        Queue result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        if (async) {
+            assertThrows("QUEUE-TIMEOUT", \f.appender.waits.get(), 2500ms);
+        }
+        f.relay.release();
+        hash<auto> h = result.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+        assertFalse(conn.isClosed(), "the connection of the other code is still open");
+    }
+
+    #! The test drives the operation, which it enters once more, without an event, while the operation waits
+    pingTest() {
+        Fixture f(server_port, "h1", True);
+        on_exit f.stop();
+        Queue again();
+        f.request = string sub (string path) {
+            RestClientIoPingPollOperation op(new SharedMgrConnection(f.url, f.mgr),
+                {"ping_method": "GET", "ping_path": path});
+            on_exit op.abort();
+            op.continuePoll();
+            again.push(op.continuePoll().socket == op.continuePoll().socket);
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), info.poll_timeout_ms ?? 1000);
+            }
+            return op.goalReached() ? "reached" : "not reached";
+        };
+        Queue result = start(f, f.relay.port);
+        assertWaiting(f, result);
+        assertTrue(again.get(HangGuard), "the operation keeps its notifier");
+        assertEq(0, f.appender.waits.size(), "the operation acquired its connection once");
+        f.relay.release();
+        hash<auto> h = result.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+        assertFalse(f.conn.isClosed(), "the connection of the other code is still open");
+    }
+
+    #! An HTTP/1.1 connection takes one request at a time: the waiting request gets the error of a full pool, as a
+    #! request of the code that opened the connection does
+    busyTest() {
+        Fixture f(server_port, "h1", False);
+        on_exit f.stop();
+        # code without a sandbox can use the connection while it is being made
+        Queue first();
+        background run(first, f.request, "/hold");
+        # its request holds the connection's only stream before the connection is made
+        f.relay.release();
+        assertEq(0, handler.received.waitForZero(HangGuard));
+        on_exit if (handler.answer.getCount()) {
+            handler.answer.dec();
+        }
+        hash<auto> h = start(f, f.relay.port).get(HangGuard);
+        assertEq("HTTPCLIENT-CAPACITY-ERROR", h.err, sprintf("%y", h));
+        h = start(f, OtherPort).get(HangGuard);
+        assertEq("NETWORK-ACCESS-DENIED", h.err, sprintf("%y", h));
+        handler.answer.dec();
+        h = first.get(HangGuard);
+        assertEq("reached", h.body, sprintf("%y", h));
+    }
+
+    #! Starts the request as code whose sandbox allows the given port only, and returns the queue of its result
+    private Queue start(Fixture f, int port) {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.addNetworkAllowedPort(port);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse("%modern\nauto sub run(code request, string path) { return request(path); }", "undecided");
+        Queue result();
+        code<string(string)> request = f.request;
+        background run(result, string sub (string path) { return p.callFunction("run", request, path); }, "/get");
+        return result;
+    }
+
+    private static run(Queue result, code<string(string)> request, string path) {
+        try {
+            result.push({"body": request(path)});
+        } catch (hash<ExceptionInfo> ex) {
+            result.push({"err": ex.err, "desc": ex.desc});
+        }
+    }
+
+    #! Returns when the request waits for the connection; a request that ended instead fails the case
+    private assertWaiting(Fixture f, Queue result) {
+        *string wait;
+        try {
+            wait = f.appender.waits.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        assertTrue(exists wait, sprintf("the request waits for the connection; its result: %y",
+            result.size() ? result.get() : "none"));
+    }
+}

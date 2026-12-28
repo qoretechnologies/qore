@@ -1613,6 +1613,18 @@ public:
         return false;
     }
 
+    //! returns the Program with the ID \a id if the calling thread is deleting its data in an enclosing scope
+    /** The Programs of the thread's own scopes are allocated while the scopes exist
+    */
+    static QoreProgram* find(qore_program_id_t id) {
+        for (const QoreProgramTeardownScope* i = qore_program_teardown_scope; i; i = i->prev) {
+            if (i->pgm->getProgramId() == id) {
+                return const_cast<QoreProgram*>(i->pgm);
+            }
+        }
+        return nullptr;
+    }
+
     QoreProgramTeardownScope(const QoreProgramTeardownScope&) = delete;
     QoreProgramTeardownScope& operator=(const QoreProgramTeardownScope&) = delete;
 
@@ -1628,6 +1640,10 @@ private:
 
 bool qore_program_torn_down_by_current_thread(const QoreProgram* pgm) {
     return QoreProgramTeardownScope::contains(pgm);
+}
+
+QoreProgram* qore_get_program_torn_down_by_current_thread(qore_program_id_t id) {
+    return QoreProgramTeardownScope::find(id);
 }
 
 QoreProgram* qore_program_private::getReferencedProgram(const QoreProgram* p, qore_program_id_t id) {
@@ -3768,6 +3784,14 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
     }
     statementByLabelIndex.clear();
 
+    // nor do the statements of the parse that the rollback did not delete wait for a commit
+    {
+        std::lock_guard<std::mutex> lg(dset_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        deferred_switches.erase(deferred_switches.lower_bound({commit_serial, 0}), deferred_switches.end());
+    }
+
     // no code is pending any more (qore#9230)
     code_pending = false;
     // with PO_ALLOW_REPARSE, the Program is back in its committed state, so it can be used at runtime again; without
@@ -4757,6 +4781,8 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             requires_exception = false;
             rc = -1;
         } else { // otherwise commit them
+            // the serial is incremented first, so that a thread that enters the Program finds the code committed
+            const uint64_t pending_serial = commit_serial++;
             // the code that the commit runs can enter the Program, other threads cannot until the commit has finished
             // (issue #6243); both flags are changed in one critical section of plock, which incThreadCount() takes
             {
@@ -4770,7 +4796,6 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             commitPendingCaseValues();
             // the statements still hold the hashes: nothing is released here
             forgetPendingModuleErrors(parseSink);
-            ++commit_serial;
             // restores the restrictions of the commit whose code runs this one, or lifts them if there is none, when
             // the commit ends, also with an exception
             class CommitEntryRestrictionHelper {
@@ -4825,6 +4850,8 @@ int qore_program_private::internParseCommit(bool standard_parse) {
 #endif
             initDeferredCode();
             assert(dset.empty());
+            // the case values that can use the constants, before any code is compiled
+            commitDeferredSwitches(pending_serial);
 
             {
                 // Runtime initialization can admit threads that materialize AOT metadata.
@@ -6680,6 +6707,26 @@ int qore_program_private::initDeferredCode() {
         }
     }
     return err;
+}
+
+void qore_program_private::commitDeferredSwitches(uint64_t serial) {
+    while (true) {
+        // the statements are taken from the list one at a time, as in initDeferredCode(); those of a parse that code
+        // run by the commit has begun have another serial
+        SwitchStatement* s;
+        {
+            std::lock_guard<std::mutex> lg(dset_lock);
+            deferred_switch_map_t::iterator i = deferred_switches.lower_bound({serial, 0});
+            if (i == deferred_switches.end() || i->first.first != serial) {
+                break;
+            }
+            // fork() waits for the change (see recordLock())
+            std::lock_guard<std::mutex> rl(threadContainerLock());
+            s = i->second;
+            deferred_switches.erase(i);
+        }
+        s->commitCaseValues(pgm);
+    }
 }
 
 /*

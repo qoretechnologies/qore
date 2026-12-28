@@ -1,0 +1,25 @@
+top integer: INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER 0 calls
+top float: INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER 0 calls
+top string: INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER 0 calls
+top list: INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER 0 calls
+top hash: INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER 0 calls
+top binary: INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER 0 calls
+top number: INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER INVALID-MEMBER 0 calls
+value: INVALID-MEMBER, "unchanged", 0 calls
+any value: INVALID-MEMBER, "unchanged", 0 calls
+function integer: INVALID-MEMBER, INVALID-MEMBER, 0 calls
+function string: INVALID-MEMBER, INVALID-MEMBER, 0 calls
+function list: INVALID-MEMBER, INVALID-MEMBER, 0 calls
+function hash: INVALID-MEMBER, INVALID-MEMBER, 0 calls
+given: 2
+given: INVALID-MEMBER, 0 calls
+weak: {a: 1, z: "x", b: 2}, {a: 1, z: "x", b: 2}
+weak: INVALID-MEMBER, 0 calls
+weak local: [2, "INVALID-MEMBER", 2, {a: 1, z: "x", b: 2}, 0]
+copied: {a: 1, z: "x", b: 2, c: 3}, {a: 1, z: "x"}
+copied: INVALID-MEMBER, 0 calls
+copied local: [{a: 1, z: "x", b: 2, c: 3}, {a: 1, z: "x"}, "INVALID-MEMBER", 0]
+changed: 3, 3, 0 calls
+changed: {a: 1, z: "x", b: 2}, {a: 1, z: "x", b: 2, c: 3}, 0 calls
+in place: [1, "a", 0, 1, 2], [1, "a", 0, 1, 2]
+own: [1, "a", 2, 3], [1, "a", 2, 3]

@@ -251,7 +251,7 @@ public class HttpClientIoSandboxTest inherits QUnit::Test {
         have a pool key of their own, as they verify the server whatever the opt-out of the manager (qore#9124)
     */
     private assertNotRetried(RecordingManager mgr, string msg, bool redirect = False) {
-        list<string> protocols = mgr.getProtocols(sprintf("127.0.0.1:%d%s", port_b, redirect ? "|verified" : ""));
+        list<string> protocols = mgr.getProtocols(sprintf("127.0.0.1:%d|tls%s", port_b, redirect ? "|verified" : ""));
         assertTrue(protocols.size() > 0, msg + ": a connection to B was made");
         assertEq(protocols.size(), (map {$1: True}, protocols).size(), msg + ": " + protocols.join(", "));
     }

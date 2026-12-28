@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - the connection tests only check the text of URLs with this name and connect to none of them; testResponseDepth() listens on 127.0.0.1 and its client connects to 127.0.0.1
 
 %modern
 
@@ -8,13 +9,30 @@
 %requires JsonRpcConnection
 %requires ConnectionProvider
 %requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires json
 
 %exec-class JsonRpcClientTest
+
+#! answers each request with a response that has the given number of nesting levels
+class ResponseDepthHandler inherits AbstractHttpRequestHandler {
+    public {
+        int levels;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string answer = sprintf("{\"version\": \"1.1\", \"id\": 1, \"result\": 1, \"depth-marker\": %s0%s}",
+            strmul("[", levels - 1), strmul("]", levels - 1));
+        return <HttpResponseInfo>{"code": 200, "body": answer, "hdr": {"Content-Type": MimeTypeJson}};
+    }
+}
 
 class JsonRpcClientTest inherits QUnit::Test {
     constructor() : Test("JsonRpcClient test", "1.0") {
         addTestCase("JSON-RPC client test", \testJsonRpcClient());
         addTestCase("JSON-RPC connection test", \testJsonRpcConnection());
+        addTestCase("Nesting limit of a response", \testResponseDepth());
         addTestCase("Connection options test", \testConnectionOptions());
         addTestCase("Connection scheme info test", \testConnectionSchemeInfo());
         addTestCase("Connection hash constructor test", \testConnectionHashConstructor());
@@ -75,6 +93,30 @@ class JsonRpcClientTest inherits QUnit::Test {
         conn = new JsonRpcConnection("test-https", "HTTPS test", url, {"monitor": False});
         client = conn.get(False);
         assertEq("https://localhost:8443/api", client.getURL());
+    }
+
+    #! A response is read with the limit for documents of a peer
+    testResponseDepth() {
+        int limit = json_peer_parse_options().max_depth;
+        ResponseDepthHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("depth", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        JsonRpcClient client({"url": sprintf("http://127.0.0.1:%d", port)});
+        on_exit client.disconnect();
+
+        handler.levels = limit;
+        assertEq(NT_HASH, client.call("test").typeCode());
+        handler.levels = limit + 1;
+        try {
+            client.call("test");
+            fail("a response with more levels is read");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("JSON-PARSE-ERROR", ex.err);
+            assertRegex(sprintf("\\b%d\\b", limit), ex.desc);
+            assertNRegex("depth-marker", ex.desc);
+        }
     }
 
     testConnectionOptions() {

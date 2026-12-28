@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.64";
+    version = "3.65";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2433,6 +2433,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_65 DataProvider v3.65
+    - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"
+      keep the location and the argument of the original exception; the descriptions of the expressions \c encrypt and
+      \c decrypt name the cipher \c "aes256" as it must be given
+    - a search with the option \c limit set to 0 returns no records and sends no query with every provider; providers
+      that take 0 as no limit returned all records
+      (<a href="https://github.com/qoretechnologies/qore/issues/10203">issue 10203</a>)
+    - the expressions \c in and \c notIn are faster with long lists of numbers: they convert the compared value once
+      (<a href="https://github.com/qoretechnologies/qore/issues/10228">issue 10228</a>)
+
     @section dataprovider_v3_64 DataProvider v3.64
     - added @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()", which the
       expressions \c encrypt and \c decrypt use: with an authenticated cipher such as \c "aes256", the value ends with a
@@ -2544,7 +2554,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - sandboxed code sets the handler of blocked items of a watch
       (@ref DataProvider::AbstractOrderedWatchDataProvider::setWatchItemBlockedHandler()
       "AbstractOrderedWatchDataProvider::setWatchItemBlockedHandler()") only if its sandbox created the watch
-||||||| 046c1b1512
 
     @section dataprovider_v3_54 DataProvider v3.54
     - the check of a value against a string type takes fewer steps when the value is a string

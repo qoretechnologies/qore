@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.6";
+    version = "3.7";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,10 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_7 AsyncSocketIo 3.7
+    - added @ref AsyncSocketIo::AbstractStreamContext::hasUnreadFrames() "AbstractStreamContext::hasUnreadFrames()":
+      whether decoded WebSocket frames of a stream wait for the handler to read them
 
     @subsection asyncsocketio_3_6 AsyncSocketIo 3.6
     - added @ref AsyncSocketIo::AbstractStreamContext::getBufferedBytes() "AbstractStreamContext::getBufferedBytes()",

@@ -1,0 +1,194 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An operation of the I/O controller ends when its socket is closed by native code that does not cancel the operation,
+# also while the operation waits for no event of the socket.  Each operation has exactly one wake for such a close.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires WebSocketUtil
+%requires ../../../TestConnectionCount.qm
+%requires ../../../RawHttp2TestClient.qm
+%requires ../../../TestCertificates.qm
+
+%exec-class DirectCloseWakeTest
+
+#! The bound on a wait for something that happens at once: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The payload of a close frame with the code 1000
+const CloseNormal = <03e8>;
+
+#! The allocation of the wake in the list of the socket (see dbg_socket_generation_wake())
+const SocketListAllocation = 2;
+
+#! An operation of an HTTP/1.1 WebSocket connection that reports the steps that received frames
+class ReportingOperation inherits HttpWebSocketPollOperationBase {
+    public {
+        Queue arrived();
+    }
+
+    constructor(Socket sock) : HttpWebSocketPollOperationBase(sock) {
+    }
+
+    onPollComplete() {
+        HttpWebSocketPollOperationBase::onPollComplete();
+        arrived.push(True);
+    }
+}
+
+public class DirectCloseWakeTest inherits QUnit::Test {
+    constructor() : Test("DirectCloseWakeTest", "1.0") {
+        addTestCase("HTTP/1.1: an operation that waits for no event ends with its socket", \webSocketTest());
+        addTestCase("HTTP/1.1: an operation that cannot get its wake fails", \webSocketMemoryTest());
+        addTestCase("HTTP/2: a close wakes the operation once", \http2Test());
+        addTestCase("HTTP/3: a close wakes the operation once", \http3Test());
+        set_return_value(main());
+    }
+
+    private requireDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library");
+        }
+    }
+
+    #! Returns a connected pair of sockets
+    private static hash<auto> socketPair() {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", listener.getPort()), HangGuard);
+        on_error client.close();
+        return {"client": client, "server": TestConnectionCount::acceptOwn(listener, HangGuard)};
+    }
+
+    #! Closes the socket directly, and checks that its operation had one wake for it and ends once
+    /** @param own_end the error of the operation's own step when it finds the socket closed, for an operation that
+        also runs for its timers (a QUIC connection): its timer can run it before the wake of the close, and either
+        ends it
+    */
+    private checkDirectClose(Socket sock, Queue results, *hash<auto> own_end) {
+        # answered by the I/O thread, which has then registered what the operation waits for
+        AsyncIoController::getInfo();
+        assertEq(1, call_function("dbg_socket_close_wakes", sock), "a close wakes the operation once");
+        assertTrue(results.empty(), "the operation waits");
+        call_function("dbg_close_socket_directly", sock);
+        hash<SocketPollResultInfo> result = results.get(HangGuard);
+        if (own_end && result.ex.err == own_end.err) {
+            assertEq(own_end.desc, result.ex.desc, "the operation ended for the close in its own step");
+        } else {
+            assertEq("SOCKET-CLOSED", result.ex.err, "the operation ended for the close: " + result.ex.desc);
+        }
+        # a second wake would have been processed before the answer
+        AsyncIoController::getInfo();
+        assertTrue(results.empty(), "the operation ended once");
+        assertEq(0, call_function("dbg_socket_close_wakes", sock), "no wake is left");
+    }
+
+    #! Runs the test with an operation whose client has sent a close frame that the server's code has not answered
+    /** @param prepare called before the client sends the close frame
+        @param test called with the socket and the result Queue; the operation waits for no event, or has failed
+    */
+    private runClosing(*code<nothing(Socket)> prepare, code<nothing(Socket, Queue)> test) {
+        hash<auto> pair = socketPair();
+        Socket client = pair.client;
+        Socket server = pair.server;
+        on_exit {
+            client.close();
+            server.close();
+        }
+        ReportingOperation op(server);
+        *Queue<hash<SocketPollResultInfo>> results = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": server,
+            "spop": op,
+            "owner": "direct-close-wake-test",
+        });
+        on_exit AsyncIoController::cancel(server);
+        if (prepare) {
+            prepare(server);
+        }
+        client.send(ws_encode_message(CloseNormal, WSOP_Close, True));
+        op.arrived.get(HangGuard);
+        assertEq("close", op.getReceivedFrame().type, "the client's close frame has arrived");
+        test(server, results);
+    }
+
+    webSocketTest() {
+        requireDebug();
+        runClosing(NOTHING, sub (Socket server, Queue results) {
+            checkDirectClose(server, results);
+        });
+    }
+
+    webSocketMemoryTest() {
+        requireDebug();
+        runClosing(sub (Socket server) {
+            call_function("dbg_socket_generation_wake", server, SocketListAllocation);
+        }, sub (Socket server, Queue results) {
+            hash<SocketPollResultInfo> result = results.get(HangGuard);
+            assertEq("OUT-OF-MEMORY", result.ex.err, "the operation is not left without a wake");
+            assertEq(0, call_function("dbg_socket_close_wakes", server), "no wake is left");
+        });
+    }
+
+    http2Test() {
+        requireDebug();
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        RawHttp2Client client(listener.getPort(), False);
+        on_exit client.close();
+        Socket server = listener.accept(HangGuard);
+        on_exit server.close();
+        # no request comes, so the operation waits for the client
+        Queue<hash<SocketPollResultInfo>> results = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": server,
+            "spop": server.startPollReadHttp2Request(),
+            "owner": "direct-close-wake-test",
+        });
+        on_exit AsyncIoController::cancel(server);
+        assertTrue(AsyncIoController::waitForProcessing(HangGuard), "the operation was started");
+        checkDirectClose(server, results);
+    }
+
+    http3Test() {
+        requireDebug();
+        # SO_REUSEADDR is not set, so that no other process gets the packets
+        Socket server();
+        server.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        on_exit server.close();
+        server.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        server.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        Socket client();
+        client.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        on_exit client.close();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+
+        Queue<hash<SocketPollResultInfo>> server_results = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": server,
+            "spop": server.startPollQuicAccept(),
+            "owner": "direct-close-wake-test",
+        });
+        on_exit AsyncIoController::cancel(server);
+        Queue<hash<SocketPollStateInfo>> states();
+        Queue<hash<SocketPollResultInfo>> results = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": client.startPollQuicConnect("127.0.0.1", server.getSocketInfo().port),
+            "owner": "direct-close-wake-test",
+            "stateQueue": states,
+            "notifyStates": "reading",
+        });
+        on_exit AsyncIoController::cancel(client);
+        hash<SocketPollStateInfo> event = states.get(HangGuard);
+        assertEq("reading", event.state, "the connection is made, and the client waits");
+        checkDirectClose(client, results, {"err": "QUIC-POLL-ERROR", "desc": "socket closed during poll operation"});
+        assertTrue(server_results.empty(), "the server's operation is not affected");
+    }
+}

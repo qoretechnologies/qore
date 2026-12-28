@@ -186,6 +186,9 @@
       implementation and from another parent class could not be instantiated when the redeclaring class came first in
       the same program (see @ref abstract_parent_implementation "implementations of abstract methods in parent classes";
       <a href="https://github.com/qoretechnologies/qore/issues/7382">issue 7382</a>)
+    - An earlier read of a class constant no longer changes the @ref class_type_identity "class signature",
+      and typed constants contribute their declared type, so @c int and @c softint declarations with the same
+      value now distinguish otherwise identical classes (#10212).
     - classes with the same name and declarations in different namespaces are different types (an object of one was
       accepted for the other's type), and code compiled with \c qcc before must be recompiled (see
       @ref class_type_identity; <a href="https://github.com/qoretechnologies/qore/issues/7397">issue 7397</a>)
@@ -792,6 +795,9 @@
       @ref filelocationhandlerintro "FileLocationHandler" module that was dropped before its end left the thread and the
       connection of its transfer open
       (<a href="https://github.com/qoretechnologies/qore/issues/10323">issue 10323</a>)
+    - @ref plus_equals_operator "+=" on a variable without a type that is @ref null "NULL" handles it as one with no
+      value: a string, list or other value is assigned, and no value leaves it \c NULL, instead of the result being an
+      integer (<a href="https://github.com/qoretechnologies/qore/issues/9670">issue 9670</a>)
 
     @section bug_fixes_3_0_strings Strings, Encodings and Formatting
 
@@ -1384,10 +1390,10 @@
       @ref remove "remove" and @ref delete "delete" operators on a member of an object reached through a member of the
       object itself, as in <tt>t.o = t; t.o += {"a": 2};</tt>
       (<a href="https://github.com/qoretechnologies/qore/issues/7107">issue 7107</a>)
-    - the destructor of an object released at the stack limit, such as while the stack unwinds from a
-      \c STACK-LIMIT-EXCEEDED exception, runs on a slice of the stack reserved below the limit, where it raised
-      \c STACK-LIMIT-EXCEEDED and did not run, so that a file, lock or connection that it closes stayed open (see
-      @ref destructors_at_stack_limit "destructors at the stack limit"; <a href="https://github.com/qoretechnologies/qore/issues/6861">issue 6861</a>)
+    - the destructor of an object released at the stack limit runs on a slice of the stack reserved below the limit, and
+      that of a builtin class at any limit, with one exception; it raised \c STACK-LIMIT-EXCEEDED and did not run, so
+      that a file, lock or connection stayed open (see @ref destructors_at_stack_limit "destructors at the stack limit";
+      <a href="https://github.com/qoretechnologies/qore/issues/6861">issue 6861</a>)
     - the text that the library appends to the description of an exception (such as the command of a failed
       @ref Qore::Program::issueModuleCmd() "module command", cut at its first end of line or 200 characters) is
       converted to the encoding of the description, where it was appended as its bytes (issue #6741)
@@ -2234,6 +2240,9 @@
 
     @section bug_fixes_3_0_data_providers Data Providers, Connections and File Locations
 
+    - a data provider search with the option \c limit set to 0 returns no records with every provider; providers that
+      take 0 as no limit returned all records (see @ref dataproviderintro "DataProvider" 3.65;
+      <a href="https://github.com/qoretechnologies/qore/issues/10203">issue 10203</a>)
     - a published REST schema is immutable, and the schema objects of untrusted document data use no discriminator
       mapping it carries (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()";
       DataProvider 3.31, RestSchemaValidator 2.10, OpenApi3 1.6, Swagger 2.13, AsyncApi 1.1, RestClient 2.18,
@@ -2406,6 +2415,8 @@
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
       uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)
+    - @ref Qore::Logger::LoggerAppender::close() "LoggerAppender::close()" no longer blocks the threads that log to the
+      appender: a close that waited for such a thread did not end, or ended only with its time limit
     - a @ref csvutilintro "CsvUtil" numeric field with no value raises \c FIELD-VALUE-ERROR, which names the field and
       the line, instead of \c RUNTIME-OVERLOAD-ERROR (see @ref csvutil_v1_13 "CsvUtil 1.13")
       (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)

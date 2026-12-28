@@ -87,6 +87,11 @@ for a socket that another thread then deleted, before the I/O thread registered 
 the I/O thread, or when it processes the `ContinuePollResult` command of a step on a callback worker), has no
 registration yet, and no close wakes it.
 
+An operation whose step asks to wait for no event of its open socket (it waits for a wake or a timer only) does not
+register the descriptor either.  The socket itself then has the close wake of the operation: see
+`holdOpenSocketWake()`, which makes it again with each registration, as a wake runs once.  Coverage:
+`examples/test/qore/classes/AsyncIoController/asyncio_direct_close_wake.qtest`.
+
 The registration resolved the socket with the raising `getReferencedPrivateData()`: the `OBJECT-ALREADY-DELETED`
 exception was left pending, to be logged as "discarding an exception left pending by a Phase 3 cache update or result
 delivery", and the operation was neither registered nor run again, so it never completed (the listening socket of an

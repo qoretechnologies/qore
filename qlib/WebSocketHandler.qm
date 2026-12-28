@@ -28,7 +28,7 @@
 %requires HttpServerUtil >= 1.17
 %requires WebSocketUtil >= 1.7
 %requires Util
-%requires AsyncSocketIo >= 3.6
+%requires AsyncSocketIo >= 3.7
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.12
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.22";
+    version = "2.23";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,12 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_23 Version 2.23
+    - while the code of a connection is busy, the server receives only a bounded amount from the client, whose sending
+      then waits until messages are processed; while messages wait, the client counts as active for the heartbeat
+    - the limit for the messages that wait to be sent no longer counts the automatic answers to PINGs
+    - data that arrives behind the close frame of a client is ignored
 
     @section websockethandler_v2_22 Version 2.22
     - if the \c finishConnection() method of a subclass raises an exception before it calls the method of the parent
@@ -3866,6 +3872,11 @@ class WebSocketStreamProcessor {
         }
         # read before the lock is taken, as the count comes from the I/O thread; only this timer changes the member
         int taken = ctx && exists ping_refused_taken ? ctx.getPeerTakenBytes() : -1;
+        # the transport takes the stream's data only as fast as the frames are read: while frames wait for the busy
+        # thread that processes them, the client can send nothing, also no answer to a PING, so it counts as active
+        bool unread = ctx && ctx.hasUnreadFrames();
+        # True if the check counted the client as active for the frames that wait
+        bool counted_unread;
 
         {
             AutoLock al(heartbeat_mutex);
@@ -3875,6 +3886,11 @@ class WebSocketStreamProcessor {
             remove heartbeat_timer_id;
 
             int now = clock_get_monotonic_us() / 1000;
+            if (unread) {
+                last_recv_ms = now;
+                missed_heartbeats = 0;
+                counted_unread = True;
+            }
             # idle timeout takes precedence: close the stream when no inbound frame has arrived within the interval
             if (idle_timeout_s > 0 && (now - last_recv_ms) >= (idle_timeout_s * 1000)) {
                 close_idle = True;
@@ -3903,6 +3919,10 @@ class WebSocketStreamProcessor {
                     }
                 }
             }
+        }
+
+        if (counted_unread) {
+            logDebug("H2/H3 WebSocket heartbeat: frames wait for the handler, so the client counts as active");
         }
 
         # close() acquires process_mutex (not heartbeat_mutex) and signals shutdown; called with no lock held
@@ -4248,6 +4268,12 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             decompressed messages. A message over the limit closes the connection with status code 1009 (Message Too Big), which
             @ref WebSocketConnection::getCloseCode() "WebSocketConnection::getCloseCode()" returns in
             @ref WebSocketConnection::connectionClosed() "connectionClosed()"
+
+            While the code of a connection is busy, the server receives only a bounded amount from the client, whose
+            sending then waits until messages are processed: on HTTP/1.1 about one message of this size and 256 KiB
+            more (each waiting message counts 1280 bytes more than its data); on HTTP/2 and HTTP/3 the stream's
+            flow-control window (1 MiB and 256 KiB), of which at most window/1280 messages wait, and one message
+            larger than the window can still be received whole
 
             @since WebSocketHandler 2.5
         */
@@ -6318,8 +6344,8 @@ handler.setCloseTimeout(2s);
         that the server took from the queue for the current write is not included: the messages sent by the application
         to a client can use the memory of about twice the limit and two messages.
 
-        Only the messages that the application sends check the limit; the answers of a connection in echo mode are not
-        counted.
+        Only the messages that the application sends check the limit; the automatic answers to PINGs and those of a
+        connection in echo mode are not counted.
 
         On HTTP/2 and HTTP/3 this limit does not apply: each stream has a send buffer with a fixed limit, and a send
         waits while the buffer is full, for at most the send timeout (see the \c send_timeout and \c max_queue_size

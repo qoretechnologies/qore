@@ -1074,7 +1074,8 @@ constexpr unsigned QORE_OBJECT_DELETE_RECURSION_DEPTH = 16;
 //! The deletion state of a thread, in one thread-local object, so that a function that reads several of its members
 //! computes the address of the thread's data once
 struct ObjectDeleteState {
-    //! the nesting depth of the deletions in progress in this thread since the innermost deletion loop, if any
+    //! the nesting depth of the deletions in progress in this thread since the innermost deletion loop, if any; one
+    //! that started beyond the stack limit counts as QORE_OBJECT_DELETE_RECURSION_DEPTH levels
     unsigned delete_depth = 0;
     //! the number of destructors running in this thread; see RObject::DestructorRunHelper
     unsigned destructor_depth = 0;
@@ -1113,23 +1114,29 @@ struct ObjectDeleteLoop {
 // the deletion loop of this thread, if any
 thread_local ObjectDeleteLoop* object_delete_loop = nullptr;
 
+//! Counts a deletion that is made while it exists
+/** A deletion that starts beyond a thread's stack limit runs in the stack guard, as do the ones that the release of its
+    object's data makes, as the destructors of builtin classes do not check the stack (see QCEF_BUILTIN_DESTRUCTOR):
+    they are all deferred, so that a chain of them uses the stack of a few levels only
+*/
 class ObjectDeleteDepthHelper {
 public:
-    ObjectDeleteDepthHelper() : state(object_delete_state) {
-        ++state.delete_depth;
+    ObjectDeleteDepthHelper() : ObjectDeleteDepthHelper(object_delete_state) {
     }
 
     //! for a caller that has the thread's state already
-    explicit ObjectDeleteDepthHelper(ObjectDeleteState& state) : state(state) {
-        ++state.delete_depth;
+    explicit ObjectDeleteDepthHelper(ObjectDeleteState& state) : state(state),
+            step(__builtin_expect(q_thread_stack_reserve_exceeded(0), 0) ? QORE_OBJECT_DELETE_RECURSION_DEPTH : 1) {
+        state.delete_depth += step;
     }
 
     ~ObjectDeleteDepthHelper() {
-        --state.delete_depth;
+        state.delete_depth -= step;
     }
 
 private:
     ObjectDeleteState& state;
+    unsigned step;
 };
 
 class ObjectDeleteLoopHelper {

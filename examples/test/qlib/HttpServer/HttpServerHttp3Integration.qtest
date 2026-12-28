@@ -496,7 +496,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         # Verify connection reuse - should have only 1 connection to this host
         hash<auto> stats = mMgr.getStats();
-        string key = sprintf("127.0.0.1:%d", mH3Port);
+        string key = sprintf("127.0.0.1:%d|tls", mH3Port);
         if (stats.per_host.hasKey(key)) {
             assertEq(1, stats.per_host{key}.connections,
                 "all requests should reuse single connection");

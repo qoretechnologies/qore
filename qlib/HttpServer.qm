@@ -30,7 +30,7 @@
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.17
+%requires HttpServerAsyncIo >= 1.19
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.33";
+    version = "1.36";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -207,6 +207,43 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     The \c Content-Type of the response, also of the response to a \c HEAD request, gives the type of the body that is
     sent.  A streamed error body (a \c chunked_body or a \c send_callback) is not negotiated: it is sent as it is, so
     a handler that streams text with request data must give its \c Content-Type and escape the text for it.
+
+    @section httpserver_error_fields Header Fields of the Server's Own Error Responses
+
+    A handler's @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest() "preprocessRequest()" or its
+    authenticator can set header fields (for example CORS fields) in the \c "error-response-headers" key of the request
+    context, a hash.  @ref HttpServer::HttpServer::getErrorResponseContextHeaders() "getErrorResponseContextHeaders()"
+    returns them for an error response that the server builds itself; a subclass of the server can override it to give
+    other fields, or none.  They replace fields of the response with the same name, except for \c Date and for those of
+    the message framing, of the connection and of the body, which are ignored: \c Connection, \c Content-Encoding,
+    \c Content-Length, \c Content-Type, \c Keep-Alive, \c Proxy-Connection, \c TE, \c Trailer, \c Transfer-Encoding
+    and \c Upgrade.  If the method raises an exception or gives a field that is not valid (for example a control
+    character in a value), the response is sent without these fields, and the error is logged.
+
+    These fields are added over every HTTP version to:
+    - the responses of @ref HttpServer::HttpServer::sendHttpError() "sendHttpError()"
+    - the error responses to a request that the server refuses before a handler is called: for a request target, a
+      method, an \c Expect field or a body that it does not accept, or if there is no handler for the request (also
+      \c 404 and \c 503 of a listener with handlers of its own)
+    - the \c 406 response to a request that does not accept the event stream of its handler
+    - the error responses for an exception of a handler, and for a handler that sends no response or returns an
+      unknown status code
+
+    They are not added to:
+    - the response that a handler or an authenticator returns, also with an error status
+    - a response that the server sends in the place of a handler's own, as if the handler had returned it: for example
+      if the server is stopping and the request is for a long-lived connection, if the handler's preprocessing or
+      authentication raises an exception, for a status code that cannot be the final response to the request (1xx), or
+      for a handler that needs the socket of its HTTP/1.x request and sends no response through it
+    - the error responses of a handler that answers its requests inline (see
+      @ref HttpServer::AbstractHttpRequestHandler::handleInlineRequest() "handleInlineRequest()")
+    - the error response to a request for another handler on the connection of a persistent session, if that request
+      cannot be run
+    - an error response that the server's response filter gets (see
+      @ref HttpServer::HttpServer::setResponseFilter() "setResponseFilter()"): the filter decides its fields
+    - a response that the server's I/O sends itself: for example to a request whose header cannot be parsed or is over
+      a limit, to an HTTP/1.x request whose body the I/O reads and that does not arrive in time, or if the request
+      cannot be prepared or no thread can serve it
 
     @section httpserver_body_read_memory A Request Body Whose Memory Cannot Be Allocated
 
@@ -543,6 +580,29 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_36 HttpServer 1.36
+    - fixed an HTTP/1.x connection that was closed after a response that keeps it open, if the handler made the
+      connection persistent for the request and persistence ended while the response was sent (ex: a streamed response
+      of a handler that ends its session at the end of the stream)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10389">issue 10389</a>)
+
+    @section http1_35 HttpServer 1.35
+    - @ref HttpServer::HttpServer::getErrorResponseContextHeaders() "HttpServer::getErrorResponseContextHeaders()": a
+      server class can decide the header fields that the server's own error responses take from the request context;
+      these fields can no longer replace the framing or the type of the response (see @ref httpserver_error_fields)
+
+    @section http1_34 HttpServer 1.34
+    - a stop of the host's server that sandboxed code asks for is completed if that code is interrupted meanwhile: with
+      @ref HttpServer::HttpServer::stopNoWait() "stopNoWait()" and
+      @ref HttpServer::HttpServer::stopListenerIDNoWait() "stopListenerIDNoWait()", after which the listeners stayed
+      open before, and with @ref HttpServer::HttpServer::stop() "stop()",
+      @ref HttpServer::HttpServer::stopImmediate() "stopImmediate()" and
+      @ref HttpServer::HttpServer::stopListenerID() "stopListenerID()" if the host defers the interruption (see
+      @ref Qore::defer_thread_cancel() "defer_thread_cancel()"); the first two did not return before.  The
+      threads that stopNoWait(), also that of a listener, and stopListenerIDNoWait() start for a server of the host no
+      longer count for the thread limit of that code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10329">issue 10329</a>)
 
     @section http1_33 HttpServer 1.33
     - the requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time are limited, and the next
@@ -1956,6 +2016,23 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! map of HTTP result codes and text messages
         const HttpCodes = HttpServer::HttpCodes;
 
+        #! the fields of the framing, the connection and the body, which the server sets itself in its error responses
+        /** @since HttpServer 1.35
+        */
+        const ErrorResponseManagedFields = {
+            "connection": True,
+            "content-length": True,
+            "content-encoding": True,
+            "content-type": True,
+            "date": True,
+            "keep-alive": True,
+            "proxy-connection": True,
+            "te": True,
+            "trailer": True,
+            "transfer-encoding": True,
+            "upgrade": True,
+        };
+
         #! content-encodings supported; this is a hash to simulate a set with O(ln(n)) access times
         const hash<string, string> ContentEncodings = {
             "br": "br",
@@ -2191,6 +2268,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! starts the thread of stopNoWait() for code that runs in a sandbox
+        static Priv::StopThreads server_stops(\HttpServer::serverStopThread());
+
         #! The global async I/O controller, kept for the stop
         /** A server that is released only when the program ends, after the variables of the modules (when a module that
             is released later holds it, for example), stops then, too, and cannot get the controller any more
@@ -2245,6 +2325,10 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the test hook that a stop calls when its body has ended, before its on_exit blocks (see
         #! dbgSetRunStopEndHook())
         static *code<nothing(HttpServer)> dbg_run_stop_end_hook;
+
+        #! the test hook that stopNoWait() and stopListenerIDNoWait() call when the stop is claimed, before its thread
+        #! is started (see dbgSetStopClaimedHook())
+        static *code<nothing(HttpServer)> dbg_stop_claimed_hook;
         #! the test hook that a thread of startControllerStop() calls before it stops the listener (see
         #! dbgSetControllerStopHook())
         static *code<nothing(HttpServer, int)> dbg_controller_stop_hook;
@@ -3804,10 +3888,24 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - waitStop()
     */
     stopNoWait() {
+        # an interruption or a cancellation of the caller waits until the thread is started, or the claim has ended:
+        # the server could not be stopped any more otherwise (qore#10329)
+        defer_thread_cancel(\startStop());
+    }
+
+    #! Claims the stop of the server and starts the thread of stopNoWait()
+    private:internal startStop() {
         # the stop is claimed here, so that a stop() or the destructor called while it runs does not start another
         if (beginStop(False)) {
+            callStopClaimedHook();
             try {
-                background runStop(True);
+                # nothing if the static variables of the module were released when the program ends
+                *Priv::StopThreads threads = server_stops;
+                if (!threads || !threads.start(self)) {
+                    # started here, not in a static method, which cannot start it for a class whose Program may not
+                    # control threads
+                    background runStop(True);
+                }
             } catch (hash<ExceptionInfo> ex) {
                 # no thread could be started: the stop is not claimed any more; the lock is pinned, as its release can
                 # let a destructor that waits for the stop return and free the members (qore#8166)
@@ -3818,6 +3916,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 stop_cond_pin.broadcast();
                 rethrow;
             }
+        }
+    }
+
+    #! The thread that Priv::StopThreads starts for stopNoWait()
+    private:internal static serverStopThread() {
+        if (*HttpServer server = server_stops.take()) {
+            server.runStop(True);
         }
     }
 
@@ -3921,7 +4026,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # every stop of a listener is reserved, however it started, so that a blocking stop of the listener waits
             # for it (see reserveListenerStopUnlocked()); the reservation ends in listenerStopped() (qore#7692)
             if (!stop_reserved{lid}) {
-                stop_reserved{lid} = new Counter(1);
+                stop_reserved{lid} = Priv::StopReservation::make();
             }
             # the listener releases the reservation itself if it cannot notify the server (qore#7509)
             l.setStopReservation(stop_reserved{lid});
@@ -3937,7 +4042,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                     string qid = string(quic_listener_map{lid});
                     draining_lids{qid} = True;
                     if (!stop_reserved{qid}) {
-                        stop_reserved{qid} = new Counter(1);
+                        stop_reserved{qid} = Priv::StopReservation::make();
                     }
                     quic_l.setStopReservation(stop_reserved{qid});
                 }
@@ -4456,6 +4561,16 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
     }
 
+    #! Calls the test hook of a claimed stop (see dbgSetStopClaimedHook()); a debug build of the library only
+    private:internal callStopClaimedHook() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_claimed_hook) {
+            try {
+                dbg_stop_claimed_hook(self);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+
     #! Claims the stop of the server; returns @ref True if the caller is to run it with runStop()
     /** A stop that is in progress or done is not run again: the call returns @ref False at once, or, with
         \a wait_in_progress, when the stop in progress has ended
@@ -4886,19 +5001,26 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @throw HTTP-SERVER-ERROR cannot stop last listener
     */
     stopListenerIDNoWait(softint id) {
-        *HttpListener l;
+        # pinned for the scope: see @ref httpserver_lock_pin; it is entered before the interruption is deferred, as
+        # another stop can hold it for long
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
+        # as in stopNoWait(): the reservation of the stop could remain without a stop otherwise (qore#10329)
+        defer_thread_cancel(\startListenerStopUnlocked(), id);
+    }
+
+    #! Reserves the stop of a listener and starts the thread of stopListenerIDNoWait(); lm must be held
+    private:internal startListenerStopUnlocked(softint id) {
         *Counter in_progress;
-        {
-            # pinned for the scope: see @ref httpserver_lock_pin
-            Gate lm_pin = lm;
-            AutoGate ag(lm_pin);
-            l = reserveListenerStopUnlocked(id, \in_progress);
-        }
+        *HttpListener l = reserveListenerStopUnlocked(id, \in_progress);
         # the background thread does not hold the server (a request can release its last reference meanwhile); the
         # reservation ends in listenerStopped()
         if (l) {
+            callStopClaimedHook();
             try {
-                background l.stop();
+                if (!Priv::ListenerStop::start(l)) {
+                    background l.stop();
+                }
             } catch (hash<ExceptionInfo> ex) {
                 # no thread was started: the reservation ends here
                 endListenerStopReservation(id);
@@ -4961,7 +5083,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 throw "HTTP-SERVER-ERROR", "cannot stop last listener";
             }
         }
-        stop_reserved{id} = new Counter(1);
+        stop_reserved{id} = Priv::StopReservation::make();
         l.setStopReservation(stop_reserved{id});
         return l;
     }
@@ -5040,6 +5162,30 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 "process control";
         }
         dbg_run_stop_end_hook = hook;
+    }
+
+    #! Sets the test hook that stopNoWait() and stopListenerIDNoWait() call when the stop is claimed, before its thread
+    #! is started; a debug build of the library only
+    /** For tests (qore#10329): the hook is called in the thread of the caller.  It is process-wide (it is called for
+        every server in the process), so only trusted code with process control can set it, and the method exists only
+        in a debug build of the library
+
+        @param hook the hook, called with the server, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetStopClaimedHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the stop claimed hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop claimed hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_stop_claimed_hook = hook;
     }
 
     #! Sets the test hook that a thread that stops a listener whose accepts the async I/O controller stopped calls
@@ -5153,7 +5299,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         if (l.hasHandlers() || stop_reserved{id}) {
             return False;
         }
-        stop_reserved{id} = new Counter(1);
+        stop_reserved{id} = Priv::StopReservation::make();
         l.setStopReservation(stop_reserved{id});
         return True;
     }
@@ -6051,9 +6197,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         # Merge any response headers stashed by a handler's preprocessRequest() —
         # e.g. CORS headers — so that framework-level errors still return headers
         # the browser needs to read the body
-        if (cx."error-response-headers".typeCode() == NT_HASH) {
-            hdr = mergeResponseHeaders(hdr, cx."error-response-headers");
-        }
+        hdr = mergeResponseHeaders(hdr, getErrorContextFields(cx));
         hdr = http_canonicalize_reply_header_names(hdr);
 
         hdr.Date = getDateHeader();
@@ -8995,6 +9139,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!handler) {
             cx.handler_name = "error";
             rv = noHandlerError(cx, hdr, NOTHING);
+            # as for the other error responses of the server: a response filter decides the fields itself
+            if (!response_filter) {
+                rv.hdr = getErrorContextFields(cx);
+            }
             if (requestBodyUnread(s, cx, hdr)) {
                 cx.close = True;
             }
@@ -9964,6 +10112,72 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
     #! @endcond
 
+    #! Returns the header fields that an error response of the server takes from the request context
+    /** Called for the error responses that the server builds itself; the fields replace those of the response with the
+        same name, except for the fields of the message framing, of the connection and of the body, which are ignored
+        (see @ref httpserver_error_fields).  A subclass can override this method to give fields of its own choice; the
+        response is sent without these fields if it raises an exception or gives a field that is not valid.
+
+        @param cx the request context
+
+        @return the \c "error-response-headers" key of the request context, if it is a hash
+
+        @since HttpServer 1.35
+    */
+    *hash<auto> getErrorResponseContextHeaders(hash<auto> cx) {
+        return cx."error-response-headers".typeCode() == NT_HASH ? cx."error-response-headers" : NOTHING;
+    }
+
+    #! Returns the fields of getErrorResponseContextHeaders() that an error response takes
+    /** The fields that the server sets itself are left out (see ErrorResponseManagedFields).  An exception of an
+        override, or a field that cannot be sent, must not cost the client its response: it is logged, and there are no
+        fields
+    */
+    private:internal *hash<auto> getErrorContextFields(hash<auto> cx) {
+        try {
+            *hash<auto> fields = getErrorResponseContextHeaders(cx);
+            hash<auto> rv = map {$1.key: $1.value}, fields.pairIterator(),
+                !ErrorResponseManagedFields{$1.key.lwr()};
+            # the send of the response would refuse such a field, and there would be no response
+            # (a cancellation of the thread must not take the fields from the response)
+            defer_thread_cancel(sub () {
+                foreach hash<auto> i in (rv.pairIterator()) {
+                    checkErrorContextField(i.key, i.value);
+                }
+            });
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            logErrorIntern("cid %d: an error response is sent without the header fields of the request context: %s: %s",
+                cx.id, get_ex_pos(ex), log_get_masked_exception_summary(ex));
+        }
+    }
+
+    #! Raises an exception if the header field cannot be sent; the exception gives neither the name nor the value
+    /** The rules are those of the socket: a name is a token (RFC 9110 section 5.1), and a string value has no control
+        character but the horizontal tab and no NEL character, in its bytes and in UTF-8 (the bytes are sent over
+        HTTP/1.x only, but the rule does not depend on the HTTP version)
+    */
+    private:internal static checkErrorContextField(string name, auto value) {
+        if (name !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+            throw "HTTP-HEADER-ERROR", sprintf("a name of a header field with %d characters is not valid",
+                name.length());
+        }
+        # the socket sends the elements of a list, but does not iterate an object
+        list<auto> values = value.typeCode() == NT_LIST ? value : (value,);
+        foreach auto v in (values) {
+            if (v.typeCode() != NT_STRING) {
+                continue;
+            }
+            # the bytes are compared, as the text does not have to be valid in its encoding
+            string text = v.encoding() == "UTF-8" ? v : convert_encoding(v, "UTF-8");
+            if (force_encoding(v, "ISO-8859-1") =~ /[\x00-\x08\x0a-\x1f\x7f]/
+                || force_encoding(text, "ISO-8859-1") =~ /[\x00-\x08\x0a-\x1f\x7f]|\xc2\x85/) {
+                throw "HTTP-HEADER-ERROR", sprintf("the value of the header field %y has a character that is not "
+                    "valid", name);
+            }
+        }
+    }
+
     # Builds an async error response for the controller to send
     # Builds an async error response to avoid synchronous sends that race with the I/O controller
     hash<HttpAsyncResponseInfo> buildAsyncErrorResponse(int status_code, string msg,
@@ -9984,9 +10198,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # Merge any response headers stashed by a handler's preprocessRequest() —
         # e.g. CORS headers — so that framework-level exceptions during response
         # serialization still return headers the browser needs to read the body
-        if (cx."error-response-headers".typeCode() == NT_HASH) {
-            err_hdr = http_canonicalize_reply_header_names(mergeResponseHeaders(err_hdr,
-                cx."error-response-headers"));
+        if (*hash<auto> cx_hdr = getErrorContextFields(cx)) {
+            err_hdr = http_canonicalize_reply_header_names(mergeResponseHeaders(err_hdr, cx_hdr));
         }
         # an HTTP/1.x connection closed after the response is announced in it (RFC 9112 section 9.6)
         if (close) {
@@ -13625,8 +13838,22 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
     }
 
+    #! Stops the listener in another thread and returns at once
+    /** If sandboxed code calls this for a listener of the host, a stop that is asked for while another one that was
+        started in this way runs is made when that one has ended
+    */
     stopNoWait() {
-        background stop();
+        defer_thread_cancel(\startStop());
+    }
+
+    #! Starts the thread of stopNoWait()
+    private:internal startStop() {
+        # nothing claims the stop here, so that the calls can be repeated: they share one thread
+        if (!Priv::ListenerStop::start(self, True)) {
+            # started here, not in a static method, which cannot start it for a class whose Program may not control
+            # threads
+            background stop();
+        }
     }
 
     #! @cond nodoc
@@ -15290,15 +15517,23 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (!self) {
             return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
         }
-        if (!persistent) {
-            rlog.log("cid %d: persistence released during initial response, "
-                "skipping queued persistent mode", cx.id);
-            return <HttpServerAsyncIo::HttpRequestResultInfo>{};
-        }
-        if (cx.close || !s.isOpen()) {
+        if (cx.close || async_response.close || !s.isOpen()) {
             # the response was sent, and the connection closes after it
             return s.isOpen()
                 ? <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True}
+                : <HttpServerAsyncIo::HttpRequestResultInfo>{};
+        }
+        if (!persistent) {
+            rlog.log("cid %d: persistence released during initial response, "
+                "skipping queued persistent mode", cx.id);
+            # the response was sent by this thread and leaves the connection open: the controller reads its next
+            # request, as after any other response (qore#10389)
+            return serv
+                ? <HttpServerAsyncIo::HttpRequestResultInfo>{
+                    "return_to_idle": True,
+                    "ttl": serv.getTtl(),
+                    "request_hold": serv,
+                }
                 : <HttpServerAsyncIo::HttpRequestResultInfo>{};
         }
 
@@ -20478,6 +20713,221 @@ class Http1HandlerSocket inherits Qore::Socket {
 
 #! Private namespace
 namespace Priv {
+#! Returns a capability of the module for a static method; to be called when the module is initialized
+/** @param c the static method that the capability calls
+    @param thread @ref True for a call that runs the method in a thread of the module, @ref False for a build call
+
+    @return the capability, or nothing if the module is initialized by code that cannot create it
+*/
+*code sub get_module_call(code c, bool thread = False) {
+    try {
+        # by name: a direct call is refused when the module is parsed, if it is loaded with restrictions
+        return thread
+            ? call_static_method("SandboxManager", "createSystemThreadCall", c)
+            : call_static_method("SandboxManager", "createTrustedBuildCall", c);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+            rethrow;
+        }
+    }
+}
+
+#! Starts the threads that stop the servers or the listeners of the host for sandboxed code
+/** A thread belongs to the sandbox of the code that starts it, and fails when that code is interrupted.  The thread
+    that stops a server or a listener for its caller must not: the server or the listener would not be stopped
+    (qore#10329).  It must not belong to the isolation domain of the caller either, as it calls the handlers and the
+    notifications of the server, which can belong to other domains.
+
+    No sandbox governs the threads that this class starts (see
+    @ref Qore::SandboxManager::createSystemThreadCall() "SandboxManager::createSystemThreadCall()"): they stop the
+    server as if the code of the host had called stop().  What they call that sandboxed code made runs in the sandbox of
+    that code.  A thread takes no arguments: the object to stop is passed in a list
+*/
+class StopThreads {
+    private:internal {
+        #! starts a thread; nothing if the module was initialized by code that cannot create the call
+        *code thread_start;
+
+        #! protects @ref objects
+        Mutex lck();
+
+        #! the objects to stop for which no thread has started to run yet, in the order of their starts, each with
+        #! \c key, the hash of an object that a shared thread stops
+        list<hash<auto>> objects = ();
+
+        #! the hashes of the objects that a shared thread stops; the value is True if the stop was asked for again
+        hash<string, bool> shared = {};
+
+        #! the process that @ref objects and @ref shared belong to, as its fork generation
+        int fork_gen = get_fork_generation();
+    }
+
+    #! Creates the object; to be called when the module is initialized
+    /** @param main a static method, which the threads run; it gets the object to stop from take()
+    */
+    constructor(code main) {
+        thread_start = get_module_call(main, True);
+    }
+
+    #! Starts a thread that stops the given object, if the calling code runs in a sandbox and the object does not
+    /** The threads of an object that was made for sandboxed code, or whose class such code declares, stay in the
+        sandbox of that code, and count for its limits.  No limit counts the threads that are started here: the caller
+        claims the stop of the object before, or shares the thread.
+
+        @param obj the object to stop
+        @param share if @ref True, no other thread is started while one that was started with this argument stops the
+        object: another one is started for the next stop when the first has ended (see finish())
+
+        @return @ref False if no thread was started, and the caller must start one itself
+
+        @throw THREAD-CREATION-FAILURE no thread can be started
+    */
+    bool start(object obj, bool share = False) {
+        if (!thread_start || !SandboxManager::isSandboxed() || SandboxManager::isGovernedObject(obj)
+                # a class of sandboxed code, also if that code was not sandboxed yet when it made the object
+                || SandboxManager::isFromSandboxedProgram(obj)) {
+            return False;
+        }
+        # the thread is started with the lock held, so that each object in the list has a thread, and a start that fails
+        # removes its own object, which is still the last one
+        *list<hash<auto>> dropped;
+        AutoLock al(lck);
+        dropped = checkForkUnlocked();
+        if (!share) {
+            return startUnlocked({"obj": obj});
+        }
+        string key = get_object_unique_hash(obj);
+        if (shared.hasKey(key)) {
+            shared{key} = True;
+            return True;
+        }
+        if (!startUnlocked({"obj": obj, "key": key})) {
+            return False;
+        }
+        shared{key} = False;
+        return True;
+    }
+
+    #! Ends the stop of an object in a shared thread, and starts the next one if the stop was asked for again
+    /** @param key the hash of the object
+        @param obj the object; nothing if it was deleted
+
+        @return @ref True if the stop was asked for again and no thread could be started: the caller makes it itself
+    */
+    bool finish(string key, *object obj) {
+        # also in a cancelled thread, which gets no lock: later stops of the object would be lost otherwise
+        return defer_thread_cancel(\finishIntern(), key, obj);
+    }
+
+    private:internal bool finishIntern(string key, *object obj) {
+        *list<hash<auto>> dropped;
+        AutoLock al(lck);
+        dropped = checkForkUnlocked();
+        if (!(remove shared{key}) || !obj) {
+            return False;
+        }
+        try {
+            if (startUnlocked({"obj": obj, "key": key})) {
+                shared{key} = False;
+                return False;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the caller that asked for the stop has returned: the stop is made without another thread
+        }
+        return True;
+    }
+
+    #! Forgets the objects of the parent process, which have no threads in a forked child; lck must be held
+    /** @return the objects, which the caller releases without the lock: a destructor can ask for a stop
+    */
+    private:internal *list<hash<auto>> checkForkUnlocked() {
+        int gen = get_fork_generation();
+        if (fork_gen == gen) {
+            return;
+        }
+        list<hash<auto>> rv = objects;
+        objects = ();
+        shared = {};
+        fork_gen = gen;
+        return rv;
+    }
+
+    #! Starts a thread for an object; lck must be held
+    /** @return @ref False if no thread is started any more, as the process is ending
+    */
+    private:internal bool startUnlocked(hash<auto> info) {
+        push objects, info;
+        on_error pop objects;
+        try {
+            thread_start();
+        } catch (hash<ExceptionInfo> ex) {
+            # the process is ending: no such thread is started any more
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR") {
+                rethrow;
+            }
+            pop objects;
+            return False;
+        }
+        return True;
+    }
+
+    #! Returns the object that the calling thread is to stop; nothing if its start failed after it was created
+    /** @param key set to the hash of the object if the thread is shared: it calls finish() at its end
+    */
+    *object take(*reference<*string> key) {
+        # also in a cancelled thread, which gets no lock: the next thread would take this object, not its own
+        *hash<auto> info = defer_thread_cancel(\takeIntern());
+        key = info.key;
+        return info.obj;
+    }
+
+    private:internal *hash<auto> takeIntern() {
+        *list<hash<auto>> dropped;
+        AutoLock al(lck);
+        dropped = checkForkUnlocked();
+        *hash<auto> info = shift objects;
+        if (info.obj) {
+            return info;
+        }
+        # the object was deleted before the thread ran: finish() is not called for it
+        if (info.key) {
+            remove shared{info.key};
+        }
+    }
+}
+
+#! Stops a listener in a thread of its own
+class ListenerStop {
+    private:internal {
+        #! starts the thread for code that runs in a sandbox
+        static StopThreads threads(\ListenerStop::run());
+    }
+
+    #! Starts a thread that stops a listener (see StopThreads::start())
+    /** @return @ref False if no thread was started, and the caller must start one itself
+
+        @throw THREAD-CREATION-FAILURE no thread can be started
+    */
+    static bool start(HttpListener l, bool share = False) {
+        # nothing if the static variables of the module were released when the program ends
+        *StopThreads t = threads;
+        return t ? t.start(l, share) : False;
+    }
+
+    private:internal static run() {
+        *StopThreads t = threads;
+        *string key;
+        *HttpListener l = t ? t.take(\key) : NOTHING;
+        # also if the listener was deleted meanwhile: another one can have the same hash
+        on_exit if (key && t.finish(key, l)) {
+            l.stop();
+        }
+        if (l) {
+            l.stop();
+        }
+    }
+}
+
 #! the content encodings of a response that an \c Accept-Encoding header value accepts; see
 #! HttpServer::getContentEncodingInfo()
 hashdecl ContentEncodingInfo {
@@ -21499,6 +21949,25 @@ class RequestLog {
 class StopReservation {
     private {
         static Mutex lck = new Mutex();
+    }
+
+    private:internal {
+        #! makes a Counter that belongs to the module; nothing if it was initialized by code that cannot create the call
+        static *code make_call = Priv::get_module_call(\StopReservation::makeIntern());
+    }
+
+    #! Returns the Counter of a new reservation
+    /** It belongs to the module, whoever stops the listener: other calls wait for it, and a Counter that belongs to
+        sandboxed code fails in every thread when that code is interrupted (qore#10329)
+    */
+    static Counter make() {
+        # nothing also if the static variables of the module were released when the program ends
+        *code c = make_call;
+        return c ? c() : StopReservation::makeIntern();
+    }
+
+    private:internal static Counter makeIntern() {
+        return new Counter(1);
     }
 
     #! Ends the reservation unless it has been ended

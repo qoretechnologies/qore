@@ -1,3 +1,12 @@
+declared constant type: other declaration: RUNTIME-OVERLOAD-ERROR
+declared constant type: same declaration: accepted
+declared constant type: other declaration (reverse): RUNTIME-OVERLOAD-ERROR
+constant initializer kind: other declaration: RUNTIME-OVERLOAD-ERROR
+constant initializer kind: same declaration: accepted
+constant initializer kind: other declaration (reverse): RUNTIME-OVERLOAD-ERROR
+constant type alias: other declaration: RUNTIME-OVERLOAD-ERROR
+constant type alias: same declaration: accepted
+constant type alias: other declaration (reverse): RUNTIME-OVERLOAD-ERROR
 list<int> vs hash<string, int> member: other declaration: RUNTIME-OVERLOAD-ERROR
 list<int> vs hash<string, int> member: same declaration: accepted
 list<int> vs hash<string, int> member: other declaration (reverse): RUNTIME-OVERLOAD-ERROR
@@ -51,7 +60,10 @@ the signature hash of MTC::Many in a runtime parse: same
 the signature hash of MTC::Later in a runtime parse: same
 the signature hash of MTC::Base in a runtime parse: same
 the signature hash of MTC::Derived in a runtime parse: same
+the signature hash of MTC::Values in a runtime parse: same
+the signature hash of MTC::Child in a runtime parse: same
 this program's Many in a runtime parse: accepted alpha 1
+Values and Child after early reads: 90 90
 this program's Full in a runtime parse: accepted 3
 this program's Later in a runtime parse: accepted
 this program's Derived in a runtime parse: accepted

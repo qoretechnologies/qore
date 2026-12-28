@@ -77,7 +77,8 @@ string LoggerAppender::getName() {
 
     @param queue the queue to set
 
-    @throw "LOGGER-ERROR" thrown if appender is opened
+    @throw "LOGGER-ERROR" thrown if the appender is opened, or while another thread opens or closes it; note that
+    @ref close() returns at once if another thread closes the appender already
 */
 LoggerAppender::setQueue(*LoggerAppenderQueue[QoreLoggerAppenderQueue] queue) {
     // the queue of an appender that a process-wide registration accepted: a registered queue only, for code that a
@@ -99,7 +100,10 @@ LoggerAppender::setQueue(*LoggerAppenderQueue[QoreLoggerAppenderQueue] queue) {
 
 //! Opens logging resources
 /**
-    The appender must be opened to accept any logging events
+    The appender must be opened to accept any logging events.
+
+    If another thread runs @ref close() for the appender, this method waits until that call has ended.  It does nothing
+    if it is called by the code that opens or closes the appender in the same thread.
 */
 LoggerAppender::open() {
     // a change of a shared appender, also one that SandboxManager::shareObject() shared (qore#8245), and a data
@@ -112,7 +116,12 @@ LoggerAppender::open() {
 }
 
 //! Releases any resources allocated by the appender and closes it
-/**
+/** The appender accepts no more events from the start of the call on: @ref isOpen() returns @ref False, and an event
+    that is logged while the appender is closed is dropped.  The thread that logs it does not wait, so that the code
+    that closes the appender can wait for a thread that logs to it.
+
+    If another thread runs this method for the appender already, the call returns at once, also if the other call has
+    not ended yet.  It does nothing if it is called by the code that opens or closes the appender in the same thread.
 */
 LoggerAppender::close() {
     // a change of a shared appender, also one that SandboxManager::shareObject() shared (qore#8245), and a data

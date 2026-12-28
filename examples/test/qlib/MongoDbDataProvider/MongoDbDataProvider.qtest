@@ -280,6 +280,18 @@ sub typed_mongodb_provider(MongoDbDataProvider::MongoDbCollectionDataProvider pr
         assertEq(10, result.count);
         assertEq(10, result.documents.size());
 
+        # Two documents with only an ObjectId each occupy 2 * (4 + 1 + 4 + 12 + 1) BSON bytes.
+        hash<auto> ids = {"projection": {"_id": 1}, "limit": 2};
+        assertEq(2, findProv.doRequest(ids, {"max_result_bytes": 0}).count);
+        assertEq(2, findProv.doRequest(ids, {"max_result_bytes": 45}).count);
+        assertEq(2, findProv.doRequest(ids, {"max_result_bytes": 44}).count);
+        assertThrows("MONGODB-RESULT-LIMIT", "max_result_bytes.*43 BSON bytes", sub () {
+            findProv.doRequest(ids, {"max_result_bytes": 43});
+        });
+        assertThrows("MONGODB-RESULT-LIMIT", sub () {
+            findProv.doRequest(ids, {"max_result_bytes": -1});
+        });
+
         # Test find with filter
         result = findProv.doRequest({
             "filter": {"category": "A"},
@@ -432,6 +444,10 @@ sub typed_mongodb_provider(MongoDbDataProvider::MongoDbCollectionDataProvider pr
             .getChildProvider("aggregate");
 
         assertEq("aggregate", aggProv.getName());
+
+        assertThrows("MONGODB-RESULT-LIMIT", "max_result_bytes.*1 BSON bytes", sub () {
+            aggProv.doRequest({"pipeline": ({"$limit": 1},)}, {"max_result_bytes": 1});
+        });
 
         # Test aggregation pipeline
         hash<auto> result = aggProv.doRequest({

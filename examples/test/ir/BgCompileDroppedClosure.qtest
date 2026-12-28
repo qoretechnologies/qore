@@ -199,6 +199,7 @@ call_function(\"dbg_hold_bg_compile\", \"lowering\", \"<anonymous closure>\");
 Expression e(p, \"get(" + HotClosure + ")\", \"x\");
 our Queue calls();
 our Queue q();
+our Queue failures();
 our Counter cnt();
 int sub run(code c) {
     int sum;
@@ -210,17 +211,36 @@ int sub run(code c) {
 sub worker() {
     # after the thread's reference to the closure is gone
     on_exit cnt.dec();
-    q.push(run(calls.get()));
+    try {
+        q.push(run(calls.get()));
+    } catch (hash<ExceptionInfo> ex) {
+        failures.push(ex);
+    }
 }
 for (int t = 0; t < 4; ++t) {
     calls.push(e.eval());
     cnt.inc();
     background worker();
 }
-held();
+# If every worker fails before submitting a compile, report the worker error first.
+*hash<ExceptionInfo> hold_error;
+try {
+    held();
+} catch (hash<ExceptionInfo> ex) {
+    hold_error = ex;
+}
 delete e;
 cnt.waitForZero();
-finish();
+if (!hold_error) {
+    finish();
+}
+if (failures.size()) {
+    hash<ExceptionInfo> failure = failures.get();
+    throw failure.err, failure.desc, failure.arg;
+}
+if (hold_error) {
+    throw hold_error.err, hold_error.desc, hold_error.arg;
+}
 printf(\"sums=%s\\n\", (map q.get().toString(), xrange(4)).join(\",\"));
 ", mode);
         assertEq(0, r.rc, r.output);

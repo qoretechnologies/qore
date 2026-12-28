@@ -652,6 +652,7 @@ gate - qlib/HttpClientIo/Http2ClientPollOperationImpl.qc Http2ClientPollOperatio
 entry never-handed-out+code qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::dbgSetBeforeQuicSubmitHook
 gate - qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::getSocket
 gate - qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::callerOwnsConnection
+entry never-handed-out+code qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::dbgSetAfterSubmitHook
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkAcquireCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkLeaseCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkPinCaller
@@ -691,12 +692,14 @@ entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetControllerStopW
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetControllerStopWaitedHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetListenerStopWaitHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetRunStopEndHook
+entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopClaimedHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopInProgressWaitHook
 gate - qlib/HttpServer.qm HttpServer::handleRoutedRequest
 gate - qlib/HttpServer.qm HttpServer::init
 gate - qlib/HttpServer.qm HttpServer::isOwnProgramPart
 entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLogger AsyncSocketIoController
 unchecked frozen-on-publish+code qlib/HttpServer.qm HttpServer::setControllerLogger AsyncSocketIoController  # records its entry only after AsyncSocketIoController::trySetControllerLogger() set (published) the logger on the controller (qore#8245)
+gate - qlib/HttpServer.qm StopThreads::start  # decides only whose thread stops a server or a listener: that of the module, or that of the caller (qore#10329)
 gate - qlib/HttpServer.qm http_owner_rules_apply  # the owner rules of restricted and tenant code, for HttpListenerHandlerView::checkAnyOwner() and the request sockets
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetAcceptHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetConnectionSubmitHook
@@ -891,6 +894,9 @@ gate - qlib/RestClientIo.qm RestClientIo::initClient  # the owner of a client wi
 gate - qlib/RestClientIo.qm RestClientIoConnectionManagerOwner::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 gate - qlib/RestClientIo.qm RestClientSyncSseStream::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 gate - qlib/RestClientIo.qm RestPersistentSession::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
+gate - qlib/RestHandler.qm AbstractRestClass::addClass  # restricted code adds a class only to an object of its own
+gate - qlib/RestHandler.qm AbstractRestClass::constructor  # records who made the object for addClass()
+gate - qlib/RestHandler.qm AbstractRestClass::copy  # records whether the copy is the caller's own for addClass()
 gate - qlib/RestHandler.qm RestHandler::initServerValueAccess  # claims HttpServerValueAccess once at module init, fails closed (qore#9843)
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::deregisterCodec

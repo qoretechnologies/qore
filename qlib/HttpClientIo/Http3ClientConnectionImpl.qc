@@ -292,9 +292,9 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestImpl(string method, string path, *hash<auto> headers,
-            *data body, Promise promise) {
+            *data body, Promise promise, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body);
-        bool sent = False;
         try {
             return poll_op.submitRequest(method, path, headers, body, promise,
                 max_concurrent_streams, False, \sent);
@@ -310,9 +310,9 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
     #! Submits a request using CompositeAction (Promise + EventNotifier) — HTTP/3
     int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers,
-            *data body, Promise promise, EventNotifier notifier) {
+            *data body, Promise promise, EventNotifier notifier, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body);
-        bool sent = False;
         try {
             return poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
                 notifier, max_concurrent_streams, \sent);
@@ -603,6 +603,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @param body request body (optional)
         @param promise Promise to resolve with the response
         @param streaming if True, enable streaming mode (HEADERS without END_STREAM)
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return the stream ID
 
@@ -612,7 +614,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestStreaming(string method, string path, *hash<auto> headers, *data body,
-            Promise promise, bool streaming = False) {
+            Promise promise, bool streaming = False, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body, streaming);
         *AsyncSocketIoController ctl;
         if (!self.isReady()) {
@@ -626,7 +629,6 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
         log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)",
             method, http_client_diagnostic_target(path), streaming);
-        bool sent = False;
         int stream_id;
         try {
             stream_id = poll_op.submitRequest(method, path, headers, body, promise, max_concurrent_streams,
@@ -640,6 +642,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
+        callAfterSubmitHookIfSet();
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }
@@ -656,14 +659,19 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @param channel Channel to push response chunks to
         @param streaming if True, enable bidirectional streaming mode
         @param notifier optional EventNotifier signaled after channel updates
-        @return the stream ID
         @param sse_install_eligible permits installing the SSE parser for a qualifying response
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
+
+        @return the stream ID
+
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestStreamingWithChannel(string method, string path, *hash<auto> headers,
             *data body, Channel channel, bool streaming = False,
-            *EventNotifier notifier, bool sse_install_eligible = False) {
+            *EventNotifier notifier, bool sse_install_eligible = False, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body, streaming);
         if (!self.isReady()) {
             throwNotReadyForSubmit();
@@ -677,7 +685,6 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
         log(LoggerLevel::DEBUG, "submitting streaming request: %s %s (streaming=%y)",
             method, http_client_diagnostic_target(path), streaming);
-        bool sent = False;
         int stream_id;
         try {
             stream_id = poll_op.submitRequestWithChannel(method, path, headers, body, channel, max_concurrent_streams,
@@ -691,6 +698,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
+        callAfterSubmitHookIfSet();
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }
@@ -708,13 +716,16 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @param body request body (optional)
         @param queue Queue for parsed SSE event delivery
         @param notifier optional EventNotifier signaled after queue updates
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return the stream ID
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestSse(string method, string path, *hash<auto> headers, *data body,
-            Queue queue, *EventNotifier notifier) {
+            Queue queue, *EventNotifier notifier, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body);
         if (!self.isReady()) {
             throwNotReadyForSubmit();
@@ -727,7 +738,6 @@ public class Http3ClientConnection inherits HttpClientConnection {
         }
 
         log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, http_client_diagnostic_target(path));
-        bool sent = False;
         int stream_id;
         try {
             stream_id = poll_op.submitRequestWithQueue(method, path, headers, body, queue, max_concurrent_streams,
@@ -741,6 +751,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
+        callAfterSubmitHookIfSet();
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }

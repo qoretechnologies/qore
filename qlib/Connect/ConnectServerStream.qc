@@ -219,11 +219,13 @@ public class ConnectServerStream {
 
         @param timeout_ms ignored; retained for API compatibility
 
-        @return the next deserialized message, or NOTHING when all messages
-        have been read.  Note that a valid message can be a falsy value in
-        Qore (such as an empty hash `{}`, `0`, `""`, `False`, or `()`);
-        callers must test the return value with `exists` (e.g.
-        `while (exists (*auto msg = stream.read()))`) rather than truthiness
+        @return the next deserialized message (@ref NULL for an empty message whose deserialized value is
+        @ref nothing, such as JSON \c null), or @ref nothing when all messages have been read.  Note that a valid
+        message can be a falsy value in Qore (such as @ref NULL, an empty hash `{}`, `0`, `""`, `False`, or `()`);
+        callers must read into an \c auto (or \c *auto) variable and test with \c exists (e.g.
+        `while (exists (*auto msg = stream.read()))`), or use @ref readsDone(), rather than testing truthiness or
+        assigning to a typed nullable variable such as `*hash<auto> msg = stream.read()` (which converts @ref NULL
+        to @ref nothing and stops at an empty message)
     */
     *auto read(*timeout timeout_ms) {
         # a method's response after restricted code read the messages is bounded (checkRestrictedSend())
@@ -231,7 +233,8 @@ public class ConnectServerStream {
         if (m_read_pos >= m_messages.size()) {
             return NOTHING;
         }
-        return m_messages[m_read_pos++];
+        auto msg = m_messages[m_read_pos++];
+        return exists msg ? msg : NULL;
     }
 
     #! Write a response message to the client

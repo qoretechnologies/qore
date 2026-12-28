@@ -1,7 +1,12 @@
-# The pipelines of the nightly check of the vendors' API documents have a name of their own; the others have none
+# The mirror receives every branch. Only batches, develop, release lines and tags run CI on push.
+# Keep manual and scheduled runs available on any ref. Only the vendor API check names its pipeline.
 workflow:
   name: $QORE_CI_PIPELINE_NAME
   rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(develop|master|batch\/.+|release\/.+|[0-9]+(\.[0-9]+)*\.(x|[0-9]+))$/
+    - if: $CI_PIPELINE_SOURCE == "push"
+      when: never
     - if: $QORE_CI_NIGHTLY == "vendor-api"
       variables:
         QORE_CI_PIPELINE_NAME: "vendor API documents"
@@ -937,6 +942,8 @@ test-macos:
     QORE_DB_CONNSTR_MYSQL: ""
     QORE_TEST_OPTS: '-penable-debug'
     QORE_EXCLUDE_PERF_TESTS: "1"
+    # The trial inherits this profile so both jobs use the same test split.
+    QORE_TEST_DURATION_PROFILE: test-macos
   before_script:
     - . test/docker_test/tree-tested-skip.sh
     - |
@@ -963,6 +970,58 @@ test-macos:
       - crash-dumps/
       - build/build.log
     expire_in: 7 days
+
+# Measure one build and two restores after the existing shards, without
+# posting additional statuses or making the trial a merge requirement.
+.macos-trial:
+  extends: .qmod-cache
+  rules:
+    - if: '$CI_COMMIT_BRANCH != "batch/pr-ic-20261228"'
+      when: never
+    - !reference [test-macos, rules]
+  tags:
+    - $QORE_QMOD_CACHE_MACOS_RUNNER_TAG
+  services: []
+  variables: !reference [test-macos, variables]
+  timeout: 150 minutes
+  before_script:
+    - . test/docker_test/tree-tested-skip.sh
+
+build-macos:
+  extends: .macos-trial
+  stage: test
+  allow_failure: true
+  needs:
+    - job: tree-already-tested
+      optional: true
+    - job: test-macos
+      artifacts: false
+  script:
+    - test/docker_test/test-macos.sh --build
+  artifacts:
+    paths:
+      - macos-build.tar.*
+    expire_in: 1 day
+
+test-macos-trial:
+  extends: .macos-trial
+  stage: test
+  parallel: 2
+  allow_failure: true
+  needs:
+    - job: tree-already-tested
+      optional: true
+    - job: build-macos
+      artifacts: true
+  script:
+    # A failed, allowed build counts as successful for needs.
+    - |
+        if [ ! -f macos-build.tar.zst ] && [ ! -f macos-build.tar.gz ]; then
+          echo "No macOS build artifact, skipping trial"
+          exit 0
+        fi
+        test/docker_test/test-macos.sh --test
+
 
 test-perf:
   extends: .not-nightly

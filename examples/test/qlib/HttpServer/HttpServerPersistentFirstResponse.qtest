@@ -1,0 +1,235 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - keep-alive HTTP/1.x connections handed back to the async I/O controller by a handler thread
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerPersistentFirstResponseTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 20s;
+
+#! Makes its connection persistent, and ends persistence as the path asks for
+class SessionHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! receives the path of each session that ended
+        Queue closed();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = "/" + hdr.path;
+        if (path =~ /plain/) {
+            return makeResponse(200, "plain", {"Content-Type": MimeTypeText});
+        }
+        setPersistent(True);
+        # no session is made
+        if (path =~ /leave/) {
+            setPersistent(False);
+            return makeResponse(200, "leave", {"Content-Type": MimeTypeText});
+        }
+        Queue q = closed;
+        notifyClosed(sub () {
+            q.push(path);
+        });
+        # the session goes on after the response
+        if (path =~ /stay/) {
+            return makeResponse(200, "stay", {"Content-Type": MimeTypeText});
+        }
+        # the session ends in the callback that gives the message body, which is called while the response is sent
+        int calls = 0;
+        hash<HttpResponseInfo> rv = <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeText},
+            "send_callback": auto sub () {
+                switch (++calls) {
+                    case 1:
+                        return "one";
+                    case 2:
+                        setPersistent(False);
+                        if (path =~ /error/) {
+                            throw "STREAM-ERROR", "the stream fails";
+                        }
+                        return "two";
+                }
+                return NOTHING;
+            },
+        };
+        if (path =~ /length/) {
+            rv.hdr."Content-Length" = "6";
+        }
+        if (path =~ /close/) {
+            rv.close = True;
+        }
+        return rv;
+    }
+}
+
+#! qore#10389: persistence that ends while the first response of its session is sent leaves the connection open
+class HttpServerPersistentFirstResponseTest inherits QUnit::Test {
+    private {
+        #! the end of the message body on the wire for each kind of response
+        const Bodies = {
+            "/chunked": "3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n",
+            "/length": "\r\n\r\nonetwo",
+        };
+
+        #! the end of an ordinary response
+        const Plain = "\r\n\r\nplain";
+
+        HttpServer server;
+        SessionHandler handler();
+        int port;
+    }
+
+    constructor() : QUnit::Test("HttpServerPersistentFirstResponse", "1.0") {
+        addTestCase("the connection serves the next request", \nextRequestTest());
+        addTestCase("a request that is already in the buffer", \pipelinedTest());
+        addTestCase("a session that goes on", \sessionTest());
+        addTestCase("responses that close the connection", \closeTest());
+        addTestCase("an error in the message body", \errorTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("persistent-first-response", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("session", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        assertTrue(server.waitForAsyncIo(HangTimeout), "async I/O is ready");
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private Socket connect() {
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangTimeout);
+        return s;
+    }
+
+    private static string request(string path, string version = "1.1", string fields = "") {
+        return sprintf("GET %s HTTP/%s\r\nHost: localhost\r\n%s\r\n", path, version, fields);
+    }
+
+    #! reads until the text ends as given; an end of the connection before it is returned as "<closed>" at the end
+    private static string readTo(Socket s, string end) {
+        string rv;
+        while (!rv.val() || rv.substr(-end.size()) != end) {
+            *binary b;
+            try {
+                b = s.recvBinary(1, HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-CLOSED" && ex.err != "SOCKET-RECV-ERROR") {
+                    rethrow;
+                }
+            }
+            if (!b) {
+                return (rv ?? "") + "<closed>";
+            }
+            rv = (rv ?? "") + b.toString("iso-8859-1");
+        }
+        return rv;
+    }
+
+    #! sends an ordinary request on the connection and checks its response
+    private checkNext(Socket s, string msg) {
+        s.send(request("/plain"));
+        assertRegex("^HTTP/1.1 200 (.|\r|\n)*\r\n\r\nplain$", readTo(s, Plain), msg + ": the next request");
+    }
+
+    nextRequestTest() {
+        foreach hash<auto> i in (Bodies.pairIterator()) {
+            Socket s = connect();
+            on_exit s.close();
+            # several sessions, one after the other, on the same connection
+            for (int n = 0; n < 3; ++n) {
+                s.send(request(i.key));
+                string r = readTo(s, i.value);
+                assertRegex("^HTTP/1.1 200 ", r, i.key);
+                assertNRegex("<closed>", r, i.key);
+                assertNRegex("(?i)connection: close", r, i.key + " announces no end of the connection");
+                assertEq(i.key, handler.closed.get(HangTimeout), i.key + ": the session has ended");
+                checkNext(s, i.key);
+            }
+        }
+        # the option that keeps an HTTP/1.0 connection open
+        Socket s = connect();
+        on_exit s.close();
+        s.send(request("/length", "1.0", "Connection: Keep-Alive\r\n"));
+        assertNRegex("<closed>", readTo(s, Bodies."/length"), "HTTP/1.0");
+        assertEq("/length", handler.closed.get(HangTimeout));
+        checkNext(s, "HTTP/1.0 with Keep-Alive");
+        # persistence that ended before the response
+        s.send(request("/leave"));
+        assertRegex("\r\n\r\nleave$", readTo(s, "\r\n\r\nleave"));
+        checkNext(s, "persistence ended before the response");
+    }
+
+    pipelinedTest() {
+        foreach hash<auto> i in (Bodies.pairIterator()) {
+            Socket s = connect();
+            on_exit s.close();
+            s.send(request(i.key) + request("/plain") + request(i.key) + request("/plain"));
+            foreach int n in (1, 2) {
+                assertNRegex("<closed>", readTo(s, i.value), sprintf("%s %d", i.key, n));
+                assertRegex("\r\n\r\nplain$", readTo(s, Plain), sprintf("%s %d: the next response", i.key, n));
+                assertEq(i.key, handler.closed.get(HangTimeout));
+            }
+        }
+    }
+
+    sessionTest() {
+        Socket s = connect();
+        on_exit s.close();
+        s.send(request("/stay"));
+        assertRegex("\r\n\r\nstay$", readTo(s, "\r\n\r\nstay"));
+        # the session's second request ends it while its response is sent
+        s.send(request("/chunked"));
+        assertNRegex("<closed>", readTo(s, Bodies."/chunked"));
+        checkNext(s, "after a session of two requests");
+        assertEq("/chunked", handler.closed.get(HangTimeout), "the session has ended");
+    }
+
+    closeTest() {
+        foreach hash<auto> i in ({
+            "the handler closes the connection": request("/chunked-close"),
+            "the client closes the connection": request("/chunked", "1.1", "Connection: close\r\n"),
+            "HTTP/1.0": request("/length", "1.0"),
+            "a message body that ends with the connection": request("/chunked", "1.0", "Connection: Keep-Alive\r\n"),
+        }.pairIterator()) {
+            Socket s = connect();
+            on_exit s.close();
+            s.send(i.value);
+            # nothing follows the message body
+            string r = readTo(s, "never sent");
+            assertRegex("^HTTP/1.1 200 ", r, i.key);
+            assertRegex("(two\r\n0\r\n\r\n|onetwo)<closed>$", r, i.key);
+            assertRegex("(?i)\r\nconnection: close\r\n", r, i.key + ": announced");
+            handler.closed.get(HangTimeout);
+        }
+    }
+
+    errorTest() {
+        Socket s = connect();
+        on_exit s.close();
+        s.send(request("/error") + request("/plain"));
+        # the response cannot be completed: the connection ends, and no other response is written into it
+        string r = readTo(s, "never sent");
+        assertRegex("\r\n\r\n3\r\none\r\n<closed>$", r);
+        assertEq("/error", handler.closed.get(HangTimeout));
+        # the server still serves other connections
+        Socket s2 = connect();
+        on_exit s2.close();
+        checkNext(s2, "another connection");
+    }
+}

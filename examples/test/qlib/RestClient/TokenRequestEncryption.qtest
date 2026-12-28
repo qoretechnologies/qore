@@ -316,6 +316,16 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
                     + {"server": Remote}},
                 {"url": base, "oauth2_token_url": "{{a}}/{{b}}/{{server}}/token", "oauth2_token_args": Https
                     + {"server": Remote}},
+                # the name of a part can have a question mark
+                {"url": base, "oauth2_token_url": "{{a?b}}/token", "oauth2_token_args": {"a?b": Remote}},
+                {"url": base, "oauth2_token_url": "https://other.example.invalid/{{a?b}}/token", "oauth2_token_args":
+                    {"a?b": Remote}},
+                # a value that names another part, and white space that another server can ignore
+                {"url": base, "oauth2_token_url": "{{a}}/{{p}}/token", "oauth2_token_args": Https
+                    + {"p": "{{server}}", "server": Remote}},
+                {"url": base, "oauth2_token_url": "{{server}}/token", "oauth2_token_args": {"server": " " + Remote}},
+                {"url": base, "oauth2_token_url": "{{a}}/{{server}}/token", "oauth2_token_args": Https
+                    + {"server": "\r\n" + Remote}},
                 # what follows a value is a part of the server's name
                 {"url": base, "oauth2_token_url": "{{a}}/{{server}}.example.invalid/{{a}}/{{server}}/token",
                     "oauth2_token_args": Https + {"server": "http://token"}},
@@ -368,6 +378,57 @@ class TokenRequestEncryptionTest inherits QUnit::Test {
             "https://a.example.invalid/https://a.example.invalid",
             "https://a.example.invalid",
         ), targets("x/{{p}}/{{a}}", Https + {"p": "{{a}}"}));
+        # and this one another, also after other text
+        assertEq((
+            "x/v/https://a.example.invalid/token/https://b.example.invalid",
+            "https://b.example.invalid",
+            "https://a.example.invalid/token/https://b.example.invalid",
+        ), targets("x/{{p}}/token/{{b}}", Https + {"p": "v/{{q}}", "q": "{{ a }}"}));
+        # a part without a value stays, also in a value
+        assertEq(("https://a.example.invalid/{{c}}",), targets("{{p}}", Https + {"p": "{{a}}/{{c}}"}));
+        # white space before a URL is ignored, and any other is kept
+        foreach string space in (" ", "\t", "\n", "\r\n ", "\0", "\xc2\xa0", "\xe2\x80\x8b", "\xef\xbb\xbf")  {
+            string label = sprintf("%y", space);
+            assertEq(("https://c.example.invalid/token",), targets("{{c}}/token",
+                {"c": space + "https://c.example.invalid"}), label);
+            assertEq(("https://c.example.invalid/token",), targets(space + "https://c.example.invalid/token"), label);
+            assertEq(("https://c.example.invalid/token",), targets("{{p}}/token",
+                {"p": "{{c}}", "c": space + "https://c.example.invalid"}), label);
+            if (space != "\0") {
+                assertEq(("a" + space + "/token",), targets("{{c}}/token", {"c": "a" + space}), label);
+            }
+        }
+        # a scheme before such a value is no part of it, and a text that is no URL is not changed
+        assertEq(("https://c.example.invalid/token",), targets("https://{{c}}/token",
+            {"c": " https://c.example.invalid"}));
+        assertEq((" a/token",), targets("{{c}}/token", {"c": " a"}));
+        # values that name each other, stand for a very long text, or have a NUL character
+        foreach hash<auto> args in (
+            {"p": "a\0"},
+            {"p": "{{p}}"},
+            {"p": "{{q}}", "q": "{{p}}"},
+            {"p": "{{q}}/x", "q": "{{p}}"},
+            {"p": strmul("{{none}}", 101)},
+            {"p": strmul("{{", 101)},
+            (map {"p" + $1: strmul("{{p" + ($1 + 1) + "}}", 100)}, xrange(0, 7)) + {"p": "{{p0}}", "p8": "x"},
+        ) {
+            assertThrows("OAUTH2-TOKEN-URL-NOT-ENCRYPTED", "its server is not known: the values", targets,
+                ("{{p}}/token", args));
+        }
+        # each part is filled in from its own place: as many as are allowed take no long time, also after a chain of values
+        hash<auto> chain = (map {"c" + $1: "{{c" + ($1 + 1) + "}}"}, xrange(0, 7)) + {"c7": "x"};
+        assertEq((strmul("{{none}}", 99) + "x/token",),
+            targets("{{p}}/token", chain + {"p": strmul("{{none}}", 99) + "{{c0}}"}));
+        # the name of a part can have a question mark, which does not begin the query
+        assertEq((Remote + "/token",), targets("{{a?b}}/token", {"a?b": Remote}));
+        assertEq((Remote + "/token",), targets("{{a?b}}/token?c={{a?b}}", {"a?b": Remote}));
+        assertEq(("https://token.example.invalid/" + Remote + "/x", Remote + "/x"),
+            targets("https://token.example.invalid/{{a?b?c}}/x?y", {"a?b?c": Remote}));
+        # a question mark after a brace that begins no part, or before the part
+        assertEq(("{{a",), targets("{{a?b", {"a?b": Remote}));
+        assertEq(("{{a",), targets("{{a?b{{a}}", Https));
+        assertEq(("{{a}/x",), targets("{{a}/x?{{a}}", {"none": 1}));
+        assertEq(("/token",), targets("/token?{{a?b}}", {"a?b": Remote}));
         # what is no part
         assertEq(("{{}}/{{{https://a.example.invalid}/{{a", "https://a.example.invalid}/{{a"),
             targets("{{}}/{{{{{a}}}/{{a", Https));

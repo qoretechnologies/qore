@@ -122,6 +122,7 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
         addTestCase("401 refresh and pre-expiry refresh paths do not recurse on token 401", \refreshPaths401Test());
         addTestCase("shared-client concurrency and recovery after 401",
             \recoveryAndConcurrencyTest());
+        addTestCase("a refused token is renewed once with and without a grant type (qore#10151)", \renewalTest());
         set_return_value(main());
     }
 
@@ -175,6 +176,42 @@ public class CustomTokenAuthErrorTest inherits QUnit::Test {
                     assertNotInValue(secret, val[i], sprintf("%s[%d]", label, i));
                 }
                 break;
+        }
+    }
+
+    #! A client with a token that the server refuses gets a new one, whether or not a grant type is given
+    renewalTest() {
+        foreach string location in (("body-direct", "body-plain")) {
+            foreach *string grant_type in ((NOTHING, "none")) {
+                hash<auto> opts = makeOpts(location) - "oauth2_grant_type" + {"token": "old-token"};
+                if (grant_type) {
+                    opts.oauth2_grant_type = grant_type;
+                }
+                hash<string, code<auto()>> calls = {
+                    "RestClient": auto sub () { return (new RestClient(opts)).get("/api/ping").body; },
+                    "RestClientIo": auto sub () { return (new RestClientIo(opts)).restGet("/api/ping").body; },
+                };
+                foreach hash<auto> i in (calls.pairIterator()) {
+                    string label = sprintf("%s, %s, grant type %y", i.key, location, grant_type);
+                    string token = "valid-token-42";
+                    handler.configure(200, location == "body-plain" ? MimeTypeText : MimeTypeJson,
+                        location == "body-plain" ? token : make_json(token));
+                    code<auto()> call = i.value;
+                    assertEq({"ok": True}, call(), label);
+                    assertEq(1, handler.getTokenHits(), label);
+                    assertEq(2, handler.getApiHits(), label);
+                    # the token request is refused: one attempt; RestClientIo reports the first refusal
+                    handler.configure(403, MimeTypeJson, make_json({"message": "no"}));
+                    *hash<ExceptionInfo> error;
+                    try {
+                        call();
+                    } catch (hash<ExceptionInfo> ex) {
+                        error = ex;
+                    }
+                    assertEq(i.key == "RestClient" ? 403 : 401, error.arg.status_code, label);
+                    assertEq(1, handler.getTokenHits(), label);
+                }
+            }
         }
     }
 

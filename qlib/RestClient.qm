@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.46";
+    version = "2.47";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -393,6 +393,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_47 RestClient v2.47
+    - a value that is filled in to the token URL for an alternate token server can have such parts itself, and white
+      space before a URL is ignored; values that name each other, are too long, have too many parts or have a NUL
+      character are refused with
+      \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED (see @ref restclient_token_encryption)
 
     @section restclientv2_46 RestClient v2.46
     - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
@@ -6354,6 +6360,21 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! RestClient Version String
         const string VersionString = sprintf("Qore-RestClient/%s", RestClient::Version);
 
+        #! How often the parts of a token URL are filled in, as a value can have parts itself
+        /** @since %RestClient 2.33
+        */
+        const int MaxTokenUrlRounds = 10;
+
+        #! The maximum size of a token URL with its parts filled in, in bytes
+        /** @since %RestClient 2.33
+        */
+        const int MaxTokenUrlSize = 8 * 1024;
+
+        #! The maximum number of opening double braces in a token URL while its parts are filled in
+        /** @since %RestClient 2.33
+        */
+        const int MaxTokenUrlParts = 100;
+
         #! default HTTP headers (Content-Type is added before sending)
         const hash<auto> DefaultHeaders = {
             "Accept": Accept,
@@ -10927,7 +10948,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Returns the servers that an alternate token server can send a request on to, each as a URL or as a path
     /** The token URL in the arguments can have parts such as \c "{{server}}", which the alternate server fills in from the
         other arguments.  A value that is a URL itself is either filled in as it is, or it replaces everything before it,
-        so the complete URL is returned first, and then each different result that starts with such a value.
+        so the complete URL is returned first, and then each different result that starts with such a value.  A value
+        can have such parts itself.  White space before a URL is ignored.
 
         Two cases are left to the alternate server:
         - the query of the token URL is ignored.  An alternate server that puts a URL from the query in the place of
@@ -10940,40 +10962,107 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @return the token URL without its query and with its parts filled in; an empty list if the arguments have no
         token URL: the alternate server has one itself
 
+        @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED the server is not known, as the values name each other, are too
+        long, have too many parts or have a NUL character
+
         @since %RestClient 2.32
     */
     static list<string> getAlternateTokenTargets(hash<auto> login) {
         if (!login.oauth2_token_url.val()) {
             return ();
         }
-        string url = login.oauth2_token_url.split("?")[0];
+        string url = RestClient::removeTokenUrlQuery(login.oauth2_token_url);
+        # the token URL with its parts, and what it is after each round of filling them in
+        list<string> rounds;
         # the keys keep their order: the complete URL is the first one
-        hash<string, bool> targets{RestClient::fillTokenUrl(url, login)} = True;
-        for (int pos = url.find("{{"); pos >= 0; pos = url.find("{{", pos + 1)) {
-            string rest = RestClient::fillTokenUrl(url.substr(pos), login);
-            if (rest =~ /^https?:\/\//i) {
-                targets{rest} = True;
+        hash<string, bool> targets{RestClient::fillTokenUrl(url, login, \rounds)} = True;
+        foreach string text in (rounds) {
+            for (int pos = text.find("{{"); pos >= 0; pos = text.find("{{", pos + 1)) {
+                string rest = RestClient::fillTokenUrl(text.substr(pos), login);
+                if (rest =~ /^https?:\/\//i) {
+                    targets{rest} = True;
+                }
             }
         }
         return keys targets;
     }
 
-    #! Returns a token URL with its parts filled in from the arguments
-    private:internal static string fillTokenUrl(string url, hash<auto> login) {
-        foreach string name in (url =~ x/{{([^{}]+)}}/g) {
-            auto value = login{name} ?? login{trim(name)};
-            if (!inlist(value.typeCode(), (NT_STRING, NT_INT))) {
-                continue;
+    #! Returns a token URL without its query, which begins at the first question mark that is not in the name of a part
+    private:internal static string removeTokenUrlQuery(string url) {
+        int query = 0;
+        while (True) {
+            query = url.find("?", query);
+            if (query < 0) {
+                return url;
             }
-            string text = value.toString();
-            string part = "{{" + name + "}}";
-            # a scheme right before a URL is no part of it
-            if (text =~ /^https?:\/\//i && url =~ /^https?:\/\/{{/i && url.find(part) == url.find("{{")) {
-                url = url.substr(url.find("{{"));
+            # the name of a part has no braces, so the nearest ones on both sides tell if this is in a name
+            int start = url.rfind("{{", query);
+            int end = start < 0 ? -1 : url.find("}}", query);
+            if (end < 0 || url.substr(start + 2, end - start - 2) =~ /[{}]/) {
+                return url.substr(0, query);
             }
-            url = replace(url, part, text);
+            query = end;
         }
-        return url;
+    }
+
+    #! Returns a token URL with its parts filled in from the arguments, also those that a value has itself
+    /** @param url the token URL
+        @param login the arguments
+        @param rounds each text in which parts were filled in, in the order
+
+        @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED see throwUnknownTokenServer()
+    */
+    private:internal static string fillTokenUrl(string url, hash<auto> login, *reference<list<string>> rounds) {
+        for (int i = 0; i < MaxTokenUrlRounds; ++i) {
+            # every part is a place where another URL can start, and each of them is filled in on its own
+            if (url.split("{{").size() - 1 > MaxTokenUrlParts) {
+                RestClient::throwUnknownTokenServer();
+            }
+            *list<string> names = select (url =~ x/{{([^{}]+)}}/g),
+                exists RestClient::getTokenUrlValue(login, $1);
+            if (!names) {
+                url = RestClient::trimTokenUrl(url);
+                if (url.find("\0") >= 0) {
+                    RestClient::throwUnknownTokenServer();
+                }
+                return url;
+            }
+            push rounds, url;
+            foreach string name in (names) {
+                string text = RestClient::getTokenUrlValue(login, name);
+                string part = "{{" + name + "}}";
+                # a scheme right before a URL is no part of it
+                if (text =~ /^https?:\/\//i && url =~ /^\s*https?:\/\/{{/i && url.find(part) == url.find("{{")) {
+                    url = url.substr(url.find("{{"));
+                }
+                url = replace(url, part, text);
+                if (url.size() > MaxTokenUrlSize) {
+                    RestClient::throwUnknownTokenServer();
+                }
+            }
+        }
+        RestClient::throwUnknownTokenServer();
+    }
+
+    #! Refuses a token request if the values for the token URL cannot be filled in
+    private:internal static nothing throwUnknownTokenServer() {
+        throw "OAUTH2-TOKEN-URL-NOT-ENCRYPTED", "the OAuth2 token request was not sent because its server is not "
+            "known: the values for the parts of the \"oauth2_token_url\" option name each other, are too long, have too "
+            "many parts or have a NUL character; correct the \"oauth2_token_args\" option";
+    }
+
+    #! Returns the value of a part of a token URL; @ref nothing if the arguments have none
+    private:internal static *string getTokenUrlValue(hash<auto> login, string name) {
+        auto value = login{name} ?? login{trim(name)};
+        if (inlist(value.typeCode(), (NT_STRING, NT_INT))) {
+            return RestClient::trimTokenUrl(value.toString());
+        }
+    }
+
+    #! Removes what is before a URL and cannot be seen: another server can ignore it
+    private:internal static string trimTokenUrl(string text) {
+        string url = regex_subst(text, "^[\\s\\p{Z}\\p{C}]+", "");
+        return url =~ /^https?:\/\//i ? url : text;
     }
 
     #! Refuses a token request of this client that would be sent without encryption

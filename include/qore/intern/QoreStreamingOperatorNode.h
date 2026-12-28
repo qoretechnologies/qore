@@ -118,6 +118,11 @@ public:
         return static_cast<bool>(left);
     }
 
+    //! A lazy operator counts; the elements of the result of a terminal one are counted by the operator that takes them
+    DLLLOCAL virtual bool countsElements() const override {
+        return !isTerminal();
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
 
@@ -174,7 +179,8 @@ template <bool StrictBoolean>
 class QoreFunctionalStreamingOperator : public FunctionalOperatorInterface {
 public:
     DLLLOCAL QoreFunctionalStreamingOperator(const QoreStreamingOperatorNode* n_op, FunctionalOperatorInterface* n_f,
-            int64 n_limit = 0) : op(n_op), f(n_f), limit(n_limit) {
+            int64 n_limit = 0) : op(n_op), f(n_f), limit(n_limit),
+            counts(FunctionalOperator::mustCount(n_op->iterator_func)) {
     }
 
     DLLLOCAL ~QoreFunctionalStreamingOperator() {
@@ -196,8 +202,9 @@ private:
     size_t index = 0;
     bool initialized = false;
     bool done = false;
-    //! counts the elements taken from a source that is no operator, after the prefix that a drop operator skips
+    //! counts the elements if the source does not, after the prefix that a drop operator skips
     QoreElementCancelCheck cancel;
+    const bool counts;
 
     DLLLOCAL bool skipDropPrefix(ExceptionSink* xsink);
     DLLLOCAL bool predicateMatches(ValueOptionalRefHolder& iv, ExceptionSink* xsink);

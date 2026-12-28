@@ -716,7 +716,7 @@ class StrictAlpnManager inherits HttpClientIo::HttpClientConnectionManager {
 
     private static string getKey(string url) {
         hash<UrlInfo> info = parse_url(url);
-        return sprintf("%s:%d", info.host, info.port ?? 443);
+        return getPoolKey(info + {"port": info.port ?? 443});
     }
 }
 

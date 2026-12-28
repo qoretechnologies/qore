@@ -629,6 +629,12 @@ void WebSocketClientPollOperationPriv::handleFrame(const WsFrame& frame, Excepti
             }
 
             case WSOP_CLOSE: {
+                // data that follows a close frame is ignored (RFC 6455 section 5.5.1), as is a message in progress:
+                // what was received is discarded here, and what arrives later in feedDecoder()
+                decoder.clear();
+                skip_bytes = UINT64_MAX;
+                reassembler.clear(xsink);
+                fragment_bytes = 0;
                 // the close code and reason, checked (qore#6755, qore#6604)
                 uint16_t code;
                 std::string reason;
@@ -638,9 +644,7 @@ void WebSocketClientPollOperationPriv::handleFrame(const WsFrame& frame, Excepti
                 if (fail) {
                     // a close frame that is not valid fails the connection (RFC 6455 section 7.1.7): it is answered
                     // with a close frame with the error's code, unless the client sent its close frame already, and
-                    // the connection ends with that code once it is written; nothing that follows is read
-                    decoder.clear();
-                    skip_bytes = UINT64_MAX;
+                    // the connection ends with that code once it is written
                     protocol_failed = true;
                     protocol_code = fail;
                     protocol_reason = error;

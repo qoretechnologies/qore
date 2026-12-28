@@ -1549,24 +1549,31 @@ class QoreStackLocation;
     code), also one that has called module or library code since; code compiled in such a %Program that runs in
     another %Program (an imported class); an object or a callback that such code created (its provenance: also a call
     reference to the host's or a module's code, which runs no code of the sandboxed %Program); a context of a thread,
-    task or continued operation that records such code; or a lent %Program call for a borrower restricted from
+    task or continued operation that records such code; a lent %Program call for a borrower restricted from
     external information (also a borrower restricted only by its parse options: the lent %Program answers as its
-    borrower would, qore#7678).  Otherwise, code restricted only by its parse options does not count.  An object
-    created while sandboxed code was on the stack has its provenance as well (such as an event that the host's code
-    logged when sandboxed code called it), so the methods of such an object that run after the mark count (fails
-    closed).  For mayReadExternalInfo(), a provenance counts with the restrictions that it records, as for
-    qore_caller_may_read_external_info(): an object of a class of the host's code records that code's.
-    sandboxedCodeEntered() answers for any sandboxed code, as tenant and sandbox views of call stacks protect it.
+    borrower would, qore#7678); or code of any kind that such a %Program was entered for, also if the code has no
+    frame of its own, such as the evaluation of a default value or of an initializer.  Otherwise, code restricted only
+    by its parse options does not count.  An object created while sandboxed code was on the stack has its provenance
+    as well (such as an event that the host's code logged when sandboxed code called it), so the methods of such an
+    object that run after the mark count (fails closed).  For mayReadExternalInfo(), a provenance counts with the
+    restrictions that it records, as for qore_caller_may_read_external_info(): an object of a class of the host's code
+    records that code's.  sandboxedCodeEntered() answers for any sandboxed code, as tenant and sandbox views of call
+    stacks protect it.
+
+    Code without a frame of its own is told only by the entry into its %Program.  Where the thread changes to a
+    %Program without such an entry, or is in it already when the mark is made, this code does not count, unless a
+    provenance or another state named above tells it.  stackMayReadExternalInfo() judges the current %Program in both
+    cases.
 
     The mark keeps no state of the thread, so it needs no reset: it is a snapshot of the call stack, of the
-    provenance frames, of the entries of code compiled in another %Program, of the thread's sandbox contexts and of
-    the lent %Program calls of the thread when it was created, which stay in place while the code that created it
-    runs.  It must be used on the thread that created it, while the call that created it runs (as a local variable or
-    a member of one); on another thread its predicates fail closed.  The frames are told by their addresses, as the
-    call stack keeps no other identity for them: a mark kept after the call that created it returned fails closed
-    while its frame is off the stack, but could take a later frame at the same address for its own.  Its members are
-    private, but a module that holds one by value depends on its size: a change of its members requires a new module
-    API version.
+    provenance frames, of the entries of code compiled in another %Program, of the entries of Programs, of the
+    thread's sandbox contexts and of the lent %Program calls of the thread when it was created, which stay
+    in place while the code that created it runs.  It must be used on the thread that created it, while the call that
+    created it runs (as a local variable or a member of one); on another thread its predicates fail closed.  The
+    frames are told by their addresses, as the call stack keeps no other identity for them: a mark kept after the call
+    that created it returned fails closed while its frame is off the stack, but could take a later frame at the same
+    address for its own.  Its members are private, but a module that holds one by value depends on its size: a change
+    of its members requires a new module API version.
 
     @since %Qore 3.0
 */
@@ -1594,9 +1601,9 @@ public:
     /** As mayReadExternalInfo() for a mark made at the bottom of the thread's call stack: the code below any mark
         counts as well, with the same rules (code restricted only by its parse options does not count, except as the
         borrower of a lent %Program call).  In addition,
-        the code of a sandboxed %Program that ran when another %Program's code was entered counts (such as the
-        top-level code of a sandboxed %Program that called the library, which has no frame of its own).  Library code
-        that renders a value that it keeps and gives to every later reader (such as the message of a logging event,
+        the code of a sandboxed %Program that runs now or that ran when another %Program's code was entered counts (such
+        as the top-level code of a sandboxed %Program that called the library, which has no frame of its own).  Library
+        code that renders a value that it keeps and gives to every later reader (such as the message of a logging event,
         which the first code that reads it renders) decides with it for the code that it runs to render it, so that
         what the host's code renders while sandboxed code is on the stack below never carries the host's information
         to that code (qore#9613).  Unlike qore_caller_may_read_external_info(), the host's code that sandboxed code
@@ -1613,10 +1620,19 @@ private:
     const QoreStackLocation* stack_loc = nullptr;
     //! the innermost provenance frame of the thread, or nullptr
     const void* provenance = nullptr;
+    // the counts are bit-fields so that the size of the mark and the offsets of its other members do not depend on
+    // their number, as modules hold marks by value; a count that does not fit is stored as the largest value, for
+    // which the predicates fail closed
     //! the number of the thread's lent Program calls
-    size_t lent = 0;
+    size_t lent : 16;
     //! the number of the thread's lent Program calls that could not be recorded
-    unsigned lent_failed = 0;
+    size_t lent_failed : 16;
+    size_t : 0;
+    //! the number of the thread's Program entries that are recorded by a program context helper
+    size_t pgm_contexts : 18;
+    //! the number of the thread's Program switches that are recorded without a program context helper
+    size_t pgm_switches : 14;
+    size_t : 0;
     //! the number of the thread's entries of code compiled in another Program than the one it runs in
     size_t foreign_entries = 0;
     //! the Program that compiled the code that ran in another Program, or nullptr

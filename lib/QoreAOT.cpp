@@ -38146,7 +38146,7 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                 case QoreIROpcode::SwitchCaseMatch: {
                     auto* case_inst = static_cast<QoreIRSwitchCaseMatchInstruction*>(inst.get());
                     if (case_inst->case_node) {
-                        QoreValue case_val = case_inst->case_node->val;
+                        QoreValue case_val = case_inst->case_node->getValue();
                         // Unwrap enum values at slot-map time (matches codegen semantics)
                         if (case_val.isEnum()) {
                             case_val = case_val.getEnumMember()->getValue();

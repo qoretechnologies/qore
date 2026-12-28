@@ -132,6 +132,11 @@ protected:
         return true;
     }
 
+    //! The operator that takes the elements counts them; see FunctionalOperator::countsElements()
+    DLLLOCAL virtual bool countsElements() const override {
+        return false;
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
     DLLLOCAL FunctionalOperatorInterface* getFunctionalIteratorImpl(RuntimeConfig& rc, FunctionalValueType& value_type,

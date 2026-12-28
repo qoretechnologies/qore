@@ -187,7 +187,11 @@ class DurationsFileTest(unittest.TestCase):
         text = (ROOT / ".gitlab-ci.yml").read_text()
         for job in re.split(r"(?m)^(?=[a-z][\w-]*:\s*$)", text):
             if re.search(r"(?m)^  parallel:\s*\d+", job):
-                self.assertIn(job.split(":", 1)[0], header, "the sharded job has durations")
+                name = job.split(":", 1)[0]
+                if name == "test-macos-trial":
+                    # The trial uses the control job's profile (test_ci_early_checks).
+                    name = "test-macos"
+                self.assertIn(name, header, "the sharded job has durations")
         self.assertIn("test-ubuntu-amd64", header, "the column of a job with none of its own")
 
     def test_durations_are_current(self):

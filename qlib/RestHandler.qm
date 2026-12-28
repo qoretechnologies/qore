@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.21";
+    version = "1.23";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -268,6 +268,44 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
     - <tt>&quot;PUT /files/info.txt?action=rename;newPath=old.txt HTTP/1.1&quot;</tt>: calls the putRename()
       method above
 
+    @subsection resthandler_actions Methods That Are REST Actions
+
+    Only methods that are meant as REST actions are called.  A method with a name of the form above is a REST action if:
+    - it is public; a public static method is an action like any other public method
+    - it can be called with the arguments given above: its first parameter takes a hash (the context), its second one,
+      if any, a hash (the arguments) or no value, and any others have a default value or can have no value.  A method
+      without parameters or with only the first one is called in code without strict argument checking; with
+      @ref strict-args "%strict-args" (also set by @ref modern "%modern"), the first is never called, and the second
+      only for a request without arguments
+    - its declared return type can hold a response: \c hash<HttpHandlerResponseInfo>, \c hash<auto> or any other hash
+      without a hashdecl, a hashdecl with a \c code member, such as
+      @ref HttpServer::HttpResponseInfo "HttpResponseInfo", \c auto or \c any, a type parameter of a generic
+      class, or a union with one of these; for a method that returns a stream handler
+      (\c streamGet(), \c streamPostData() etc) an object type.
+      <b>Always declare the return type of an action</b>: a method declared without one returns @ref nothing
+    - no base class of the library declares a method of its name, such as
+      @ref RestHandler::RestHandler::getRestSchemaValidator() "getRestSchemaValidator()" in a subclass of
+      @ref RestHandler::RestHandler "RestHandler": a method of this name in your class reimplements the method of the
+      base class.  This does not apply to the methods of the table above and their stream forms (\c streamGet() etc)
+
+    In a REST class written in Python, every public method with such a name is a REST action, as the types of its
+    parameters and its return value are not known.  A class of another module as the second base class of a REST class
+    brings its public methods with it, and those that match the rules above are REST actions, too.
+
+    A method whose return type is not known, such as \c T in a generic class, is a REST action, too.  If its result is
+    not a response, the request fails with an error, but the method has already run.  Declare such a method private or
+    give it a name that does not start with the name of an HTTP method if clients must not call it.
+
+    A request that names any other method is answered as one that names no method, and the method is not listed in the
+    answer.  If the method is private, cannot take the arguments of a request or has a return type that cannot hold a
+    response, a debug message of the handler (see @ref RestHandler::RestHandler::logDebug() "RestHandler::logDebug()")
+    names the method and the reason, for example:
+    @verbatim
+REST DBG: no REST action: the return type of method MyRestClass::putReset() can never be a response: nothing
+    @endverbatim
+
+    Declare helper methods of a REST class private or give them names that do not start with the name of an HTTP method.
+
     @section rest_context_argument REST Handler Context Argument
 
     The REST handler context argument (\c cx) has the value passed to it from the HTTP server (documented in
@@ -414,6 +452,9 @@ class WorkflowOrderInstanceRestClass inherits AbstractRestClass {
     can add subclasses by calling @ref RestHandler::RestHandler::addClass() "RestHandler::addClass()" as well; the
     value of the @ref RestHandler::AbstractRestClass::name() "AbstractRestClass::name()" method provides the name of
     the subclass.
+
+    @note Code of a sandboxed %Program can add classes only to objects of its own; see
+    @ref RestHandler::AbstractRestClass::addClass() "AbstractRestClass::addClass()".
 */
 /** @page restargs Argument and Message Body Handling
 
@@ -523,6 +564,20 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_23 RestHandler v1.23
+    - the debug message for a method that cannot take the arguments of a request names the types and names of its
+      parameters without their default values
+
+    @section rh_1_22 RestHandler v1.22
+    - only methods that are meant as REST actions are called: not the methods of the library's base classes, private
+      methods, methods that cannot take the arguments of a request or methods with a return type that can never be a
+      response; requests that name one of these are answered as requests for an unknown name, and a debug message gives
+      the reason (see @ref resthandler_actions).
+      <b>Declare the return type of every action</b>, for example \c hash<HttpHandlerResponseInfo>: a method that is
+      declared without a return type returns @ref nothing and is no action
+    - code of a sandboxed %Program can add a class with @ref RestHandler::AbstractRestClass::addClass() "addClass()"
+      only to an object of its own, and only classes that were added with this method serve requests
 
     @section rh_1_21 RestHandler v1.21
     - a REST method that does not catch the \c HTTP-BODY-INCOMPLETE error of an HTTP/3 request body that ended early is
@@ -847,6 +902,356 @@ nothing sub rest_invalidate_masked_args_cache() {
     if (rest_masked_args_cache) {
         int last = rest_masked_args_cache.size() - 1;
         rest_masked_args_cache[last] = {"handler": rest_masked_args_cache[last].handler, "valid": False};
+    }
+}
+
+/** Not public: the methods of one class whose names have the form of a REST action; see RestActions */
+hashdecl RestClassActionInfo {
+    #! method name -> True for a REST action, False for a method that is none
+    hash<string, bool> actions();
+    #! names of the REST actions that the class itself declares, in the order of their declaration
+    list<string> own();
+    #! method name -> why a method that the author of the class can have meant as an action is none, for a debug message
+    hash<string, string> reasons();
+    #! name of a method that counts as an action as the code that examined the class could not read the default values
+    #! of its parameters, which tell if it is one -> a variant with such values
+    hash<string, object> undecided();
+}
+
+/** Not public: tells which methods of a class are meant as REST actions (see @ref resthandler_actions).
+
+    The methods of a class are examined once, with the first request for an object of it; a name that is not in the
+    result belongs to no method.  Names given by clients are never stored.
+*/
+class RestActions {
+    private:internal {
+        #! the modules of the library's base classes, whose methods are hooks and helpers, but no actions
+        const LibraryModules = {
+            "HttpServer": True,
+            "HttpServerUtil": True,
+            "Logger": True,
+            "logger_bin": True,
+            "RestHandler": True,
+            "RestSchemaValidator": True,
+        };
+
+        #! the most classes to remember; classes of deleted Program objects are not removed one by one
+        const MaxClasses = 4096;
+
+        #! class ID (unique in the process, never reused) -> information; replaced when changed, so read without a lock
+        static hash<string, hash<RestClassActionInfo>> info_cache();
+        static Mutex info_lock();
+    }
+
+    #! returns True if the class of the object has a REST action of the given name
+    /** If the name was requested, the handler is given, and a debug message of it gives the reason why a private
+        method, one that cannot take the arguments of a request or one with a return type that can never be a response
+        is no action, so that the author of the class can find a mistake in the declaration
+    */
+    static bool isAction(object obj, string name, *RestHandler rh) {
+        hash<RestClassActionInfo> info = RestActions::getInfo(obj, name);
+        if (info.actions{name} ?? False) {
+            return True;
+        }
+        if (rh && info.reasons{name} && rh.isLogDebugEnabled()) {
+            rh.logDebug("REST DBG: no REST action: %s", info.reasons{name});
+        }
+        return False;
+    }
+
+    #! raises the exception of a call of a missing method if the name is of a method that is no REST action
+    /** The request is then answered as one for an unknown name.  A name that no method has is left to the call, as the
+        class can have a methodGate() method
+    */
+    static checkCall(object obj, string name, RestHandler rh) {
+        if (exists RestActions::getInfo(obj, name).actions{name} && !RestActions::isAction(obj, name, rh)) {
+            throw "METHOD-DOES-NOT-EXIST", sprintf("class %s has no REST action method %s()", get_class_name(obj),
+                name);
+        }
+    }
+
+    #! returns the information for the class of the object
+    /** The result does not depend on the code that made the first request for the class: if that code could not find
+        out if the method of the given name is an action, the class is examined again for the running code.
+
+        The default values are read in the Program that created the object.  If objects of one class come from Program
+        objects with different privileges, a name can therefore stay undecided after a new examination, and the call
+        itself decides again.
+    */
+    static hash<RestClassActionInfo> getInfo(object obj, *string name) {
+        Reflection::Class cls = Reflection::Class::getClass(obj);
+        string id = cls.getId().toString();
+        *hash<RestClassActionInfo> cached = info_cache{id};
+        if (cached) {
+            *Reflection::AbstractVariant v = name ? cached.undecided{name} : NOTHING;
+            if (!v || !exists RestActions::getDefaults(v)) {
+                return cached;
+            }
+        }
+        hash<RestClassActionInfo> info = RestActions::examine(obj, cls);
+        {
+            AutoLock al(info_lock);
+            if (info_cache.size() >= MaxClasses) {
+                info_cache = {};
+            }
+            info_cache{id} = info;
+        }
+        return info;
+    }
+
+    #! examines the methods of the class of the object
+    private:internal static hash<RestClassActionInfo> examine(object obj, Reflection::Class cls) {
+        # the plain methods of the interface: get(), put() etc and their stream forms
+        list<string> plain = map $1, RestHandler::Methods.iterator();
+        plain += map "stream" + $1[0].upr() + $1[1..], plain;
+        hash<string, bool> plain_set = map {$1: True}, plain;
+
+        # names that a base class of the library declares
+        hash<string, bool> library_names();
+        # name -> variants of the method in the class and its base classes
+        hash<string, list<auto>> variants();
+        # name -> the full name of the method in the most derived class
+        hash<string, string> full_names();
+        foreach Reflection::Class c in (cls.getClassHierarchy()) {
+            # not c.isBuiltin(): also classes in Python and other languages are builtin classes
+            bool library = LibraryModules{c.getModuleName() ?? ""} ?? False;
+            foreach Reflection::AbstractMethod method in (c.getMethods()) {
+                string name = method.getName();
+                if (!RestActions::hasActionName(name, plain)) {
+                    continue;
+                }
+                # private:internal methods exist only for their own class and clash with no method of another
+                list<auto> vl = map $1, method.getVariants(),
+                    $1.getAccessModifierString() != "private:internal";
+                if (!vl) {
+                    continue;
+                }
+                if (library && !plain_set{name}) {
+                    library_names{name} = True;
+                }
+                variants{name} = (variants{name} ?? ()) + vl;
+                full_names{name} = c.getName() + "::" + name;
+            }
+        }
+
+        hash<RestClassActionInfo> info();
+        foreach hash<auto> i in (variants.pairIterator()) {
+            bool action = False;
+            if (!library_names{i.key}) {
+                # asked without the context of a class: False for a private method
+                if (!has_callable_method(obj, i.key)) {
+                    info.reasons{i.key} = sprintf("method %s() is private", full_names{i.key});
+                } else {
+                    bool stream = i.key.equalPartial("stream");
+                    list<auto> undecided = ();
+                    # also with the variants of base classes that a subclass overrides: if only such a variant has a
+                    # return type that can be a response, the method is called, and the request fails if the value that
+                    # it returns is none
+                    list<auto> vl = RestActions::getRequestVariants(i.value, \undecided);
+                    if (RestActions::canRespond(vl, stream)) {
+                        action = True;
+                    } else if (RestActions::canRespond(undecided, stream)) {
+                        # the call itself decides.  This is also so if another variant takes a request but returns no
+                        # response: if the name were refused then, a method whose variant for requests has a default
+                        # value would be no action for code that may not read it
+                        action = True;
+                        info.undecided{i.key} = undecided[0];
+                    } else if (vl || undecided) {
+                        info.reasons{i.key} = sprintf("the return type of method %s() can never be a response: %s",
+                            full_names{i.key}, (foldl $1 + ", " + $2, (map $1.getReturnTypeString(), vl + undecided)));
+                    } else {
+                        info.reasons{i.key} = sprintf("method %s() cannot take the arguments of a request: %s",
+                            full_names{i.key}, (foldl $1 + ", " + $2, (map RestActions::getParamText($1), i.value)));
+                    }
+                }
+            }
+            info.actions{i.key} = action;
+        }
+        # the methods that every object has
+        foreach Reflection::AbstractMethod method in (Reflection::PseudoClass::forValue(obj).getMethods()) {
+            string name = method.getName();
+            if (!exists info.actions{name} && RestActions::hasActionName(name, plain)) {
+                info.actions{name} = False;
+            }
+        }
+        info.own = map $1.getName(), cls.getMethods(), info.actions{$1.getName()} ?? False;
+        return info;
+    }
+
+    #! returns True if a request can give the method name
+    private:internal static bool hasActionName(string name, list<string> plain) {
+        foreach string prefix in (plain) {
+            if (name.equalPartial(prefix)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! returns the variants that a request can call
+    /** @param variants the variants of the method
+        @param undecided the public variants for which the running code may not find out if a request can call them
+    */
+    private:internal static list<auto> getRequestVariants(list<auto> variants, reference<list<auto>> undecided) {
+        list<auto> rv = ();
+        foreach Reflection::AbstractMethodVariant v in (variants) {
+            if (v.getAccessModifierString() != "public") {
+                continue;
+            }
+            bool refused = False;
+            if (RestActions::takesRequest(v, \refused)) {
+                rv += v;
+            } else if (refused) {
+                undecided += v;
+            }
+        }
+        return rv;
+    }
+
+    #! returns the types and names of the parameters of the variant for a message, without their default values
+    private:internal static string getParamText(Reflection::AbstractVariant v) {
+        list<auto> names = v.getParamNames();
+        list<string> params = map $1.getName() + (names[$#] ? " " + names[$#] : ""), v.getParamTypes();
+        if (v.getCodeFlags() & CF_USES_EXTRA_ARGS) {
+            params += "...";
+        }
+        return "(" + params.join(", ") + ")";
+    }
+
+    #! returns True if one of the variants has a return type that can be the response
+    private:internal static bool canRespond(list<auto> variants, bool stream) {
+        foreach Reflection::AbstractVariant v in (variants) {
+            Reflection::Type t = v.getReturnType();
+            if (stream ? RestActions::canBeStreamHandler(t) : RestActions::canBeResponse(t)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! returns True if the variant can be called with the request context and the arguments of a request, if any
+    /** @param v the variant
+        @param refused set to True if this depends on default values that the running code may not read
+    */
+    private:internal static bool takesRequest(Reflection::AbstractVariant v, reference<bool> refused) {
+        list<auto> types = v.getParamTypes();
+        if (!types) {
+            # code without strict argument checking ignores the arguments that a method does not declare; a builtin
+            # method is always called with strict argument checking, but can take any arguments, such as one in Python
+            return !v.isBuiltin() || (v.getCodeFlags() & CF_USES_EXTRA_ARGS) != 0;
+        }
+        if (!RestActions::acceptsHash(types[0])) {
+            return False;
+        }
+        # the arguments can be missing, and there is never a value for any other parameter: the other parameters must
+        # have default values
+        list<int> positions = ();
+        for (int i = 1; i < types.size(); ++i) {
+            if (!types[i].isAssignableFrom(NOTHING) && !RestActions::isAnyType(types[i])
+                && !(i == 1 && RestActions::acceptsHash(types[i]))) {
+                positions += i;
+            }
+        }
+        if (!positions) {
+            return True;
+        }
+        *list<auto> defaults = RestActions::getDefaults(v);
+        if (!exists defaults) {
+            refused = True;
+            return False;
+        }
+        foreach int i in (positions) {
+            if (!exists defaults[i]) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! returns the default values of the parameters of the variant or no value if the running code may not read them
+    private:internal static *list<auto> getDefaults(Reflection::AbstractVariant v) {
+        try {
+            return v.getDefaultArgs();
+        } catch (hash<ExceptionInfo> ex) {
+            # the Program of the class can have privileges that the running code does not have
+            if (ex.err != "REFLECTION-ACCESS-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
+    #! returns True if the type accepts a hash, also if only one of a certain type
+    /** A REST class can reimplement handleRequest() and give its methods a context or arguments of its own types
+    */
+    private:internal static bool acceptsHash(Reflection::Type t) {
+        if (t.isUnion()) {
+            foreach Reflection::Type member in (t.getUnionMemberTypes()) {
+                if (RestActions::acceptsHash(member)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        if (RestActions::isAnyType(t) || t.getBaseTypeCode() == NT_HASH) {
+            return True;
+        }
+        # a soft list accepts what its elements accept; other than a list, it can also be assigned no value
+        t = t.getMandatoryType();
+        if (t.getBaseTypeCode() != NT_LIST || !t.isAssignableFrom(NOTHING)) {
+            return False;
+        }
+        *Reflection::Type element = t.getElementType();
+        return !element || RestActions::acceptsHash(element);
+    }
+
+    #! returns True for auto, any and a type parameter of a generic class
+    /** Reflection gives the type parameter itself and not the type that it has in the class of the object
+    */
+    private:internal static bool isAnyType(Reflection::Type t) {
+        return !t.hasType() || t.getBaseTypeCode() == NT_ALL;
+    }
+
+    #! returns True if a value of the type can be cast to HttpHandlerResponseInfo
+    private:internal static bool canBeResponse(Reflection::Type t) {
+        if (t.isUnion()) {
+            foreach Reflection::Type member in (t.getUnionMemberTypes()) {
+                if (RestActions::canBeResponse(member)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        if (RestActions::isAnyType(t)) {
+            return True;
+        }
+        if (t.getBaseTypeCode() != NT_HASH) {
+            return False;
+        }
+        *Reflection::TypedHash th = t.getTypedHash();
+        if (!th) {
+            return True;
+        }
+        # a response has a code: a hashdecl without it cannot be one
+        while (th) {
+            if (map True, th.getMembers(), $1.getName() == "code") {
+                return True;
+            }
+            th = th.getParentTypedHash();
+        }
+        return False;
+    }
+
+    #! returns True if a value of the type can be an AbstractRestStreamRequestHandler object
+    private:internal static bool canBeStreamHandler(Reflection::Type t) {
+        if (t.isUnion()) {
+            foreach Reflection::Type member in (t.getUnionMemberTypes()) {
+                if (RestActions::canBeStreamHandler(member)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        return RestActions::isAnyType(t) || t.getBaseTypeCode() == NT_OBJECT;
     }
 }
 
@@ -1334,26 +1739,251 @@ public namespace RestHandler {
     #! the base abstract class for REST handler classes
     public class AbstractRestClass {
         public {
-            #! class hash: name -> AbstractRestClass
+            #! class hash: name -> AbstractRestClass; the classes added with addClass()
+            /** Only a class that was added with @ref addClass() serves requests, and only while this hash has it under
+                its name: a class that is removed here is taken out of service and can be added again with
+                @ref addClass(); a class that is stored here directly does not serve requests, and neither does the
+                class that it replaces.  Any code that holds the object can change this hash, so no decision about
+                access may be based on it.
+
+                The object keeps a reference to a class that is removed here until a class with the same name is added
+                again or the object is deleted.
+
+                @see
+                - @ref addClass() to add a class
+                - @ref registeredClassNames() for the names of the classes that were added
+            */
             hash<string, AbstractRestClass> class_hash;
 
             #! set of REST class method names based on basic HTTP methods
             const RestBasicMethodSet = map {$1: True}, RestHandler::Methods.iterator();
         }
 
+        private:internal {
+            #! the classes added with addClass(): name -> AbstractRestClass; see getServedClass()
+            *hash<string, AbstractRestClass> rest_classes;
+
+            #! the ID of the Program of the code that created the object, if it is known; see checkAddClassCaller()
+            *int creator_program_id;
+
+            #! True if a sandbox restricted that code and it was the code of a sandboxed Program
+            *bool creator_sandboxed;
+
+            #! the isolation domain of that Program, if a sandbox governed the creation of the object
+            *string creator_domain;
+
+            #! True for a copy that restricted code made of an object that is not its own
+            *bool copy_of_other;
+
+            #! held while addClass() tests both lists of the object and stores a class in them; see getAddClassLock()
+            /** The destructor of an object that other code stores in @ref class_hash meanwhile can run while it is held:
+                this can stop calls of addClass() for this object, but not for others
+            */
+            *Mutex add_class_lock;
+
+            #! held only while add_class_lock of an object is set, as it is shared by all objects
+            static Mutex add_class_lock_lock();
+        }
+
         constructor() {
+            # many REST classes are created for a single request: only what checkAddClassCaller() cannot find out later
+            creator_program_id = SandboxManager::getCallerProgramId();
+            if (SandboxManager::isRestricted()) {
+                recordRestrictedCreator();
+            }
+        }
+
+        #! A copy that restricted code makes of an object of other code stays an object of that code for addClass()
+        copy(AbstractRestClass old) {
+            # the copy gets a lock of its own
+            remove add_class_lock;
+            if (!SandboxManager::isRestricted()) {
+                creator_program_id = SandboxManager::getCallerProgramId();
+                remove creator_sandboxed;
+                remove creator_domain;
+                remove copy_of_other;
+            } else if (!SandboxManager::isObjectOwnedByCaller(old)) {
+                # the sandbox owns the copy, but the copy runs with the rights of the original
+                copy_of_other = True;
+            }
         }
 
         #! this provides the name of the REST class
         abstract string name();
 
         #! adds a REST class to the handler
+        /** Code of a sandboxed %Program (see
+            @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") can add a class only to an
+            object of its own: one that its sandbox created (see
+            @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), that a
+            %Program of its @ref sandbox_isolation_domains "isolation domain" created, or whose class its %Program
+            declares.  Other code can add a class to any object, except in a thread or task that code of a sandboxed
+            %Program started: there it can add only its own classes to its own objects, and a class of a sandboxed
+            %Program must be added to an object of the host in a thread of the host.  The caller is checked before any
+            code of \a cls is called.
+
+            A copy that code of a sandboxed %Program makes of an object that is not its own is not its own either.  Code
+            of a module that is loaded by its path and that runs for a sandboxed %Program can add a class only to an
+            object of a class of its own module, also if trusted code loaded the module.
+
+            If code of a sandboxed %Program calls this method of an object of the host through a call reference that the
+            host created, the call is refused as well.
+
+            A class that is added runs under the sandbox that governs its own object and under that of the code that
+            hands it the request.  Code that must know the %Program that it runs for must not rely on
+            @ref Qore::SandboxManager::isCallingCodeSandboxed() "SandboxManager::isCallingCodeSandboxed()" there.
+
+            @param cls the class to add; its @ref name() method gives the name
+
+            @throw PERMISSION-DENIED the calling code is that of a sandboxed %Program and the object is not its own
+            @throw RESTHANDLER-ERROR a class with this name has been added already
+        */
         addClass(AbstractRestClass cls) {
-            string name = cls.name();
-            if (class_hash{name}) {
-                throw "RESTHANDLER-ERROR", sprintf("class %y has already been registered with this handler", name);
+            if (SandboxManager::isRestricted()) {
+                checkAddClassCaller(cls);
             }
-            class_hash{name} = cls;
+            string name = cls.name();
+            Mutex lck = getAddClassLock();
+            # objects that are out of service are released after the lock, as their destructors are code of others
+            *AbstractRestClass old_added = NOTHING;
+            *AbstractRestClass old_public = NOTHING;
+            {
+                AutoLock al(lck);
+                old_added = rest_classes{name};
+                old_public = class_hash{name};
+                if (old_added && old_added === old_public) {
+                    throw "RESTHANDLER-ERROR", sprintf("class %y has already been registered with this handler",
+                        name);
+                }
+                rest_classes{name} = cls;
+                class_hash{name} = cls;
+            }
+        }
+
+        #! Returns the lock of the object for addClass()
+        /** It is made when the first class is added, as many REST classes are created for a single request and most of
+            them have no class added
+        */
+        private:internal Mutex getAddClassLock() {
+            if (*Mutex lck = add_class_lock) {
+                return lck;
+            }
+            Mutex made();
+            AutoLock al(add_class_lock_lock);
+            # another thread can have been first
+            if (!add_class_lock) {
+                add_class_lock = made;
+            }
+            return add_class_lock;
+        }
+
+        #! Returns the names of the classes added with @ref addClass() that are in service, in their order
+        /** @return the names only, as the objects belong to the code that added them; an empty list if there are none
+
+            @since RestHandler 1.22
+        */
+        final list<string> registeredClassNames() {
+            return (keys getServedClasses()) ?? ();
+        }
+
+        #! Returns the class that was added with @ref addClass() under the given name, if it is in service
+        /** It is out of service if @ref class_hash does not have the same object any more: the name alone is not
+            enough, as any code that holds the object can store another one there
+
+            @since RestHandler 1.22
+        */
+        private final *AbstractRestClass getServedClass(string name) {
+            # NOTE: subClass() and addClass() have the same comparison: a change here must be made there too
+            *AbstractRestClass cls = rest_classes{name};
+            return cls && class_hash{name} === cls ? cls : NOTHING;
+        }
+
+        #! Returns the classes that were added with @ref addClass() and are in service
+        /** Private, as the objects belong to the code that added them; a class that inherits this one can call it, also
+            one of a sandboxed %Program, and gets no more than @ref class_hash has
+
+            @since RestHandler 1.22
+        */
+        private final *hash<string, AbstractRestClass> getServedClasses() {
+            # the usual case: both have the same objects under the same names.  A class object that was deleted while it
+            # was registered is still named here, as it always was, and not by the loop below; subClass() does not serve
+            # it
+            if (rest_classes === class_hash) {
+                return rest_classes;
+            }
+            *hash<string, AbstractRestClass> rv;
+            foreach string name in (keys rest_classes) {
+                if (*AbstractRestClass cls = getServedClass(name)) {
+                    rv{name} = cls;
+                }
+            }
+            return rv;
+        }
+
+        #! Records more about the code that creates the object, if a sandbox restricts it
+        private:internal recordRestrictedCreator() {
+            creator_sandboxed = SandboxManager::isCallingCodeSandboxed();
+            # only the domain of the Program that created the object counts: without a Program, the domain can be that
+            # of the code that entered a trusted build in which code of another sandbox created the object
+            if (exists creator_program_id) {
+                creator_domain = AbstractRestClass::getCallerDomain();
+            }
+        }
+
+        #! Returns the isolation domain of the %Program of the calling code, if it has exactly one
+        private:internal static *string getCallerDomain() {
+            try {
+                return SandboxManager::getCallerProgramIsolationDomain();
+            } catch (hash<ExceptionInfo> ex) {
+                # the sandboxes of different tenants govern the code: it belongs to none of them
+                if (ex.err != "SANDBOX-ISOLATION-ERROR") {
+                    rethrow;
+                }
+            }
+        }
+
+        #! Refuses code of a sandboxed Program that adds a class to an object that is not its own
+        /** Called only if a sandbox restricts the calling code.  A class that restricted code adds to an object of
+            other code would answer the requests of that object without the sandbox of the code that added it
+        */
+        private:internal checkAddClassCaller(AbstractRestClass cls) {
+            # the sandbox that governs the calling code created the object: this needs no Program of a caller, which is
+            # not known for all code that is not written in Qore
+            if (!copy_of_other && SandboxManager::isObjectOwnedByCaller(self)) {
+                return;
+            }
+            *int caller = SandboxManager::getCallerProgramId();
+            if (SandboxManager::isCallingCodeSandboxed()) {
+                # an object that other code created from a class of the calling code, or that library code made for it
+                if (exists caller && (caller === SandboxManager::getSandboxedProgramId(self)
+                    || (creator_sandboxed && caller === creator_program_id))) {
+                    return;
+                }
+                if (exists caller && exists creator_domain && creator_domain === AbstractRestClass::getCallerDomain()) {
+                    return;
+                }
+            } else {
+                *hash<ImmediateCallerInfo> info = SandboxManager::getImmediateCaller();
+                # the code of a module that is no library code, which a sandboxed Program can have loaded for itself:
+                # its caller's ID is that of the code that calls it, so it counts only for an object of a class of
+                # its own
+                bool own_module = info.module && !info.library;
+                if (own_module) {
+                    if (info.program_id === SandboxManager::getSandboxedProgramId(self)) {
+                        return;
+                    }
+                } else if (info && !info.restricted && !info.library) {
+                    # trusted code that restricted code calls, such as a closure of the host, acts for itself
+                    return;
+                } else if (exists caller && caller === creator_program_id && caller === cls.creator_program_id
+                    && !SandboxManager::isFromRestrictedProgram(cls)) {
+                    # trusted code in a thread or task that restricted code started, which cannot be told from a call
+                    # that the restricted code prepared: it can add its own classes to its own objects
+                    return;
+                }
+            }
+            throw "PERMISSION-DENIED", sprintf("cannot add a REST class to an object of class %y: the calling code is "
+                "restricted by a sandbox that did not create the object", get_class_name(self));
         }
 
         #! this method will be called to find a sub-class
@@ -1369,14 +1999,17 @@ public namespace RestHandler {
 
             @return an object corresponding to the \c name argument or @ref nothing if none can be matched
 
-            This method first looks for a static subclass in the \a class_hash member (as populated by @ref addClass()
-            for example), and then if no match is found calls @ref subClassImpl() for a potential dynamic lookup.
+            This method first looks for a static subclass added with @ref addClass(), and then if no match is found
+            calls @ref subClassImpl() for a potential dynamic lookup.
 
             @note it's recommended to reimplement subClassImpl() instead of this method to leave the static subclass
             lookup in place
          */
         *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
-            return class_hash{name} ?? subClassImpl(name, cx, args);
+            # NOTE: the comparison of getServedClass(), written out as this runs for each segment of a request's path: a
+            # change here must be made there too
+            *AbstractRestClass cls = rest_classes{name};
+            return cls && class_hash{name} === cls ? cls : subClassImpl(name, cx, args);
         }
 
         #! this method will be called to find a sub-class
@@ -1394,7 +2027,11 @@ public namespace RestHandler {
             class method returns @ref nothing by default; override in subclasses to provide programmatic support for
             REST subclasses
 
-            @note Use addClass() for fast static subclass lookups
+            @note
+            - Use addClass() for fast static subclass lookups
+            - A class that is returned runs under the sandbox of the object that returns it and under that of its own
+              object.  Code that must know the %Program that it runs for must not rely on
+              @ref Qore::SandboxManager::isCallingCodeSandboxed() "SandboxManager::isCallingCodeSandboxed()" there.
          */
         *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
         }
@@ -1426,7 +2063,7 @@ public namespace RestHandler {
                     # an action method instead
                     if (!cl && !args.action) {
                         string mname = (mn == "options" ? mn : sprintf("%s%s%s", mn, cname[0].upr(), cname[1..]));
-                        if (self.hasCallableMethod(mname)) {
+                        if (RestActions::isAction(self, mname, rh)) {
                             return cast<hash<HttpHandlerResponseInfo>>(dispatch(rh, mname, args, cx));
                         }
                     }
@@ -1626,6 +2263,7 @@ public namespace RestHandler {
             string sn = "stream" + mn[0].upr() + mn.substr(1);
             AbstractRestStreamRequestHandler rsh;
             try {
+                RestActions::checkCall(self, sn, rh);
                 # with the maximum size of a decompressed message for the handler
                 rsh = call_object_method_args(self, sn, (cx + {
                     "max-decoded-body-size": rh.getMaxDecodedBodySize(listener),
@@ -1750,6 +2388,7 @@ public namespace RestHandler {
         private hash<HttpServer::HttpHandlerResponseInfo> dispatch(RestHandler rh, string mn, *hash<auto> ah,
                 hash<auto> cx) {
             try {
+                RestActions::checkCall(self, mn, rh);
                 return cast<hash<HttpHandlerResponseInfo>>(call_object_method_args(self, mn, (cx, ah)));
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "METHOD-DOES-NOT-EXIST") {
@@ -1764,7 +2403,7 @@ public namespace RestHandler {
                     bool brk;
                     foreach hash<auto> mh in (RestHandler::Methods.pairIterator()) {
                         string nmn = mh.value + cx.rest_method;
-                        if (self.hasCallableMethod(nmn)) {
+                        if (RestActions::isAction(self, nmn)) {
                             if (mh.key == cx.hdr.method) {
                                 brk = True;
                                 break;
@@ -1844,12 +2483,11 @@ public namespace RestHandler {
         */
         private *hash<string, bool> doGetPossibleSubClasses(hash<auto> cx, *hash<auto> ah) {
             # set of subclass names
-            *hash<string, bool> name_set = map {$1 : True}, keys class_hash;
+            *hash<string, bool> name_set = map {$1 : True}, keys getServedClasses();
 
             # add any direct action methods for the HTTP method
             string http_method = cx.hdr.method.lwr();
-            foreach Reflection::AbstractMethod method in (Reflection::Class::getClass(self).getMethods()) {
-                string method_name = method.getName();
+            foreach string method_name in (RestActions::getInfo(self).own) {
                 # do not return basic method names as subclasses
                 if (!RestBasicMethodSet{method_name} && !method_name.comparePartial(http_method)) {
                     if (http_method.size() < method_name.size()) {
@@ -1924,7 +2562,8 @@ public namespace RestHandler {
             HTTP/1.x request (see @ref httpserver_handler_socket)
         */
         private list<object> hostedObjects() {
-            return (class_hash ? class_hash.values() : ()) + (validator ? (validator,) : ());
+            *hash<string, AbstractRestClass> classes = getServedClasses();
+            return (classes ? classes.values() : ()) + (validator ? (validator,) : ());
         }
 
         #! create the object optionally with the given HttpServer::AbstractAuthenticator
@@ -2224,7 +2863,7 @@ public namespace RestHandler {
                     # an action method instead
                     if (!cl && !args.action) {
                         string mname = sprintf("%s%s%s", mn, cls[0].upr(), cls[1..]);
-                        if (self.hasCallableMethod(mname)) {
+                        if (RestActions::isAction(self, mname, self)) {
                             c = self;
                             mn = mname;
                         }
@@ -2798,7 +3437,7 @@ public namespace RestHandler {
                     # an action method instead
                     if (!class_list && !args.action) {
                         string mname = sprintf("%s%s%s", method_name, cls[0].upr(), cls[1..]);
-                        if (self.hasCallableMethod(mname)) {
+                        if (RestActions::isAction(self, mname, self)) {
                             rcls = self;
                             method_name = mname;
                         }
@@ -2849,7 +3488,8 @@ public namespace RestHandler {
 
         #! default get handler for the base handler class
         hash<auto> get(hash<auto> cx, *hash<auto> ah) {
-            return RestHandler::makeResponse(200, keys class_hash);
+            # an empty list if the last class was taken out of service, and nothing if there never was one
+            return RestHandler::makeResponse(200, (keys getServedClasses()) ?? (exists class_hash ? () : NOTHING));
         }
 
         #! default implementation is empty

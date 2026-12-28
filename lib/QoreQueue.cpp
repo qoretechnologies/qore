@@ -466,6 +466,18 @@ void qore_queue_private::addRoomListener(std::shared_ptr<QoreQueueRoomListener> 
     room_listeners.push_back(std::move(listener));
 }
 
+bool qore_queue_private::armRoomBelow(size_t limit) {
+    AutoLocker al(&l);
+    int len = getLenIntern();
+    // a deleted queue takes no more values: it has room, and its listeners were told
+    if (len < 0 || static_cast<size_t>(len) < limit) {
+        return true;
+    }
+    room_wanted = true;
+    room_below = limit;
+    return false;
+}
+
 void qore_queue_private::removeRoomListener(const QoreQueueRoomListener* listener) {
     // the listener removed is released after the lock
     std::shared_ptr<QoreQueueRoomListener> removed;
@@ -835,6 +847,10 @@ QoreQueue::TryPushResult qore_queue_ops::tryPushImpl(QoreQueue* b, ExceptionSink
 
 void qore_queue_ops::addRoomListenerImpl(QoreQueue* b, std::shared_ptr<QoreQueueRoomListener> listener) {
     b->priv->addRoomListener(std::move(listener));
+}
+
+bool qore_queue_ops::armRoomBelowImpl(QoreQueue* b, size_t limit) {
+    return b->priv->armRoomBelow(limit);
 }
 
 void qore_queue_ops::removeRoomListenerImpl(QoreQueue* b, const QoreQueueRoomListener* listener) {

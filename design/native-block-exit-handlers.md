@@ -274,7 +274,8 @@ The code of an exit block releases what the code before it took, so it must be a
   for the frames of native functions and for raising the exception.  So a function of native code whose frame can be
   larger than 20 KB checks the stack before it allocates its frame (`QoreIRFrameCheck::getThreshold()`).  Where no
   slice of the guard has been measured (`QORE_DESTRUCTOR_STACK_SLICE` is 0), the step is not taken from the guard
-  either, and the size is half of the guard.
+  either, and the size is half of the guard.  The destructors of builtin classes run there too, also where the slice is
+  used up, as their call makes no stack check (`QCEF_BUILTIN_DESTRUCTOR`).
 - **Exceptions** (`qore_exit_block_merge()`): the exceptions of the exit block that the stack limit raised and that
   would make the chain longer than `QORE_EXIT_BLOCK_STACK_KEPT` exceptions are dropped, so the first ones are kept,
   and one more exception, the last of the chain, gives the number of all that were dropped.  A program gets the whole

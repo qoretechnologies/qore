@@ -236,48 +236,72 @@ class ConnectionPoolTest inherits QUnit::Test {
         assertEq(0, stats.in_use);
     }
 
+    #! Holds one resource per worker during the check, then waits for every release before returning
+    private withResources(Qore::Thread::AbstractConnectionPool pool, int count, *code check = NOTHING) {
+        Counter acquired(count);
+        Counter gate(1);
+        Counter done(count);
+        Queue failures();
+        for (int i = 0; i < count; ++i) {
+            background sub () {
+                on_exit done.dec();
+                bool announced = False;
+                try {
+                    pool.acquire();
+                    announced = True;
+                    acquired.dec();
+                    gate.waitForZero();
+                    pool.release();
+                } catch (hash<ExceptionInfo> ex) {
+                    failures.push(ex);
+                    if (!announced) {
+                        acquired.dec();
+                    }
+                }
+            }();
+        }
+        {
+            # A failed check must also let the workers leave.
+            on_exit {
+                gate.dec();
+                done.waitForZero();
+            }
+            acquired.waitForZero();
+            if (check && !failures.size()) {
+                check();
+            }
+        }
+        if (failures.size()) {
+            hash<ExceptionInfo> failure = failures.get();
+            throw failure.err, failure.desc, failure.arg;
+        }
+    }
+
     testMaxPoolExhaustion() {
         TestPool pool(<Qore::Thread::ConnectionPoolOptions>{"max": 2, "timeout_ms": 100});
-        Counter c(2);
-        bool got_error = False;
-
-        # Occupy both slots
-        TestResource r1 = pool.acquire();
-
-        # the second thread holds its resource until the third one has ended
-        Counter acquired(1);
-        Counter third_done(1);
-        background sub () {
-            on_exit c.dec();
-            TestResource r2 = pool.acquire();
+        *hash<ExceptionInfo> failure;
+        {
+            TestResource r1 = pool.acquire();
             on_exit pool.release();
-            acquired.dec();
-            third_done.waitForZero();
-        }();
-
-        # Wait for the thread to acquire its resource
-        acquired.waitForZero();
-
-        # Now try to acquire a 3rd resource -- should time out
-        background sub () {
-            on_exit {
-                third_done.dec();
-                c.dec();
-            }
-            try {
-                TestResource r3 = pool.acquire();
-                pool.release();
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "CONNECTIONPOOL-ERROR") {
-                    got_error = True;
-                }
-            }
-        }();
-
-        c.waitForZero();
-        pool.release();
-
-        assertEq(True, got_error);
+            withResources(pool, 1, sub () {
+                # The main and second threads each hold a resource while the third tries to acquire one.
+                Counter third_done(1);
+                background sub () {
+                    on_exit third_done.dec();
+                    try {
+                        TestResource r3 = pool.acquire();
+                        pool.release();
+                    } catch (hash<ExceptionInfo> ex) {
+                        failure = ex;
+                    }
+                }();
+                third_done.waitForZero();
+            });
+        }
+        if (failure && failure.err != "CONNECTIONPOOL-ERROR") {
+            throw failure.err, failure.desc, failure.arg;
+        }
+        assertEq("CONNECTIONPOOL-ERROR", failure.err);
     }
 
     testPoolTimeout() {
@@ -528,31 +552,14 @@ class ConnectionPoolTest inherits QUnit::Test {
         });
 
         # Create 3 resources by acquiring on 3 threads simultaneously
-        Counter acquired(3);
-        Counter gate(1);
-        Counter released(3);
-        for (int i = 0; i < 3; ++i) {
-            background sub () {
-                pool.acquire();
-                acquired.dec();
-                gate.waitForZero();
-                pool.release();
-                released.dec();
-            }();
-        }
-        acquired.waitForZero();
+        withResources(pool, 3, sub () {
+            hash<Qore::Thread::ConnectionPoolStats> stats = pool.getStats();
+            assertEq(3, stats.pool_size);
+            assertEq(3, stats.in_use);
+            assertEq(0, stats.free);
+        });
 
         hash<Qore::Thread::ConnectionPoolStats> stats = pool.getStats();
-        assertEq(3, stats.pool_size);
-        assertEq(3, stats.in_use);
-        assertEq(0, stats.free);
-
-        # Release all
-        gate.dec();
-        # the threads have released their resources
-        released.waitForZero();
-
-        stats = pool.getStats();
         assertEq(3, stats.pool_size);
         assertEq(0, stats.in_use);
         assertEq(3, stats.free);
@@ -575,22 +582,7 @@ class ConnectionPoolTest inherits QUnit::Test {
         });
 
         # Pre-created 2 resources; acquire 3 more via threads simultaneously to force creation
-        Counter acquired(3);
-        Counter gate(1);
-        Counter released(3);
-        for (int i = 0; i < 3; ++i) {
-            background sub () {
-                pool.acquire();
-                acquired.dec();
-                gate.waitForZero();
-                pool.release();
-                released.dec();
-            }();
-        }
-        acquired.waitForZero();
-        gate.dec();
-        # the threads have released their resources
-        released.waitForZero();
+        withResources(pool, 3);
 
         hash<Qore::Thread::ConnectionPoolStats> stats = pool.getStats();
         int total = stats.pool_size;
@@ -615,23 +607,7 @@ class ConnectionPoolTest inherits QUnit::Test {
         pool.acquire();
 
         # Acquire+release on 2 other threads simultaneously
-        Counter acquired(2);
-        Counter gate(1);
-        Counter released(2);
-        for (int i = 0; i < 2; ++i) {
-            background sub () {
-                pool.acquire();
-                acquired.dec();
-                gate.waitForZero();
-                pool.release();
-                released.dec();
-            }();
-        }
-        acquired.waitForZero();
-        # All 3 resources now in use -- release the 2 background threads
-        gate.dec();
-        # the threads have released their resources
-        released.waitForZero();
+        withResources(pool, 2);
 
         usleep(100ms);
 
@@ -653,22 +629,7 @@ class ConnectionPoolTest inherits QUnit::Test {
         });
 
         # Create 3 resources simultaneously then release
-        Counter acquired(3);
-        Counter gate(1);
-        Counter released(3);
-        for (int i = 0; i < 3; ++i) {
-            background sub () {
-                pool.acquire();
-                acquired.dec();
-                gate.waitForZero();
-                pool.release();
-                released.dec();
-            }();
-        }
-        acquired.waitForZero();
-        gate.dec();
-        # the threads have released their resources
-        released.waitForZero();
+        withResources(pool, 3);
 
         # the idle timeout is what is tested, so this delay stays
         usleep(100ms);
@@ -708,22 +669,7 @@ class ConnectionPoolTest inherits QUnit::Test {
         });
 
         # Create 2 resources simultaneously
-        Counter acquired(2);
-        Counter gate(1);
-        Counter released(2);
-        for (int i = 0; i < 2; ++i) {
-            background sub () {
-                pool.acquire();
-                acquired.dec();
-                gate.waitForZero();
-                pool.release();
-                released.dec();
-            }();
-        }
-        acquired.waitForZero();
-        gate.dec();
-        # the threads have released their resources
-        released.waitForZero();
+        withResources(pool, 2);
 
         # the idle timeout is what is tested, so this delay stays
         usleep(100ms);

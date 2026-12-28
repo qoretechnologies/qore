@@ -75,7 +75,7 @@ class AltSvcTestManager inherits HttpClientIo::HttpClientConnectionManager {
 
     seed(string url, string protocol, date age) {
         hash<UrlInfo> info = parse_url(url);
-        string key = sprintf("%s:%d", info.host, info.port ?? 443);
+        string key = getPoolKey(info + {"port": info.port ?? 443});
         AutoWriteLock al(pool_lock);
         cacheProtocol(key, protocol);
         # the probe times are on the monotonic clock (#6455)
@@ -89,13 +89,13 @@ class AltSvcTestManager inherits HttpClientIo::HttpClientConnectionManager {
         hash<UrlInfo> info = parse_url(url);
         info.port = info.port ?? 443;
         AutoWriteLock al(pool_lock);
-        return resolveProtocol(info, sprintf("%s:%d", info.host, info.port));
+        return resolveProtocol(info, getPoolKey(info));
     }
 
     *string cached(string url) {
         hash<UrlInfo> info = parse_url(url);
         AutoReadLock al(pool_lock);
-        return protocol_cache{sprintf("%s:%d", info.host, info.port ?? 443)};
+        return protocol_cache{getPoolKey(info + {"port": info.port ?? 443})};
     }
 
     disconnect() {
@@ -111,7 +111,7 @@ class AltSvcTestManager inherits HttpClientIo::HttpClientConnectionManager {
     int probePort(string url) {
         hash<UrlInfo> info = parse_url(url);
         info.port = info.port ?? 443;
-        return prepareH3Probe(info, sprintf("%s:%d", info.host, info.port)).port;
+        return prepareH3Probe(info, getPoolKey(info)).port;
     }
 }
 

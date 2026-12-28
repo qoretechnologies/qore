@@ -26,7 +26,7 @@ import unittest
 import urllib.parse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_required_status import ci_blocks, needs, NOT_JOBS, NIGHTLY_JOBS as ALL_NIGHTLY_JOBS  # noqa: E402
+from test_ci_required_status import ci_blocks, needs, NOT_JOBS, MACOS_TRIAL, NIGHTLY_JOBS as ALL_NIGHTLY_JOBS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 DOCKER_TEST = ROOT / "examples/test/docker_test"
@@ -56,13 +56,17 @@ MERGE_REQUEST = {"CI_PIPELINE_SOURCE": "merge_request_event", "QORE_CI_NIGHTLY":
 
 
 def eval_if(expr, variables):
-    """Evaluates the rule conditions that .gitlab-ci.yml uses: $VAR, $VAR == "text", joined with &&"""
+    """Evaluate variable, equality and regular expression tests joined with &&"""
     expr = expr.strip()
     if expr[:1] == expr[-1:] and expr[:1] in "'\"":
         expr = expr[1:-1]
     result = True
     for term in expr.split("&&"):
         term = term.strip()
+        regex = re.fullmatch(r'\$(\w+)\s*=~\s*/(.+)/', term)
+        if regex:
+            result = result and re.search(regex[2], variables.get(regex[1], "")) is not None
+            continue
         match = re.fullmatch(r'\$(\w+)(?:\s*(==|!=)\s*"([^"]*)")?', term)
         if not match:
             raise AssertionError("rule condition not understood by the test: " + term)
@@ -131,14 +135,35 @@ class NightlyPipelineConfigTest(unittest.TestCase):
         self.jobs = {name for name in self.blocks if not name.startswith(".") and name not in NOT_JOBS}
         self.rules = Rules(self.blocks)
 
+    def test_workflow(self):
+        for branch in ("develop", "batch/pr-ic", "batch/team/fix", "master", "2.x", "1.19.x", "0.8.11.1",
+                       "release/3.0"):
+            with self.subTest(branch=branch):
+                self.assertTrue(self.pipeline(dict(BRANCH_PUSH, CI_COMMIT_BRANCH=branch)))
+        for branch in ("fix/10399", "feature/test", "develop-fix", "batch", "batch-fix/x", "2.x-fix", "2ax",
+                       "release-fix", "other/batch/x", "bugfix/x", "feat/x", "rpm/x", "asm/x", "worktree-x"):
+            with self.subTest(branch=branch):
+                push = dict(BRANCH_PUSH, CI_COMMIT_BRANCH=branch)
+                self.assertFalse(self.pipeline(push))
+                self.assertFalse(self.pipeline(dict(push, QORE_CI_NIGHTLY="vendor-api")))
+        for tag in ("release-2.2.1", "qore-cross-repo-2.1.2"):
+            self.assertTrue(self.pipeline(dict(CI_PIPELINE_SOURCE="push", CI_COMMIT_TAG=tag)))
+        for source in ("schedule", "web", "api", "trigger", "pipeline", "parent_pipeline"):
+            with self.subTest(source=source):
+                self.assertTrue(self.pipeline(dict(CI_PIPELINE_SOURCE=source, CI_COMMIT_BRANCH="feature/test")))
+
     def pipeline(self, variables):
+        if self.rules.when("workflow", variables) == "never":
+            return set()
         return {job for job in self.jobs if self.rules.when(job, variables) != "never"}
 
     def test_the_jobs_of_each_pipeline(self):
         self.assertLessEqual(NIGHTLY_JOBS | SHARED_JOBS, self.jobs)
         self.assertEqual(NIGHTLY_JOBS | SHARED_JOBS, self.pipeline(NIGHTLY))
         # tree-already-tested runs only for a push to develop
-        ordinary = self.jobs - ALL_NIGHTLY_JOBS
+        ordinary = self.jobs - ALL_NIGHTLY_JOBS - MACOS_TRIAL
+        self.assertEqual(self.jobs - ALL_NIGHTLY_JOBS - {"tree-already-tested"},
+                         self.pipeline(dict(BRANCH_PUSH, CI_COMMIT_BRANCH="batch/pr-ic-20261228")))
         self.assertEqual(ordinary, self.pipeline(PUSH))
         self.assertEqual(ordinary - {"tree-already-tested"}, self.pipeline(BRANCH_PUSH))
         self.assertEqual(ordinary - {"tree-already-tested"}, self.pipeline(SCHEDULE))

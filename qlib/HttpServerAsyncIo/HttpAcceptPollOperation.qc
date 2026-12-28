@@ -178,9 +178,17 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
         @param owner the owner identifier
         @param registration the registration of the listener that submits the operation, which the result is handled
         for: a listener that was removed and added again has another one; \c 0 for the current registration
+
+        @throw PERMISSION-DENIED the controller or the target is an object of a class of code that may not control
+        threads, as their methods are called on other threads (see @ref sandbox_thread_callables); nothing is set
     */
     nothing setCompletionContext(HttpAsyncSocketIoController controller, *Socket listener,
             *HttpAsyncTarget target, string http_version, string owner, int registration = 0) {
+        # the methods of both are called on the controller's threads
+        check_thread_callable(controller, "HttpAcceptPollOperation::setCompletionContext()");
+        if (target) {
+            check_thread_callable(target, "HttpAcceptPollOperation::setCompletionContext()");
+        }
         # The controller owns this operation for as long as the connection is registered, and
         # removes it on close, so this back-reference can never hold a collectable cycle: while
         # the controller is reachable, everything it registers is reachable with it.  A scan

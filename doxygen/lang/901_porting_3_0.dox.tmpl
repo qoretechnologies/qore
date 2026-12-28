@@ -367,6 +367,12 @@
     case matches, and a case that raises an exception stops matching without evaluating later cases or chaining
     \c ex.next (<a href="https://github.com/qoretechnologies/qore/issues/8986">issue 8986</a>).
 
+    @par A Non-Static Method in a switch case Value Is a Parse Error
+    The value of a @ref switch "switch" case is evaluated without an object, so a call of a non-static method of the
+    class or a call reference to one is now a parse error there, also as an element of a list; use an
+    @ref if "if statement" to compare with the result of a method.  The initializer of a constant that such a value uses
+    runs when the parse is committed (see @ref switch_case_values "case values").
+
     @par Overload Ties at Run Time Are Broken by Exact Matches
     A call resolved at run time (an untyped argument, a call reference or @ref Qore::call_function() "call_function()")
     now prefers, among variants with the same score, the one with more arguments that match their parameters exactly,
@@ -613,6 +619,18 @@
     additional authenticated data with a cipher without authentication, such as CBC, and for the ciphers for TLS
     records.  Data that an earlier version encrypted with a CBC cipher and these arguments, which had no effect, is
     decrypted without them (see @ref authenticated_encryption).
+
+    @par The Entries aes128, aes192 and aes256 of CipherMap Describe the GCM Mode
+    In @ref Qore::CipherMap "CipherMap" and the result of @ref Qore::get_crypto_info() "get_crypto_info()", \c "aes128",
+    \c "aes192" and \c "aes256" describe the GCM mode, which the encryption functions use for these names; the CBC mode,
+    which they described before, has the entries \c "aes-128-cbc", \c "aes-192-cbc" and \c "aes-256-cbc", and the other
+    short names are listed as well (see @ref cipher_names).
+
+    @par The Digests shake128 and shake256 Are Not Listed as Supported
+    These digests have no fixed length, and @ref Qore::digest() "digest()" and @ref Qore::hmac() "hmac()" raise an
+    exception for them, as before; @ref Qore::DigestMap "DigestMap" and @ref Qore::get_digests() "get_digests()" do not
+    list them now, @ref Qore::has_digest() "has_digest()" returns @ref False, and the error of digest() is
+    \c DIGEST-ERROR instead of \c DIGEST-CALCULATION-ERROR.
 
     @par Compression Functions Return a Valid Empty Stream for Empty Input
     @ref Qore::compress() "compress()" and @ref Qore::gzip() "gzip()" now return a valid compressed stream for empty
@@ -2208,6 +2226,12 @@
     @ref fixedlengthnumericvalues "Numeric Field Values" (<a
     href="https://github.com/qoretechnologies/qore/issues/300">issue 300</a>).
 
+    @par Swagger Path and Query Parameters Must Be Values of Their Type
+    A client or server with a @ref swaggerintro "Swagger" document refuses a path parameter that is not a value of its
+    type, such as \c "abc" for an integer, and a query parameter that is no number or boolean, with
+    \c SCHEMA-VALIDATION-ERROR; they were taken as \c 0 or @ref False (see @ref swagger_2_24 "Swagger v2.24";
+    <a href="https://github.com/qoretechnologies/qore/issues/10342">issue 10342</a>).
+
     @section porting_3_0_sandboxing Sandboxing and Restricted Code
 
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
@@ -2494,6 +2518,11 @@
     writers and appenders of CsvUtil, FixedLengthUtil and Logger, and library APIs and schema loaders that use a file
     that it names raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
+
+    @par Sandboxed Code Adds REST Classes Only to Its Own Objects
+    Code of a sandboxed %Program can add a class with
+    @ref RestHandler::AbstractRestClass::addClass() "AbstractRestClass::addClass()" only to an object of its own, and
+    only classes that were added with this method serve requests, not those stored in \c class_hash directly.
 
     @section porting_3_0_building Building, Embedding and the C++ API
 

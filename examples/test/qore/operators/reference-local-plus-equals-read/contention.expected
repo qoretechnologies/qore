@@ -1,0 +1,4 @@
+values: 12000 final: 12000
+int member: 2 2 integer
+float member: 3.5 3.5 float
+int local: 2 2 integer

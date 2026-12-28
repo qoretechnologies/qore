@@ -1,0 +1,486 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class ProgramSubclassBaseLifetimeTest
+
+#! An object of a class of a Program that was deleted, with the ID of the Program
+class MadeObject {
+    public {
+        int id;
+        auto obj;
+    }
+}
+
+#! The base classes of a class stay complete as long as an object of the class exists
+/** The classes of a deleted Program that an object keeps form a group, whose members hold their base classes without
+    references.  A base class that a derived type names (a list of it in a signature, for example) stays as it is while
+    a subclass that is still used holds it, and is retired only when no subclass does, so that the end of the object,
+    and each use of a member or method that the subclass inherits, finds the methods of the base class: a destructor or
+    another method of the deleted Program is refused with \c PROGRAM-ERROR.
+
+    The classes are freed when the object has been released.  The checks of this are made only in a debug build, whose
+    debug functions they use.
+
+    A Program takes over the public classes of the Program that creates it.  Those that are still used when it is
+    deleted form one group with its own classes that survive it, if they do not belong to a group yet; such a class
+    joins a group only once.  In a group with members that are still used, a class whose last reference is released is
+    kept until the group is swept: by a later release or scan.  The first Program deleted beside the classes of a
+    module (here QUnit) is therefore a case of its own, which the constructor runs before all others: the other cases
+    then have groups of their own classes only, whichever of them are run, except where they make a mixed group.
+*/
+class ProgramSubclassBaseLifetimeTest inherits QUnit::Test {
+    public {
+        #! what the base class or another declaration has whose type is built on the base class
+        const Types = {
+            "no derived type": "",
+            "a list of the base class": "*list<Catalog> others() { return NOTHING; }",
+            "a closure returning the base class":
+                "code finder() { return *Catalog sub () { return NOTHING; }; }",
+            "a callable type with the base class": "int each(code<int(Catalog)> c) { return 1; }",
+            "a list of a hashdecl naming the base class": "*list<hash<Slot>> slots() { return NOTHING; }",
+        };
+
+        #! the type of the cases that use one only
+        const ClosureType = "a closure returning the base class";
+
+        #! the classes with a destructor
+        const Destructors = {
+            "no destructor": (False, False),
+            "a destructor in the subclass": (False, True),
+            "a destructor in the base class": (True, False),
+            "a destructor in both classes": (True, True),
+        };
+
+        const Destructor = "destructor() { n = 0; }";
+
+        #! the function that returns an object of a class
+        const Make = "auto sub make(string cls) { return create_object(cls); }\n";
+
+        #! the number of public classes of the Program that creates another one: many, so that neither the releases of a
+        #! case nor a few scans of other threads sweep their group
+        const HostClasses = 100;
+
+        #! the function that returns a Program that takes over the public classes
+        const MakeProgram = "Program sub makeProgram(string src) { Program c(PO_NEW_STYLE); "
+            "c.parse(src, \"base-lifetime\"); return c; }\n";
+    }
+
+    private {
+        #! the results of the first Program of the process that is deleted
+        hash<auto> first;
+    }
+
+    constructor() : QUnit::Test("ProgramSubclassBaseLifetimeTest", "1.0", \ARGV) {
+        # before all other cases, also when only some of them are run: the public classes of the test's modules form a
+        # group when the first Program is deleted
+        first = firstProgram();
+        addTestCase("the first Program deleted beside the classes of a module", \besideModule());
+        addTestCase("an object deleted after its Program", \deleted());
+        addTestCase("two base classes", \twoLevels());
+        addTestCase("the last reference in a closure, a hash and a queue", \holders());
+        addTestCase("the last reference in another Program", \otherProgram());
+        addTestCase("the last reference in a running thread", \runningThread());
+        addTestCase("the last reference in the data of a thread that ends", \endingThread());
+        addTestCase("an inherited memberGate() method", \memberGate());
+        addTestCase("an inherited memberNotification() method", \memberNotification());
+        addTestCase("a reference to an inherited method", \methodReference());
+        addTestCase("a group with classes that are still used", \mixedGroup());
+        addTestCase("a group whose other classes are released first", \othersFirst());
+        set_return_value(main());
+    }
+
+    #! Returns the source of a Program: a class, its subclass and a class that both name
+    /** @param members what the base class has besides
+        @param base_end True: the base class has a destructor
+        @param sub_end True: the subclass has a destructor
+    */
+    private static string source(string members, bool base_end, bool sub_end) {
+        return "%modern\n"
+            "class Topic { public { string text = \"t\"; } }\n"
+            "hashdecl Slot { *Catalog c; }\n"
+            "class Catalog {\n"
+            "    public { int n = 1; }\n"
+            "    int weigh(Topic t) { return 1; }\n"
+            "    int size() { return 1; }\n"
+            "    " + members + "\n"
+            "    " + (base_end ? Destructor : "") + "\n"
+            "}\n"
+            "class Entry inherits Catalog {\n"
+            "    int measure(Topic t) { return 2; }\n"
+            "    " + (sub_end ? Destructor : "") + "\n"
+            "}\n" + Make;
+    }
+
+    private static Program newProgram(string src) {
+        Program p(PO_NEW_STYLE);
+        p.parse(src, "base-lifetime");
+        return p;
+    }
+
+    #! Returns an object of the class Entry of a Program that is deleted
+    /** @param explicit True: with the delete operator, False: when its last reference is released
+    */
+    private static MadeObject make(string src, bool explicit = False) {
+        MadeObject rv();
+        Program p = ProgramSubclassBaseLifetimeTest::newProgram(src);
+        rv.id = p.getProgramId();
+        rv.obj = p.callFunction("make", "Entry");
+        if (explicit) {
+            delete p;
+        }
+        return rv;
+    }
+
+    #! Returns the error code of the exception that the code raises, or "none"
+    private static string errorOf(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "none";
+    }
+
+    #! Returns the number of groups of declarations that survive a Program
+    private static int groups() {
+        return Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_type_declaration_groups") : 0;
+    }
+
+    #! Returns the number of retired declarations
+    private static int retired() {
+        return call_function("dbg_type_retirement_info")."pending declarations";
+    }
+
+    #! Returns the number of retired declarations that are left after the scans of one call
+    private static int pending() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return 0;
+        }
+        call_function("dbg_wait_bg_compile_idle");
+        call_function("dbg_type_retirement_free");
+        return retired();
+    }
+
+    #! Checks that the Program and its declarations are freed
+    private checkFreed(int id, int groups_before, int pending_before, string label) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        assertFalse(call_function("dbg_is_live_program", id), label + ": the Program is destroyed");
+        assertEq(0, call_function("dbg_cyclic_type_declarations"), label + ": no declaration is kept only by others");
+        assertEq(groups_before, groups(), label + ": no group is left");
+        assertEq(pending_before, pending(), label + ": no retired declaration is left");
+    }
+
+    #! Checks that two retired classes are left, of which one keeps the other, and that each call frees one of them
+    /** The numbers are certain, as no other thread scans meanwhile: the cases that call it start none
+    */
+    private checkTwoLevels(int id, int pending_before, string label) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        checkLive(False, id, label + ": the Program is destroyed without a scan");
+        int left = pending_before + 2;
+        assertEq(left, retired(), label + ": both classes are retired");
+        foreach int n in ((1, 1, 0)) {
+            call_function("dbg_wait_bg_compile_idle");
+            string l = sprintf("%s: call %d", label, $# + 1);
+            assertEq(n, call_function("dbg_type_retirement_free"), l + ": the declarations freed");
+            left -= n;
+            assertEq(left, retired(), l + ": the declarations left");
+        }
+    }
+
+    #! Checks if the Program is destroyed
+    private checkLive(bool expected, int id, string label) {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(expected, call_function("dbg_is_live_program", id), label);
+        }
+    }
+
+    #! Checks the number of groups
+    private checkGroups(int expected, string label) {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(expected, groups(), label);
+        }
+    }
+
+    #! Deletes an object of the first Program that is deleted and returns the results
+    private static hash<auto> firstProgram() {
+        int r = pending();
+        int g = groups();
+        MadeObject m = make(source("", False, False));
+        int with_object = groups();
+        string cls = get_class_name(m.obj);
+        string err = errorOf(sub () { delete m.obj; });
+        # sweeps the groups
+        int r_after = pending();
+        return {
+            "id": m.id,
+            "before": g,
+            "with_object": with_object,
+            "cls": cls,
+            "err": err,
+            "after": groups(),
+            "pending": r_after - r,
+        };
+    }
+
+    besideModule() {
+        assertEq("Entry", first.cls, "the class of the object");
+        assertEq("none", first.err);
+        assertEq(0, first.pending, "no retired declaration is left");
+        checkLive(False, first.id, "the Program is destroyed after a scan");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(first.before + 1, first.with_object, "one group with the classes of the module");
+            assertEq(first.before + 1, first.after, "the group of the classes of the module is left");
+        }
+    }
+
+    deleted() {
+        int g = groups();
+        int r = pending();
+        foreach hash<auto> t in (Types.pairIterator()) {
+            foreach hash<auto> d in (Destructors.pairIterator()) {
+                foreach bool explicit in ((False, True)) {
+                    string label = sprintf("%s, %s, Program %s", t.key, d.key, explicit ? "deleted" : "released");
+                    MadeObject m = make(source(t.value, d.value[0], d.value[1]), explicit);
+                    assertEq("Entry", get_class_name(m.obj), label + ": the class of the object");
+                    string expected = (d.value[0] || d.value[1]) ? "PROGRAM-ERROR" : "none";
+                    assertEq(expected, errorOf(sub () { delete m.obj; }), label);
+                    checkFreed(m.id, g, r, label);
+                }
+            }
+        }
+    }
+
+    twoLevels() {
+        int g = groups();
+        int r = pending();
+        string src = "%modern\n"
+            "class Topic { public { string text = \"t\"; } }\n"
+            "class Catalog {\n"
+            "    public { int n = 1; }\n"
+            "    int weigh(Topic t) { return 1; }\n"
+            "    *list<Catalog> others() { return NOTHING; }\n"
+            "    " + Destructor + "\n"
+            "}\n"
+            "class Shelf inherits Catalog {\n"
+            "    int height(Topic t) { return 2; }\n"
+            "    *list<Shelf> shelves() { return NOTHING; }\n"
+            "    " + Destructor + "\n"
+            "}\n"
+            "class Entry inherits Shelf {\n"
+            "    int measure(Topic t) { return 3; }\n"
+            "}\n" + Make;
+        MadeObject m = make(src);
+        assertEq("PROGRAM-ERROR", errorOf(sub () { delete m.obj; }));
+        # Shelf, then Catalog, which Shelf keeps
+        checkTwoLevels(m.id, r, "two base classes");
+        checkFreed(m.id, g, r, "two base classes");
+    }
+
+    #! Returns a closure that holds the object
+    private static code hold(auto o) {
+        return auto sub () { return o; };
+    }
+
+    holders() {
+        int g = groups();
+        int r = pending();
+        string src = source(Types{ClosureType}, True, False);
+        {
+            MadeObject m = make(src);
+            auto c = hold(remove m.obj);
+            assertEq("PROGRAM-ERROR", errorOf(sub () { remove c; }), "closure");
+            checkFreed(m.id, g, r, "closure");
+        }
+        {
+            MadeObject m = make(src);
+            auto h = {"o": remove m.obj};
+            assertEq("PROGRAM-ERROR", errorOf(sub () { remove h; }), "hash");
+            # the hash literal has a type built on the class of the object, which keeps the base class
+            checkTwoLevels(m.id, r, "hash");
+            checkFreed(m.id, g, r, "hash");
+        }
+        {
+            MadeObject m = make(src);
+            Queue q();
+            q.push(remove m.obj);
+            assertEq("PROGRAM-ERROR", errorOf(sub () { q.clear(); }), "queue");
+            checkFreed(m.id, g, r, "queue");
+        }
+    }
+
+    otherProgram() {
+        int g = groups();
+        int r = pending();
+        Program other(PO_NEW_STYLE);
+        other.parse("%modern\nour auto held;\nsub put(auto o) { held = o; }\nsub drop() { remove held; }\n", "other");
+        MadeObject m = make(source(Types{ClosureType}, True, False));
+        other.callFunction("put", remove m.obj);
+        assertEq("PROGRAM-ERROR", errorOf(sub () { other.callFunction("drop"); }));
+        checkFreed(m.id, g, r, "another Program");
+    }
+
+    private static deleteInThread(Queue objects, Queue results) {
+        MadeObject m = objects.get();
+        results.push(ProgramSubclassBaseLifetimeTest::errorOf(sub () { delete m.obj; }));
+    }
+
+    runningThread() {
+        int g = groups();
+        int r = pending();
+        Queue objects();
+        Queue results();
+        int id;
+        {
+            MadeObject m = make(source(Types{ClosureType}, True, False));
+            id = m.id;
+            objects.push(m);
+        }
+        int tid = background deleteInThread(objects, results);
+        thread_join(tid);
+        assertEq("PROGRAM-ERROR", results.get());
+        checkFreed(id, g, r, "running thread");
+    }
+
+    #! Makes the object the last value of the thread's data; the exception of its destructor is reported on stderr
+    /** The report is checked by program-subclass-base-lifetime-modes.qtest
+    */
+    private static endWithObject(string src, Queue results) {
+        MadeObject m = ProgramSubclassBaseLifetimeTest::make(src);
+        save_thread_data("held", remove m.obj);
+        results.push(m.id);
+    }
+
+    endingThread() {
+        int g = groups();
+        int r = pending();
+        foreach bool base_end in ((False, True)) {
+            string label = base_end ? "ending thread" : "ending thread, no destructor";
+            Queue results();
+            int tid = background endWithObject(source(Types{ClosureType}, base_end, False), results);
+            thread_join(tid);
+            int id = results.get();
+            checkFreed(id, g, r, label);
+            assertGt(0, id, label);
+        }
+    }
+
+    memberGate() {
+        int g = groups();
+        int r = pending();
+        foreach string type in (("no derived type", ClosureType)) {
+            MadeObject m = make(source(Types{type} + " auto memberGate(string name) { return name; }", False, False));
+            assertEq("PROGRAM-ERROR", errorOf(sub () { auto v = m.obj.missing; }), type);
+            assertEq("none", errorOf(sub () { delete m.obj; }), type);
+            checkFreed(m.id, g, r, type);
+        }
+    }
+
+    memberNotification() {
+        int g = groups();
+        int r = pending();
+        foreach string type in (("no derived type", ClosureType)) {
+            MadeObject m = make(source(Types{type} + " memberNotification(string name) {}", False, False));
+            assertEq("PROGRAM-ERROR", errorOf(sub () { m.obj.n = 2; }), type);
+            assertEq("none", errorOf(sub () { delete m.obj; }), type);
+            checkFreed(m.id, g, r, type);
+        }
+    }
+
+    methodReference() {
+        int g = groups();
+        int r = pending();
+        foreach string type in (("no derived type", ClosureType)) {
+            int id;
+            auto o;
+            auto c;
+            {
+                Program p = newProgram(source(Types{type}, False, False));
+                id = p.getProgramId();
+                o = p.callFunction("make", "Entry");
+                c = \o.size();
+                assertEq(1, c(), type + ": the Program exists");
+            }
+            assertEq("PROGRAM-ERROR", errorOf(sub () { c(); }), type);
+            remove c;
+            assertEq("none", errorOf(sub () { delete o; }), type);
+            checkFreed(id, g, r, type);
+        }
+    }
+
+    #! Returns a Program with public classes that name each other and with a function that makes a Program from it
+    private static Program newHost() {
+        string src = "%modern\n";
+        for (int i = 0; i < HostClasses; ++i) {
+            src += sprintf("public class Host%d { *Host%d next() { return NOTHING; } }\n", i, (i + 1) % HostClasses);
+        }
+        return ProgramSubclassBaseLifetimeTest::newProgram(src + MakeProgram);
+    }
+
+    #! Returns an object of the class Entry of a Program that took over the public classes of \a host and is deleted
+    private static MadeObject makeFrom(Program host, string src) {
+        MadeObject rv();
+        Program p = host.callFunction("makeProgram", src);
+        rv.id = p.getProgramId();
+        rv.obj = p.callFunction("make", "Entry");
+        return rv;
+    }
+
+    mixedGroup() {
+        int g = groups();
+        int r = pending();
+        foreach string type in (("no derived type", ClosureType)) {
+            bool base_end = type == ClosureType;
+            foreach bool scan in ((False, True)) {
+                string label = sprintf("%s, %s", type, scan ? "a scan while the object exists" : "no scan before");
+                int host_id;
+                {
+                    Program host = newHost();
+                    host_id = host.getProgramId();
+                    MadeObject m = makeFrom(host, source(Types{type}, base_end, False));
+                    if (scan) {
+                        pending();
+                    }
+                    checkGroups(g + 1, label + ": one group with the classes of the other Program");
+                    assertEq("Entry", get_class_name(m.obj), label + ": the class of the object");
+                    assertEq(base_end ? "PROGRAM-ERROR" : "none", errorOf(sub () { delete m.obj; }), label);
+                    checkLive(True, m.id, label + ": the group keeps the classes until it is swept");
+                    assertEq(r, pending(), label + ": no retired declaration is left");
+                    checkLive(False, m.id, label + ": the Program is destroyed after a scan");
+                    checkGroups(g + 1, label + ": the group of the classes still used is left");
+                }
+                pending();
+                checkFreed(host_id, g, r, label + ", the other Program");
+            }
+        }
+    }
+
+    othersFirst() {
+        int g = groups();
+        int r = pending();
+        foreach string type in (("no derived type", ClosureType)) {
+            bool base_end = type == ClosureType;
+            Program host = newHost();
+            int host_id = host.getProgramId();
+            MadeObject m = makeFrom(host, source(Types{type}, base_end, False));
+            delete host;
+            checkGroups(g + 1, type + ": one group with the classes of the other Program");
+            assertEq("Entry", get_class_name(m.obj), type + ": the class of the object");
+            assertEq(base_end ? "PROGRAM-ERROR" : "none", errorOf(sub () { delete m.obj; }), type);
+            # the class of the object was the last one in use: the group is collected without a scan
+            checkFreed(m.id, g, r, type);
+            checkFreed(host_id, g, r, type + ", the other Program");
+        }
+    }
+}

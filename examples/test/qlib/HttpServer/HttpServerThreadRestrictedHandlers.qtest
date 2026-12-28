@@ -1,0 +1,202 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ServerSentEventHandler
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerThreadRestrictedHandlersTest
+
+#! The handlers of a Program that may not control threads serve requests and streams on every HTTP version
+/** The poll operations of the server refuse the objects and callbacks of code that may not control threads, as they are
+    called on other threads.  The server registers its own objects for the streams of a handler and runs the code of
+    the handler on the threads of its handler pool, so a WebSocket connection, an event stream and an after_send
+    callback of such a handler work as those of any other one.
+*/
+
+#! the bound of every wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+class HttpServerThreadRestrictedHandlersTest inherits QUnit::Test {
+    private {
+        const Source = "%modern
+%requires HttpServerUtil
+%requires WebSocketHandler
+%requires ServerSentEventHandler
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler h) : WebSocketConnection(h) {}
+    gotMessage(string msg) { send('echo ' + msg); }
+    gotMessage(binary msg) { send(msg); }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+class EventHandler inherits ServerSentEventHandler {
+    constructor() : ServerSentEventHandler({'heartbeat': 0}) {}
+    connectionRegisteredImpl(ServerSentEventConnection conn) {
+        conn.send(<SseMessageInfo>{'event': 'test', 'data': 'one'});
+        conn.send(<SseMessageInfo>{'event': 'test', 'data': 'two'});
+    }
+}
+
+class PlainHandler inherits AbstractHttpRequestHandler {
+    private { Queue<bool> sent; }
+    constructor(Queue<bool> sent) { self.sent = sent; }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<HttpResponseInfo> rv = makeResponse(200, 'plain');
+        rv.after_send = sub (hash<auto> cx, bool ok) { sent.push(ok); };
+        return rv;
+    }
+}
+
+hash<string, object> sub get_handlers(Queue<bool> sent) {
+    return {'ws': new EchoHandler(), 'sse': new EventHandler(), 'plain': new PlainHandler(sent)};
+}
+
+string sub try_thread() {
+    try {
+        call_function('call_async', sub () {});
+        return 'started';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+        #! the results of the after_send callbacks
+        Queue<bool> sent();
+        Program pgm;
+        HttpServer server;
+        int port;
+        int tls_port;
+    }
+
+    constructor() : QUnit::Test("HttpServerThreadRestrictedHandlers", "1.0") {
+        foreach string protocol in ("h1", "h2", "h3") {
+            addTestCase(protocol + ": a response with an after_send callback", \plainTest(), protocol);
+            addTestCase(protocol + ": an event stream", \eventTest(), protocol);
+            addTestCase(protocol + ": a WebSocket connection", \webSocketTest(), protocol);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        pgm = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_CONTROL);
+        pgm.parse(Source, "handlers");
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        map server.setHandler($1.key, "/" + $1.key, NOTHING, $1.value),
+            pgm.callFunction("get_handlers", sent).pairIterator();
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": Option::HAVE_HTTP3,
+        }).port;
+        server.waitForAsyncIo();
+        # the handlers are those of code that may not control threads
+        assertEq("INVALID-FUNCTION-ACCESS", pgm.callFunction("try_thread"));
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    plainTest(string protocol) {
+        assertRegex("plain$", request(protocol, "/plain", "plain"));
+        assertTrue(sent.get(HangGuard), "the after_send callback is called with the result");
+        assertTrue(sent.empty(), "the callback is called once");
+    }
+
+    eventTest(string protocol) {
+        # the data is serialized as JSON by default
+        assertEq("data: \"one\"\nevent: test\n\ndata: \"two\"\nevent: test\n\n",
+            request(protocol, "/sse", "\"two\"\nevent: test\n\n"));
+    }
+
+    webSocketTest(string protocol) {
+        skipWithoutHttp3(protocol);
+        hash<auto!> opts;
+        switch (protocol) {
+            case "h1": opts = {"url": sprintf("ws://127.0.0.1:%d/ws", port)}; break;
+            case "h2": opts = {"url": sprintf("wss://127.0.0.1:%d/ws", tls_port), "http_version": "2.0"}; break;
+            case "h3": opts = {"url": sprintf("wss://127.0.0.1:%d/ws", tls_port), "http3_mode": "required"}; break;
+        }
+        Queue messages();
+        WebSocketClient client(sub (*data msg) {
+            if (msg) {
+                messages.push(msg);
+            }
+        }, opts + {
+            "ssl_verify_cert": False,
+            "connect_timeout": HangGuard,
+            "timeout": HangGuard,
+        });
+        on_exit client.disconnect();
+        client.connect();
+        client.send("one");
+        assertEq("echo one", messages.get(HangGuard));
+        client.send("two");
+        assertEq("echo two", messages.get(HangGuard));
+    }
+
+    #! returns the data of the response of a request, up to the given end
+    private string request(string protocol, string path, string end) {
+        skipWithoutHttp3(protocol);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+        HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(sprintf("https://127.0.0.1:%d", tls_port), "GET",
+            path, {});
+        on_exit stream.cancel();
+        binary rv = binary();
+        while (rv.toString("UTF-8").rfind(end) == -1) {
+            auto msg = stream.readData(HangGuard);
+            if (!exists msg) {
+                throw "TEST-ERROR", sprintf("timeout reading the response after %y", rv.toString("UTF-8"));
+            }
+            if (msg.typeCode() == NT_HASH) {
+                if (msg.error || msg.end_stream) {
+                    throw "TEST-ERROR", sprintf("the response ended after %y: %y", rv, msg);
+                }
+                msg = msg.body;
+            }
+            if (exists msg) {
+                rv += binary(msg);
+            }
+        }
+        assertEq(200, stream.getResponse().status_code);
+        return rv.toString("UTF-8");
+    }
+
+    private skipWithoutHttp3(string protocol) {
+        if (protocol == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+    }
+}

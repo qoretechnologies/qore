@@ -614,7 +614,7 @@ static int md_cmp(const EVP_MD* const* a, const EVP_MD* const* b) {
 
 static void collect_digests(EVP_MD* digest, void* stack) {
     STACK_OF(EVP_MD)* digest_stack = (STACK_OF(EVP_MD)*)stack;
-    if (is_digest_fetchable(digest) && sk_EVP_MD_push(digest_stack, digest) > 0) {
+    if (is_digest_fetchable(digest) && q_digest_has_length(digest) && sk_EVP_MD_push(digest_stack, digest) > 0) {
         EVP_MD_up_ref(digest);
     }
 }
@@ -701,6 +701,12 @@ QoreHashNode* q_get_cipher_hash(const EVP_CIPHER* c) {
     return rv.release();
 }
 
+// returns true for the values of the constants CRYPTO_DIGEST_MD5, CRYPTO_DIGEST_SHA1 and CRYPTO_DIGEST_RIPEMD160: their
+// digests have OpenSSL names that sort after them ("SSL3-MD5", "SSL3-SHA1" and "RMD160")
+static bool is_digest_constant(const QoreString& name) {
+    return name == "md5" || name == "sha1" || name == "ripemd160";
+}
+
 QoreHashNode* init_digest_map_hash() {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
     qore_hash_private* priv = qore_hash_private::get(**rv);
@@ -716,15 +722,14 @@ QoreHashNode* init_digest_map_hash() {
             STACK_OF(OPENSSL_CSTRING)* names = sk_OPENSSL_CSTRING_new(name_cmp);
             if (names && EVP_MD_names_do_all(m, collect_names, names)) {
                 sk_OPENSSL_CSTRING_sort(names);
-                // add only the last name in the list
+                // add the last name in the list, and the name of a constant
                 int len = sk_OPENSSL_CSTRING_num(names);
-                if (len) {
-                    const char* name = sk_OPENSSL_CSTRING_value(names, len - 1);
-                    assert(name);
-                    assert(!priv->existsKey(name));
-                    QoreString str(name);
+                for (int j = 0; j < len; ++j) {
+                    QoreString str(sk_OPENSSL_CSTRING_value(names, j));
                     str.tolwr();
-                    priv->setKeyValueIntern(str.c_str(), true);
+                    if (j == len - 1 || is_digest_constant(str)) {
+                        priv->setKeyValueIntern(str.c_str(), true);
+                    }
                 }
             }
             sk_OPENSSL_CSTRING_free(names);
@@ -735,7 +740,7 @@ QoreHashNode* init_digest_map_hash() {
     return rv.release();
 }
 
-// returns hash<string, hash<auto>>
+// returns hash<string, hash<auto>>; each entry describes the cipher that q_lookup_cipher() returns for its key
 QoreHashNode* init_cipher_map_hash() {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoHashTypeInfo), nullptr);
     qore_hash_private* priv = qore_hash_private::get(**rv);
@@ -750,19 +755,29 @@ QoreHashNode* init_cipher_map_hash() {
             STACK_OF(OPENSSL_CSTRING)* names = sk_OPENSSL_CSTRING_new(name_cmp);
             if (names && EVP_CIPHER_names_do_all(c, collect_names, names)) {
                 sk_OPENSSL_CSTRING_sort(names);
-                // add only the last name in the list
-                int len = sk_OPENSSL_CSTRING_num(names);
-                if (len) {
-                    const char* name = sk_OPENSSL_CSTRING_value(names, len - 1);
-                    //printd(5, "init_cipher_map_hash() adding cipher %d (%d): '%s'\n", i, j, name);
-                    QoreString str(name);
+                // add only the last name in the list that is not a short name of Qore in lower case, as such a name
+                // can be that of another cipher: "AES256" is AES-256-CBC, and "aes256" is AES-256-GCM
+                for (int j = sk_OPENSSL_CSTRING_num(names) - 1; j >= 0; --j) {
+                    QoreString str(sk_OPENSSL_CSTRING_value(names, j));
                     str.tolwr();
-                    priv->setKeyValueIntern(str.c_str(), q_get_cipher_hash(c));
+                    if (cipher_compat_aliases.find(str.c_str()) == cipher_compat_aliases.end()) {
+                        //printd(5, "init_cipher_map_hash() adding cipher %d (%d): '%s'\n", i, j, str.c_str());
+                        priv->setKeyValueIntern(str.c_str(), q_get_cipher_hash(c));
+                        break;
+                    }
                 }
             }
             sk_OPENSSL_CSTRING_free(names);
         }
         sk_EVP_CIPHER_pop_free(ciphers, EVP_CIPHER_free);
+    }
+
+    // add the short names whose cipher the OpenSSL library provides
+    for (auto& i : cipher_compat_aliases) {
+        const EVP_CIPHER* c = q_lookup_cipher(i.first.c_str());
+        if (c) {
+            priv->setKeyValueIntern(i.first.c_str(), q_get_cipher_hash(c));
+        }
     }
 
     return rv.release();

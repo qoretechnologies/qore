@@ -1941,6 +1941,16 @@ static bool type_owner_group_referenced(const QoreTypeOwner* m) {
     return !m->type_owner_retired && m->getTypeOwnerReferenceCount() > (m->type_owner_group_hold ? 1 : 0);
 }
 
+//! Empties the list of the members of its group that a member holds without a reference
+//! (QoreTypeOwner::type_owner_group_held); the caller holds ctl
+static void type_owner_group_clear_held(QoreTypeOwner* o) {
+    for (QoreTypeOwner* n : o->type_owner_group_held) {
+        assert(n->type_owner_group_held_by);
+        --n->type_owner_group_held_by;
+    }
+    o->type_owner_group_held.clear();
+}
+
 //! Takes again the references to other members of its group that a member held without a reference
 //! (QoreTypeOwner::type_owner_group_held), when it leaves the group or before it is destroyed; the
 //! caller holds ctl (qore#8817)
@@ -1951,7 +1961,7 @@ static void type_owner_group_retake_held(QoreTypeOwner* o) {
     for (QoreTypeOwner* n : o->type_owner_group_held) {
         n->refTypeOwner();
     }
-    o->type_owner_group_held.clear();
+    type_owner_group_clear_held(o);
 }
 
 //! Makes a retired declaration keep what it holds without references (QoreTypeOwner::type_owner_retired_held); the
@@ -1998,7 +2008,7 @@ static void type_owner_retire_held(QoreTypeOwner* o, std::vector<QoreTypeOwner*>
     for (QoreTypeOwner* n : o->type_owner_group_held) {
         keep(n);
     }
-    o->type_owner_group_held.clear();
+    type_owner_group_clear_held(o);
     for (QoreTypeOwner* n : refs) {
         keep(n);
         release_list.push_back(n);
@@ -3084,9 +3094,13 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
         if (g && owner->type_owner_group_live) {
             owner->type_owner_group_live = false;
             --g->live;
-            if (!derived) {
+            // a member that is not retired and holds it without a reference (a subclass, for example) can use all of
+            // it, as a retired declaration cannot be used: it is then kept for the group as it is, also if it is
+            // retired otherwise, and is retired when it is released after it left the group
+            if (!derived || owner->type_owner_group_held_by) {
+                derived = false;
                 if (g->live) {
-                    // live members can name it: it is kept for the group until a sweep finds that none does
+                    // live members can name or hold it: it is kept for the group until a sweep finds that none does
                     type_owner_group_hold(g, owner, release_list);
                     rv = true;
                     goto release;
@@ -3107,10 +3121,11 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
                     // a former member that held it without a reference (a subclass, for example) references it
                     // again: the release of that reference decides it (qore#8817)
                     rv = true;
-                } else if (!owner->type_owner_kept_by) {
+                } else if (!type_owner_retires(owner)) {
                     rv = false;
                 } else {
-                    // a former member that is retired when it is released (below) keeps it: it is retired
+                    // a former member that is retired when it is released (below) keeps it, or a derived type names
+                    // it: it is retired
                     derived = true;
                 }
                 if (!derived) {
@@ -3122,6 +3137,8 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
             // is never freed before library cleanup, can name the types of a declaration without a reference
             return false;
         }
+        // no member that is not retired holds it without a reference
+        assert(!owner->type_owner_group_held_by);
         owner->type_owner_retired = true;
         // a retired declaration keeps what it holds until it is freed, without references: its type checks read its
         // base classes, for example (qore#8817)
@@ -4696,7 +4713,9 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
                         release_list.push_back(n);
                     } catch (std::bad_alloc&) {
                         o->type_owner_group_held.pop_back();
+                        continue;
                     }
+                    ++n->type_owner_group_held_by;
                 }
             }
         }

@@ -42,7 +42,7 @@
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -79,9 +79,9 @@ module OpenApi3DataProvider {
         option; the value of the \c path field is serialized in the \c simple style (a list as its elements
         separated by commas), or in the media type of a parameter with \c content, and every reserved character of
         a value is escaped, so that it is one path segment; a parameter of the \c label or \c matrix style, or an
-        object value, raises \c INVALID-REQUEST there, as the request validation reads a path parameter as one
-        value in the \c simple style only; a value in another style is given serialized in the \c path_vars
-        request option
+        object value, raises \c INVALID-REQUEST there; a value in another style is given serialized in the
+        \c path_vars request option, and the request validation reads it in that style
+        (see @ref openapi3_path_parameters)
 
     A request sends an \c Accept header with the media types of the operation's responses in order of preference
     (see @ref OpenApi3::OperationObject::getResponseContentTypes() "OperationObject::getResponseContentTypes()":
@@ -106,6 +106,10 @@ module OpenApi3DataProvider {
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"
 
     @section openapi3dataprovider_relnotes Release Notes
+
+    @subsection openapi3dataprovider_v1_8 OpenApi3DataProvider v1.8
+    - a value given serialized in the \c path_vars request option is validated in the style of its path parameter (see
+      @ref openapi3_path_parameters)
 
     @subsection openapi3dataprovider_v1_7 OpenApi3DataProvider v1.7
     - an operation is found also if another path that fits the same URI path has no operation for its HTTP method (see

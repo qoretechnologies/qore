@@ -264,10 +264,11 @@ public:
     //! the type; holds a reference to a mortal derived type: a constant entry is shared with other Programs
     //! (refSelf()) and can outlive the Program that made the type (issue #6419)
     QoreTypeRefSlot typeInfo;
-    // unresolved declared type for an explicitly-typed constant; resolution is deferred to parseInit() so that
-    // forward references to hashdecls/classes declared later in the same module resolve correctly (the same
-    // deferral that type inference already gets); nullptr once resolved or for built-in/already-resolved types
+    // Resolve the declared type after parsing all declarations to allow forward references.
+    // Null for constants without a declared type and after resolution.
     QoreParseTypeInfo* parseTypeInfo = nullptr;
+    //! For a class constant without a declared type, the initializer kind before any parse-time substitution
+    std::string initializer_kind;
     QoreValue val{};
     //! The description of the first use of user code in the initialization expression, if any (qore#9207)
     /** Set when the constant is initialized at parse time (QoreParseContext::user_code), so that the value of a member
@@ -279,6 +280,7 @@ public:
     bool in_init : 1,     // being initialized
         pub : 1,          // public constant (modules only)
         builtin : 1,      // builtin vs user
+        deferred_type : 1, // a declared type requiring resolution, even if the class signature already resolved it
         explicit_type : 1, // constant has an explicit declared type
         untyped_init : 1, // neither the constant nor its delayed initializer has a declared type (#10189)
         has_init_expr : 1, // had a delayed-eval init expression (for AOT)
@@ -523,6 +525,8 @@ public:
     // AOT shells / external stubs as runtime references.
     DLLLOCAL static const QoreValue& resolveRtConstRef(const QoreValue& start);
 
+    DLLLOCAL int parseResolveSignatureType(const QoreClass* cls);
+    DLLLOCAL int parseResolveDeclaredType();
     DLLLOCAL int parseInit(ClassNs ptr);
 
     //! Initializes a delayed value once, optionally returning errors to a dependent constant's evaluation

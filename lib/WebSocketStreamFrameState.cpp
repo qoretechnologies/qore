@@ -36,6 +36,7 @@
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/ql_debug.h"
 
 WebSocketStreamFrameState::WebSocketStreamFrameState(Queue* msg_queue_, SendCallback send_cb_,
         bool is_server_)
@@ -45,6 +46,14 @@ WebSocketStreamFrameState::WebSocketStreamFrameState(Queue* msg_queue_, SendCall
 }
 
 WebSocketStreamFrameState::~WebSocketStreamFrameState() {
+    // a message in progress is never completed: what its stream's hook advanced for it is given back (the messages
+    // in the queue repay theirs when they are taken or dropped)
+    if (stream_hook) {
+        stream_hook->endStream();
+    }
+    if (resume_listener && msg_queue) {
+        qore_queue_ops(msg_queue).removeRoomListener(resume_listener.get());
+    }
     // Caller transfers one Queue reference to us at construction; drop it
     // here so the Queue is released when the last shared_ptr to this state
     // dies (typically when the stream is torn down).  decoder and
@@ -63,7 +72,21 @@ bool WebSocketStreamFrameState::setConsumeHook(std::shared_ptr<QoreConsumeHook> 
         item_hook = qore_queue_ops(msg_queue).getItemConsumeHook();
     }
     stream_hook = std::move(hook);
+    // the data fed so far was credited when it arrived
+    pending_bytes = 0;
+    progress_bytes = 0;
     return true;
+}
+
+void WebSocketStreamFrameState::setMessageBound(size_t max, std::shared_ptr<QoreQueueRoomListener> listener) {
+    if (!msg_queue || !max) {
+        return;
+    }
+    max_waiting = max;
+    resume_listener = std::move(listener);
+    if (resume_listener) {
+        qore_queue_ops(msg_queue).addRoomListener(resume_listener);
+    }
 }
 
 void WebSocketStreamFrameState::closeItem() {
@@ -108,11 +131,17 @@ int WebSocketStreamFrameState::feedData(const void* data, size_t len) {
         last_data_us.store(q_get_monotonic_us(), std::memory_order_relaxed);
         decoder.appendData(data, len);
         pending_bytes += len;
+#ifdef DEBUG
+        qore_dbg_ws_frame_state_buffered(decoder.bufferedBytes());
+#endif
     }
     int rv = processFrames();
     creditUnusedData();
-    // a message in progress can be larger than the stream's window (issue #5820)
-    reportProgress();
+    // a message in progress can be larger than the stream's window (issue #5820); while decoding waits, the data
+    // belongs to frames that are complete, and is not advanced
+    if (!paused) {
+        reportProgress();
+    }
     return rv;
 }
 
@@ -150,8 +179,28 @@ int WebSocketStreamFrameState::processFrames() {
         if (!decoder.hasCompleteFrame()) {
             break;
         }
+        // the number of messages that wait for the handler is bounded: the frame waits in the decoder until the
+        // handler takes a message, and the queue tells the resume listener (setMessageBound()); once decoding has
+        // stopped, it goes on when fewer than half of the bound wait, so that the I/O thread is not woken for each
+        // message taken
+        if (max_waiting) {
+            const size_t resume_below = std::max<size_t>(1, max_waiting / 2);
+            if (!qore_queue_ops(msg_queue).armRoomBelow(paused ? resume_below : max_waiting)
+                    && (paused || !qore_queue_ops(msg_queue).armRoomBelow(resume_below))) {
+#ifdef DEBUG
+                if (!paused) {
+                    qore_dbg_ws_frame_state_paused();
+                }
+#endif
+                paused = true;
+                break;
+            }
+        }
+        paused = false;
         ExceptionSink xs;
+        const size_t buffered_before = decoder.bufferedBytes();
         WsFrame frame = decoder.nextFrame(&xs);
+        frame_bytes = buffered_before - std::min(buffered_before, decoder.bufferedBytes());
         if (xs) {
             // Protocol-level decode error (reserved opcode, bad header, etc.)
             QoreStringValueHelper desc(xs.getExceptionDesc());
@@ -231,6 +280,17 @@ void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_s
             }
 
             case WSOP_CLOSE: {
+                // data that follows a close frame is ignored (RFC 6455 section 5.5.1), as is a message in progress:
+                // what was received is discarded here, and what arrives later in feedData().  The stream credit of
+                // the discarded data is granted with that of the item that its data is recorded with, or by
+                // creditUnusedData() without a queue
+                decoder.clear();
+                fragment_bytes = 0;
+                {
+                    ExceptionSink xs;
+                    reassembler.clear(&xs);
+                    xs.clear();
+                }
                 // the close code and reason, checked (qore#6755, qore#6604): a close frame that is not valid fails
                 // the connection (RFC 6455 section 7.1.7) with 1002 or 1007
                 uint16_t code;
@@ -239,8 +299,6 @@ void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_s
                 uint16_t fail = q_ws_parse_close_payload(frame.payload ? frame.payload->getPtr() : nullptr,
                     frame.payload ? frame.payload->size() : 0, code, reason, error);
                 if (fail) {
-                    decoder.clear();
-                    fragment_bytes = 0;
                     setError(error, fail);
                     break;
                 }
@@ -332,10 +390,9 @@ void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_s
     pushMessage(kind, payload.release(), msg_rsv, 0, nullptr, all_rsv);
 }
 
-void WebSocketStreamFrameState::pushMessage(MessageKind kind, BinaryNode* payload,
-        uint8_t rsv, uint16_t code, const char* reason, uint8_t all_rsv) {
-    ExceptionSink xs;
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), &xs);
+QoreHashNode* WebSocketStreamFrameState::makeMessage(MessageKind kind, BinaryNode* payload, uint8_t rsv,
+        uint16_t code, const char* reason, uint8_t all_rsv, ExceptionSink* xs) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xs);
     const char* type_str = nullptr;
     switch (kind) {
         case MessageKind::Text:   type_str = "text"; break;
@@ -345,35 +402,58 @@ void WebSocketStreamFrameState::pushMessage(MessageKind kind, BinaryNode* payloa
         case MessageKind::Close:  type_str = "close"; break;
         case MessageKind::Error:  type_str = "error"; break;
     }
-    h->setKeyValue("type", new QoreStringNode(type_str), &xs);
+    h->setKeyValue("type", new QoreStringNode(type_str), xs);
     if (payload) {
-        h->setKeyValue("data", payload, &xs);  // transfers ref to hash
+        h->setKeyValue("data", payload, xs);  // transfers ref to hash
     }
     if (kind == MessageKind::Text || kind == MessageKind::Binary) {
         // frame.rsv is (b0 >> 4) & 0x07: bit 2 = RSV1, bit 1 = RSV2, bit 0 = RSV3
-        h->setKeyValue("rsv1", (rsv & 0x04) != 0, &xs);
-        h->setKeyValue("rsv2", (rsv & 0x02) != 0, &xs);
-        h->setKeyValue("rsv3", (rsv & 0x01) != 0, &xs);
+        h->setKeyValue("rsv1", (rsv & 0x04) != 0, xs);
+        h->setKeyValue("rsv2", (rsv & 0x02) != 0, xs);
+        h->setKeyValue("rsv3", (rsv & 0x01) != 0, xs);
         // the RSV bits of all the frames of the message, in the positions of the first byte of a frame (qore#6810)
-        h->setKeyValue("rsv_bits", static_cast<int64_t>(all_rsv) << 4, &xs);
+        h->setKeyValue("rsv_bits", static_cast<int64_t>(all_rsv) << 4, xs);
     }
     if (kind == MessageKind::Close || kind == MessageKind::Error) {
-        h->setKeyValue("code", static_cast<int64_t>(code), &xs);
+        h->setKeyValue("code", static_cast<int64_t>(code), xs);
         // the reason of a close frame is UTF-8 (RFC 6455 section 5.5.1)
-        h->setKeyValue("reason", new QoreStringNode(reason ? reason : "", QCS_UTF8), &xs);
+        h->setKeyValue("reason", new QoreStringNode(reason ? reason : "", QCS_UTF8), xs);
     }
+    return *xs ? nullptr : h.release();
+}
+
+void WebSocketStreamFrameState::pushMessage(MessageKind kind, BinaryNode* payload,
+        uint8_t rsv, uint16_t code, const char* reason, uint8_t all_rsv) {
+    ExceptionSink xs;
+    ReferenceHolder<QoreHashNode> h(makeMessage(kind, payload, rsv, code, reason, all_rsv, &xs), &xs);
     if (!xs && msg_queue) {
         // the data fed since the last message is reported with this message (issue #5820)
         if (item_hook) {
-            // the message is complete: its data is reported with it
-            closeItem();
-            item_hook->record(*h, stream_hook, pending_bytes);
-            pending_bytes = 0;
+            size_t bytes;
+            if (kind != MessageKind::Text && kind != MessageKind::Binary && kind != MessageKind::Error
+                    && reassembler.isFragmenting()) {
+                // a control frame between the fragments of a message is recorded with its own bytes only: the
+                // fragments' stay with the message in progress, which is not ended, and are reported with it.  The
+                // part of the frame that was advanced as the progress of that message stays with it as well
+                bytes = std::min(frame_bytes, pending_bytes - std::min(pending_bytes, progress_bytes));
+            } else {
+                // the message is complete: the data up to its end is reported with it.  The frames after it that
+                // wait in the decoder are reported with the messages made from them, so that their credit is not
+                // granted while they still wait there
+                closeItem();
+                size_t rest = decoder.bufferedBytes();
+                bytes = pending_bytes > rest ? pending_bytes - rest : 0;
+            }
+            item_hook->record(*h, stream_hook, bytes);
+            pending_bytes -= bytes;
         }
         // a message that is not queued is forgotten by the queue's item hook: its data counts as consumed
         msg_queue->push(&xs, h.release());
         if (!xs) {
             ++messages_pushed;
+#ifdef DEBUG
+            qore_dbg_ws_frame_state_waiting(msg_queue->size());
+#endif
         }
     }
     xs.clear();
@@ -463,19 +543,47 @@ void WebSocketStreamFrameState::sendClose(uint16_t code, const char* reason) {
     }
 }
 
-void WebSocketStreamFrameState::pushCloseSentinel() {
+int WebSocketStreamFrameState::resume() {
+    int rv = feedData(nullptr, 0);
+    if (end_pending && !paused) {
+        // the frames before the end are decoded: the end follows them
+        end_pending = false;
+        pushCloseSentinel();
+    }
+    return rv;
+}
+
+bool WebSocketStreamFrameState::pushCloseSentinel(bool after_data) {
+    if (ended) {
+        return true;
+    }
+    if (paused) {
+        if (after_data) {
+            // the frames that wait for the handler to take a message are decoded as it takes them (resume()), with
+            // the bound on their number, and the end follows them
+            end_pending = true;
+            return false;
+        }
+        // the stream was reset or its connection ended: the frames that wait are dropped, and their data counts as
+        // consumed below
+        decoder.clear();
+        paused = false;
+    }
+    end_pending = false;
     // the data of a message that the stream did not end makes no message
     if (stream_hook && pending_bytes) {
         closeItem();
         stream_hook->consumed(pending_bytes);
         pending_bytes = 0;
     }
+    ended = true;
     if (!msg_queue) {
-        return;
+        return true;
     }
     ExceptionSink xs;
     msg_queue->pushAndTakeRef(QoreValue());
     ++messages_pushed;
     xs.clear();
     notifyPeerEnd();
+    return true;
 }

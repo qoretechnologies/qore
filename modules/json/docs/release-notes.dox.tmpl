@@ -25,6 +25,7 @@
     - added @ref Qore::Json::json_peer_parse_options() "json_peer_parse_options()", which returns the options of
       @ref Qore::Json::parse_json() "parse_json()" for a document received from a peer: at most
       @ref Qore::Json::PeerMaxDepth "PeerMaxDepth" = 224 levels
+    - @ref Qore::Json::JsonRpcClient "JsonRpcClient" reads a response with the same limit of 224 levels
     - @ref Qore::Json::make_json() "make_json()" escapes the control characters of a string in time linear in its
       length; it took time quadratic in their number, so a large string of them could exhaust the CPU
       (<a href="https://github.com/qoretechnologies/qore/issues/9240">issue 9240</a>)
@@ -226,6 +227,9 @@
     - fixed method index population bug in JsonRpcHandler
     - fixed internal method dispatch in JsonRpcHandler for private methods
     - fixed JSON number parsing for signed exponents such as \c 1.2e-05
+    - @ref Qore::Json::make_json() "make_json()" writes a float with the fewest digits that give the same value again;
+      some floats, such as \c 0.016296387, were written with up to 25 digits
+      (<a href="https://github.com/qoretechnologies/qore/issues/10327">issue 10327</a>)
     - @ref Qore::Json::parse_json() "parse_json()" parses numbers as RFC 8259 section 6 defines them: a number that
       does not have that form, such as \c "01", \c "-01", \c ".5", \c "-.5", \c "1.", \c "1e", \c "-" or
       \c "1e5.5", raises \c JSON-PARSE-ERROR; it returned a value for it (see

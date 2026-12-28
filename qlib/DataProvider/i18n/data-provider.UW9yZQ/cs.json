@@ -3472,8 +3472,8 @@
           "message": "Šifruje data"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.desc": {
-          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as AES-256, a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
-          "message": "Vrací zašifrovaná data jako hexadecimální řetězec; u autentizovaného algoritmu, jako je AES-256, se na konec přidá značka a na začátek náhodný nonce, pokud není zadán inicializační vektor"
+          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as aes256 (recommended), a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
+          "message": "Vrací zašifrovaná data jako hexadecimální řetězec; u autentizovaného algoritmu, jako je aes256 (doporučeno), se na konec přidá značka a na začátek náhodný nonce, pokud není zadán inicializační vektor"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.arg.0.display_name": {
           "source": "Value",
@@ -3532,8 +3532,8 @@
           "message": "Dešifruje data"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.desc": {
-          "source": "Returns decrypted binary data; with an authenticated algorithm such as AES-256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
-          "message": "Vrací dešifrovaná binární data; u autentizovaného algoritmu, jako je AES-256, musí hodnota obsahovat značku a, pokud není zadán inicializační vektor, i nonce, které přidalo šifrování"
+          "source": "Returns decrypted binary data; with an authenticated algorithm such as aes256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
+          "message": "Vrací dešifrovaná binární data; u autentizovaného algoritmu, jako je aes256, musí hodnota obsahovat značku a, pokud není zadán inicializační vektor, i nonce, které přidalo šifrování"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.arg.0.display_name": {
           "source": "Value",

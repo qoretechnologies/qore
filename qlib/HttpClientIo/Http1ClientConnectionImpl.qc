@@ -254,10 +254,11 @@ public class Http1ClientConnection inherits HttpClientConnection {
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestImpl(string method, string path, *hash<auto> headers,
-            *data body, Promise promise) {
+            *data body, Promise promise, *reference<bool> sent) {
         checkRequestBody(method, headers, body);
         int sid = poll_op.submitRequest(method, path, headers, body, promise,
             max_concurrent_streams);
+        sent = True;
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), sid);
         recordSubmit(sid, headers);
@@ -275,10 +276,11 @@ public class Http1ClientConnection inherits HttpClientConnection {
 
     #! Submits a request using CompositeAction (Promise + EventNotifier) — HTTP/1.1
     int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers,
-            *data body, Promise promise, EventNotifier notifier) {
+            *data body, Promise promise, EventNotifier notifier, *reference<bool> sent) {
         checkRequestBody(method, headers, body);
         int sid = poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
             notifier, max_concurrent_streams);
+        sent = True;
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), sid);
         recordSubmit(sid, headers);
@@ -300,6 +302,8 @@ public class Http1ClientConnection inherits HttpClientConnection {
         @param body_streaming if \c True, request body data will be sent incrementally
         @param notifier optional EventNotifier signaled after channel updates
         @param sse_install_eligible permits installing the SSE parser for a qualifying response
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return the stream ID
 
@@ -310,15 +314,18 @@ public class Http1ClientConnection inherits HttpClientConnection {
     int submitRequestStreaming(string method, string path, *hash<auto> headers,
             *data body, Channel channel, bool streaming = True,
             bool body_streaming = False, *EventNotifier notifier,
-            bool sse_install_eligible = False) {
+            bool sse_install_eligible = False, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body, body_streaming);
         int sid = poll_op.submitRequestStreaming(method, path, headers, body, channel,
             max_concurrent_streams, streaming, body_streaming, notifier,
             sse_install_eligible);
+        sent = True;
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), sid);
         # the caller of a request that asks for an upgrade takes the socket over after a 101 response (qore#7500)
         recordSubmit(sid, headers);
+        callAfterSubmitHookIfSet();
         # Wake the I/O controller so it processes the queued request
         *AsyncSocketIoController ctl;
         {
@@ -444,19 +451,24 @@ public class Http1ClientConnection inherits HttpClientConnection {
         @param body request body (optional)
         @param queue Queue for parsed SSE event delivery
         @param notifier optional EventNotifier signaled after queue updates
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return the stream ID
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestSse(string method, string path, *hash<auto> headers,
-            *data body, Queue queue, *EventNotifier notifier) {
+            *data body, Queue queue, *EventNotifier notifier, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body);
         int sid = poll_op.submitRequestSse(method, path, headers, body, queue,
             max_concurrent_streams, notifier);
+        sent = True;
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), sid);
         recordSubmit(sid, headers);
+        callAfterSubmitHookIfSet();
         # Wake the I/O controller so it processes the queued request
         *AsyncSocketIoController ctl;
         {

@@ -533,6 +533,8 @@ private:
 };
 
 //! QUIC session wrapper around ngtcp2 + nghttp3 (parallel to Http2Session)
+class HttpStreamAdvanceBudget;
+
 class QuicSession : public std::enable_shared_from_this<QuicSession> {
 public:
     //! Named constants for QUIC transport parameters
@@ -1998,8 +2000,8 @@ public:
         arrive.  A Queue that is deleted or set to an error state ends the delivery for good (Queue::clearError()
         does not resume it): the stream's data is discarded from then on, with its credit granted.  The data that
         waits when the registration is replaced is taken by the next one, and when the Queue is deregistered or a
-        frame state takes over, it is buffered or given to the frame state in its order, with its credit granted.
-        The data is moved by the I/O thread of the async I/O controller that serves the session.
+        frame state takes over, it is buffered or given to the frame state in its order; a server defers its credit
+        until a registration takes it.  The I/O thread of the async I/O controller of the session moves the data.
 
         Ownership: the caller transfers ownership of one reference (+1 ref) to
         QuicSession.  QuicSession will call deref() when the registration ends
@@ -2048,10 +2050,25 @@ public:
         @param msg_queue the Queue the state machine will push complete WS
             messages to; ownership of ONE reference is transferred (same
             contract as `registerConnectStreamQueue`).
+        @param wake_hash the socket's I/O identity hash, to wake its I/O thread with when the handler takes messages
+            and their stream credit is granted
+
+        On a server, the stream credit of the stream's data is granted as the handler takes the messages made from
+        it (and in advance for a message in progress, within the connection's budget; see HttpStreamAdvanceBudget)
     */
-    DLLLOCAL void registerConnectStreamFrameState(int64_t stream_id, Queue* msg_queue);
+    DLLLOCAL void registerConnectStreamFrameState(int64_t stream_id, Queue* msg_queue, const std::string& wake_hash);
 
     DLLLOCAL void setStreamWebSocketMessageLimit(int64_t stream_id, size_t size);
+
+    //! Returns true if a server frame state whose decoding waits for the handler can go on
+    DLLLOCAL bool hasConnectStreamFrameStatesToResume() const {
+        return ws_resume_->load(std::memory_order_acquire);
+    }
+
+    //! Decodes the data of the server frame states whose decoding waited for the handler to take a message
+    /** Called on the I/O thread, as the data is fed (see WebSocketStreamFrameState::setMessageBound())
+    */
+    DLLLOCAL void resumeConnectStreamFrameStates();
 
     //! Deregister the WebSocket frame state for a CONNECT stream
     DLLLOCAL void deregisterConnectStreamFrameState(int64_t stream_id);
@@ -3518,9 +3535,14 @@ private:
             || streaming_body_data_.count(stream_id);
     }
 
-    //! Client: the stream credit deferred until the application consumes the data, per stream (issue #5820)
+    //! the stream credit deferred until the data is consumed, or on a server until a registration takes it, per stream
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, size_t> deferred_stream_credit_;
+    //! the advance budget of the WebSocket messages in progress of a server's streams; made with the first frame state
+    std::shared_ptr<HttpStreamAdvanceBudget> ws_advance_budget_;
+    //! set by the queue of a server frame state whose decoding waits, when the handler has taken a message; the I/O
+    //! thread then resumes the frame states that wait (resumeConnectStreamFrameStates())
+    std::shared_ptr<std::atomic<bool>> ws_resume_ = std::make_shared<std::atomic<bool>>(false);
 
     //! the number of streams that the session sends and whose values are not known; before the map, which lowers it
     std::atomic<int> unknown_stream_values_{0};
@@ -3719,6 +3741,11 @@ private:
     //! whose stream credit was withheld; called with connect_data_mutex_ held
     DLLLOCAL uint64_t takeConnectQueuePendingLocked(ConnectStreamQueue& e, std::deque<ConnectQueueData>& out);
 
+    //! Takes up to @p len bytes of the stream credit deferred for a stream, to be granted by the caller
+    /** Called with mtx_ held; returns the bytes taken
+    */
+    DLLLOCAL size_t takeDeferredStreamCreditLocked(int64_t stream_id, size_t len);
+
     //! Grants the stream credit of the data that a queue had no room for; called with mtx_ held
     DLLLOCAL void grantConnectQueueCreditLocked(int64_t stream_id, uint64_t credit);
 
@@ -3729,7 +3756,8 @@ private:
 
     //! Registers a frame state for a CONNECT stream; returns the I/O identity hash of the socket to wake to send the
     //! stream credit granted, if any (issue #5877)
-    DLLLOCAL std::string registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue);
+    DLLLOCAL std::string registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue,
+        const std::string& wake_hash);
 
     //! Ends a registration: removes its room listener, gives its queue to \a ended and releases its pending data;
     //! returns the bytes whose stream credit was withheld; called with connect_data_mutex_ held

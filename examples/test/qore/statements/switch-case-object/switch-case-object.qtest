@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class SwitchCaseObjectTest
+
+/** Tests case values that name non-static methods, also as an element of a list: there is no object when a case value
+    is evaluated, so the parse refuses them.
+*/
+class SwitchCaseObjectTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string script;
+
+        TmpDir tmp("qore-switch-case-object-");
+
+        const ExpectedOutput = "in the class: [\"one\", \"two\", \"three\", \"four\", \"none\"]
+in a static method: [\"one\", \"none\", \"none\", \"none\", \"none\"]
+outside: [\"one\", \"two\", \"none\", \"none\", \"none\"]
+in a module: [\"none\", \"two\"]
+m(): PARSE-EXCEPTION, needs evaluation
+K::m(): PARSE-EXCEPTION, needs evaluation
+1 + m(): PARSE-EXCEPTION, needs evaluation
+{\"a\": m()}: PARSE-EXCEPTION, needs evaluation
+== m(): PARSE-EXCEPTION, needs evaluation
+< 1 + m(): PARSE-EXCEPTION, needs evaluation
+\\m(): PARSE-EXCEPTION, needs evaluation
+\\K::m(): PARSE-EXCEPTION, needs evaluation
+== \\m(): PARSE-EXCEPTION, needs evaluation
+(1, m()): PARSE-EXCEPTION, no object
+(1, K::m()): PARSE-EXCEPTION, no object
+(1, b()): PARSE-EXCEPTION, no object
+(1, B::b()): PARSE-EXCEPTION, no object
+(1, copy()): PARSE-EXCEPTION, no object
+(1, 1 + m()): PARSE-EXCEPTION, no object
+(1, n(m())): PARSE-EXCEPTION, no object
+(1, abs(m())): PARSE-EXCEPTION, no object
+(1, {\"a\": m()}): PARSE-EXCEPTION, no object
+== (1, m()): PARSE-EXCEPTION, no object
+< (1, m()): PARSE-EXCEPTION, no object
+(1, \\m()): PARSE-EXCEPTION, no object
+(1, \\K::m()): PARSE-EXCEPTION, no object
+(1, \\b()): PARSE-EXCEPTION, no object
+(1, \\B::b()): PARSE-EXCEPTION, no object
+== (1, \\m()): PARSE-EXCEPTION, no object
+call: cannot call non-static method 'm' in an expression that is evaluated without an object, such as the value of a "
+            "switch case
+reference: cannot take a reference to non-static method 'b' in an expression that is evaluated without an object, such "
+            "as the value of a switch case
+static method: PARSE-EXCEPTION, needs evaluation
+outside, (1, K::m()): PARSE-EXCEPTION
+outside, (1, \\K::m()): INVALID-METHOD
+other class, (1, K::m()): PARSE-EXCEPTION
+closure with x: PARSE-EXCEPTION
+closure with self: PARSE-EXCEPTION
+closure with self.x: PARSE-EXCEPTION
+closure with m(): PARSE-EXCEPTION
+closure with K::m(): PARSE-EXCEPTION
+closure with b(): PARSE-EXCEPTION
+closure with \\m(): PARSE-EXCEPTION
+closure with \\K::m(): INVALID-METHOD
+closure with other: PARSE-EXCEPTION
+closure with (int sub () { return x; }): PARSE-EXCEPTION
+closure with s(): parsed
+closure with K::s(): parsed
+closure with (int sub () { return s(); }): parsed
+closure with 1: parsed
+";
+    }
+
+    constructor() : QUnit::Test("switch case value without an object", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        script = get_script_dir() + "/switch-case-object.q";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase(mode, sub () {
+                check(execution_mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, execution_mode, script));
+            });
+        }
+        addTestCase("compiled", \testAot());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(ExpectedOutput, r.stdout, label);
+    }
+
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            script));
+        assertEq(0, r.rc, sprintf("compiled: %s", r.out));
+        check("compiled", bin + " -b");
+    }
+}

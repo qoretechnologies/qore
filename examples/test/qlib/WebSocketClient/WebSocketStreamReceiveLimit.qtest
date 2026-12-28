@@ -1,0 +1,527 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) connections, their flow control and the async I/O controller
+
+/*  WebSocketStreamReceiveLimit.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A WebSocket server connection over HTTP/2 or HTTP/3 takes its client's data only as fast as its handler takes
+    the messages: while the handler is busy, the stream credit of what arrives is not granted, so the client can send
+    no more than the stream's window; the messages that wait are bounded in number too (window/1280), and a message
+    larger than the window is received whole.  See design/websocket-receive-limit.md.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires reflection
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketStreamReceiveLimitTest
+
+#! Records every message; the first one waits in the handler until the test releases it
+class GateConnection inherits WebSocketConnection {
+    private {
+        Queue got;
+        Queue gate;
+        Queue closed;
+        bool first = True;
+        Counter fail;
+        Queue tids;
+    }
+
+    constructor(WebSocketHandler handler, Queue got, Queue gate, Queue closed, Counter fail, Queue tids)
+            : WebSocketConnection(handler) {
+        self.got = got;
+        self.gate = gate;
+        self.closed = closed;
+        self.fail = fail;
+        self.tids = tids;
+    }
+
+    connectionClosed() {
+        closed.push("closed");
+    }
+
+    gotMessage(binary msg) {
+        took(msg);
+    }
+
+    gotMessage(string msg) {
+        took(msg);
+    }
+
+    private took(data msg) {
+        got.push(msg);
+        if (first) {
+            first = False;
+            # the test can cancel the thread that takes the messages
+            tids.push(gettid());
+            # the handler is busy: it takes no other message until the test releases it
+            gate.get();
+            if (fail.getCount()) {
+                throw "TEST-ERROR", "the handler fails with messages waiting";
+            }
+        }
+    }
+}
+
+#! Takes the heartbeat log lines of the server
+class HeartbeatCapture inherits LoggerAppenderWithLayout {
+    public {
+        #! "active" for each heartbeat check that counted the client as active for the frames that wait, "dead" for
+        #! each connection closed for missed heartbeats, in the order of the lines
+        Queue events();
+    }
+
+    constructor() : LoggerAppenderWithLayout("heartbeat", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        if (params =~ /heartbeat: frames wait for the handler/) {
+            events.push("active");
+        } else if (params =~ /did not answer/) {
+            events.push("dead");
+        }
+    }
+}
+
+class GateHandler inherits WebSocketHandler {
+    public {
+        #! the messages that the handler took, in order
+        Queue got();
+        #! releases the handler from its first message
+        Queue gate();
+        #! gets a value when the connection is closed
+        Queue closed();
+        #! when not zero, the handler throws an exception when it is released from its first message (the
+        #! connection already exists when a test sets it)
+        Counter fail();
+        #! the thread that takes the messages, when it takes the first one
+        Queue tids();
+        #! each connection when it is made
+        Queue conns();
+    }
+
+    constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        GateConnection c(self, got, gate, closed, fail, tids);
+        conns.push(c);
+        return c;
+    }
+}
+
+class WebSocketStreamReceiveLimitTest inherits QUnit::Test {
+    private {
+        #! a hang guard only, never a timing assertion: long enough for a slow host, such as under valgrind, where the
+        #! client needs minutes for the thousands of small messages of the bound row
+        const HangGuard = 1200s;
+        #! the stream window of a server stream (bytes): QuicSession::QUIC_SERVER_INITIAL_MAX_STREAM_DATA and the
+        #! initial_window_size of an HTTP/2 server session
+        const Windows = {
+            "2.0": 1024 * 1024,
+            "3.0": 256 * 1024,
+        };
+        #! what a message that waits counts against the window for the bound of waiting messages
+        #! (WebSocketStreamFrameState::WaitingMessageCost, dbg_ws_waiting_message_cost())
+        const WaitingMessageCost = 1280;
+        #! the size of each message of the busy rows
+        const Size = 16 * 1024;
+    }
+
+    constructor() : QUnit::Test("WebSocketStreamReceiveLimit", "1.0") {
+        foreach string ver in ("2.0", "3.0") {
+            string name = "HTTP/" + ver[0];
+            addTestCase(name + ": a busy handler holds no more than the stream window", \busyTest(), ver);
+            foreach string small in ("", "x", "0123456789abcdef") {
+                addTestCase(sprintf("%s: the messages that wait are bounded in number (%d-byte messages)", name,
+                    small.size()), \smallTest(), (ver, small));
+            }
+            addTestCase(name + ": the credit is given back when the client ends the connection with messages waiting",
+                \endTest(), ver);
+            addTestCase(name + ": the credit is given back when the handler fails with messages waiting",
+                \failTest(), ver);
+            addTestCase(name + ": the credit is given back when the queue is cleared with messages waiting",
+                \clearTest(), ver);
+            addTestCase(name + ": the credit is given back when the thread of the handler is canceled with messages "
+                "waiting", \cancelTest(), ver);
+            addTestCase(name + ": a message larger than the window is received whole while the handler is busy",
+                \largeTest(), ver);
+            addTestCase(name + ": the heartbeat does not end a stream whose frames wait for the handler",
+                \heartbeatTest(), ver);
+        }
+        set_return_value(main());
+    }
+
+    private requireDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the stream credit accounting is only in debug builds");
+        }
+    }
+
+    #! Returns the stream credit that is deferred and not yet granted or settled
+    private static int outstanding() {
+        hash<auto> s = call_function("dbg_http_stream_credit_stats");
+        return s.deferred - s.credited - s.settled;
+    }
+
+    #! Waits until the server holds back the credit of at least half the stream's window
+    /** A stream whose handler is busy gets there: HTTP/2 and QUIC send a window update only when about half the
+        window is due, so the client is stopped with at most that much credit granted and not yet sent.  On a server
+        that grants the credit as the data arrives, the wait ends with the hang guard (-1).
+    */
+    private waitHeld(int base, int window) {
+        int half = base + window / 2;
+        assertEq(half, min(half, call_function("dbg_http_stream_credit_wait_outstanding", half, HangGuard)),
+            "the server holds back the credit of half the stream's window");
+    }
+
+    #! Checks that the server never held back the credit of more than the stream's window, and granted all of it
+    private checkBound(int base, int window) {
+        hash<auto> stats = call_function("dbg_http_stream_credit_stats");
+        assertGe(stats.outstanding_max - base, window, "the server holds back no more than the stream's window");
+        assertEq(base, outstanding(), "the credit held back was granted");
+    }
+
+    #! Returns the next message that the handler took, or nothing if none comes before the hang guard
+    /** A message that never arrives then fails the assertion that compares it, with its label.
+    */
+    private static *data take(Queue got) {
+        try {
+            return got.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Checks that messages start to end - 1 arrive in order; stops at the first that is missing or different
+    private checkInOrder(Queue got, int start, int end) {
+        int i = start;
+        for (; i < end; ++i) {
+            *data msg = take(got);
+            if (msg != message(i)) {
+                assertEq(message(i), msg, sprintf("message %d", i));
+                break;
+            }
+        }
+        assertEq(end, i, sprintf("messages %d to %d arrive in order", start, end - 1));
+    }
+
+    #! Returns message i of the busy rows
+    private static binary message(int i, int size = Size) {
+        string prefix = sprintf("%08d", i);
+        return binary(prefix + strmul("x", size - prefix.size()));
+    }
+
+    #! Runs the test with a server whose handler waits in its first message and a client of the given HTTP version
+    /** @param ver the HTTP version
+        @param test called with the handler and the client
+    */
+    private withServer(string ver, code<nothing(GateHandler, WebSocketClient)> test, *hash<auto> handler_opts) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        on_exit server.stop();
+        GateHandler handler(handler_opts);
+        # the handler is released also if the test fails, so that the server can stop
+        on_exit handler.gate.push(True);
+        server.setDefaultHandler("ws", handler);
+        hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
+            "node": "localhost",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        });
+        server.waitForAsyncIo();
+
+        WebSocketClient wsc(sub (*data msg) {}, {
+            "url": sprintf("wss://localhost:%d", linfo.port),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+        });
+        on_exit {
+            try {
+                wsc.disconnect();
+            } catch () {
+            }
+        }
+        wsc.connect();
+        assertTrue(ver == "3.0" ? wsc.isHttp3() : wsc.isHttp2(), "the WebSocket uses HTTP/" + ver[0]);
+        test(handler, wsc);
+    }
+
+    #! Sends the messages from another thread, as a send can wait for the stream's credit; returns a Counter that is
+    #! zero when all are sent, and the Queue of the exceptions of the sends
+    private static hash<auto> sendAll(WebSocketClient wsc, list<data> msgs) {
+        Counter sending(1);
+        Queue errors();
+        background sub () {
+            on_exit sending.dec();
+            try {
+                map wsc.send($1), msgs;
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex);
+            }
+        }();
+        return {"sending": sending, "errors": errors};
+    }
+
+    busyTest(string ver) {
+        requireDebug();
+        int window = Windows{ver};
+        withServer(ver, sub (GateHandler handler, WebSocketClient wsc) {
+            int base = outstanding();
+            call_function("dbg_http_stream_credit_reset_max");
+            # four windows of messages
+            int count = 4 * window / Size;
+            hash<auto> s = sendAll(wsc, map message($1), xrange(count));
+            on_exit s.sending.waitForZero(HangGuard);
+            # the handler waits in its first message: the client can send the stream's window, and its credit is held
+            # back
+            # the handler has its first message, and waits in it
+            assertEq(message(0), take(handler.got), "message 0");
+            waitHeld(base, window);
+            assertTrue(handler.got.empty(), "the handler took only its first message");
+            handler.gate.push(True);
+            # every message arrives, in order
+            # a message that does not come ends the loop: the next ones would wait for the hang guard too
+            checkInOrder(handler.got, 1, count);
+            s.sending.waitForZero(HangGuard);
+            assertTrue(s.errors.empty(), "every send succeeded");
+            # all credit held back was granted when the messages were taken
+            checkBound(base, window);
+        });
+    }
+
+    smallTest(string ver, string small) {
+        requireDebug();
+        int window = Windows{ver};
+        assertEq(WaitingMessageCost, call_function("dbg_ws_waiting_message_cost"),
+            "the cost of a waiting message is the library's");
+        int bound = window / WaitingMessageCost;
+        # a masked frame of a small message is 6 bytes more than its data: the bound of the messages that wait is
+        # reached before half the window has arrived (bound * frame size < window / 2), so the stream stops decoding
+        # while the client can still send
+        int frame = small.size() + 6;
+        @assert(bound * frame < window / 2);
+        withServer(ver, sub (GateHandler handler, WebSocketClient wsc) {
+            call_function("dbg_ws_frame_state_reset_stats");
+            int base = outstanding();
+            call_function("dbg_http_stream_credit_reset_max");
+            # more small messages than may wait, after the first message: the stream stops decoding at the bound
+            int count = bound + bound / 4;
+            hash<auto> s = sendAll(wsc, ("first",) + map small, xrange(count));
+            on_exit s.sending.waitForZero(HangGuard);
+            assertEq("first", take(handler.got), "the first message");
+            # the stream stops decoding when the bound is reached
+            assertEq(1, call_function("dbg_ws_frame_state_wait", "pauses", 1, HangGuard), "the stream stops decoding");
+            hash<auto> stats = call_function("dbg_ws_frame_state_stats");
+            assertEq(bound, stats.waiting_max, "no more messages wait than the window allows (window/1280)");
+            handler.gate.push(True);
+            int received = 0;
+            int other = 0;
+            for (; received < count; ++received) {
+                *data msg = take(handler.got);
+                if (!exists msg) {
+                    break;
+                }
+                if (msg !== small) {
+                    ++other;
+                }
+            }
+            assertEq(count, received, "every small message arrives");
+            assertEq(0, other, "every small message arrives as it was sent");
+            s.sending.waitForZero(HangGuard);
+            assertTrue(s.errors.empty(), "every send succeeded");
+            checkBound(base, window);
+        });
+    }
+
+    heartbeatTest(string ver) {
+        requireDebug();
+        int window = Windows{ver};
+        HeartbeatCapture capture();
+        Logger logger("ws", LoggerLevel::getLevelDebug());
+        logger.addAppender(capture);
+        # a heartbeat every second: a client that answers no PING twice in a row is closed
+        withServer(ver, sub (GateHandler handler, WebSocketClient wsc) {
+            int base = outstanding();
+            call_function("dbg_http_stream_credit_reset_max");
+            int count = 2 * window / Size;
+            hash<auto> s = sendAll(wsc, map message($1), xrange(count));
+            on_exit s.sending.waitForZero(HangGuard);
+            assertEq(message(0), take(handler.got), "message 0");
+            waitHeld(base, window);
+            # the client can send no answer to a PING now (HTTP/2: the client has filled the window with part of a
+            # message, and its PONG waits behind it); the checks from here on count it as active, more of them than
+            # the missed heartbeats that end a connection.  The HTTP/3 client of this test sends whole frames and
+            # fragments large messages, so its PONG still fits into the rest of the window and the server receives
+            # it: there the row shows that the check counts the frames that wait, while a stream is not closed in
+            # either case
+            capture.events.clear();
+            int checks = 0;
+            for (; checks < 3; ++checks) {
+                *data event = take(capture.events);
+                if (event != "active") {
+                    assertEq("active", event, sprintf("heartbeat check %d counts the client as active (dead: the "
+                        "stream was closed for missed heartbeats)", checks));
+                    break;
+                }
+            }
+            assertEq(3, checks, "three heartbeat checks count the client as active");
+            handler.gate.push(True);
+            checkInOrder(handler.got, 1, count);
+            s.sending.waitForZero(HangGuard);
+            assertTrue(s.errors.empty(), "every send succeeded");
+            checkBound(base, window);
+        }, {"heartbeat": 1, "logger": logger});
+    }
+
+    #! Fills the window of a stream whose handler waits in its first message; returns the base of the credit
+    private int fillWindow(GateHandler handler, WebSocketClient wsc, int window, reference<hash<auto>> s) {
+        int base = outstanding();
+        call_function("dbg_http_stream_credit_reset_max");
+        s = sendAll(wsc, map message($1), xrange(4 * window / Size));
+        assertEq(message(0), take(handler.got), "message 0");
+        waitHeld(base, window);
+        return base;
+    }
+
+    endTest(string ver) {
+        requireDebug();
+        int window = Windows{ver};
+        withServer(ver, sub (GateHandler handler, WebSocketClient wsc) {
+            hash<auto> s;
+            int base = fillWindow(handler, wsc, window, \s);
+            # the client ends the connection while the messages wait; the sends that wait for credit fail
+            wsc.disconnect();
+            s.sending.waitForZero(HangGuard);
+            handler.gate.push(True);
+            assertEq("closed", take(handler.closed), "the server closes the connection");
+            # the stream has ended: its credit is settled, whatever was taken
+            # the session settles the credit when it ends, which can be after the connection was closed
+            assertEq(base, call_function("dbg_http_stream_credit_wait_outstanding_below", base, HangGuard),
+                "the credit held back is given back");
+        });
+    }
+
+    failTest(string ver) {
+        requireDebug();
+        int window = Windows{ver};
+        withServer(ver, sub (GateHandler handler, WebSocketClient wsc) {
+            handler.fail.inc();
+            hash<auto> s;
+            int base = fillWindow(handler, wsc, window, \s);
+            handler.gate.push(True);
+            assertEq("closed", take(handler.closed), "the server closes the connection when its handler fails");
+            s.sending.waitForZero(HangGuard);
+            # the session settles the credit when it ends, which can be after the connection was closed
+            assertEq(base, call_function("dbg_http_stream_credit_wait_outstanding_below", base, HangGuard),
+                "the credit held back is given back");
+        });
+    }
+
+    clearTest(string ver) {
+        requireDebug();
+        int window = Windows{ver};
+        withServer(ver, sub (GateHandler handler, WebSocketClient wsc) {
+            hash<auto> s;
+            int base = fillWindow(handler, wsc, window, \s);
+            int last = 4 * window / Size - 1;
+            # the queue of the stream is private to its context: the test clears it through reflection
+            GateConnection conn = handler.conns.get(HangGuard);
+            AsyncSocketIo::AbstractStreamContext ctx = conn.getStreamContext();
+            NormalMember m = Class::getClass(ctx).getNormalMember("data_queue");
+            Queue queue = m.getValue(ctx);
+            assertGt(0, queue.size(), "messages wait in the queue of the stream");
+            queue.clear();
+            # the credit of the messages cleared is given back: the client sends the rest of its messages, which
+            # arrive once the handler goes on; credit lost with them would stop the stream for good
+            handler.gate.push(True);
+            assertEq(0, s.sending.waitForZero(HangGuard), "the client sends all of its messages");
+            assertTrue(s.errors.empty(), "every send succeeded");
+            *data msg;
+            while (msg != message(last)) {
+                msg = take(handler.got);
+            }
+            assertEq(message(last), msg, "the last message arrives");
+            wsc.disconnect();
+            assertEq("closed", take(handler.closed), "the server closes the connection");
+            assertEq(base, call_function("dbg_http_stream_credit_wait_outstanding_below", base, HangGuard),
+                "the credit held back is given back");
+        });
+    }
+
+    cancelTest(string ver) {
+        requireDebug();
+        int window = Windows{ver};
+        withServer(ver, sub (GateHandler handler, WebSocketClient wsc) {
+            hash<auto> s;
+            int base = fillWindow(handler, wsc, window, \s);
+            # the thread of the handler waits in its first message while the others wait in the queue
+            cancel_thread(handler.tids.get(HangGuard));
+            assertEq("closed", take(handler.closed), "the server closes the connection whose handler was canceled");
+            wsc.disconnect();
+            s.sending.waitForZero(HangGuard);
+            assertEq(base, call_function("dbg_http_stream_credit_wait_outstanding_below", base, HangGuard),
+                "the credit held back is given back");
+        });
+    }
+
+    largeTest(string ver) {
+        requireDebug();
+        int window = Windows{ver};
+        withServer(ver, sub (GateHandler handler, WebSocketClient wsc) {
+            int base = outstanding();
+            call_function("dbg_http_stream_credit_reset_max");
+            # a first message that the handler waits in, a message of four windows, and enough messages after it to
+            # fill the window again
+            binary large = message(1, 4 * window);
+            int after = 2 * window / Size;
+            hash<auto> s = sendAll(wsc, (message(0), large) + map message($1 + 2), xrange(after));
+            on_exit s.sending.waitForZero(HangGuard);
+            # the large message is the oldest one in progress, so its data is credited in advance and it arrives whole
+            # (without the advance, the client could never send more than the window of it); the messages after it
+            # fill the window
+            waitHeld(base, window);
+            handler.gate.push(True);
+            assertEq(message(0), take(handler.got), "the first message");
+            assertEq(large, take(handler.got), "the message larger than the window arrives whole");
+            checkInOrder(handler.got, 2, after + 2);
+            s.sending.waitForZero(HangGuard);
+            assertTrue(s.errors.empty(), "every send succeeded");
+            checkBound(base, window);
+        });
+    }
+}

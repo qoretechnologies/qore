@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+#
+# RestClientIo::buildConnectionManager() takes the proof of the code that creates the manager (qore#10332): restricted
+# code that uses the manager reaches only the origin or socket path, the proxy and the CA locations of the proof
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+%requires ../../TestSocketDir.qm
+%requires ../../TestCertificates.qm
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/TestConnectProxy.qc
+
+%exec-class ConnectionManagerCreatorProofTest
+
+#! Answers with 200, and redirects "/redirect" to the location that is set
+class TargetHandler inherits AbstractHttpRequestHandler {
+    public {
+        *string location;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return hdr.path =~ /redirect/
+            ? makeResponse(302, "", {"Location": location})
+            : makeResponse(200, "{}", {"Content-Type": "application/json"});
+    }
+}
+
+public class ConnectionManagerCreatorProofTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the code of the restricted Program: each function returns the status code or the error
+        const Code = "%modern
+%requires HttpClientIo
+%requires RestClientIo
+string sub request(HttpClientConnectionManager m, string url, string path, bool wait) {
+    try {
+        hash<auto> r = wait ? m.request(url, \"GET\", path) : m.requestAsync(url, \"GET\", path).get();
+        return r.status_code.toString();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+string sub rest(RestClientIo c) {
+    try {
+        return c.restGet(\"/x\").status_code.toString();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+HttpClientConnectionManager sub create_own(string url) {
+    return RestClientIo::buildConnectionManager({\"url\": url}, HttpClientCreatorProof::get(url));
+}
+HttpClientConnectionManager sub create(hash<auto> opts, HttpClientCreatorProof proof) {
+    return RestClientIo::buildConnectionManager(opts, proof);
+}
+string sub build(string url, hash<auto> opts, *HttpClientCreatorProof proof) {
+    try {
+        HttpClientConnectionManager m = proof
+            ? RestClientIo::buildConnectionManager(opts, proof)
+            : RestClientIo::buildConnectionManager(opts);
+        on_exit m.closeAll();
+        return request(m, url, \"/x\", True);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+
+        const OriginRefused = "^PERMISSION-DENIED: .*it does not create connections to http://";
+        const ProxyRefused = "^PERMISSION-DENIED: .*through another proxy than the client's";
+        const CaRefused = "^PERMISSION-DENIED: .*with other CA certificate locations";
+
+        HttpServer server;
+        TargetHandler handler();
+        TestSocketDir tmp;
+
+        #! the target of the proof, and another origin; the same server listens on both
+        string own;
+        string other;
+        #! the same for UNIX domain sockets
+        string own_socket;
+        string other_socket;
+
+        #! the proxy of the proof, and another one
+        TestConnectProxy proxy;
+        TestConnectProxy other_proxy;
+        string proxy_url;
+        string other_proxy_url;
+
+        #! a file with a CA certificate, and another one
+        string ca_file;
+        string other_ca_file;
+    }
+
+    constructor() : Test("ConnectionManagerCreatorProof", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            addTestCase("origin, " + mode, \originTest(), mode);
+            addTestCase("UNIX domain socket, " + mode, \socketTest(), mode);
+            addTestCase("proxy, " + mode, \proxyTest(), mode);
+            addTestCase("CA locations, " + mode, \caTest(), mode);
+            addTestCase("a sandbox that allows the network, " + mode, \sandboxTest(), mode);
+            addTestCase("a manager without a proof, " + mode, \noProofTest(), mode);
+            addTestCase("a client with the manager, " + mode, \clientTest(), mode);
+            addTestCase("restricted code creates the manager, " + mode, \restrictedCreatorTest(), mode);
+        }
+        addTestCase("code that is not restricted", \unrestrictedTest());
+        addTestCase("the argument", \argumentTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TestSocketDir();
+        server = new HttpServer(<HttpServerOptionInfo>{"enable_h3": False});
+        server.setDefaultHandler("target", handler);
+        own = "http://127.0.0.1:" + startListener("127.0.0.1").port;
+        other = "http://127.0.0.1:" + startListener("127.0.0.1").port;
+        own_socket = addSocket("own.sock");
+        other_socket = addSocket("other.sock");
+        server.waitForAsyncIo();
+        proxy = new TestConnectProxy();
+        proxy_url = "http://127.0.0.1:" + proxy.getPort();
+        other_proxy = new TestConnectProxy();
+        other_proxy_url = "http://127.0.0.1:" + other_proxy.getPort();
+
+        ca_file = tmp.path + "/ca.pem";
+        other_ca_file = tmp.path + "/other-ca.pem";
+        foreach string file in ((ca_file, other_ca_file)) {
+            File f();
+            f.open2(file, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write(TestCertificates::CertPem);
+        }
+    }
+
+    globalTearDown() {
+        if (proxy) {
+            proxy.shutdown();
+        }
+        if (other_proxy) {
+            other_proxy.shutdown();
+        }
+        if (server) {
+            server.stop();
+            delete server;
+        }
+        delete tmp;
+    }
+
+    private hash<auto> startListener(string node) {
+        return server.addListener(<HttpListenerOptionInfo>{"node": node, "service": 0});
+    }
+
+    private string addSocket(string name) {
+        string path = tmp.path + "/" + name;
+        server.addListener(<HttpListenerOptionInfo>{"node": path});
+        return "http://socket=" + encode_url(path, True);
+    }
+
+    #! Returns a Program that is restricted from the network
+    private static Program getProgram(string mode) {
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "restricted-" + mode);
+        return p;
+    }
+
+    #! Returns a Program that no parse option restricts, with a sandbox that allows connections to both origins
+    private Program getSandboxedProgram(string mode) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        map sm.addNetworkAllowedPort(parse_url($1).port), (own, other);
+        p.setSandboxManager(sm);
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "sandboxed-" + mode);
+        return p;
+    }
+
+    #! Returns a manager with a proof for the target and the options in \a proof_opts
+    private static HttpClientConnectionManager getManager(string url, *hash<auto> opts, *hash<auto> proof_opts) {
+        return RestClientIo::buildConnectionManager({"url": url} + opts, HttpClientCreatorProof::get(url, proof_opts));
+    }
+
+    #! Makes the request synchronously and asynchronously, each with a manager of its own: a pooled connection is reused
+    /** @return the results that are not the expected ones: a case compares them all at once, so that one wrong result
+        does not hide the others
+    */
+    private list<string> check(Program p, string expected, string label, string target, string url,
+            *hash<auto> opts, *hash<auto> proof_opts, string path = "/x") {
+        list<string> wrong = ();
+        foreach bool wait in (True, False) {
+            HttpClientConnectionManager m = getManager(target, opts, proof_opts);
+            on_exit m.closeAll();
+            string result = p.callFunction("request", m, url, path, wait);
+            if (!result.regex(expected)) {
+                wrong += sprintf("%s, %s: %s", label, wait ? "synchronous" : "asynchronous", result);
+            }
+        }
+        return wrong;
+    }
+
+    originTest(string mode) {
+        Program p = getProgram(mode);
+        list<string> wrong = ();
+        wrong += check(p, "^200$", "the origin of the proof", own, own);
+        wrong += check(p, OriginRefused, "another origin", own, other);
+        handler.location = own + "/x";
+        wrong += check(p, "^200$", "a redirect to the origin of the proof", own, own, NOTHING, NOTHING, "/redirect");
+        handler.location = other + "/x";
+        wrong += check(p, OriginRefused, "a redirect to another origin", own, own, NOTHING, NOTHING, "/redirect");
+        assertEq((), wrong);
+    }
+
+    socketTest(string mode) {
+        Program p = getProgram(mode);
+        list<string> wrong = ();
+        wrong += check(p, "^200$", "the socket of the proof", own_socket, own_socket);
+        wrong += check(p, OriginRefused, "another socket", own_socket, other_socket);
+        wrong += check(p, OriginRefused, "an address instead of the socket", own_socket, own);
+        wrong += check(p, OriginRefused, "a socket instead of the address", own, own_socket);
+        assertEq((), wrong);
+    }
+
+    proxyTest(string mode) {
+        Program p = getProgram(mode);
+        list<string> wrong = ();
+        int count = proxy.getRequests().size();
+        int other_count = other_proxy.getRequests().size();
+        wrong += check(p, "^200$", "the proxy of the proof", own, own, {"proxy": proxy_url}, {"proxy": proxy_url});
+        int allowed_count = proxy.getRequests().size() - count;
+        wrong += check(p, ProxyRefused, "another proxy", own, own, {"proxy": other_proxy_url}, {"proxy": proxy_url});
+        wrong += check(p, ProxyRefused, "a proxy that the proof does not have", own, own,
+            {"proxy": other_proxy_url});
+        wrong += check(p, ProxyRefused, "without the proxy of the proof", own, own, NOTHING, {"proxy": proxy_url});
+        assertEq((), wrong);
+        assertEq(2, allowed_count, "both allowed requests went through the proxy of the proof");
+        assertEq(other_count, other_proxy.getRequests().size(), "no refused request reached the other proxy");
+    }
+
+    caTest(string mode) {
+        Program p = getProgram(mode);
+        list<string> wrong = ();
+        foreach hash<auto> i in ({"ssl_ca_file": (ca_file, other_ca_file), "ssl_ca_path": (tmp.path, "/")}
+            .pairIterator()) {
+            hash<auto> opts = {i.key: i.value[0]};
+            wrong += check(p, "^200$", "the " + i.key + " of the proof", own, own, opts, opts);
+            wrong += check(p, CaRefused, "another " + i.key, own, own, {i.key: i.value[1]}, opts);
+            wrong += check(p, CaRefused, "a " + i.key + " that the proof does not have", own, own, opts);
+        }
+        assertEq((), wrong);
+    }
+
+    #! Code that a sandbox restricts is bound if another Program took the proof, also if the sandbox allows the network
+    sandboxTest(string mode) {
+        list<string> wrong = ();
+        Program p = getSandboxedProgram(mode);
+        wrong += check(p, "^200$", "the origin of the host's proof", own, own);
+        wrong += check(p, OriginRefused, "another origin than the host's proof", own, other);
+
+        # the sandbox itself allows the other origin: the Program that took the proof is not bound to its origin, but an
+        # I/O thread does not act for it, so it follows no redirect to another origin (see HttpClientRequestScope)
+        handler.location = other + "/x";
+        wrong += checkOwn(p, p, "^200$", "the owner", other, "/x", True);
+        wrong += checkOwn(p, p, "^200$", "the owner, a redirect", own, "/redirect", True);
+        wrong += checkOwn(p, p, OriginRefused, "the owner, a redirect", own, "/redirect", False);
+        # another Program is always bound
+        Program borrower = getSandboxedProgram(mode);
+        foreach bool wait in (True, False) {
+            wrong += checkOwn(p, borrower, OriginRefused, "a borrower", other, "/x", wait);
+            wrong += checkOwn(p, borrower, OriginRefused, "a borrower, a redirect", own, "/redirect", wait);
+        }
+        assertEq((), wrong);
+    }
+
+    #! Makes a request with a new manager that \a owner creates with a proof that it took itself
+    /** @return the result, if it is not the expected one
+    */
+    private list<string> checkOwn(Program owner, Program user, string expected, string label, string url, string path,
+            bool wait) {
+        HttpClientConnectionManager m = owner.callFunction("create_own", own);
+        on_exit m.closeAll();
+        string result = user.callFunction("request", m, url, path, wait);
+        return result.regex(expected)
+            ? ()
+            : (sprintf("%s, %s: %s", label, wait ? "synchronous" : "asynchronous", result),);
+    }
+
+    #! Without a proof, the method works as before: the manager is not bound
+    noProofTest(string mode) {
+        Program p = getProgram(mode);
+        foreach bool wait in (True, False) {
+            HttpClientConnectionManager m = RestClientIo::buildConnectionManager({"url": own});
+            on_exit m.closeAll();
+            assertEq("200", p.callFunction("request", m, own, "/x", wait));
+            assertEq("200", p.callFunction("request", m, other, "/x", wait));
+        }
+    }
+
+    #! The clients that share the manager are bound by it, as in the example of the method's documentation
+    clientTest(string mode) {
+        Program p = getProgram(mode);
+        hash<auto> opts = {"url": own, "proxy": proxy_url};
+        HttpClientCreatorProof proof = HttpClientCreatorProof::get(opts.url, opts);
+        HttpClientConnectionManager m = RestClientIo::buildConnectionManager(opts, proof);
+        on_exit m.closeAll();
+        RestClientIo client(opts, m);
+        assertEq("200", p.callFunction("rest", client), "a client of the proof's origin");
+        RestClientIo other_client(opts + {"url": other}, m);
+        assertRegex(OriginRefused, p.callFunction("rest", other_client), "a client of another origin");
+        string result;
+        try {
+            result = other_client.restGet("/x").status_code.toString();
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err + ": " + ex.desc;
+        }
+        assertEq("200", result, "code that is not restricted uses the same client");
+    }
+
+    #! Restricted code cannot create a manager without a proof; one that it creates with a proof is bound
+    restrictedCreatorTest(string mode) {
+        Program p = getProgram(mode);
+        assertRegex("^PERMISSION-DENIED: ", p.callFunction("build", own, {"url": own}), "without a proof");
+        HttpClientCreatorProof proof = HttpClientCreatorProof::get(own);
+        assertEq("200", p.callFunction("build", own, {"url": own}, proof), "the origin of the proof");
+        assertRegex(OriginRefused, p.callFunction("build", other, {"url": other}, proof),
+            "the URL in the options does not change the target");
+        assertRegex(ProxyRefused, p.callFunction("build", own, {"url": own, "proxy": proxy_url}, proof), "a proxy");
+        assertRegex("^PERMISSION-DENIED: .*did not give these CA certificate locations",
+            p.callFunction("build", own, {"url": own, "ssl_ca_file": ca_file}, proof), "a CA file");
+        HttpClientConnectionManager m = p.callFunction("create", {"url": own}, proof);
+        on_exit m.closeAll();
+        assertEq(200, m.request(own, "GET", "/x").status_code, "the host uses the manager for the proof's origin");
+        assertThrows("PERMISSION-DENIED", \m.request(), (other, "GET", "/x"), "the manager is bound for the host too");
+    }
+
+    #! The proof binds only restricted code
+    unrestrictedTest() {
+        list<string> wrong = ();
+        foreach bool wait in (True, False) {
+            foreach hash<auto> i in ({
+                "another origin": {"url": other},
+                "another proxy": {"url": own, "proxy": proxy_url},
+                "another CA file": {"url": own, "ssl_ca_file": ca_file},
+                "another socket": {"url": other_socket},
+            }.pairIterator()) {
+                string label = i.key + (wait ? ", synchronous" : ", asynchronous");
+                try {
+                    HttpClientConnectionManager m = getManager(own, i.value);
+                    on_exit m.closeAll();
+                    hash<auto> r = wait
+                        ? m.request(i.value.url, "GET", "/x")
+                        : m.requestAsync(i.value.url, "GET", "/x").get();
+                    if (r.status_code != 200) {
+                        wrong += sprintf("%s: %d", label, r.status_code);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    wrong += sprintf("%s: %s: %s", label, ex.err, ex.desc);
+                }
+            }
+        }
+        assertEq((), wrong);
+    }
+
+    argumentTest() {
+        HttpClientConnectionManager m = RestClientIo::buildConnectionManager({"url": own}, NOTHING);
+        on_exit m.closeAll();
+        assertEq(200, m.request(own, "GET", "/x").status_code, "no value is as without the argument");
+        Program p = getProgram("ir");
+        assertEq("200", p.callFunction("request", m, other, "/x", True), "the manager is not bound");
+        # arguments that match no variant (see the section on overloading in the language reference)
+        object no_proof = new Mutex();
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            call_static_method_args("RestClientIo", "buildConnectionManager", ({"url": own}, no_proof));
+        });
+    }
+}

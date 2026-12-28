@@ -9,6 +9,13 @@ const PgmOpts = PO_MODERN | PO_NO_USER_API | PO_NO_CHILD_PO_RESTRICTIONS;
 
 #! the declarations of two classes MTP::Foo that differ only in one declared type (qore#7457)
 const Pairs = (
+    {"label": "declared constant type", "a": "public { const int K = 1; }",
+        "b": "public { const softint K = 1; }"},
+    {"label": "constant initializer kind", "a": "public { const K = 1; }",
+        "b": "public { const K = True; }"},
+    {"label": "constant type alias", "decls": "namespace N1 { class X {} } namespace N2 { class X {} }",
+        "da": "typedef Alias = N1::X;", "db": "typedef Alias = N2::X;",
+        "a": "public { const *Alias K = NOTHING; }", "b": "public { const *Alias K = NOTHING; }"},
     {"label": "list<int> vs hash<string, int> member", "a": "public { list<int> v; }",
         "b": "public { hash<string, int> v; }"},
     {"label": "list<int> vs list<string> member", "a": "public { list<int> v; }", "b": "public { list<string> v; }"},
@@ -60,9 +67,10 @@ string sub pass(Program p, object o) {
 
 sub check_pairs() {
     foreach hash<auto> pair in (Pairs) {
-        Program a = parse_program(pair_source(pair, pair.ia, pair.a), "A");
-        Program b = parse_program(pair_source(pair, pair.ib, pair.b), "B");
-        Program a2 = parse_program(pair_source(pair, pair.ia, pair.a), "A2");
+        string src_a = (pair.da ?? "") + pair_source(pair, pair.ia, pair.a);
+        Program a = parse_program(src_a, "A");
+        Program b = parse_program((pair.db ?? "") + pair_source(pair, pair.ib, pair.b), "B");
+        Program a2 = parse_program(src_a, "A2");
         object o = a.callFunction("make");
         printf("%s: other declaration: %s\n", pair.label, pass(b, o));
         printf("%s: same declaration: %s\n", pair.label, pass(a2, o));
@@ -110,7 +118,10 @@ bool sub same_hash(Program p, string path) {
 #! the classes of this program (compiled by qcc in an executable or a module) are those of the same source parsed at
 #! run time
 sub check_same_source(string dir) {
-    string src = ReadOnlyFile::readTextFile(dir + "/classes.ql")
+    string src = "const Earlier = MTC::Values::K + MTC::Values::Typed;\n"
+        + ReadOnlyFile::readTextFile(dir + "/classes.ql")
+        + "int sub take_values(MTC::Values v) { return Earlier; } "
+        + "int sub take_child(MTC::Child c) { return Earlier; } "
         + "string sub take(MTC::Full f) { return \"accepted \" + f.count(); } "
         + "string sub take_later(MTC::Later l) { return \"accepted\"; } "
         + "string sub take_derived(MTC::Derived d) { return \"accepted\"; } "
@@ -119,10 +130,13 @@ sub check_same_source(string dir) {
         # debug-builtin-guard: only same_hash() calls sig_hash(), after its exists_function("dbg_class_signature") test
         + "*string sub sig_hash(string path) { return call_function(\"dbg_class_signature\", path).hash; }";
     Program p = parse_program(src, "classes.ql");
-    foreach string path in (("MTC::Full", "MTC::Many", "MTC::Later", "MTC::Base", "MTC::Derived")) {
+    foreach string path in (("MTC::Full", "MTC::Many", "MTC::Later", "MTC::Base", "MTC::Derived",
+            "MTC::Values", "MTC::Child")) {
         printf("the signature hash of %s in a runtime parse: %s\n", path, same_hash(p, path) ? "same" : "different");
     }
     printf("this program's Many in a runtime parse: %s\n", p.callFunction("take_many", new MTC::Many()));
+    printf("Values and Child after early reads: %d %d\n", p.callFunction("take_values", new MTC::Values()),
+        p.callFunction("take_child", new MTC::Child()));
     MTC::Full f();
     f.li = (1, 2, 3);
     printf("this program's Full in a runtime parse: %s\n", p.callFunction("take", f));

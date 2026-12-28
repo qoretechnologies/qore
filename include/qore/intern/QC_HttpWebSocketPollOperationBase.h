@@ -165,6 +165,15 @@ public:
     //! How long a close started by the server waits for the client's close frame by default (milliseconds)
     static constexpr int64 DefaultCloseTimeoutMs = 5000;
 
+    //! The operation stops receiving when this much received data waits to be processed (bytes)
+    static constexpr int64 ReceiveStopBytes = 256 * 1024;
+    //! The operation goes on receiving when less than this waits (bytes)
+    static constexpr int64 ReceiveResumeBytes = ReceiveStopBytes / 2;
+    //! What each received frame that waits counts in addition to its data (bytes), so that empty messages are bounded
+    //! too: its hash, with its keys and values, and its queue entry take about 1040 bytes (measured in a debug build on
+    //! x86_64); the same as what a waiting message of an HTTP/2 or HTTP/3 stream counts with
+    static constexpr int64 ReceiveFrameBytes = 1280;
+
     //! WebSocket connection states
     enum class WsState {
         CONNECTED,  //!< WebSocket connection is active
@@ -230,7 +239,8 @@ public:
     }
 
     //! Returns the size in bytes of the frames currently queued for sending, control frames included
-    /** The data that was taken from the queue for the current write is not included, as in getSendQueueSize()
+    /** The data that was taken from the queue for the current write is not included, as in getSendQueueSize(), and
+        neither are the automatic answer to a PING and those of an I/O-thread frame handler
     */
     DLLLOCAL int64 getSendQueueBytes() const {
         return send_queue_bytes.load(std::memory_order_relaxed);
@@ -295,6 +305,8 @@ public:
     //! Returns the next received frame from recv_queue (non-blocking)
     /** @param xsink exception sink
         @return the frame hash or QoreValue() if none available
+
+        Wakes the I/O thread if the operation stopped receiving and can go on (see @ref recv_stopped)
     */
     DLLLOCAL QoreValue getReceivedFrame(ExceptionSink* xsink);
 
@@ -480,6 +492,17 @@ public:
     //! gives the values of the operation (qore#9732)
     DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
+#ifdef DEBUG
+    //! Returns the state of the receive limit for dbg_http_ws_receive_state(); can be called from any thread
+    DLLLOCAL QoreHashNode* dbgGetReceiveState(ExceptionSink* xsink) const;
+
+    //! Moves the time of the last receive activity back by the given time, for dbg_http_ws_age_activity()
+    DLLLOCAL void dbgAgeActivity(int64 ms) {
+        AutoLocker al(m);
+        last_recv_activity_ms -= ms;
+    }
+#endif
+
 protected:
     DLLLOCAL const char* getStateImpl() const override;
 
@@ -504,6 +527,24 @@ private:
     Queue* send_queue;                      //!< ref'd, for dequeuing frames to send
     QoreObject* send_queue_obj;             //!< ref'd QoreObject wrapping send_queue (for DGC)
     std::atomic<int64> send_queue_bytes{0}; //!< the size in bytes of the frames in send_queue
+    //! what the frames in recv_queue count (see receivedFrameBytes())
+    std::atomic<int64> recv_queue_bytes{0};
+    //! True while the operation decodes no more frames, and reads no more data, as enough waits to be processed
+    /** Only the thread that drives the operation sets and clears it.  It is set before the size of the waiting data
+        is read again, and getReceivedFrame() reads it after it has subtracted the frame taken: either the driving
+        thread sees that enough was taken, or the thread that took it sees that a wake is needed.  Both accesses are
+        sequentially consistent for that.
+    */
+    std::atomic<bool> recv_stopped{false};
+    //! True once the connection has ended: what was received is then decoded whatever waits
+    bool recv_ended = false;
+#ifdef DEBUG
+    std::atomic<int64> dbg_recv_queue_max{0};   //!< the highest value of recv_queue_bytes
+    std::atomic<int64> dbg_answers_max{0};      //!< the highest size of the waiting answers
+    std::atomic<int64> dbg_recv_stops{0};       //!< how often the operation stopped receiving
+    std::atomic<int64> dbg_recv_resumes{0};     //!< how often it went on
+    std::atomic<int64> dbg_steps{0};            //!< the steps of the operation
+#endif
 
     WebSocketFrameDecoder decoder;          //!< stateful frame decoder
     WebSocketFrameReassembler reassembler;  //!< fragment reassembler
@@ -511,7 +552,8 @@ private:
     //! as they arrive (issue #5861)
     size_t fragment_bytes = 0;
 
-    //! the bytes still to discard of a frame rejected on its header (issue #5878)
+    //! the bytes still to discard of a frame rejected on its header (issue #5878); the maximum value discards all that
+    //! arrives, after a protocol error or the client's close frame
     uint64_t skip_bytes = 0;
 
     //! set when the peer sent a frame that is a protocol error: once the close frame is written, the connection ends
@@ -534,24 +576,41 @@ private:
     */
     DLLLOCAL void failConnection(uint16_t code, const char* reason, const char* desc, ExceptionSink* xsink);
 
-    //! Ends the operation for a lost connection: with 1006, or with the protocol error that the server closed for
-    /** After a protocol error of the client, the connection is reported closed with it, also when the client closes
-        the connection before the server's close frame is written (issue #5878)
-    */
     //! Sets the close reason; the caller holds @ref m
     /** @param reason the reason, which can contain NUL characters (from a close frame)
     */
     DLLLOCAL void setCloseReason(const std::string& reason);
 
-    DLLLOCAL void setConnectionLost() {
-        if (protocol_failed) {
-            setClosed(WSCC_ProtocolError, protocol_reason.c_str());
-        } else {
-            setClosed(1006, "Connection lost");
-        }
+    //! Ends the operation for a lost connection: with 1006, or with the protocol error that the server closed for
+    /** After a protocol error of the client, the connection is reported closed with it, also when the client closes
+        the connection before the server's close frame is written (issue #5878).  What was received and not decoded
+        yet is delivered first; a close frame in it gives the close code and reason.
+    */
+    DLLLOCAL void setConnectionLost();
+
+    //! Returns what a received frame counts while it waits in recv_queue
+    DLLLOCAL static int64 receivedFrameBytes(const QoreHashNode& frame);
+
+    //! Adds a received frame to recv_queue and its size to recv_queue_bytes; takes the reference
+    DLLLOCAL void pushReceived(QoreHashNode* frame, ExceptionSink* xsink);
+
+    //! Returns the size of the data received that waits: for the connection's code, or as answers for the peer
+    /** The answers of an I/O-thread frame handler wait in pending_send while a send is active; without one, they
+        are sent in the same step
+    */
+    DLLLOCAL int64 getWaitingBytes() const {
+        return recv_queue_bytes.load() + (send_op && *pending_send ? static_cast<int64>(pending_send->size()) : 0);
     }
 
-    //! Appends received data to the decoder, after discarding the rest of a frame rejected on its header
+    //! Decides whether the operation goes on receiving, and sets @ref recv_stopped; the caller holds @ref m
+    /** @return true if no more frames may be decoded now
+    */
+    DLLLOCAL bool checkReceiveStop();
+
+    //! Decodes what is left in the decoder before the operation ends, if it had stopped receiving
+    DLLLOCAL void decodeRest();
+
+    //! Appends received data to the decoder, after discarding what @ref skip_bytes asks for
     DLLLOCAL void feedDecoder(const void* data, size_t len);
 
     //! Rejects the next frame on its header (issue #5878)
@@ -687,9 +746,16 @@ private:
     */
     SimpleRefHolder<BinaryNode> pending_send;
 
-    //! Process all complete frames in the decoder buffer
+    //! The encoded PONG frame for the last PING received while a write is active; guarded by @ref m
+    /** Only the most recent of the PINGs received during a write is answered (RFC 6455 section 5.5.3); without an
+        active write, each PING is answered in the step that received it
+    */
+    SimpleRefHolder<BinaryNode> pending_pong;
+
+    //! Process the complete frames in the decoder buffer
     /** Decodes frames, handles control frames (ping/pong/close),
-        pushes data frames to recv_queue.
+        pushes data frames to recv_queue.  Stops when enough data waits to be processed (see checkReceiveStop());
+        the rest stays in the decoder.
         @param xsink exception sink
     */
     DLLLOCAL void processDecodedFrames(ExceptionSink* xsink);
@@ -699,6 +765,9 @@ private:
         @param xsink exception sink
     */
     DLLLOCAL void handleFrame(const WsFrame& frame, ExceptionSink* xsink);
+
+    //! Sends or keeps the answer to a PING; takes the reference
+    DLLLOCAL void answerPing(BinaryNode* pong);
 
     //! Pushes a frame info hash to recv_queue
     /** @param type frame type string ("text", "binary", "ping", "pong", "close")

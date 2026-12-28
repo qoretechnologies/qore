@@ -145,6 +145,7 @@
 #include <qore/intern/BreakStatement.h>
 #include <qore/intern/ContinueStatement.h>
 #include <qore/intern/SwitchStatement.h>
+#include <qore/intern/qore_aot_deps.h>
 #include <qore/intern/CaseNodeWithOperator.h>
 #include <qore/intern/CaseNodeRegex.h>
 #include <qore/intern/TryStatement.h>
@@ -4470,11 +4471,11 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             }
         }
         // Check if case value is an integer constant
-        if (node->val.getType() != NT_INT) {
+        if (node->getValue().getType() != NT_INT) {
             use_switch_int = false;
             break;
         }
-        int_cases.push_back({node->val.getAsBigInt(), cases[i].block});
+        int_cases.push_back({node->getValue().getAsBigInt(), cases[i].block});
     }
 
     // Use SwitchInt if all conditions are met
@@ -4578,11 +4579,11 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             break;
         }
         // Check if case value is a string constant
-        if (node->val.getType() != NT_STRING) {
+        if (node->getValue().getType() != NT_STRING) {
             use_switch_string = false;
             break;
         }
-        QoreStringValueHelper str(node->val);
+        QoreStringValueHelper str(node->getValue());
         // the lookup treats a case's bytes as ASCII characters, so a case in an encoding in which they are other
         // characters (such as UTF-7 "+-" for "+", or ISO646-FR 0x5c for U+00E7) is in the comparison chain
         if (!qore_encoding_private::get(*str->getEncoding())->isAsciiIdentical() || !str->isDataAscii()
@@ -4664,7 +4665,8 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
                 inst->exception_target = exception_stack.back();
             }
             match_value = inst->result;
-        } else if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node)) {
+        } else if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node);
+                op_case && (!node->hasPendingValue() || qore_aot_is_compiler_process())) {
             // the case matches when value OP x is true as the condition of an if statement: its comparison is
             // lowered as the condition of an if statement, with the switch value as its left operand (qore#6252)
             const QoreValue& cmp = op_case->getComparison();
@@ -4705,7 +4707,9 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             }
         } else {
             // Use SwitchCaseMatch which calls CaseNode::matches(),
-            // matching the AST switch statement behavior.
+            // matching the AST switch statement behavior.  This is also a case with an operator in code that is
+            // lowered before the commit has computed the value of the case: matches() computes it once.  The code
+            // that qcc writes has no case node, so it has the comparison with the expression
             auto* inst = builder.createSwitchCaseMatch(node, switch_val, node->loc);
             if (!exception_stack.empty()) {
                 inst->exception_target = exception_stack.back();
@@ -8807,7 +8811,9 @@ static bool isConstKeyHashSubscript(const std::unordered_set<const LocalVar*>& e
     // Object-typed containers (e.g., `self`) require the lvalue path for correct
     // member type-aware initialization (NOTHING → typed list/hash) via evalPlusEquals.
     // The load-compute-store pattern in emitHashKeyCompoundOp cannot handle this.
-    if (lv && QoreTypeInfo::getUniqueReturnClass(lv->getTypeInfo()) != nullptr) {
+    // Selecting a union member for a newly created hash needs the structured lvalue path (qore#10310).
+    if (lv && (QoreTypeInfo::getUnionType(lv->getTypeInfo())
+            || QoreTypeInfo::getUniqueReturnClass(lv->getTypeInfo()))) {
         return false;
     }
     // the variable of a foreach loop can hold a weak reference, which a store changes through the variable itself,
@@ -8851,7 +8857,9 @@ static bool isDynamicKeyHashSubscript(const std::unordered_set<const LocalVar*>&
     if (qore_ir_local_may_hold_reference(lv)) {
         return false;
     }
-    if (lv && QoreTypeInfo::getUniqueReturnClass(lv->getTypeInfo()) != nullptr) {
+    // Selecting a union member for a newly created hash needs the structured lvalue path (qore#10310).
+    if (lv && (QoreTypeInfo::getUnionType(lv->getTypeInfo())
+            || QoreTypeInfo::getUniqueReturnClass(lv->getTypeInfo()))) {
         return false;
     }
     // the variable of a foreach loop can hold a weak reference, which a store changes through the variable itself,
@@ -9165,7 +9173,7 @@ static bool isConstIndexListSubscript(const std::unordered_set<const LocalVar*>&
         const QoreTypeInfo* container_ti = reinterpret_cast<const LocalVar*>(vr->ref.id)->getTypeInfo();
         // A union can hold a non-list alternative. Use the same lvalue path as a dynamic index so that
         // the write creates a typed list and restores the old value on failure (qore#9993).
-        if (qore_union_list_member(container_ti)) {
+        if (QoreTypeInfo::getUnionType(container_ti)) {
             return false;
         }
         if (QoreTypeInfo::isType(container_ti, NT_BUFFER)
@@ -9590,6 +9598,13 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
             return QoreIRValue();
         }
         return switch_case_value;
+    }
+    // the right operand of such a comparison whose value the commit computes: its value, or its expression in qcc,
+    // if the value needs a constant that another source file initializes
+    if (expr.hasNode()) {
+        if (auto* n = dynamic_cast<const QoreDeferredCaseValueNode*>(expr.getInternalNode())) {
+            return lowerExpression(n->getValueOrExp(), error);
+        }
     }
     const std::string& registry_error = getIRExprRegistryValidationError();
     if (!registry_error.empty()) {
@@ -12392,6 +12407,21 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
     if (left_var && op->needsReturnValue() && assignmentValueMayBeReference(left_var, right_expr)) {
         left_var = nullptr;
     }
+    // the value of += on an untyped local (auto, any or auto!), which can hold a reference: a read of the local after
+    // the operation would read the referenced lvalue without the locks of the change, and after a destructor that the
+    // change ran (qore#9670).  So the operation gives the value that the local takes: a store converts it for any and
+    // auto! and copies an operand that is a container that a weak reference designates, which the operation makes
+    // instead (QoreIRAddAssignValue).  For any and auto!, it does so also if the value is not used: a list or hash that
+    // the local held keeps its type, which the store cannot tell from the operand's.  The type of an auto! local is
+    // auto with a flag, which only LocalVar::getTypeInfoForLValue() tells from auto
+    QoreIRAddAssignValue add_assign_value = QoreIRAddAssignValue::None;
+    if (left_var && isLocalNonClosureVar(left_var) && !QoreTypeInfo::hasType(left_var->getTypeInfo())) {
+        if (q_type_strips_complex_type(left_var->ref.id->getTypeInfoForLValue())) {
+            add_assign_value = QoreIRAddAssignValue::Stripped;
+        } else if (op->needsReturnValue()) {
+            add_assign_value = QoreIRAddAssignValue::Stored;
+        }
+    }
     // the float local and its proven operand remain: the sum is the float add of the local's value (its type's
     // default value 0.0 if it has none, as below) and the operand converted with getAsFloat()
     const bool native_float_add = float_local && left_var == float_local;
@@ -12537,6 +12567,8 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             && right_analysis.hasFlag(QoreParseAnalysis::NeverNothing)
             && QoreTypeInfo::isType(selectAnalysisType(right_analysis), NT_STRING);
     }
+    // the block that the operation is made in: an operation in a try block ends it (an invoke)
+    QoreIRBasicBlock* op_block = builder.getBlock();
     QoreIRValue result = lowerBinaryOpOrInvoke(opcode, expr, left_value, right, op->loc, error);
     if (!result.isValid()) {
         return QoreIRValue();
@@ -12553,6 +12585,26 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
     }
     if (!storeVarRef(left_var, result, error, "plus-equals", &right_expr)) {
         return QoreIRValue();
+    }
+    if (add_assign_value != QoreIRAddAssignValue::None) {
+        QoreIRInstruction* add = op_block->instructions.back().get();
+        QoreIRInstruction* store = builder.getBlock()->instructions.back().get();
+        if (add == store && op_block->instructions.size() > 1) {
+            // the operation and its store are in the same block
+            add = op_block->instructions[op_block->instructions.size() - 2].get();
+        }
+        const bool paired = add->result.id == result.id && store->opcode == QoreIROpcode::StoreLocal
+            && store->operands.size() == 1 && store->operands[0].id == result.id;
+        assert(paired);
+        // a release build makes an operation of another form without the marks: its store converts or copies the value
+        // as any other store, and the value of the += is read from the local again below
+        if (paired) {
+            add->add_assign_value = add_assign_value;
+            store->add_assign_value = add_assign_value;
+            if (op->needsReturnValue()) {
+                return result;
+            }
+        }
     }
     return compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
         "plus-equals result");
@@ -15215,7 +15267,7 @@ static bool qore_ir_stmt_may_write_locals(const AbstractStatement* stmt, const q
             return true;
         }
         for (const CaseNode* c = s->getCases(); c; c = c->next) {
-            if (qore_ir_expr_may_write_locals(c->val, locals) || qore_ir_block_may_write_locals(c->code, locals)) {
+            if (qore_ir_expr_may_write_locals(c->getValue(), locals) || qore_ir_block_may_write_locals(c->code, locals)) {
                 return true;
             }
         }

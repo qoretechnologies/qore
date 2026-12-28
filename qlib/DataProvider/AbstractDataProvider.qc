@@ -2452,7 +2452,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         #! Generic record search options; see details below
         /** Each record-based data provider should support the following search options:
             - \c columns: a list of one or more field names; allows a subset of fields to be output in searches
-            - \c limit: the maximum number of records to return
+            - \c limit: the maximum number of records to return; zero returns no records without sending a query
             - \c max_records: the maximum number of records to return or to affect; if more records are returned
               or affected, the operation results in an error; for data provider supporting transactions; this will
               normally result in a transaction rollback if a transaction is in progress
@@ -3199,7 +3199,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> searchFirstRecord(hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        *hash<auto> rv = searchFirstRecordImpl(processSearchParameters(where_cond, search_options), search_options);
+        *hash<auto> rv = search_options.limit === 0 ? NOTHING
+            : searchFirstRecordImpl(processSearchParameters(where_cond, search_options), search_options);
         if (!rv && search_options.requires_result) {
             error("NO-DATA", "No record found for search: %y", where_cond);
         }
@@ -3216,7 +3217,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> searchFirstRecord(hash<auto> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        *hash<auto> rv = searchFirstRecordImpl(getSearchExpression(where_cond, search_options), search_options);
+        *hash<auto> rv = search_options.limit === 0 ? NOTHING
+            : searchFirstRecordImpl(getSearchExpression(where_cond, search_options), search_options);
         if (!rv && search_options.requires_result) {
             error("NO-DATA", "No record found for search: %y", where_cond);
         }
@@ -3263,7 +3265,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> searchSingleRecord(hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        *hash<auto> rv = searchSingleRecordImpl(processSearchParameters(where_cond, search_options), search_options);
+        *hash<auto> rv = search_options.limit === 0 ? NOTHING
+            : searchSingleRecordImpl(processSearchParameters(where_cond, search_options), search_options);
         if (!rv && search_options.requires_result) {
             error("NO-DATA", "No record found for search: %y", where_cond);
         }
@@ -3281,7 +3284,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> searchSingleRecord(*hash<auto> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        *hash<auto> rv = searchSingleRecordImpl(getSearchExpression(where_cond, search_options), search_options);
+        *hash<auto> rv = search_options.limit === 0 ? NOTHING
+            : searchSingleRecordImpl(getSearchExpression(where_cond, search_options), search_options);
         if (!rv && search_options.requires_result) {
             error("NO-DATA", "No record found for search: %y", where_cond);
         }
@@ -3365,6 +3369,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 block_size);
         }
         search_options = validateSearchOptions(search_options);
+        if (search_options.limit === 0) {
+            return new DefaultBulkRecordInterface(block_size, emptySearch(search_options),
+                search_options.requires_result, search_options.max_records, 0);
+        }
         # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
         return searchRecordsBulkImpl(block_size, processSearchParameters(where_cond, search_options)
             ?? getSearchExpression(NOTHING, search_options), search_options);
@@ -3388,6 +3396,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 block_size);
         }
         search_options = validateSearchOptions(search_options);
+        if (search_options.limit === 0) {
+            return new DefaultBulkRecordInterface(block_size, emptySearch(search_options),
+                search_options.requires_result, search_options.max_records, 0);
+        }
         return searchRecordsBulkImpl(block_size, getSearchExpression(where_cond, search_options), search_options);
     }
 
@@ -3427,6 +3439,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
+        if (search_options.limit === 0) {
+            return emptySearch(search_options);
+        }
         # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
         return searchRecordsImpl(processSearchParameters(where_cond, search_options)
             ?? getSearchExpression(NOTHING, search_options), search_options);
@@ -3441,6 +3456,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     AbstractDataProviderRecordIterator searchRecords(*hash<auto> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
+        if (search_options.limit === 0) {
+            return emptySearch(search_options);
+        }
         return searchRecordsImpl(getSearchExpression(where_cond, search_options), search_options);
     }
 
@@ -8304,6 +8322,11 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     */
     private *hash<auto> validateSearchOptions(*hash<auto> search_options) {
         return checkOptions("SEARCH-OPTION-ERROR", getSearchOptions(), search_options);
+    }
+
+    # A provider may treat zero as unlimited. Keep the empty result and requires_result handling local (#10203).
+    private:internal AbstractDataProviderRecordIterator emptySearch(hash<auto> search_options) {
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
     }
 
     #! validates request options
