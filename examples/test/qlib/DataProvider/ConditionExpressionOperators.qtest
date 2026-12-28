@@ -1,0 +1,258 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# tests the operators that only an expression can have in the condition of an update or a delete, and "like" in every
+# place that evaluates it in memory
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires i18n
+
+%try-module dataframe
+%define NoDataFrame
+%endtry
+
+%exec-class ConditionExpressionOperatorsTest
+
+public class ConditionExpressionOperatorsTest inherits QUnit::Test {
+    private {
+        #! the texts and the records with them; the last record has no value, and the one before it no key
+        const Texts = ("Alpha", "beta", "alphabet", "a\nb", "beta\n", "", "10%");
+
+        #! a text, a pattern for "like", if the text fits, and if the case is ignored
+        const LikeLineEndRows = (
+            ("abc", "abc", True),
+            ("abc\n", "abc", False),
+            ("abc\r\n", "abc", False),
+            ("abc\n", "%c", False),
+            ("abc\n", "abc%", True),
+            ("abc\n", "abc_", True),
+            ("a\nc", "a%c", True),
+            ("a\nc", "a_c", True),
+        );
+        const LikeRows = (
+            ("", "", True),
+            ("", "%", True),
+            ("", "_", False),
+            ("ab", "a%%b", True),
+            # characters with a meaning in a regular expression, "*" among them
+            ("a*b", "a*b", True),
+            ("aab", "a*b", False),
+            ("a.b", "a.b", True),
+            ("axb", "a.b", False),
+            ("(a|b)[1]{2}^$\\x+?", "(a|b)[1]{2}^$\\x+?", True),
+            # "0" between two wildcards is a text to find
+            ("abc", "%0%", False),
+            ("a0c", "%0%", True),
+            # the part after the last wildcard is at the end
+            ("foo bar foo", "%foo%foo", True),
+            ("foo", "%foo%foo", False),
+            ("bar bar", "bar%bar", True),
+            ("bar", "bar%bar", False),
+            ("ABC", "a%c", False),
+            ("ABC", "a%c", True, True),
+            # many wildcards and a text that does not match
+            (strmul("x", 2000), "%x%x%x%x%x%y", False),
+            (strmul("x", 2000) + "y", "%x%x%x%x%x%y", True),
+        );
+
+        hash<string, AbstractDataField> record_type;
+        list<hash<auto>> records;
+    }
+
+    constructor() : Test("ConditionExpressionOperatorsTest", "1.0", \ARGV) {
+        addTestCase("like and line ends", \likeLineEndTest());
+        addTestCase("like and wildcards", \likeTest());
+        addTestCase("like in a block of columns", \likeBlockTest());
+        addTestCase("comparisons in updates and deletes", \conditionTest());
+        addTestCase("conditions that are refused", \refusedTest());
+        addTestCase("values of a record that cannot be compared", \recordValueTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        record_type = {
+            "id": new QoreDataField("id", "id", AbstractDataProviderType::get(IntType)),
+            "s": new QoreDataField("s", "s", AbstractDataProviderType::get(StringOrNothingType)),
+            "n": new QoreDataField("n", "n", AbstractDataProviderType::get(IntOrNothingType)),
+            "tags": new QoreDataField("tags", "tags", AbstractDataProviderType::get(AutoListOrNothingType)),
+            "any": new QoreDataField("any", "any", AbstractDataProviderType::get(AutoType)),
+        };
+        records = ();
+        foreach string text in (Texts) {
+            push records, {"id": $# + 1, "s": text, "n": $# * 10};
+        }
+        records += {"id": 8};
+        records += {"id": 9, "s": NULL, "n": NULL};
+    }
+
+    private static hash<DataProviderExpression> exp(string op, string field, *softlist<auto> args) {
+        return <DataProviderExpression>{
+            "exp": op,
+            "args": (<DataProviderFieldReference>{"field": field},) + args,
+        };
+    }
+
+    private static hash<DataProviderExpression> negate(hash<DataProviderExpression> exp) {
+        return <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (exp,)};
+    }
+
+    #! checks if a text fits "like" in each place that evaluates it
+    private checkLike(string text, string pattern, bool fits, bool ignore_case = False) {
+        hash<DataProviderExpression> exp = ConditionExpressionOperatorsTest::exp(DP_OP_LIKE, "s",
+            ignore_case ? (pattern, True) : (pattern,));
+        string label = sprintf("%y like %y%s", text, pattern, ignore_case ? " without case" : "");
+        hash<auto> rec = {"s": text};
+        assertEq(fits, AbstractDataProvider::evalGenericExpression(rec, exp), label);
+        hash<DataProviderExpression> parsed = DataProvider::parseDpqlExpression(
+            DataProvider::serializeDpqlExpression(exp));
+        assertEq(fits, AbstractDataProvider::evalGenericExpression(rec, parsed), label + ": DPQL");
+        assertEq(fits, DataProviderCondition::prepare(exp, record_type).fits(rec), label + ": update");
+        assertEq(!fits, DataProviderCondition::prepare(ConditionExpressionOperatorsTest::negate(exp), record_type)
+            .fits(rec), label + ": update with not");
+        assertEq(!fits, AbstractDataProvider::evalGenericExpression(rec,
+            ConditionExpressionOperatorsTest::negate(exp)), label + ": not");
+
+        QoreFilterRecordsProcessor filter({"where_cond": exp});
+        list<hash<auto>> block_records = (rec,);
+        assertEq(fits ? 1 : 0, (filter.processRecords(block_records) ?? ()).size(), label + ": pipeline");
+    }
+
+    likeLineEndTest() {
+        foreach list<auto> row in (LikeLineEndRows) {
+            checkLike(row[0], row[1], row[2]);
+        }
+        # written as text
+        assertFalse(AbstractDataProvider::evalGenericExpression({"v": "abc\n"},
+            DataProvider::parseDpqlExpression('@v like "abc"')));
+        assertTrue(AbstractDataProvider::evalGenericExpression({"v": "abc\n"},
+            DataProvider::parseDpqlExpression('!(@v like "abc")')));
+        assertTrue(AbstractDataProvider::evalGenericExpression({"v": "abc"},
+            DataProvider::parseDpqlExpression('@v like "abc"')));
+    }
+
+    likeTest() {
+        foreach list<auto> row in (LikeRows) {
+            checkLike(row[0], row[1], row[2], row[3] ?? False);
+        }
+    }
+
+    likeBlockTest() {
+%ifdef NoDataFrame
+        testSkip("the dataframe module is not available");
+%else
+        foreach list<auto> row in (LikeLineEndRows + LikeRows) {
+            hash<DataProviderExpression> exp = ConditionExpressionOperatorsTest::exp(DP_OP_LIKE, "s",
+                row[3] ? (row[1], True) : (row[1],));
+            # "like" as the whole condition and inside of a calculated value
+            hash<DataProviderExpression> value = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ, "args": (exp, True),
+            };
+            foreach hash<DataProviderExpression> cond in ((exp, value)) {
+                ColumnarResult block = ColumnarExpressionFilter::filterBufferColumns(
+                    ColumnarResult::fromColumnHash({"id": (1, 2), "s": (row[0], row[0])}, NOTHING), cond);
+                assertEq(row[2] ? 2 : 0, block.numRows(), sprintf("%y like %y: block %d", row[0], row[1], $#));
+            }
+        }
+%endif
+    }
+
+    conditionTest() {
+        hash<auto> locale = {"locale": "de", "strength": "primary"};
+        # the operator, the field, the values, the records that fit, and those that fit with "not"
+        list<list<auto>> rows = (
+            (DP_OP_NOT_IN, "s", ("beta", "Alpha"), (3, 4, 5, 6, 7), (1, 2)),
+            (DP_OP_NOT_IN, "s", (("beta", "Alpha"),), (3, 4, 5, 6, 7), (1, 2)),
+            (DP_OP_NOT_IN, "n", (0, 20), (2, 4, 5, 6, 7), (1, 3)),
+            (DP_OP_IS_NULL, "s", (), (8, 9), (1, 2, 3, 4, 5, 6, 7)),
+            (DP_OP_IS_NOT_NULL, "s", (), (1, 2, 3, 4, 5, 6, 7), (8, 9)),
+            (DP_OP_IS_NULL, "n", (), (8, 9), (1, 2, 3, 4, 5, 6, 7)),
+            (DP_OP_IS_NULL, "tags", (), (1, 2, 3, 4, 5, 6, 7, 8, 9), ()),
+            (DP_OP_LIKE, "s", ("%bet%",), (2, 3, 5), (1, 4, 6, 7)),
+            (DP_OP_LIKE, "s", ("beta",), (2,), (1, 3, 4, 5, 6, 7)),
+            (DP_OP_LIKE, "s", ("ALPHA%", True), (1, 3), (2, 4, 5, 6, 7)),
+            (DP_OP_STARTS_WITH, "s", ("alpha",), (3,), (1, 2, 4, 5, 6, 7)),
+            (DP_OP_STARTS_WITH, "s", ("alpha", False), (3,), (1, 2, 4, 5, 6, 7)),
+            (DP_OP_STARTS_WITH, "s", ("alpha", True), (1, 3), (2, 4, 5, 6, 7)),
+            (DP_OP_STARTS_WITH, "s", ("alpha", locale), (1, 3), (2, 4, 5, 6, 7)),
+            (DP_OP_STARTS_WITH, "s", (10,), (7,), (1, 2, 3, 4, 5, 6)),
+            (DP_OP_ENDS_WITH, "s", ("beta",), (2,), (1, 3, 4, 5, 6, 7)),
+            (DP_OP_ENDS_WITH, "s", ("ALPHA", True), (1,), (2, 3, 4, 5, 6, 7)),
+            (DP_OP_ENDS_WITH, "s", ("alpha", locale), (1,), (2, 3, 4, 5, 6, 7)),
+            (DP_OP_ENDS_WITH, "s", ("%",), (7,), (1, 2, 3, 4, 5, 6)),
+            (DP_OP_CONTAINS, "s", ("bet",), (2, 3, 5), (1, 4, 6, 7)),
+            (DP_OP_CONTAINS, "s", ("\n",), (4, 5), (1, 2, 3, 6, 7)),
+            (DP_OP_CONTAINS, "s", ("PHA", True), (1, 3), (2, 4, 5, 6, 7)),
+            (DP_OP_CONTAINS, "s", ("PHA", locale), (1, 3), (2, 4, 5, 6, 7)),
+        );
+        foreach list<auto> row in (rows) {
+            hash<DataProviderExpression> exp = ConditionExpressionOperatorsTest::exp(row[0], row[1], row[2]);
+            string label = sprintf("%d: %s %s %y", $#, row[1], row[0], row[2]);
+            foreach hash<string, AbstractDataField> type in ((record_type, {})) {
+                assertEq(row[3], getFits(exp, type), label);
+                assertEq(row[4], getFits(ConditionExpressionOperatorsTest::negate(exp), type), label + ": not");
+            }
+        }
+        # joined with others
+        assertEq((3,), getFits(DataProvider::parseDpqlExpression('@s contains "bet" && @n not in (10, 40)'),
+            record_type));
+        assertEq((1, 8, 9), getFits(DataProvider::parseDpqlExpression('@s like "Al%" || @s == null'), record_type));
+    }
+
+    private list<int> getFits(hash<DataProviderExpression> exp, hash<string, AbstractDataField> type) {
+        DataProviderCondition cond = DataProviderCondition::prepare(exp, type ?: NOTHING);
+        return cast<list<int>>(map $1.id, records, cond.fits($1));
+    }
+
+    refusedTest() {
+        list<list<auto>> rows = (
+            (DP_OP_NOT_IN, "s", (), "list"),
+            (DP_OP_NOT_IN, "s", ("a", NULL), "in"),
+            (DP_OP_NOT_IN, "n", ("many",), "type"),
+            (DP_OP_IS_NULL, "s", ("a",), "takes no value"),
+            (DP_OP_IS_NOT_NULL, "s", (NOTHING,), "takes no value"),
+        );
+        foreach string op in (DP_OP_LIKE, DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS) {
+            rows += ((op, "s", (), "needs a text"),);
+            rows += ((op, "s", (NOTHING,), "valid text"),);
+            rows += ((op, "s", (True,), "valid text"),);
+            rows += ((op, "s", (("a", "b"),), "valid text"),);
+            rows += ((op, "s", ("a", False, 1), "got 3 values"),);
+            rows += ((op, "s", ("a", 1), "option"),);
+            rows += ((op, "n", ("1",), "not text"),);
+            rows += ((op, "tags", ("a",), "not text"),);
+            if (op != DP_OP_LIKE) {
+                rows += ((op, "s", ("",), "not empty"),);
+                rows += ((op, "s", ("a", {"strength": "primary"}), "locale"),);
+                rows += ((op, "s", ("a", {"locale": "de", "strength": "none"}), "locale"),);
+            }
+        }
+        rows += ((DP_OP_LIKE, "s", ("a", {"locale": "de"}), "option"),);
+        foreach list<auto> row in (rows) {
+            hash<DataProviderExpression> exp = ConditionExpressionOperatorsTest::exp(row[0], row[1], row[2]);
+            assertThrows("WHERE-ERROR", sprintf("field \"%s\".*%s", row[1], row[3]),
+                sub () { DataProviderCondition::prepare(exp, record_type); }, NOTHING,
+                sprintf("%s %s %y", row[1], row[0], row[2]));
+        }
+        # each text contains an empty text: a search takes it
+        assertTrue(DataProviderCondition::prepare(ConditionExpressionOperatorsTest::exp(DP_OP_CONTAINS, "s", ("",)),
+            record_type, NOTHING, True).fits({"s": "a"}));
+    }
+
+    recordValueTest() {
+        foreach string op in (DP_OP_LIKE, DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS) {
+            DataProviderCondition cond = DataProviderCondition::prepare(
+                ConditionExpressionOperatorsTest::exp(op, "any", ("1",)), record_type);
+            # a number is compared with its text
+            assertTrue(cond.fits({"any": 1}), op);
+            foreach auto val in (True, 2026-01-01, (1,), {"a": 1}) {
+                assertThrows("WHERE-ERROR", "field \"any\".*not text", \cond.fits(), {"any": val},
+                    sprintf("%s: %y", op, val));
+            }
+        }
+    }
+}

@@ -221,12 +221,7 @@ hash<string, string> sub change(object schema, string ref) {
         try {
             readTypes(makeProgramFor(sm));
         } catch (hash<ExceptionInfo> ex) {
-            # a limit that passes while the choices of an overlay are checked is reported as an error of that check,
-            # which names the limit (RestSchemaActionOperation::checkOverlayChoices()); an error with another cause is
-            # returned as it is
-            return ex.err == "REST-SCHEMA-ACTION-ERROR" && ex.desc =~ /\(SANDBOX-TIMEOUT: /
-                ? "SANDBOX-TIMEOUT"
-                : ex.err;
+            return ex.err;
         }
     }
 

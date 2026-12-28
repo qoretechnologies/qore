@@ -176,6 +176,9 @@ public class RestSchemaActionDataProvider inherits AbstractDataProvider {
             try {
                 checked = request_type.acceptsValue(checked);
             } catch (hash<ExceptionInfo> ex) {
+                if (is_reader_failure(ex.err)) {
+                    rethrow;
+                }
                 rethrow "INVALID-REQUEST", sprintf("invalid request argument for request %y: %s: %s",
                     getName(), ex.err, ex.desc), getWrappedExceptionArg(ex);
             }
