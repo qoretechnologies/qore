@@ -1166,6 +1166,12 @@ BinaryNode* qore_zstd(const void* ptr, unsigned long len, int level, ExceptionSi
 /* @return 0 for OK, -1 if an exception was raised
 */
 static int qore_unzstd_pass(DecompressionOutput& out, const BinaryNode* b, ExceptionSink* xsink) {
+    // the library may be built without the old formats, and does not know the header of such a frame then, so the format
+    // is checked first
+    if (QoreZstdDecoderMemory::checkFormat(QoreZstdDecoderMemory::getFormat(
+            static_cast<const unsigned char*>(b->getPtr()), b->size()), xsink)) {
+        return -1;
+    }
     // the frame header may declare the decompressed size of the first frame
     unsigned long long content_size = ZSTD_getFrameContentSize(b->getPtr(), b->size());
     if (content_size == ZSTD_CONTENTSIZE_ERROR) {
