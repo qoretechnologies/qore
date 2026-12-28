@@ -1,0 +1,82 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file AddClassTrusted.qm library code for RestHandlerAddClassLibrary.qtest
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Its directory is in the process-wide module path of the test's worker, so that its code is library code.
+*/
+
+%modern
+%requires RestHandler
+
+module AddClassTrusted {
+    version = "1.0";
+    desc = "test module: library code that creates handlers and adds REST classes";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace AddClassTrusted {
+#! Tells what a sandbox restricts and who the caller is where the code runs
+public string sub describe() {
+    string domain = "none";
+    try {
+        domain = SandboxManager::getCallerProgramIsolationDomain() ?? "none";
+    } catch (hash<ExceptionInfo> ex) {
+        domain = ex.err;
+    }
+    return sprintf("restricted=%y domain=%s caller=%s", SandboxManager::isRestricted(), domain,
+        exists SandboxManager::getCallerProgramId() ? "known" : "unknown");
+}
+
+#! Calls the code, which can ask who called it
+public auto sub call(code c) {
+    return c();
+}
+
+#! Adds a class to an object for the code that calls it
+public nothing sub add(RestHandler::AbstractRestClass to, RestHandler::AbstractRestClass cls) {
+    to.addClass(cls);
+}
+
+#! Creates a handler when it is asked to
+/** The object belongs to the code that created it, whose sandbox governs its methods wherever they are called
+*/
+public class Maker {
+    public {
+        #! what describe() gave when the handler was created
+        string state = "";
+    }
+
+    RestHandler::RestHandler make() {
+        state = describe();
+        return new RestHandler::RestHandler();
+    }
+}
+
+#! Creates handlers in a trusted build
+public class Builds {
+    private:internal {
+        static code build = SandboxManager::createTrustedBuildCall(\Builds::run());
+    }
+
+    #! Creates a handler in a build, with the given object
+    static RestHandler::RestHandler make(Maker maker) {
+        return Builds::build(maker, False);
+    }
+
+    #! Creates a handler in the code of the build itself; the state is stored in the given object
+    static RestHandler::RestHandler makeOwn(Maker state) {
+        return Builds::build(state, True);
+    }
+
+    private:internal static RestHandler::RestHandler run(Maker maker, bool own) {
+        if (own) {
+            maker.state = describe();
+            return new RestHandler::RestHandler();
+        }
+        return maker.make();
+    }
+}
+}

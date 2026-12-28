@@ -1,0 +1,42 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file AddClassPath.qm a module that a sandboxed Program loads by its path, for RestHandlerAddClassCaller.qtest
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Its directory is not in the module path of the test, so its code is the sandboxed Program's, not library code.
+*/
+
+%modern
+%requires RestHandler
+
+module AddClassPath {
+    version = "1.0";
+    desc = "test module: REST classes of a module that is loaded by its path";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace AddClassPath {
+#! A REST class that adds a class to an object that it is given
+public class PathClass inherits RestHandler::AbstractRestClass {
+    string name() {
+        return "path";
+    }
+
+    nothing addTo(object to, object cls) {
+        to.addClass(cls);
+    }
+}
+
+#! A REST class that adds its own subclass in its constructor
+public class PathTree inherits RestHandler::AbstractRestClass {
+    constructor() {
+        addClass(new PathClass());
+    }
+
+    string name() {
+        return "tree";
+    }
+}
+}
