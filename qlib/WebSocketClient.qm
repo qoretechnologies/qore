@@ -37,7 +37,7 @@
 %requires(reexport) ConnectionProvider >= 3.26
 %requires(reexport) DataProvider >= 3.27
 %requires(reexport) Logger >= 1.12
-%requires AsyncSocketIo
+%requires AsyncSocketIo >= 3.10
 %requires ProducerClose
 %requires HttpClientIo >= 1.43
 %requires HttpUtil
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.23";
+    version = "2.24";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -276,8 +276,9 @@ ws.send("Hello from HTTP/3!");
 
     Except on a thread that callbacks need (see below), the destructor joins the client's threads: it closes the
     connections, then waits, without a time limit, until the threads the client started for itself (automatic
-    reconnects, @ref WebSocketClient::WebSocketClient::connectAsync() "connectAsync()" workers) and its delivery tasks
-    ended, except the thread it runs on. From the start of the destructor, no such thread is started, waits for another
+    reconnects, @ref WebSocketClient::WebSocketClient::connectAsync() "connectAsync()" workers) and the delivery tasks
+    that have begun ended, except the thread it runs on; the messages of a delivery task that still waits for a thread
+    are dropped. From the start of the destructor, no such thread is started, waits for another
     connect, disconnect or reconnect end at once with \c WEBSOCKET-ERROR, and a handshake in progress is canceled; a
     close handshake ends at the latest at its close timeout. User code these threads run (callbacks, observers, the
     logger, a \c start_thread hook, subclass hooks) must therefore not block on anything the thread destroying the
@@ -287,10 +288,12 @@ ws.send("Hello from HTTP/3!");
     one whose code is still held, e.g. deferred by the hook, is waited for until the code runs and ends, or is
     released.
 
-    <b>On a thread that callbacks need</b>, i.e. a callback worker or a thread that runs a task of the async I/O
-    controller (@ref Qore::AsyncIoController::onCallbackWorker() "AsyncIoController::onCallbackWorker()",
-    @ref Qore::AsyncIoController::onTaskWorker() "AsyncIoController::onTaskWorker()"), which includes the client's own
-    callbacks, neither a disconnect nor the destructor waits for the server's close frame, and the destructor does not
+    <b>On a thread that callbacks need</b>, i.e. a callback worker, a thread that runs a task of the async I/O
+    controller, or a thread that delivers events to an application, such as the messages of this or of another client
+    (@ref Qore::AsyncIoController::onCallbackWorker() "AsyncIoController::onCallbackWorker()",
+    @ref Qore::AsyncIoController::onTaskWorker() "AsyncIoController::onTaskWorker()",
+    @ref AsyncSocketIo::ApplicationDelivery::onDeliveryThread() "ApplicationDelivery::onDeliveryThread()"),
+    neither a disconnect nor the destructor waits for the server's close frame, and the destructor does not
     wait for the client's threads and delivery tasks: these can need the calling thread to go on.  The client's close
     frame is still sent (the thread waits up to one second for each connection until it is written; a callback that
     releases many clients whose servers do not read waits for each of them), then the connection is closed.  As a
@@ -314,6 +317,19 @@ ws.send("Hello from HTTP/3!");
     for until it returns, also when it then took its turn and runs callbacks, so these callbacks must not block on
     the thread destroying the client either (the destructor goes on after that time).  Destroying the client while
     another thread runs one of its methods without having waited for an action is an error of the caller.
+
+    @anchor websocketclient_delivery_threads
+    The messages of a connection are delivered in their order, by one task at a time, on threads that only the clients
+    of one application use, so callbacks and observers that take a long time hold up neither the process nor other
+    applications.  The application is that of the code that creates the client, also if other code connects it later:
+    the isolation domain of its sandbox, one pool for all sandboxes without a domain, or its %Program.  A sandboxed
+    application has at most @ref AsyncSocketIo::ApplicationDelivery::MaxSandboxedThreads
+    "ApplicationDelivery::MaxSandboxedThreads" threads (16), other code at most
+    @ref AsyncSocketIo::ApplicationDelivery::MaxThreads "ApplicationDelivery::MaxThreads" (64), for all of its clients
+    together; above that, messages wait until a callback returns.  A connection with many messages gives its thread to
+    another one that waits after 100 milliseconds.  A callback that waits for a message of its own or of another
+    client keeps its thread meanwhile: if all threads of the application wait in this way, none of them gets its
+    message.
 
     Each connection is reported open exactly once
     (@ref WebSocketClient::EVENT_WS_CONNECTED "EVENT_WS_CONNECTED" for
@@ -476,6 +492,11 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_24 v2.24
+    - messages are delivered on threads that only one application uses, with a limit for each application; before, they
+      took the threads that serve the whole process
+      (see @ref websocketclient_delivery_threads "the threads for messages")
 
     @section wsc_v2_23 v2.23
     - <b>Security fix, compatibility</b>: \c disconnect(), \c reconnect(), \c connect() and \c startPollConnect() raise
@@ -2504,6 +2525,13 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
             qore#7339); kept here, out of reach of other code, which must not release them
         */
         hash<string, list<int>> pending_cleanup_work = {};
+
+        #! runs the delivery tasks on the threads of the application that created the client
+        AsyncSocketIo::ApplicationDelivery app_delivery();
+
+        #! the last delivery task submitted for each connection, by the connection's sequence number, until it begins;
+        #! protected by the delivery mutex
+        hash<string, AsyncSocketIo::DeliveryTicket> waiting_deliveries = {};
     }
 
     private {
@@ -2676,8 +2704,8 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         *code<int(code<nothing()>)> start_thread;
 
         #! optional wrapper to establish and restore thread context around each async callback
-        /** The async I/O controller runs message-delivery tasks and timer callbacks on
-            shared pool threads that carry no embedding-application thread context (the
+        /** Message-delivery tasks and timer callbacks run on
+            pool threads that carry no embedding-application thread context (the
             callbacks are bound to whichever @ref Qore::Program "Program" was current when
             they were created, which on a reconnect is not necessarily the embedder's).
             An embedder (for example a Qorus service) can supply a \c call_wrapper to
@@ -3035,7 +3063,8 @@ WebSocketClient ws(\event(), {
         on_exit {
             hash<string, list<int>> left;
             {
-                AutoLock al(delivery_mutex);
+                Mutex dm_pin = delivery_mutex;
+                AutoLock al(dm_pin);
                 left = pending_cleanup_work;
                 pending_cleanup_work = {};
             }
@@ -3062,6 +3091,9 @@ WebSocketClient ws(\event(), {
             logError("exception in destructorStopping(): %s", log_get_masked_exception_string(ex));
         }
         disconnectIntern(WSCC_GoingAway, True);
+        # a delivery that waits for a thread is taken back, as all threads of the application can be in use for a long
+        # time; only deliveries that have begun are waited for below
+        takeBackDeliveries();
         # the threads whose action wait the destructor ended (and calls that found the client being destroyed) leave
         # the client's methods before it is destroyed, so they get WEBSOCKET-ERROR as documented and never
         # OBJECT-ALREADY-DELETED (issue #5983); a call of this thread that waited is not waited for; bounded by the
@@ -3084,20 +3116,17 @@ WebSocketClient ws(\event(), {
                     milliseconds(wait_ms));
             }
         }
-        # Skip the delivery-task wait only in the self-deadlock case: a user callback on the delivery
-        # thread dropped the last reference and triggered this destructor.  In that case,
-        # the delivery thread handles cleanup via !self checks after the destructor
-        # returns, and its on_exit cnt.dec() uses a local Counter reference.
+        # True if this thread runs a delivery of this client: it does not wait for itself.  A delivery on a thread of
+        # the application ends below as onSharedThread(); it does its remaining work with checks of !self and local
+        # references
         bool on_delivery_task;
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             on_delivery_task = delivery_tids{gettid()} ? True : False;
         }
-        # a delivery task that did not begin has nothing to do anymore, as the connections were taken: it is not waited
-        # for, since the pool may have no free thread for it
-        WscDeliveryTasks tasks = delivery_tasks;
-        defer_thread_cancel(sub () { tasks.close(); });
-        # a callback worker or a thread of the task pool waits for no other thread of the client: what the others wait
+        # a callback worker, a thread of the task pool or one that delivers events to an application waits for no other
+        # thread of the client: what the others wait
         # for may need this one.  When the last reference is released, none of them runs code of the client; after an
         # explicit delete, they get OBJECT-ALREADY-DELETED (see websocketclient_lifecycle)
         if (onSharedThread()) {
@@ -3107,10 +3136,10 @@ WebSocketClient ws(\event(), {
         # The threads the client started for itself (automatic reconnects, connectAsync() workers) and the
         # delivery tasks use the object, so it is not torn down before they ended; they end once they see the client
         # being destroyed (no new thread can be started, action waits and handshakes end at once).  They are waited
-        # for together, as one can wait for the other, until neither runs.  The delivery-task counter also covers a
-        # task submitted but not started yet.  The waits are not bounded: a bound that expires would leave threads
-        # running on a destroyed object; user code run by these threads must not block on something the destroying
-        # thread holds (see @ref websocketclient_lifecycle).
+        # for together, as one can wait for the other, until neither runs.  The delivery tasks that did not begin were
+        # taken back above, so the counter covers only running ones.  The waits are not bounded: a bound that expires
+        # would leave threads running on a destroyed object; user code run by these threads must not block on something
+        # the destroying thread holds (see @ref websocketclient_lifecycle).
         while (True) {
             waitLibraryThreads();
             if (on_delivery_task) {
@@ -3207,7 +3236,8 @@ WebSocketClient ws(\event(), {
     */
     string getAsyncCloseCause() {
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             # in the closing callback of a connection, its own close cause, also when another connection was started
             # meanwhile
             *list<hash<auto>> l = closing_info{gettid()};
@@ -3371,6 +3401,9 @@ ws.connect();
         @throw PERMISSION-DENIED the client has a connection manager, and the calling code is restricted by a sandbox and
         does not own it, as the code that created the client does, also if the calling code made the connection; the
         client is not changed then (since WebSocketClient 2.23)
+        @throw SANDBOX-ISOLATION-ERROR the sandboxes of different isolation domains govern the calling code together:
+        such code cannot start threads, so its messages could not be delivered; the client is not changed then (since
+        WebSocketClient 2.24)
         @throw HTTP2-EXTENDED-CONNECT-UNSUPPORTED with the \c http_version option set to \c "2.0", the HTTP/2 server did
         not advertise \c SETTINGS_ENABLE_CONNECT_PROTOCOL (RFC 8441), so it does not support WebSocket connections over
         HTTP/2; this is not retried; with \c http_version \c "auto", the client tries an HTTP/1.1 Upgrade instead
@@ -3406,6 +3439,9 @@ ws.connect();
         @throw PERMISSION-DENIED the client has a connection manager, and the calling code is restricted by a sandbox and
         does not own it, as the code that created the client does, also if the calling code made the connection; the
         client is not changed then (since WebSocketClient 2.23)
+        @throw SANDBOX-ISOLATION-ERROR the sandboxes of different isolation domains govern the calling code together:
+        such code cannot start threads, so its messages could not be delivered; the client is not changed then (since
+        WebSocketClient 2.24)
         @throw HTTP2-EXTENDED-CONNECT-UNSUPPORTED with the \c http_version option set to \c "2.0", the HTTP/2 server did
         not advertise \c SETTINGS_ENABLE_CONNECT_PROTOCOL (RFC 8441); see
         @ref WebSocketClient::WebSocketClient::connect() "WebSocketClient::connect()"
@@ -3417,6 +3453,8 @@ ws.connect();
         @since WebSocketClient 2.4
     */
     WebSocketConnectPollOperation startPollConnect(*hash<auto> opts) {
+        # raises an exception if the calling code belongs to no single application: its messages could not be delivered
+        SandboxManager::getCallerIsolationDomain();
         # the destructor waits until this call returned if it waits for the action (issue #5983)
         WscActionCall action_call(action_wait_count, action_call_key);
         on_exit remove action_call;
@@ -3790,6 +3828,7 @@ ws.connect();
         @ref websocketclient_lifecycle
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
         manager, also if it made the connection; the client is not changed then (since WebSocketClient 2.23)
+        @throw SANDBOX-ISOLATION-ERROR as for @ref connect() (since WebSocketClient 2.24)
     */
     bool reconnect() {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
@@ -3850,6 +3889,8 @@ ws.connect();
 
             if (explicit) {
                 checkMayCloseUnlocked();
+                # the messages of the new connection could not be delivered: see connectIntern()
+                SandboxManager::getCallerIsolationDomain();
             }
 
             self.reconnect_stopping = False;
@@ -4064,6 +4105,8 @@ ws.connect();
 
     #! Connects to the websocket server
     private hash<auto> connectIntern(*hash<auto> opts, *reference<hash<auto>> info, *bool reconnecting) {
+        # raises an exception if the calling code belongs to no single application: its messages could not be delivered
+        SandboxManager::getCallerIsolationDomain();
         # the destructor waits until this call returned if it waits for the action (issue #5983)
         WscActionCall action_call(action_wait_count, action_call_key);
         on_exit remove action_call;
@@ -4205,7 +4248,8 @@ ws.connect();
         bool report;
         # also in a cancelled thread, which gets no lock
         defer_thread_cancel(sub () {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             if (!c.connected_issued) {
                 c.connected_issued = True;
                 report = True;
@@ -4277,7 +4321,8 @@ ws.connect();
     */
     int getEventConnectionId() {
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             *list<int> l = event_cids{gettid()};
             if (l) {
                 return l.last();
@@ -4316,7 +4361,8 @@ ws.connect();
     */
     int getCloseCode() {
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             *list<hash<auto>> l = closing_info{gettid()};
             if (l) {
                 return l.last().code ?? 0;
@@ -4336,7 +4382,8 @@ ws.connect();
     */
     string getCloseReason() {
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             *list<hash<auto>> l = closing_info{gettid()};
             if (l) {
                 return l.last().reason ?? "";
@@ -4356,7 +4403,8 @@ ws.connect();
     */
     int getClosingConnectionId() {
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             *list<hash<auto>> l = closing_info{gettid()};
             if (l) {
                 return l.last().cid;
@@ -4367,7 +4415,8 @@ ws.connect();
 
     #! Pushes the ID of the connection whose event the calling thread reports
     private pushEventConnectionId(int id) {
-        AutoLock al(delivery_mutex);
+        Mutex dm_pin = delivery_mutex;
+        AutoLock al(dm_pin);
         push event_cids{gettid()}, id;
     }
 
@@ -4378,7 +4427,8 @@ ws.connect();
         }
         # also in a cancelled thread, which gets no lock
         defer_thread_cancel(sub () {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             string t = gettid().toString();
             pop event_cids{t};
             if (!event_cids{t}) {
@@ -4397,7 +4447,8 @@ ws.connect();
     private runInitialDrain(WscConnection c) {
         *object op;
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             if (c.claimed || !c.initial_drain) {
                 return;
             }
@@ -4416,7 +4467,7 @@ ws.connect();
                 drained = True;
             }
             # nothing received with the handshake: there is nothing to deliver; a delivery task would hold the client
-            # on a callback worker for no reason, so that a client whose owner drops it meanwhile would be destroyed
+            # on a delivery thread for no reason, so that a client whose owner drops it meanwhile would be destroyed
             # there instead of in the owner's thread (issue #6154); frames that arrive later are delivered through
             # notifyIo()
             if (!drained) {
@@ -5202,7 +5253,8 @@ ws.setEventQueue();
         # (if no thread did yet) and closed, in that order (a delivery task scheduled between the close frame and
         # claimConnectionUnlocked() reported a connection open while this thread reported it closed)
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             c.claimed = True;
         }
         *hash<WscAsyncIoResources> res;
@@ -5368,7 +5420,8 @@ ws.setEventQueue();
         }
         remove conn;
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             c.claimed = True;
         }
         hash<WscAsyncIoResources> res = detachAsyncIo();
@@ -5421,7 +5474,8 @@ ws.setEventQueue();
         string t = gettid().toString();
         # also in a cancelled thread, which gets no lock
         defer_thread_cancel(sub () {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             # a stack: a closing callback can report another connection closed on the same thread
             push closing_info{t}, {"cause": res.close_cause ?? "", "cid": res.conn ? res.conn.cid : -1,
                 "code": res.close_code, "reason": res.close_reason};
@@ -5432,7 +5486,8 @@ ws.setEventQueue();
             if (self) {
                 # also in a cancelled thread, which gets no lock
                 defer_thread_cancel(sub () {
-                    AutoLock al(delivery_mutex);
+                    Mutex dm_pin = delivery_mutex;
+                    AutoLock al(dm_pin);
                     pop closing_info{t};
                     if (!closing_info{t}) {
                         remove closing_info{t};
@@ -5496,7 +5551,8 @@ ws.setEventQueue();
             bool opened;
             # also in a cancelled thread, which gets no lock
             defer_thread_cancel(sub () {
-                AutoLock al(delivery_mutex);
+                Mutex dm_pin = delivery_mutex;
+                AutoLock al(dm_pin);
                 opened = res.conn.connected_issued;
             });
             if (opened) {
@@ -5586,15 +5642,17 @@ ws.setEventQueue();
         }
     }
 
-    #! Returns @ref True on a thread that other work of the async I/O controller may need: a callback worker or a
-    #! thread of the task pool
-    /** The server's answer to a close is processed on a callback worker, and messages are delivered in tasks, so such a
-        thread never waits for either: if all of them waited, nothing would go on.
+    #! Returns @ref True on a thread that other callbacks may need: a callback worker, a thread of the task pool or one
+    #! that delivers events to an application
+    /** The server's answer to a close is processed on a callback worker, and messages are delivered on the threads of
+        an application, so such a thread never waits for either: if all of them waited, nothing would go on.
 
         @since WebSocketClient 2.22
+        @since WebSocketClient 2.24 also @ref True on a thread that delivers events to an application
     */
     private static bool onSharedThread() {
-        return Qore::AsyncIoController::onCallbackWorker() || Qore::AsyncIoController::onTaskWorker();
+        return Qore::AsyncIoController::onCallbackWorker() || Qore::AsyncIoController::onTaskWorker()
+            || AsyncSocketIo::ApplicationDelivery::onDeliveryThread();
     }
 
     #! Waits until the HTTP/1.1 poll operation has ended
@@ -6071,7 +6129,8 @@ ws.setEventQueue();
             # the frames dispatched before the adapter was wired up are delivered without the lock (the raw frame callback
             # may run); see runInitialDrain()
             {
-                AutoLock al(delivery_mutex);
+                Mutex dm_pin = delivery_mutex;
+                AutoLock al(dm_pin);
                 c.initial_drain = True;
             }
             return;
@@ -6290,9 +6349,9 @@ ws.setEventQueue();
         responsible for setting up and tearing down any embedding-application thread-local
         context); if no \c call_wrapper was configured, returns \a body unchanged.
 
-        Used for every callback the client hands to the async I/O controller to run on a shared
-        pool thread (message delivery and timer callbacks).  Such threads otherwise execute with
-        no embedding-application thread context, because the callback is bound to whichever
+        Used for every callback that runs on a thread that is not the client's: message deliveries on the threads
+        of the application, and timer callbacks on those of the async I/O controller.  Such threads otherwise execute
+        with no embedding-application thread context, because the callback is bound to whichever
         @ref Qore::Program "Program" was current when it was created — which, on an async
         reconnect, is not necessarily the embedder's Program.
 
@@ -6323,7 +6382,8 @@ ws.setEventQueue();
     */
     private scheduleDelivery(WscConnection c) {
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
             if (c.claimed) {
                 return;
             }
@@ -6348,44 +6408,107 @@ ws.setEventQueue();
         @since WebSocketClient 2.5
     */
     private submitDeliveryTask(WscConnection c) {
-        # Use the global async I/O controller's ThreadPool for delivery, avoiding glibc
-        # TLS memory accumulation from short-lived background threads. The controller's
-        # pool has proper lifecycle management (stopped in module del handler).
-        # NOTE: the method reference must be evaluated here (not in the pool thread)
-        # because \deliverPendingMessages() needs 'self' which may be invalid by the time
-        # the pool thread starts.
-        # NOTE: delivery_tasks is copied to a local `tasks` and the ThreadPool
-        # closure captures `tasks` — NOT the member — so the closure can evaluate its
-        # arguments without needing the (weak) self reference.  If we passed
-        # `delivery_tasks` directly to the closure, the pool worker would look
-        # the member up via weak self at invocation time, and if self had just become
-        # invalid (destructor running concurrently) the closure would throw
-        # OBJECT-ALREADY-DELETED BEFORE reaching deliverInBackground(), stranding the
-        # counter increment and hanging the destructor forever on waitForZero().
-        WscDeliveryTasks tasks = delivery_tasks;
-        int token = tasks.add();
-        code<nothing(WscConnection)> deliver = \deliverPendingMessages();
-        try {
-            if (!token) {
-                throw "WEBSOCKET-ERROR", "the client is being destroyed";
-            }
-            # the static API: no controller wrapper per delivery (issue #6836)
-            Qore::AsyncIoController::submitTask(task: wrapAsyncCallback(sub () {
-                WebSocketClientWithSerialization::deliverInBackground(deliver, tasks, token, c);
-            }));
-        } catch (hash<ExceptionInfo> ex) {
-            # Controller may be stopped during shutdown; the flag set above is this connection's own
-            tasks.submitFailed(token);
+        # also in a cancelled thread, which gets no lock: no other thread submits the task
+        defer_thread_cancel(sub () {
             list<int> left;
-            # also in a cancelled thread, which gets no lock
-            defer_thread_cancel(sub () {
-                AutoLock al(delivery_mutex);
+            {
+                Mutex dm_pin = delivery_mutex;
+                AutoLock al(dm_pin);
+                if (submitDeliveryIntern(c)) {
+                    return;
+                }
                 c.delivery_active = False;
                 # the work handed over to the task that does not run: the cleanup does not wait for it
                 left = remove pending_cleanup_work{c.seq} ?? ();
-            });
+            }
             map AsyncIoController::releaseModuleCleanupWork($1), left;
+        });
+    }
+
+    #! Gives the delivery of a connection to a new task, which runs after those that wait for a thread
+    /** The calling delivery task keeps the delivery flag of the connection until the new task has it, so that no
+        message is left without a task.
+
+        @param c the connection
+        @param handed the handles of the work of the module cleanup that the calling task has; given to the new task
+
+        @return False if there can be no other task: the calling one goes on
+    */
+    private:internal bool handOverDelivery(WscConnection c, list<int> handed) {
+        bool rv;
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
+            rv = submitDeliveryIntern(c);
+            if (rv && handed) {
+                pending_cleanup_work{c.seq} = handed + (pending_cleanup_work{c.seq} ?? ());
+            }
+        });
+        return rv;
+    }
+
+    #! Submits a delivery task; called with the delivery lock held
+    /** @return False if the submission fails or if the client is being destroyed: there is no task
+    */
+    private:internal bool submitDeliveryIntern(WscConnection c) {
+        # the threads of the application that created the client run the callbacks, which can take any time: the
+        # threads that serve the whole process stay free
+        # NOTE: the method references must be evaluated here (not in the pool thread), as they need 'self', which may
+        # be invalid by the time the pool thread starts.
+        # NOTE: delivery_tasks is copied to a local `tasks` and the closures capture `tasks` — NOT the member.  If they
+        # used the member, the pool worker would look it up via weak self at invocation time, and if self had just
+        # become invalid (destructor running concurrently) the closure would throw OBJECT-ALREADY-DELETED BEFORE
+        # reaching deliverInBackground(), stranding the counter increment and hanging the destructor forever on
+        # waitForZero().
+        WscDeliveryTasks tasks = delivery_tasks;
+        int token = tasks.add();
+        if (!token) {
+            # the client is being destroyed
+            return False;
         }
+        code<nothing(WscConnection)> deliver = \deliverPendingMessages();
+        code<nothing(WscConnection)> drop = \endDroppedDelivery();
+        try {
+            # submitted with the lock: the destructor finds each task that waits
+            waiting_deliveries{c.seq} = app_delivery.submit(wrapAsyncCallback(sub () {
+                WebSocketClientWithSerialization::deliverInBackground(deliver, tasks, token, c);
+            }), sub () {
+                WebSocketClientWithSerialization::deliverInBackground(drop, tasks, token, c);
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            tasks.submitFailed(token);
+            return False;
+        }
+        return True;
+    }
+
+    #! Takes back the delivery tasks that wait for a thread; called by the destructor
+    private:internal takeBackDeliveries() {
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
+            # no task is counted from now on, and one that did not begin does nothing, also if its thread has it already
+            delivery_tasks.close();
+            # the application's pool does not count the others as waiting any more
+            map $1.cancel(), waiting_deliveries.iterator();
+            waiting_deliveries = {};
+        });
+    }
+
+    #! Called instead of a delivery task whose application is gone
+    private:internal endDroppedDelivery(WscConnection c) {
+        list<int> left;
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
+            remove waiting_deliveries{c.seq};
+            c.delivery_active = False;
+            left = remove pending_cleanup_work{c.seq} ?? ();
+        });
+        map AsyncIoController::releaseModuleCleanupWork($1), left;
     }
 
     #! Background thread entry point for message delivery
@@ -6450,7 +6573,8 @@ ws.setEventQueue();
             # work of the module cleanup left to this task goes to it; a cancelled thread gets no lock
             defer_thread_cancel(sub () {
                 {
-                    AutoLock al(delivery_mutex);
+                    Mutex dm_pin = delivery_mutex;
+                    AutoLock al(dm_pin);
                     c.delivery_active = False;
                 }
                 scheduleDelivery(c);
@@ -6462,7 +6586,8 @@ ws.setEventQueue();
             if (self && counted) {
                 # also in a cancelled thread, which gets no lock
                 defer_thread_cancel(sub () {
-                    AutoLock al(delivery_mutex);
+                    Mutex dm_pin = delivery_mutex;
+                    AutoLock al(dm_pin);
                     if (!--delivery_tids{t}) {
                         remove delivery_tids{t};
                     }
@@ -6470,7 +6595,9 @@ ws.setEventQueue();
             }
         }
         {
-            AutoLock al(delivery_mutex);
+            Mutex dm_pin = delivery_mutex;
+            AutoLock al(dm_pin);
+            remove waiting_deliveries{c.seq};
             if (c.claimed) {
                 c.delivery_active = False;
                 ended_handles += remove pending_cleanup_work{c.seq} ?? ();
@@ -6479,6 +6606,7 @@ ws.setEventQueue();
             ++delivery_tids{t};
             counted = True;
         }
+        int start_us = clock_getmicros_monotonic();
 
         while (True) {
             # Check if the object is being destroyed.  A stored closure captures self with a weak
@@ -6498,7 +6626,8 @@ ws.setEventQueue();
             # it; the round runs as that work, so that a callback can hand work over in turn (qore#7339)
             list<int> handed;
             {
-                AutoLock al(delivery_mutex);
+                Mutex dm_pin = delivery_mutex;
+                AutoLock al(dm_pin);
                 if (c.claimed) {
                     c.delivery_active = False;
                     ended_handles += remove pending_cleanup_work{c.seq} ?? ();
@@ -6516,31 +6645,36 @@ ws.setEventQueue();
                 }
                 bool open_here;
                 {
-                    AutoLock al(delivery_mutex);
+                    Mutex dm_pin = delivery_mutex;
+                    AutoLock al(dm_pin);
                     if (c.claimed) {
                         c.delivery_active = False;
                         ended_handles += remove pending_cleanup_work{c.seq} ?? ();
                         return;
                     }
                     # the connection is reported open before its first message; when no thread did it yet, this task
-                    # claims the report, and gives up the delivery slot to make it
+                    # claims the report
                     if (!c.connected_issued) {
-                        c.connected_issued = True;
-                        c.delivery_active = False;
+                        open_here = c.connected_issued = True;
+                    }
+                }
+                # a new task delivers the messages, also while the report's callbacks wait for one (e.g. an
+                # EVENT_WS_CONNECTED observer that waits for a reply); or it delivers the rest after the deliveries of
+                # other connections that wait for a thread.  The work of the module cleanup left to this task goes to
+                # it (qore#7339)
+                if (open_here || app_delivery.isTurnOver(start_us)) {
+                    if (handOverDelivery(c, handed)) {
                         active = False;
-                        open_here = True;
-                        # the task that this one starts below delivers the messages: the work of the module cleanup
-                        # left to this task goes to it (qore#7339)
-                        pending_cleanup_work{c.seq} = handed + (pending_cleanup_work{c.seq} ?? ());
                         handed = ();
+                    } else {
+                        # this task goes on
+                        start_us = clock_getmicros_monotonic();
                     }
                 }
                 if (open_here) {
-                    # a new task delivers the messages, also while the report's callbacks wait for one (e.g. an
-                    # EVENT_WS_CONNECTED observer that waits for a reply); the report was claimed before any of them
-                    # also in a cancelled thread, which gets no lock: nobody else does either
-                    defer_thread_cancel(sub () { scheduleDelivery(c); });
                     raiseConnected(c);
+                }
+                if (!active) {
                     return;
                 }
                 *hash<auto> msg = c.op ? c.op.getReceivedMessage() : NOTHING;
@@ -6579,7 +6713,8 @@ ws.setEventQueue();
                     # the connection ended: take it and report it closed, unless another thread took it
                     handleAsyncShutdown(c);
                     if (self) {
-                        AutoLock al(delivery_mutex);
+                        Mutex dm_pin = delivery_mutex;
+                        AutoLock al(dm_pin);
                         c.delivery_active = False;
                         ended_handles += remove pending_cleanup_work{c.seq} ?? ();
                     }
@@ -6592,7 +6727,8 @@ ws.setEventQueue();
                 return;
             }
             {
-                AutoLock al(delivery_mutex);
+                Mutex dm_pin = delivery_mutex;
+                AutoLock al(dm_pin);
                 if (c.claimed || c.delivery_pending == last_seen) {
                     # No new callbacks since we started; safe to stop
                     c.delivery_active = False;

@@ -12,6 +12,7 @@
 %requires WebSocketHandler
 %requires WebSocketUtil
 %requires WebSocketClient
+%requires AsyncSocketIo
 %requires ../../TestCertificates.qm
 
 %exec-class WebSocketClientSharedThreadsTest
@@ -304,6 +305,29 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
         return (clock_get_monotonic_us() - start) / 1000;
     }
 
+    #! takes all threads that deliver to this test until the returned counter is zero
+    private Counter holdDeliveries() {
+        AsyncSocketIo::ApplicationDelivery d();
+        Counter held(AsyncSocketIo::ApplicationDelivery::MaxThreads);
+        Counter go(1);
+        for (int i = 0; i < AsyncSocketIo::ApplicationDelivery::MaxThreads; ++i) {
+            d.submit(sub () {
+                held.dec();
+                go.waitForZero(GuardMs);
+            }, sub () {});
+        }
+        assertEq(0, held.waitForZero(GuardMs), "all threads that deliver are taken");
+        return go;
+    }
+
+    #! waits until each delivery that has begun has ended and released its client
+    /** The client's own count of deliveries is zero before that
+    */
+    private waitDeliveries() {
+        Counter go = holdDeliveries();
+        go.dec();
+    }
+
     #! checks that the worker and the task thread are free
     private checkFree(string label) {
         assertTrue(runOn(False, bool sub () { return True; }), label + ": the callback worker is free");
@@ -312,17 +336,24 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
 
     queryTest() {
         code<auto()> get = hash<auto> sub () {
-            return {"cb": AsyncIoController::onCallbackWorker(), "task": AsyncIoController::onTaskWorker()};
+            return {
+                "cb": AsyncIoController::onCallbackWorker(),
+                "task": AsyncIoController::onTaskWorker(),
+                "delivery": AsyncSocketIo::ApplicationDelivery::onDeliveryThread(),
+            };
         };
-        assertEq({"cb": False, "task": False}, get(), "a user's thread");
-        assertEq({"cb": True, "task": False}, runOn(False, get), "a callback");
-        assertEq({"cb": False, "task": True}, runOn(True, get), "a task");
+        assertEq({"cb": False, "task": False, "delivery": False}, get(), "a user's thread");
+        assertEq({"cb": True, "task": False, "delivery": False}, runOn(False, get), "a callback");
+        assertEq({"cb": False, "task": True, "delivery": False}, runOn(True, get), "a task");
         # a thread pool of the program is not the controller's
         ThreadPool tp(1);
         on_exit tp.stopWait();
         Queue q();
         tp.submit(sub () { q.push(get()); });
-        assertEq({"cb": False, "task": False}, q.get(GuardMs), "a task of another pool");
+        assertEq({"cb": False, "task": False, "delivery": False}, q.get(GuardMs), "a task of another pool");
+        AsyncSocketIo::ApplicationDelivery d();
+        d.submit(sub () { q.push(get()); }, sub () {});
+        assertEq({"cb": False, "task": False, "delivery": True}, q.get(GuardMs), "a delivery");
     }
 
     workerReleaseTest() {
@@ -333,8 +364,8 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
             hash<auto> box = connected(sub (*data msg) { if (msg) { got.push(msg); } }, NOTHING, ended);
             box.c.send("a");
             assertEq("a", got.get(GuardMs));
-            # the delivery task, which holds the client while it runs, has left the only task thread after this
-            runOn(True, bool sub () { return True; });
+            # a delivery task holds the client while it runs
+            waitDeliveries();
             int tid;
             int ms = runOn(task, int sub () {
                 tid = gettid();
@@ -350,8 +381,10 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
     queuedDeliveryTest() {
         Counter echoed(1);
         hash<auto> box = connected(sub (*data msg) { echoed.dec(); });
+        Counter go = holdDeliveries();
+        on_exit go.dec();
         int ms = runOn(True, int sub () {
-            # the delivery task of the answer is queued behind this task, which has the pool's only thread
+            # the delivery task of the answer waits for a thread
             box.c.scheduled.clear();
             box.c.send("a");
             box.c.scheduled.get(GuardMs);
@@ -363,8 +396,7 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
     }
 
     crossReleaseTest() {
-        # with one task thread the second release runs after the first: each callback runs in a task of its client and
-        # deletes the other client, whose delivery is queued
+        # each callback deletes the other client, whose delivery waits for a thread or runs its callback
         hash<string, hash<auto>> boxes;
         Queue q();
         foreach string k in (("a", "b")) {
@@ -381,12 +413,14 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
             });
         }
         list<MarkedClient> clients = map $1.c, boxes.iterator();
-        # both answers are received while the task thread is taken
-        runOn(True, sub () {
+        # both answers are received while the threads that deliver are taken
+        {
+            Counter go = holdDeliveries();
+            on_exit go.dec();
             map $1.scheduled.clear(), clients;
             map $1.send("x"), clients;
             map $1.scheduled.get(GuardMs), clients;
-        });
+        }
         remove clients;
         assertLt(ReleaseMs, q.get(GuardMs), "the first callback deleted the other client");
         checkFree("two clients");
@@ -572,6 +606,9 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
         go.dec();
         if (own_thread) {
             assertEq("none", errors.get(GuardMs), "the thread ends without an unhandled exception");
+        } else {
+            # the callback runs on a thread that delivers: all of them are free only after it has ended
+            waitDeliveries();
         }
         checkFree("callback error");
         list<string> l = log.getErrors();
@@ -709,7 +746,7 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
             assertTrue(proto == "h2" ? c.isHttp2() : c.isHttp3(), label + ": the protocol");
             c.send("a");
             assertEq("a", got.get(GuardMs));
-            runOn(True, bool sub () { return True; });
+            waitDeliveries();
             hash<auto> box = {"c": remove c};
             int tid;
             int ms = runOn(task, int sub () {
@@ -747,20 +784,14 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
     userQueuedDeliveryTest() {
         Queue got();
         hash<auto> box = connected(sub (*data msg) { if (msg) { got.push(msg); } });
-        # holds the only task thread, so that the delivery of the answer cannot begin
-        Counter held(1);
-        Counter go(1);
+        # the delivery of the answer cannot begin
+        Counter go = holdDeliveries();
         on_exit if (go.getCount()) {
             go.dec();
         }
-        AsyncIoController::submitTask(sub () {
-            held.dec();
-            go.waitForZero(GuardMs);
-        });
-        assertEq(0, held.waitForZero(GuardMs));
         box.c.scheduled.clear();
         box.c.send("a");
-        assertTrue(box.c.scheduled.get(GuardMs), "the delivery of the answer waits for the task thread");
+        assertTrue(box.c.scheduled.get(GuardMs), "the delivery of the answer waits for a thread");
         assertLt(ReleaseMs, release(\box), "the delivery that cannot begin is not waited for");
         assertEq(WSCC_GoingAway, handler.closes.get(GuardMs), "the server got the close frame");
         go.dec();
