@@ -1197,7 +1197,7 @@ public class HttpAsyncSocketIoController {
     /** @return the number of requests and their limit, or @ref nothing if their number has no limit (see the
         \c max_waiting_requests option of the constructor)
 
-        @since HttpServerAsyncIo 1.19
+        @since HttpServerAsyncIo 1.21
     */
     *hash<HttpWaitingRequestInfo> getWaitingRequestInfo() {
         return waiting_requests ? waiting_requests.getInfo() : NOTHING;
@@ -1273,7 +1273,7 @@ public class HttpAsyncSocketIoController {
 
         @return the number of bytes, 0 if there is no such body
 
-        @since HttpServerAsyncIo 1.19
+        @since HttpServerAsyncIo 1.21
     */
     int getPendingBodySize(timeout max_wait = 0) {
         return pending_bodies.wait(max_wait);

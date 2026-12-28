@@ -519,7 +519,7 @@ class MyHandler inherits AbstractHttpRequestHandler {
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
     @section httputil1_26 HttpServerUtil 1.26
-    - internal support for the memory limit of the request bodies that HttpServerAsyncIo 1.19 reads
+    - internal support for the memory limit of the request bodies that HttpServerAsyncIo 1.21 reads
     - the maximum request body size limits the whole body that an
       @ref HttpServer::AbstractStreamRequest "AbstractStreamRequest" reads over HTTP/2 and HTTP/3, as over HTTP/1.1; an
       interactive stream has no limit for its whole data (see

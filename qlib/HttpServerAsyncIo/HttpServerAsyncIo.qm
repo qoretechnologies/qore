@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.19";
+    version = "1.21";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -283,7 +283,7 @@ module HttpServerAsyncIo {
 
     @section httpserverasyncio_relnotes Release Notes
 
-    @subsection httpserverasyncio_v1_19 Version 1.19
+    @subsection httpserverasyncio_v1_21 Version 1.21
     - the HTTP/1.x request bodies that the I/O thread reads before a handler thread takes the request use at most 64 MiB
       together; while there is no room for another one, the handler thread reads it, after the authentication
     - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::getPendingBodySize()
@@ -449,7 +449,7 @@ public namespace HttpServerAsyncIo {
     #! The requests that wait for a thread of the handler pool
     /** @see @ref HttpAsyncSocketIoController::getWaitingRequestInfo()
 
-        @since HttpServerAsyncIo 1.18
+        @since HttpServerAsyncIo 1.21
     */
     public hashdecl HttpWaitingRequestInfo {
         #! The most requests that wait

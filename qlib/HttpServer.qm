@@ -30,7 +30,7 @@
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.19
+%requires HttpServerAsyncIo >= 1.21
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.34";
+    version = "1.36";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -544,7 +544,7 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
-    @section http1_34 HttpServer 1.34
+    @section http1_36 HttpServer 1.36
     - the HTTP/1.x request bodies that the server reads before a thread handles the request use at most 64 MiB together;
       while there is no room for another one, the request is authenticated before its body is read
     - if @ref HttpServer::HttpServerOptionInfo::max_handler_threads "max_handler_threads" is set, the number of requests
@@ -1609,7 +1609,7 @@ public hashdecl HttpServerOptionInfo {
 
         @throw HTTP-SERVER-INIT-ERROR the value is negative
 
-        @since HttpServer 1.34
+        @since HttpServer 1.36
     */
     *int max_waiting_requests;
 
