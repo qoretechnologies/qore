@@ -1,0 +1,729 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# PollOperationStepOnIoThread.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# continuePoll() of an HTTP/2 server, HTTP/3 server or HTTP/2 client poll operation that a thread of the program calls:
+# the I/O thread makes the step, and the caller waits for it without a lock of the operation
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class PollOperationStepOnIoThreadTest
+
+#! the maximum time that anything waits
+const Guard = 30s;
+
+#! the maximum time that a step or an answer takes in the case that can leave the I/O thread blocked
+const Answer = 10s;
+
+#! more than the buffers of a loopback connection take
+const BodySize = 64 * 1024 * 1024;
+
+const Http2Server = "HTTP/2 server";
+const Http3Server = "HTTP/3 server";
+const Http2Client = "HTTP/2 client";
+
+#! the class of each operation
+const Classes = {
+    "HTTP/2 server": "Http2PollOperationBase",
+    "HTTP/3 server": "Http3ServerPollOperation",
+    "HTTP/2 client": "Http2ClientPollOperationBase",
+};
+
+#! returns a connected pair of TCP sockets
+hash<auto> sub connected_pair() {
+    Socket listener();
+    listener.bindINET("127.0.0.1", "0", True, AF_INET);
+    listener.listen();
+    on_exit listener.close();
+    Socket client();
+    client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo(False).port), Guard);
+    return {"client": client, "server": listener.accept(Guard)};
+}
+
+#! a Queue that tells which thread destroys it
+class RecordingQueue inherits Queue<auto> {
+    private {
+        Queue<int> tids;
+    }
+
+    constructor(Queue<int> tids) {
+        self.tids = tids;
+    }
+
+    destructor() {
+        tids.push(gettid());
+    }
+}
+
+#! a Queue whose destructor fails
+class FailingQueue inherits RecordingQueue {
+    constructor(Queue<int> tids) : RecordingQueue(tids) {
+    }
+
+    destructor() {
+        throw "TEST-DESTRUCTOR-ERROR", "this unhandled exception is expected";
+    }
+}
+
+#! an operation that waits for its peer: each of its steps returns poll information
+class Subject {
+    public {
+        AbstractPollOperation op;
+        #! the socket of the operation
+        Socket sock;
+    }
+
+    private {
+        *RawHttp2Client client;
+        #! the other end of the client operation's connection, which sends nothing
+        *Socket peer;
+        *AbstractHttpPollConnection conn;
+    }
+
+    constructor(string kind) {
+        if (kind == Http3Server) {
+            sock = new Socket();
+            sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+            sock.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            sock.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            op = new Http3ServerPollOperation(sock);
+            return;
+        }
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True, AF_INET);
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo(False).port;
+        if (kind == Http2Server) {
+            client = new RawHttp2Client(port, False);
+            sock = listener.accept(Guard);
+            op = new Http2PollOperationBase(sock, sock.startPollReadHttp2Request(), True);
+            return;
+        }
+        sock = new Socket();
+        # the operation only refers to its connection
+        AbstractHttpPollConnection c();
+        conn = c;
+        op = new Http2ClientPollOperationBase(sock, "127.0.0.1:" + port, "127.0.0.1", port, False, False, c);
+        # the first step starts the connection
+        op.continuePoll();
+        peer = listener.accept(Guard);
+    }
+
+    #! must be called with the I/O thread running
+    close() {
+        op.abort();
+        sock.close();
+        if (client) {
+            client.close();
+        }
+        if (peer) {
+            peer.close();
+        }
+    }
+
+    #! returns the client of the HTTP/2 server operation
+    RawHttp2Client getClient() {
+        return client;
+    }
+
+    #! makes a step for the calling thread; returns "poll" if it returned poll information, or "none"
+    string step() {
+        return op.continuePoll() ? "poll" : "none";
+    }
+}
+
+#! holds the I/O thread before it takes its next commands, until release() is called
+class HeldIoThread {
+    private {
+        bool autostop;
+        bool held = False;
+    }
+
+    constructor() {
+        autostop = AsyncIoController::getAutostop();
+        AsyncIoController::setAutostop(False);
+        # a timer starts the thread
+        Queue started();
+        AsyncIoController::setTimerCallback(sub (hash<TimerEventInfo> info) {
+            started.push(info.udata);
+        });
+        AsyncIoController::addTimerDelay(1ms, "start");
+        held = True;
+        on_error release();
+        started.get(Guard);
+        call_function("dbg_async_io_hold_io_commands", True);
+        if (!call_function("dbg_async_io_wait_io_commands_held", Guard.durationMilliseconds())) {
+            throw "TEST-ERROR", "the I/O thread was not held";
+        }
+    }
+
+    release() {
+        if (held) {
+            held = False;
+            call_function("dbg_async_io_hold_io_commands", False);
+            AsyncIoController::setTimerCallback();
+            AsyncIoController::setAutostop(autostop);
+        }
+    }
+}
+
+#! an operation in Qore, whose steps the controller makes on a worker thread; its only step continues another operation
+class NestedStepOperation inherits AbstractPollOperation<auto> {
+    public {
+        #! the exception of the step
+        *hash<ExceptionInfo> ex;
+    }
+
+    private {
+        AbstractPollOperation inner;
+        bool done = False;
+    }
+
+    constructor(AbstractPollOperation inner) {
+        self.inner = inner;
+    }
+
+    string getGoal() {
+        return "nested-step";
+    }
+
+    string getState() {
+        return done ? "done" : "start";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        done = True;
+        try {
+            inner.continuePoll();
+        } catch (hash<ExceptionInfo> ex) {
+            self.ex = ex;
+        }
+    }
+
+    auto getOutput() {
+    }
+
+    abort() {
+    }
+}
+
+class PollOperationStepOnIoThreadTest inherits QUnit::Test {
+    private {
+        #! what the last case uses while the I/O thread can be blocked for good: the release of a socket waits for it
+        *list<auto> blocked;
+    }
+
+    constructor() : QUnit::Test("PollOperationStepOnIoThread", "1.0", \ARGV) {
+        # the held thread is the thread of every operation; the controller has not started yet
+        AsyncIoController::setMaxIoThreads(1);
+        foreach string kind in (keys Classes) {
+            addTestCase(kind + ": the caller waits without a lock of the operation", \waitTest(), (kind,));
+            addTestCase(kind + ": the wait ends when the thread is canceled", \cancelThreadTest(), (kind,));
+            addTestCase(kind + ": the wait ends when the threads of its Program are canceled", \cancelProgramTest(),
+                (kind,));
+            addTestCase(kind + ": the wait ends when the I/O thread stops", \stopTest(), (kind,));
+            addTestCase(kind + ": the wait ends when the socket is closed", \closeTest(), (kind,));
+            addTestCase(kind + ": the wait ends when the operation is aborted", \abortTest(), (kind,));
+            addTestCase(kind + ": a step is refused in the step of another operation", \workerTest(), (kind,));
+        }
+        addTestCase("HTTP/2 server: the caller destroys the objects that the step gives up", \releaseServerTest());
+        addTestCase("HTTP/2 client: the caller destroys the objects that the step gives up", \releaseClientTest());
+        addTestCase("HTTP/2 server: an error of a destructor is no error of the step", \releaseErrorTest());
+        addTestCase("a child process continues an operation of its parent", \forkTest());
+        # the last one: if it fails, the I/O thread can stay blocked
+        addTestCase("a submitted operation is continued by another thread while the client does not read",
+            \unreadResponseTest());
+        int rc = main();
+        if (blocked) {
+            # threads that wait for the I/O thread do not end
+            exit(rc);
+        }
+        set_return_value(rc);
+    }
+
+    private checkHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug builtins are only registered in a library-debug build");
+        }
+    }
+
+    private Subject subject(string kind) {
+        if (kind == Http3Server && !Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        return new Subject(kind);
+    }
+
+    #! calls continuePoll() in another thread while the I/O thread is held; returns once the call waits for the thread
+    /** @param results gets the result of Subject::step(), or the error
+
+        @return the TID of the caller
+    */
+    private int startStep(Subject s, Queue<string> results) {
+        Counter submitted(1);
+        call_function("dbg_http_hold_at", "sync-exec-submitted", submitted, new Counter(0), s.sock);
+        int tid = background sub () {
+            string rv;
+            try {
+                rv = s.step();
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                rv = ex.err;
+            }
+            results.push(rv);
+        }();
+        if (submitted.waitForZero(Guard)) {
+            throw "TEST-ERROR", "the step was not given to the I/O thread";
+        }
+        return tid;
+    }
+
+    #! the I/O thread can take the lock while the caller waits
+    private waitTest(string kind) {
+        checkHooks();
+        Subject s = subject(kind);
+        on_exit s.close();
+        HeldIoThread io();
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            io.release();
+        }
+        Queue<string> results();
+        startStep(s, results);
+        # another thread reads the state under the lock of the operation, which must not wait
+        Queue<bool> closed();
+        background sub () {
+            closed.push(isClosed(s.op));
+        }();
+        assertFalse(closed.get(Guard), "the lock of the operation is free");
+        assertEq(0, results.size(), "the caller waits for the I/O thread");
+        io.release();
+        assertEq("poll", results.get(Guard), "the caller gets the poll information of the step");
+        assertEq("poll", s.step(), "the operation goes on");
+    }
+
+    private cancelThreadTest(string kind) {
+        checkHooks();
+        Subject s = subject(kind);
+        on_exit s.close();
+        HeldIoThread io();
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            io.release();
+        }
+        Queue<string> results();
+        int tid = startStep(s, results);
+        Counter given_up(1);
+        call_function("dbg_http_hold_at", "sync-exec-cancel-queued", given_up, new Counter(0));
+        cancel_thread(tid);
+        assertEq(0, given_up.waitForZero(Guard), "the caller gives the step up");
+        io.release();
+        assertEq("THREAD-CANCELLED", results.get(Guard), "the caller gets the cancellation");
+        checkUsable(s);
+    }
+
+    private cancelProgramTest(string kind) {
+        checkHooks();
+        Subject s = subject(kind);
+        on_exit s.close();
+        HeldIoThread io();
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            io.release();
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse("sub start(AbstractPollOperation op, Queue results) {
+    background sub () {
+        string rv;
+        try {
+            rv = op.continuePoll() ? \"poll\" : \"none\";
+        } catch (hash<ExceptionInfo> ex) {
+            clear_thread_cancel();
+            rv = ex.err;
+        }
+        results.push(rv);
+    }();
+}", "caller");
+        Queue results();
+        Counter submitted(1);
+        call_function("dbg_http_hold_at", "sync-exec-submitted", submitted, new Counter(0), s.sock);
+        p.callFunction("start", s.op, results);
+        assertEq(0, submitted.waitForZero(Guard), "the step was given to the I/O thread");
+        Counter given_up(1);
+        call_function("dbg_http_hold_at", "sync-exec-cancel-queued", given_up, new Counter(0));
+        assertEq(1, p.cancelThreads(), "the caller is a thread of the Program");
+        assertEq(0, given_up.waitForZero(Guard), "the caller gives the step up");
+        io.release();
+        assertEq("THREAD-CANCELLED", results.get(Guard), "the caller gets the cancellation");
+        assertTrue(p.waitForThreads(Guard.durationMilliseconds()), "the Program has no thread any more");
+        checkUsable(s);
+    }
+
+    private stopTest(string kind) {
+        checkHooks();
+        assertEq(1, AsyncIoController::getInfo().io_threads, "the test runs one I/O thread");
+        Subject s = subject(kind);
+        on_exit s.close();
+        HeldIoThread io();
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            io.release();
+        }
+        Queue<string> results();
+        startStep(s, results);
+        # the hook waits until a thread waits for the commands, so that the thread stops with the step in its commands
+        Counter waiter(1);
+        background sub () {
+            on_exit waiter.dec();
+            AsyncIoController::waitForProcessing(Guard);
+        }();
+        assertTrue(call_function("dbg_async_io_quit_held_after_processing_wait", Guard.durationMilliseconds()),
+            "the I/O thread is told to stop");
+        assertEq("SOCKET-CLOSED", results.get(Guard), "the caller gets an error");
+        assertEq(0, waiter.waitForZero(Guard), "the other thread has ended");
+        # the next step starts the I/O thread again
+        checkUsable(s);
+    }
+
+    private closeTest(string kind) {
+        checkHooks();
+        Subject s = subject(kind);
+        on_exit s.close();
+        HeldIoThread io();
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            io.release();
+        }
+        Queue<string> results();
+        startStep(s, results);
+        Counter close_queued(1);
+        call_function("dbg_http_hold_at", "cancel-socket-queued", close_queued, new Counter(0), s.sock);
+        Counter closed(1);
+        background sub () {
+            on_exit closed.dec();
+            s.sock.close();
+        }();
+        assertEq(0, close_queued.waitForZero(Guard), "the close waits behind the step");
+        io.release();
+        assertEq("SOCKET-CLOSED", results.get(Guard), "the caller gets an error");
+        assertEq(0, closed.waitForZero(Guard), "the socket is closed");
+    }
+
+    private abortTest(string kind) {
+        checkHooks();
+        Subject s = subject(kind);
+        on_exit s.close();
+        HeldIoThread io();
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            io.release();
+        }
+        Queue<string> results();
+        startStep(s, results);
+        Counter aborting(1);
+        Counter aborted(1);
+        if (kind == Http2Client) {
+            # its abort does not need the I/O thread
+            aborting = aborted;
+        } else {
+            # reached when the operation is closed
+            call_function("dbg_http_hold_at", "server-abort-inner", aborting, new Counter(0), s.op);
+        }
+        background sub () {
+            on_exit aborted.dec();
+            s.op.abort();
+        }();
+        int rc = aborting.waitForZero(Guard);
+        io.release();
+        assertEq(0, rc, "the abort does not wait for the caller");
+        assertEq("none", results.get(Guard), "the caller gets no poll information");
+        assertEq(0, aborted.waitForZero(Guard), "the abort returns");
+        assertTrue(isClosed(s.op), "the operation has ended");
+    }
+
+    #! the controller continues the outer operation on a worker, which must not wait for the I/O thread
+    private workerTest(string kind) {
+        Subject s = subject(kind);
+        on_exit s.close();
+        string state = s.op.getState();
+        NestedStepOperation outer(s.op);
+        hash<SocketPollResultInfo> result = AsyncIoController::exec(<SocketPollOperationInfo>{
+            "sock": s.sock,
+            "spop": outer,
+            "to": Guard,
+            "owner": "poll-operation-step-on-io-thread-test",
+        });
+        assertEq(NOTHING, result.ex, "the outer operation completes");
+        assertEq("SOCKET-SYNC-ON-IO-THREAD-ERROR", outer.ex.err, "the step is refused");
+        assertRegex(Classes{kind} + "::continuePoll", outer.ex.desc, "the error names the call");
+        assertRegex("call it from another thread", outer.ex.desc, "the error says what to do");
+        assertEq(state, s.op.getState(), "the operation is unchanged");
+        checkUsable(s);
+    }
+
+    #! the request has ended, so the next step gives the Queue of its body up
+    private releaseServerTest() {
+        Subject s = subject(Http2Server);
+        on_exit s.close();
+        Queue<int> tids();
+        registerForEndedRequest(s, new RecordingQueue(tids));
+        assertEq(0, tids.size(), "the operation keeps the Queue");
+        assertEq("poll", s.step());
+        assertEq(gettid(), tids.get(Guard), "the destructor runs on the thread that called continuePoll()");
+        checkUsable(s);
+    }
+
+    #! an error of the destructor is reported as unhandled, as in a step of the controller
+    private releaseErrorTest() {
+        Subject s = subject(Http2Server);
+        on_exit s.close();
+        Queue<int> tids();
+        registerForEndedRequest(s, new FailingQueue(tids));
+        assertEq("poll", s.step(), "the step returns its poll information");
+        assertEq(gettid(), tids.get(Guard), "the destructor ran");
+        checkUsable(s);
+    }
+
+    #! reads a request without a body and registers a Queue for it; the next step gives the Queue up
+    private registerForEndedRequest(Subject s, Queue<auto> q) {
+        Http2PollOperationBase op = cast<Http2PollOperationBase>(s.op);
+        int stream_id = s.getClient().get("/");
+        hash<SocketPollResultInfo> result = AsyncIoController::exec(<SocketPollOperationInfo>{
+            "sock": s.sock,
+            "spop": op,
+            "to": Guard,
+            "owner": "poll-operation-step-on-io-thread-test",
+        });
+        assertEq(NOTHING, result.ex, "the request was read");
+        assertEq(stream_id, op.getOutput().stream_id);
+        op.continueReading();
+        op.registerStreamQueue(stream_id, q, NOTHING, True);
+    }
+
+    #! the second registration of a stream replaces the first one in the first step that reads the connection
+    private releaseClientTest() {
+        Subject s = subject(Http2Client);
+        on_exit s.close();
+        Queue<int> tids();
+        # the operation has the only references to the Queues
+        Http2ClientPollOperationBase op = cast<Http2ClientPollOperationBase>(s.op);
+        op.registerStreamQueue(1, new RecordingQueue(tids));
+        op.registerStreamQueue(1, new RecordingQueue(tids));
+        assertEq(0, tids.size(), "the operation keeps the Queues");
+        # the peer has accepted the connection: each step goes on, up to the first that reads
+        for (int i = 0; i < 5 && !tids.size(); ++i) {
+            assertEq("poll", s.step());
+        }
+        assertEq(gettid(), tids.get(Guard), "the destructor runs on the thread that called continuePoll()");
+    }
+
+    #! the child has no I/O thread of its parent: a controller of its own makes the step
+    /** The two processes share the connection.  Nothing is left to be read or sent when the child is created, so its
+        step must leave the connection as it is.
+    */
+    private forkTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        hash<auto> other = connected_pair();
+        on_exit {
+            other.client.close();
+            other.server.close();
+        }
+        Subject s = subject(Http2Server);
+        on_exit s.close();
+        RawHttp2Client client = s.getClient();
+        Http2PollOperationBase op = cast<Http2PollOperationBase>(s.op);
+        hash<SocketPollOperationInfo> info = <SocketPollOperationInfo>{
+            "sock": s.sock,
+            "spop": op,
+            "owner": "poll-operation-step-on-io-thread-test",
+        };
+        int stream_id = client.get("/first");
+        readRequest(op, AsyncIoController::submit(info), stream_id);
+        s.sock.submitHttp2Response(stream_id, 200, {"content-type": "text/plain"}, "first");
+        op.continueReading();
+        Queue<hash<SocketPollResultInfo>> results = AsyncIoController::submit(info);
+        assertTrue(client.readStream(stream_id, Guard).ended, "the first response is complete");
+        # the server has read all that the client sent before, and the client has read all that the server sent
+        assertTrue(client.ping(Guard), "the connection is open");
+        stream_id = client.get("/second");
+        readRequest(op, results, stream_id);
+        op.continueReading();
+        AsyncIoController::flushCallbacks();
+        # the only I/O thread takes this command when it is done with the operation
+        other.client.send("ping", Guard);
+        assertEq("ping", other.server.recv(4, Guard));
+
+        hash<PipeInfo> pipe = File::getPipe();
+        # the child must not write the parent's buffered output again when it exits
+        flush();
+        int pid = fork();
+        if (!pid) {
+            pipe.read.close();
+            string rv;
+            try {
+                rv = s.step();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            pipe.write.write(rv);
+            # runs no destructor: a close of the socket would end the connection of the parent as well
+            Qore::exit(0);
+        }
+        pipe.write.close();
+        string result;
+        # the read ends when the child has exited and closed its end of the pipe
+        while (*binary data = pipe.read.readBinary(4096, Guard)) {
+            result += data.toString();
+        }
+        assertEq("poll", result, "the child gets the poll information of the step");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, call_function("dbg_waitpid", pid), "the child ends normally");
+        }
+
+        # all that the child has sent would be read before the parent's response
+        s.sock.submitHttp2Response(stream_id, 200, {"content-type": "text/plain"}, "second");
+        AsyncIoController::submit(info);
+        hash<string, int> frames;
+        string body;
+        assertTrue(exists client.readUntil(bool sub (hash<auto> f) {
+            ++frames{sprintf("%d:%d", f.type, f.stream_id)};
+            if (f.type == FrameData) {
+                body += f.payload.toString();
+            }
+            return f.stream_id == stream_id && (f.type == FrameData || f.type == FrameHeaders)
+                && (f.flags & FlagEndStream).toBool();
+        }, Guard), "the parent answers the second request");
+        string headers = sprintf("%d:%d", FrameHeaders, stream_id);
+        assertEq((headers, sprintf("%d:%d", FrameData, stream_id)), keys frames,
+            "the client gets the frames of the parent's response only");
+        assertEq(1, frames{headers}, "the client gets one response");
+        assertEq("second", body);
+        assertTrue(client.ping(Guard), "the connection of the parent goes on");
+        assertEq(NOTHING, client.goaway_code);
+    }
+
+    #! waits until the operation has read the request
+    private readRequest(Http2PollOperationBase op, Queue<hash<SocketPollResultInfo>> results, int stream_id) {
+        hash<SocketPollResultInfo> result = results.get(Guard);
+        assertEq(NOTHING, result.ex, "the request was read");
+        assertEq(stream_id, op.getOutput().stream_id);
+    }
+
+    #! another connection is answered, and the operation can be aborted, while a response waits for its client
+    private unreadResponseTest() {
+        hash<auto> other = connected_pair();
+        Subject s = subject(Http2Server);
+        blocked = (other, s);
+        RawHttp2Client client = s.getClient();
+        Http2PollOperationBase op = cast<Http2PollOperationBase>(s.op);
+        hash<SocketPollOperationInfo> info = <SocketPollOperationInfo>{
+            "sock": s.sock,
+            "spop": op,
+            "owner": "poll-operation-step-on-io-thread-test",
+        };
+        Queue<hash<SocketPollResultInfo>> results = AsyncIoController::submit(info);
+        int stream_id = client.get("/");
+        hash<SocketPollResultInfo> result = results.get(Guard);
+        assertEq(NOTHING, result.ex, "the request was read");
+        assertEq(stream_id, op.getOutput().stream_id);
+        # a part of the response stays in the session
+        s.sock.submitHttp2Response(stream_id, 200, {"content-type": "application/octet-stream"},
+            binary(strmul("x", BodySize)));
+        op.continueReading();
+        results = AsyncIoController::submit(info);
+        assertTrue(AsyncIoController::waitForProcessing(Guard), "the operation was submitted");
+
+        hash<auto> outcome;
+        Queue called();
+        background sub () {
+            try {
+                called.push(s.step());
+            } catch (hash<ExceptionInfo> ex) {
+                called.push(ex.err);
+            }
+        }();
+        outcome.step = waitFor(called);
+        outcome.answer = answer(other);
+        # the I/O thread continues the submitted operation; the send needs the I/O thread too, so it has a time limit
+        Queue sent();
+        background sub () {
+            try {
+                client.sendPing();
+                sent.push("sent");
+            } catch (hash<ExceptionInfo> ex) {
+                sent.push(ex.err);
+            }
+        }();
+        outcome.ping = waitFor(sent);
+        outcome.next_answer = answer(other);
+        Queue aborted();
+        background sub () {
+            try {
+                op.abort();
+                aborted.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                aborted.push(ex.err);
+            }
+        }();
+        outcome.abort = waitFor(aborted);
+        assertEq({"step": "poll", "answer": "ping", "ping": "sent", "next_answer": "ping", "abort": "returned"},
+            outcome);
+        remove blocked;
+        s.close();
+        other.client.close();
+        other.server.close();
+    }
+
+    #! returns what the other connection carries; the I/O thread makes its reads and writes
+    private auto answer(hash<auto> pair) {
+        Queue done();
+        background sub () {
+            try {
+                pair.client.send("ping", Answer);
+                done.push(pair.server.recv(4, Answer));
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        return waitFor(done);
+    }
+
+    #! returns the value that the Queue gets in time; this wait does not need the I/O thread
+    private static auto waitFor(Queue q) {
+        try {
+            return q.get(Answer);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private checkUsable(Subject s) {
+        assertFalse(isClosed(s.op), "the operation has not ended");
+        assertEq("poll", s.step(), "the operation can be continued");
+    }
+
+    #! reads the state of the operation; that of a server operation under its lock
+    private static bool isClosed(AbstractPollOperation op) {
+        if (op instanceof Http2PollOperationBase) {
+            return cast<Http2PollOperationBase>(op).isClosed();
+        }
+        if (op instanceof Http3ServerPollOperation) {
+            Http3ServerPollOperation h3 = cast<Http3ServerPollOperation>(op);
+            # takes the lock
+            h3.getStreamRegistrationInfo();
+            return h3.isClosed();
+        }
+        return cast<Http2ClientPollOperationBase>(op).isClosed();
+    }
+}

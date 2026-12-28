@@ -559,7 +559,8 @@ code sub tenant_closure() {
     }
 
     #! another thread ends the registration of a frame state while the session gives it data
-    /** The thread that runs the steps of the server has the last reference then
+    /** The thread that runs the steps of the server has the last reference then.  The I/O thread ends the registration, so
+        the steps must run on another thread: they are those of an operation of the socket itself.
     */
     frameDataTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -568,9 +569,9 @@ code sub tenant_closure() {
         if (!Option::HAVE_HTTP3) {
             testSkip("no HTTP/3 support");
         }
-        PendingRequest req(True);
+        PendingRequest req(True, True);
         on_exit req.end();
-        Socket s = req.op.getSocket();
+        Socket s = req.getSocket();
         hash<auto> tunnel = req.openTunnel();
         on_exit delete tunnel.stream;
         int id = tunnel.id;

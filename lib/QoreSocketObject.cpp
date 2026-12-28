@@ -43,6 +43,7 @@
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QC_SocketPollOperation.h"
+#include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_SSLCertificate.h"
 #include "qore/intern/QC_SSLPrivateKey.h"
 #include "qore/intern/Http2Session.h"
@@ -55,6 +56,7 @@
 #include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/SqlMutationContext.h"
 
@@ -2999,6 +3001,79 @@ private:
     //! the arguments of Action::GetTlsExporter
     QoreTlsExporterArgs exporter_args;
     bool done = false;
+};
+
+// see QorePollStepRelease.h
+thread_local constinit QorePollStepReleases* qore_poll_step_releases = nullptr;
+
+//! One step of another native poll operation, handed to the I/O thread by a thread that waits for it
+/** The operation claims nothing on the socket: the claim of the operation that it continues stays as it is.  Its
+    result, its exceptions and the references that it gives up are kept here for the waiting thread; an abort before the
+    step only means that there is none.
+
+    If the caller has given up, the references are released with this object: by the caller, or by a callback worker if
+    the controller drops its own reference later (see AsyncIoSyncRelease)
+*/
+class QoreSocketObjectStepPollOperation : public SocketPollOperationBase {
+public:
+    DLLLOCAL QoreSocketObjectStepPollOperation(SocketPollOperationBase* polled_op) : polled_op(polled_op) {
+        polled_op->ref();
+        // holds the exceptions of the I/O thread for the waiting thread, on which they are counted when it takes them
+        step_xsink.markExternallyManaged();
+    }
+
+    DLLLOCAL ~QoreSocketObjectStepPollOperation() override {
+        // a step whose caller has given up: nobody takes its result
+        step_xsink.clear();
+        ExceptionSink xsink;
+        if (info) {
+            info->deref(&xsink);
+        }
+        polled_op->deref(&xsink);
+    }
+
+    DLLLOCAL virtual bool goalReached() const override {
+        return stepped;
+    }
+
+    DLLLOCAL virtual void abort(ExceptionSink*) override {
+    }
+
+    DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink*) override {
+        if (!stepped) {
+            stepped = true;
+            ExceptionSink xsink;
+            {
+                QorePollStepReleaseScope scope(releases);
+                info = polled_op->continuePoll(&xsink);
+            }
+            step_xsink.assimilate(xsink);
+        }
+        return nullptr;
+    }
+
+    DLLLOCAL virtual const char* getStateImpl() const override {
+        return stepped ? "stepped" : "waiting";
+    }
+
+    //! Returns the poll information of the step, raises its exceptions, and releases what the step gave up
+    /** Called once, when the operation has ended, by the thread that waited, without a lock of the operation
+    */
+    DLLLOCAL QoreHashNode* takeResult(ExceptionSink* xsink) {
+        assert(stepped);
+        xsink->assimilate(step_xsink);
+        QoreHashNode* rv = info;
+        info = nullptr;
+        releases.release(xsink);
+        return rv;
+    }
+
+private:
+    SocketPollOperationBase* polled_op;
+    QorePollStepReleases releases;
+    QoreHashNode* info = nullptr;
+    ExceptionSink step_xsink;
+    bool stepped = false;
 };
 
 static QoreObject* qore_socket_object_make_poll_op(QoreObject* sock_obj, SocketPollOperationBase* poller,
@@ -6520,6 +6595,58 @@ int qore_socket_object_private::flushHttp2PendingDataForAsyncPoll(ExceptionSink*
 
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
     return h2 ? h2->sendPendingData(0, xsink) : 0;
+}
+
+QoreHashNode* qore_socket_object_private::continuePollOnIoThread(SocketPollOperationBase* polled_op,
+        bool (*closed)(const SocketPollOperationBase* polled_op), const char* cname, ExceptionSink* xsink) {
+    assert(!qore_on_async_io_thread());
+    if (SocketSyncPoll::onIoExecutionPath()) {
+        xsink->raiseException("SOCKET-SYNC-ON-IO-THREAD-ERROR", "%s::continuePoll() called in the step of an operation "
+            "that a worker thread of the async I/O controller continues: a worker cannot wait for the I/O thread, "
+            "which makes the step; call it from another thread, or submit the operation to the controller with "
+            "AsyncIoController::submit() or AsyncIoController::exec(), which makes its steps", cname);
+        // an operation that wraps this one stays usable too: the refusal does not end the operation
+        qore_socket_poll_step_report_rejected(false);
+        return nullptr;
+    }
+
+    QoreSocketObjectStepPollOperation* step = new QoreSocketObjectStepPollOperation(polled_op);
+    ReferenceHolder<SocketPollOperationBase> step_holder(step, xsink);
+    ReferenceHolder<QoreObject> sock_obj(qore_socket_object_make_pollable_wrapper(so), xsink);
+    // the object of the operation has a reference of its own
+    step->ref();
+    ReferenceHolder<QoreObject> op_obj(
+        qore_socket_object_make_poll_op(*sock_obj, step, "continue-poll", xsink), xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+
+    QoreHashNode* ex = nullptr;
+    ReferenceHolder<QoreHashNode> result(
+        qore_socket_object_exec_poll_operation(so, *sock_obj, *op_obj, -1, "continuePoll", xsink, &ex), xsink);
+    ReferenceHolder<QoreHashNode> ex_holder(ex, xsink);
+    if (*xsink) {
+        // the thread or its Program was canceled, or the controller did not take the step: the I/O thread does not use
+        // the step any more
+        return nullptr;
+    }
+    if (step->goalReached()) {
+        return step->takeResult(xsink);
+    }
+
+    // the step was canceled before the I/O thread made it; an operation that has ended has no more steps
+    if (closed(polled_op) || qore_socket_raise_pending_cancel("poll operation step", xsink)) {
+        return nullptr;
+    }
+    if (ex_holder) {
+        qore_socket_object_raise_poll_result_exception(*ex_holder, xsink);
+    } else {
+        // as for every other synchronous call; the descriptor does not tell a close from another cancel, as the I/O
+        // thread closes the socket only after it has canceled its operations
+        xsink->raiseException("SOCKET-CLOSED", "%s::continuePoll(): the step was canceled before the I/O thread made "
+            "it; a close of the socket by another thread cancels it, as does the stop of the I/O thread", cname);
+    }
+    return nullptr;
 }
 
 int qore_socket_object_private::flushHttp2PendingDataNonBlocking(ExceptionSink* xsink) {

@@ -313,6 +313,7 @@ internal lib/QoreSocketObject.cpp qore_socket_object_exec_wait_readiness 1 # the
 internal lib/QoreSocketObject.cpp qore_socket_object_exec_write_output_stream_poll 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
 internal lib/QoreSocketObject.cpp qore_socket_object_make_poll_op 1 # the temporary operation of a blocking QoreSocketObject call
 internal lib/QoreSocketObject.cpp qore_socket_object_make_pollable_wrapper 1 # the temporary pollable of a blocking QoreSocketObject call
+internal lib/QoreSocketObject.cpp qore_socket_object_private::continuePollOnIoThread 1 # the temporary pollable wrapper of the operation that hands a step to the I/O thread; the call returns only the step's result
 internal lib/QoreSocketObject.cpp qore_socket_object_wake_async_controller 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
 no-receiver lib/VarRefNode.cpp VarRefNewObjectNode::constructValue 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
 process lib/qc_qore.qpp - 6 # the process-wide stdin, stdout and stderr File and stream constants

@@ -94,8 +94,8 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
             \testCompletedFlushOpAbortKeepsSessionAndSiblingAliveH2());
         addTestCase("HTTP/2 genuine active flush poll op abort() tears down session and releases body stream",
             \testActiveFlushOpAbortTearsDownSessionAndReleasesStreamH2());
-        addTestCase("HTTP/2 nested flush abort() without socket claim keeps live session and sibling stream alive",
-            \testNestedFlushAbortKeepsSessionAndSiblingAliveH2());
+        addTestCase("HTTP/2 step made by another thread keeps live session and sibling stream alive",
+            \testStepOfOtherThreadKeepsSessionAndSiblingAliveH2());
         addTestCase("HTTP/2 concurrent cleanup cannot return before TID ownership is released",
             \testConcurrentCleanupWaitsForTidReleaseH2());
         addTestCase("HTTP/2 concurrent cleanup error path releases hold before manager close",
@@ -1140,11 +1140,11 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         mgr.closeAll();
     }
 
-    #! Verifies that aborting a nested SocketHttp2FlushPollOperation (controller_deferred_init == true,
-    #! running while a parent poll operation owns non_block_flags so set_non_block == false) while it
-    #! is still in H2F_FLUSHING does NOT mark the parent's live Http2Session closed or release an
-    #! unrelated live sibling stream's I/O-thread ownership (qore#9115).
-    private testNestedFlushAbortKeepsSessionAndSiblingAliveH2() {
+    #! Verifies that a step of an HTTP/2 server operation made by another thread leaves no operation of its own on the
+    #! controller while the response of a sibling stream waits for its body, and that it neither marks the live
+    #! Http2Session closed nor releases the I/O thread's ownership of the sibling's stream (qore#9115): the step is
+    #! made on the I/O thread, which writes the output directly
+    private testStepOfOtherThreadKeepsSessionAndSiblingAliveH2() {
         string fifo = tmp.path + DirSep + sprintf("direct-h2-nested-flush-%d.fifo", ++seq);
         mkfifo(fifo, 0600);
 
@@ -1169,7 +1169,8 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
 
         Queue client_ready();
         Queue flush_sock_ready();
-        Queue nested_flush_done();
+        Queue step_left_op();
+        Queue step_done();
         Queue start_real_teardown();
         Queue real_teardown_done();
         Queue release_server_refs();
@@ -1209,25 +1210,20 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
 
                 client_ready.get(10s);
 
-                # Hand socket reference to main thread so it can cancel ONLY the nested
-                # SocketHttp2FlushPollOperation once parked on AsyncIoController.
-                # Http2PollOperationBase::continuePoll() off the I/O thread drives read_op
-                # (keeping non_block_flags claimed by this thread) and then calls
-                # flushHttp2PendingDataForAsyncPoll() -> SocketHttp2FlushPollOperation(
-                # defer_init=true, set_non_block=false), which parks in H2F_FLUSHING waiting
-                # on SOCK_POLLIN because the client's window holds back the FIFO data of sid1.
+                # the socket for the main thread, which cancels what is left on the controller if the test fails
                 flush_sock_ready.push(s);
 
+                # the client's window holds back the data of sid1, whose body is still open: the step does not wait for it
                 Http2PollOperationBase h2op(s, read_op, False);
                 h2op.continuePoll();
+                step_left_op.push(AsyncIoController::cancel(s));
 
-                # After the nested flush was canceled/aborted while in H2F_FLUSHING with
-                # set_non_block == false, the parent's shared H2 session must still be open!
+                # the shared H2 session must still be open after the step
                 StringInputStream dummy("pong");
                 dummy.unassignThread();
                 s.submitHttp2StreamingResponseWithStream(sid2, 200,
                     {"content-type": "text/plain"}, dummy);
-                nested_flush_done.push("OK");
+                step_done.push("OK");
 
                 start_real_teardown.get(10s);
                 h2op.abort();
@@ -1238,7 +1234,8 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
                 server_exit.push("DONE");
             } catch (hash<ExceptionInfo> ex) {
                 flush_sock_ready.push(sprintf("%s: %s", ex.err, ex.desc));
-                nested_flush_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                step_left_op.push(sprintf("%s: %s", ex.err, ex.desc));
+                step_done.push(sprintf("%s: %s", ex.err, ex.desc));
                 real_teardown_done.push(sprintf("%s: %s", ex.err, ex.desc));
                 server_exit.push("ERR");
             }
@@ -1265,25 +1262,12 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         client_ready.push(True);
 
         auto srv_sock = flush_sock_ready.get(10s);
-        assertTrue(srv_sock instanceof Socket, "server entered nested flush setup cleanly");
+        assertTrue(srv_sock instanceof Socket, "the server got both requests");
         srv_sock_ref = srv_sock;
 
-        # Wait deterministically until the nested flush operation is registered on AsyncIoController
-        # for srv_sock, then cancel it so SocketHttp2FlushPollOperation::abort() runs while
-        # set_non_block == false and h2f_state == H2F_FLUSHING.
-        bool canceled_nested = False;
-        date deadline = now_us() + 10s;
-        while (now_us() < deadline) {
-            if (AsyncIoController::cancel(srv_sock)) {
-                canceled_nested = True;
-                break;
-            }
-            usleep(5ms);
-        }
-        assertTrue(canceled_nested, "nested SocketHttp2FlushPollOperation was registered and canceled in H2F_FLUSHING");
-
-        assertEq("OK", nested_flush_done.get(10s),
-            "aborting nested flush without socket claim kept shared H2 session alive and allowed sid2 submit");
+        assertEq(False, step_left_op.get(10s), "the step has ended, and left no operation on the controller");
+        assertEq("OK", step_done.get(10s),
+            "the step kept the shared H2 session alive and allowed the submit for sid2");
 
         # Control: unrelated live sibling stream fis must STILL be claimed by the I/O thread
         *string live_err;
@@ -1293,7 +1277,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
             live_err = ex.err;
         }
         assertEq("STREAM-THREAD-ERROR", live_err,
-            "aborting nested flush did not drop unrelated live sibling stream ownership");
+            "the step did not drop unrelated live sibling stream ownership");
 
         start_real_teardown.push(True);
         assertEq("OK", real_teardown_done.get(10s), "genuine h2op.abort() completed");
@@ -1302,7 +1286,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         wf.close();
         fis.reassignThread();
         assertEq(binary("world"), fis.read(16),
-            "genuine teardown after nested flush abort releases half-read FIFO stream");
+            "genuine teardown after the step releases half-read FIFO stream");
         assertEq(NOTHING, fis.read(16), "half-read FIFO stream reaches EOF cleanly");
     }
 

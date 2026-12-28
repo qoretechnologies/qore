@@ -1,0 +1,488 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Http2FrameStateRegistration.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Http2PollOperationBase::registerStreamFrameState(): the data that arrived on a WebSocket stream before the
+# registration is decoded first, in order, and the data that is in the session when the operation ends is decoded before
+# the end of the stream, on every thread.  Most cases run the steps of the operation themselves; the last ones use an
+# HTTP server
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class Http2FrameStateRegistrationTest
+
+#! the maximum time that anything waits
+const Guard = 60s;
+
+#! the number of messages of the cases with a server
+const ServerMessages = 20;
+
+#! what the client sends on the tunnel before and after the registration, and the messages that the Queue gets
+hashdecl RegistrationData {
+    binary before;
+    *binary after;
+    list<string> messages;
+}
+
+#! an HTTP/2 server operation with a WebSocket tunnel; the steps are run by the calling thread
+class Tunnel {
+    public {
+        Http2PollOperationBase op;
+        #! the operation that reads for \a op
+        AbstractPollOperation read;
+        RawHttp2Client client;
+        Socket s;
+        int stream_id;
+        #! the Queue of the tunnel
+        Queue q();
+    }
+
+    private {
+        #! zero when the case has ended
+        Counter ended(1);
+    }
+
+    constructor() {
+        Socket ls();
+        ls.bindINET("127.0.0.1", "0", True);
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getSocketInfo(False).port;
+        Queue<auto> connected();
+        background sub () {
+            try {
+                connected.push(new RawHttp2Client(port));
+            } catch (hash<ExceptionInfo> ex) {
+                connected.push(ex);
+            }
+        }();
+        s = ls.accept(Guard);
+        s.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        s.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        s.setAlpnProtocols(("h2",));
+        s.upgradeServerToSSL(Guard);
+        auto c = connected.get(Guard);
+        if (c.typeCode() == NT_HASH) {
+            throw c.err, c.desc;
+        }
+        client = c;
+        # a step can wait for the client without a limit when a close frame cannot be sent, as the request has no
+        # response here: a case that does not end closes the client's connection, so that it fails instead
+        background sub () {
+            if (ended.waitForZero(Guard)) {
+                client.close();
+            }
+        }();
+        # as HttpServer does: the record of the tunnel is kept until its data has been taken, also after a reset
+        read = s.startPollReadHttp2Request({"headers_only": True});
+        op = new Http2PollOperationBase(s, read, True);
+        stream_id = client.connectWebSocket("/");
+        runToRequest(stream_id);
+        op.continueReading();
+    }
+
+    #! runs steps until the operation has the request of the stream
+    /** the data that the client sent before the request has been received then
+    */
+    runToRequest(int id) {
+        run(bool sub () { return op.goalReached(); });
+        *hash<auto> request = op.getOutput();
+        if (request.stream_id != id) {
+            throw "TEST-ERROR", sprintf("expected a request on stream %d, got %y", id, request);
+        }
+    }
+
+    #! runs steps until the connection has ended
+    runToClose() {
+        try {
+            run(bool sub () { return op.isClosed(); });
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection with data of the server unread: the read can fail
+            if (!op.isClosed()) {
+                rethrow;
+            }
+        }
+    }
+
+    private run(code<bool()> stop) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(Guard);
+        while (!stop()) {
+            if (clock_get_monotonic_us() > deadline || op.isClosed()) {
+                throw "TEST-TIMEOUT", sprintf("state: %s", op.getState());
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !stop()) {
+                Socket::poll((info,), 1s);
+            }
+        }
+    }
+
+    #! Registers the tunnel's Queue on another thread
+    registerStream() {
+        Queue<auto> registered();
+        background sub () {
+            try {
+                op.registerStreamFrameState(stream_id, q);
+                registered.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                registered.push(ex);
+            }
+        }();
+        auto rv = registered.get(Guard);
+        if (rv.typeCode() == NT_HASH) {
+            throw rv.err, rv.desc;
+        }
+    }
+
+    #! has the session receive the data without a step of the operation, so that it is not decoded
+    leaveData(binary data) {
+        client.sendData(stream_id, data);
+        # the request on another stream is read after the data
+        client.get("/left");
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(Guard);
+        # the first step ends the state of the request that was read before
+        do {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", "the session did not receive the data";
+            }
+            *hash<SocketPollInfo> info = read.continuePoll();
+            if (info && !read.goalReached()) {
+                Socket::poll((info,), 1s);
+            }
+        } while (!read.goalReached());
+    }
+
+    #! returns what is in the Queue now
+    list<string> messages() {
+        list<string> rv();
+        while (q.size()) {
+            push rv, message_string(q.get(Guard));
+        }
+        return rv;
+    }
+
+    end() {
+        ended.dec();
+        if (op) {
+            op.abort();
+        }
+        client.close();
+        s.close();
+    }
+}
+
+string sub message_string(auto m) {
+    if (!exists m) {
+        return "END";
+    }
+    switch (m.type) {
+        case "close": return sprintf("close:%d:%s", m.code, m.reason);
+        case "error": return sprintf("error:%d", m.code);
+    }
+    return sprintf("%s:%s", m.type, m.data ? binary_to_string(m.data, "utf-8") : "");
+}
+
+#! gives the messages that it gets to a Queue
+class CollectConnection inherits WebSocketConnection {
+    private {
+        Queue got;
+    }
+
+    constructor(WebSocketHandler handler, Queue got) : WebSocketConnection(handler) {
+        self.got = got;
+    }
+
+    gotMessage(string msg) {
+        got.push(msg);
+    }
+}
+
+class CollectHandler inherits WebSocketHandler {
+    public {
+        #! the messages of all connections
+        Queue got();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new CollectConnection(self, got);
+    }
+
+    logError(string fmt) {
+    }
+}
+
+class Http2FrameStateRegistrationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Http2FrameStateRegistration", "1.0", \ARGV) {
+        foreach bool reading in (False, True) {
+            string state = reading ? "reading" : "paused";
+            foreach string shape in ("one message", "two messages", "one message in two frames",
+                    "one frame in two parts") {
+                addTestCase(sprintf("%s operation: %s", state, shape), \testOrder(), (reading, shape));
+            }
+        }
+        addTestCase("the client ended the stream before the registration", \testStreamEnd(), False);
+        addTestCase("the client reset the stream before the registration", \testStreamEnd(), True);
+        addTestCase("the client closed the connection before the registration", \testConnectionEnd());
+        foreach string how in ("abort()", "clearStreamQueues()", "the destructor") {
+            addTestCase("data left in the session: " + how, \testDataLeft(), how);
+        }
+        addTestCase("the registrations were cleared before the registration", \testCleared());
+        addTestCase("control frames in the data left at the end", \testControlFrames());
+        addTestCase("the message limit set after the registration", \testLimit());
+        addTestCase("a registration by a sandboxed Program", \testSandbox());
+        addTestCase("a call of the decoder inside another one is an assertion", \testAssertion());
+        addTestCase("HTTP/2 server: messages sent with the request", \testServerHttp2());
+        addTestCase("HTTP/3 server: messages in order", \testServerHttp3());
+        set_return_value(main());
+    }
+
+    private static binary frame(string data, int op = WSOP_Text, bool fin = True) {
+        return ws_encode_message(data, op, True, fin);
+    }
+
+    private static hash<RegistrationData> getData(string shape) {
+        switch (shape) {
+            case "one message":
+                return <RegistrationData>{"before": frame("one"), "messages": ("text:one",)};
+            case "two messages":
+                return <RegistrationData>{
+                    "before": frame("one"),
+                    "after": frame("two"),
+                    "messages": ("text:one", "text:two"),
+                };
+            case "one message in two frames":
+                return <RegistrationData>{
+                    "before": frame("one", WSOP_Text, False),
+                    "after": frame("two", WSOP_Continuation),
+                    "messages": ("text:onetwo",),
+                };
+            case "one frame in two parts": {
+                binary b = frame("onetwo");
+                # in the payload
+                return <RegistrationData>{
+                    "before": b.substr(0, b.size() - 3),
+                    "after": b.substr(b.size() - 3),
+                    "messages": ("text:onetwo",),
+                };
+            }
+        }
+        throw "TEST-ERROR", shape;
+    }
+
+    #! has the session receive the data, without a step after it that a registration could be applied in
+    private static receive(Tunnel t, binary data) {
+        t.client.sendData(t.stream_id, data);
+        t.runToRequest(t.client.get("/before"));
+    }
+
+    testOrder(bool reading, string shape) {
+        hash<RegistrationData> data = getData(shape);
+        Tunnel t();
+        on_exit t.end();
+        receive(t, data.before);
+        if (reading) {
+            t.op.continueReading();
+        }
+        t.registerStream();
+        if (data.after) {
+            t.client.sendData(t.stream_id, data.after);
+        }
+        int next = t.client.get("/after");
+        if (!reading) {
+            t.op.continueReading();
+        }
+        t.runToRequest(next);
+        assertEq(data.messages, t.messages(), "the messages in order");
+    }
+
+    testStreamEnd(bool reset) {
+        Tunnel t();
+        on_exit t.end();
+        t.client.sendData(t.stream_id, frame("one"), !reset);
+        if (reset) {
+            t.client.sendReset(t.stream_id);
+        }
+        t.runToRequest(t.client.get("/before"));
+        t.registerStream();
+        int next = t.client.get("/after");
+        t.op.continueReading();
+        t.runToRequest(next);
+        assertEq(("text:one", "END"), t.messages(), "the message, then the end of the stream");
+    }
+
+    testConnectionEnd() {
+        Tunnel t();
+        on_exit t.end();
+        receive(t, frame("one"));
+        t.client.close();
+        t.registerStream();
+        t.op.continueReading();
+        t.runToClose();
+        assertEq(("text:one", "END"), t.messages(), "the message, then the end of the stream");
+    }
+
+    #! another thread than the I/O thread ends the operation
+    testDataLeft(string how) {
+        Tunnel t();
+        on_exit t.end();
+        t.registerStream();
+        t.leaveData(frame("one") + frame("two"));
+        assertEq((), t.messages(), "nothing was decoded");
+        switch (how) {
+            case "abort()": t.op.abort(); break;
+            case "clearStreamQueues()": t.op.clearStreamQueues(); break;
+            default: delete t.op; break;
+        }
+        assertEq(("text:one", "text:two", "END"), t.messages(), "the messages, then the end of the stream");
+    }
+
+    testCleared() {
+        Tunnel t();
+        on_exit t.end();
+        receive(t, frame("one") + frame("two"));
+        t.op.clearStreamQueues();
+        t.registerStream();
+        assertEq(("text:one", "text:two", "END"), t.messages(), "the messages, then the end of the stream");
+    }
+
+    testControlFrames() {
+        Tunnel t();
+        on_exit t.end();
+        t.registerStream();
+        t.leaveData(frame("one") + frame("p", WSOP_Ping) + frame("two")
+            + ws_encode_message(<03e8> + binary("bye"), WSOP_Close, True));
+        t.op.clearStreamQueues();
+        assertEq(("text:one", "ping:p", "text:two", "close:1000:bye", "END"), t.messages(),
+            "the frames, then the end of the stream");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            hash<auto> records = call_function("dbg_socket_stream_records", t.s, 0);
+            assertEq({"pending_body_data": 0, "pending_pongs": 0},
+                records{"pending_body_data", "pending_pongs"}, "no answer is made");
+        }
+    }
+
+    testLimit() {
+        Tunnel t();
+        on_exit t.end();
+        t.registerStream();
+        t.op.setStreamWebSocketMessageLimit(t.stream_id, 2);
+        t.leaveData(frame("one"));
+        t.op.abort();
+        assertEq((sprintf("error:%d", WSCC_MessageTooBig), "END"), t.messages(),
+            "the data left is decoded with the limit");
+    }
+
+    testSandbox() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub register_stream(Http2PollOperationBase op, int stream_id, Queue q) {\n"
+            "    op.registerStreamFrameState(stream_id, q);\n"
+            "}\n", "sandboxed");
+        Tunnel t();
+        on_exit t.end();
+        receive(t, frame("one"));
+        t.op.continueReading();
+        p.callFunction("register_stream", t.op, t.stream_id, t.q);
+        t.client.sendData(t.stream_id, frame("two"));
+        t.runToRequest(t.client.get("/after"));
+        assertEq(("text:one", "text:two"), t.messages(), "the messages in order");
+    }
+
+    testAssertion() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("only a debug build of the library has the assertion");
+        }
+        string qore_exe = TestInterpreter::qore_interpreter();
+        if (qore_exe =~ /\// && !absolute_path(qore_exe)) {
+            qore_exe = getcwd() + "/" + qore_exe;
+        }
+        # the assertion ends the child process, which writes no core file
+        string cmd = sprintf("ulimit -c 0; '%s' -e 'dbg_ws_frame_state_nested_feed();' 2>&1; echo \"exit=$?\"",
+            replace(qore_exe, "'", "'\\''"));
+        string out = backquote(cmd);
+        assertRegex("Assertion[^\\n]*!busy", out, "the assertion fails");
+        *list<string> m = (out =~ x/exit=(\d+)/);
+        assertTrue(exists m, "the exit status is reported");
+        assertNeq("0", m[0], "the process ended abnormally");
+    }
+
+    private static HttpServer getServer(CollectHandler handler, reference<int> port, *bool h3) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_error delete server;
+        server.setDefaultHandler("ws", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": h3 ?? False,
+        }).port;
+        server.waitForAsyncIo();
+        return server;
+    }
+
+    #! the frames of the messages; each second message has two frames
+    private static list<binary> getServerFrames() {
+        list<binary> rv();
+        for (int i = 0; i < ServerMessages; ++i) {
+            if (i % 2) {
+                push rv, frame("message ", WSOP_Text, False);
+                push rv, frame(i.toString(), WSOP_Continuation);
+            } else {
+                push rv, frame(sprintf("message %d", i));
+            }
+        }
+        return rv;
+    }
+
+    private assertServerMessages(CollectHandler handler) {
+        list<string> got = map string(handler.got.get(Guard)), xrange(0, ServerMessages);
+        assertEq((map sprintf("message %d", $1), xrange(0, ServerMessages)), got, "the messages in order");
+    }
+
+    testServerHttp2() {
+        CollectHandler handler();
+        int port;
+        HttpServer server = getServer(handler, \port);
+        on_exit delete server;
+        RawHttp2Client client(port);
+        on_exit client.close();
+        # sent at once, without the server's response: some of them can arrive before the registration
+        int stream_id = client.connectWebSocket("/");
+        map client.sendData(stream_id, $1), getServerFrames();
+        assertServerMessages(handler);
+    }
+
+    #! an HTTP/3 stream has the same decoder, whose data the I/O thread decodes also at the registration
+    testServerHttp3() {
+        CollectHandler handler();
+        int port;
+        HttpServer server = getServer(handler, \port, True);
+        on_exit delete server;
+        WebSocketClient wsc(sub (*data msg) {}, {
+            "url": sprintf("wss://127.0.0.1:%d/", port),
+            "http3_mode": "required",
+            "ssl_verify_cert": False,
+            "timeout": Guard,
+        });
+        wsc.connect();
+        on_exit wsc.disconnect();
+        assertTrue(wsc.isHttp3(), "HTTP/3 is used");
+        object op = wsc.getPollOperation();
+        map op.sendRawFrame($1), getServerFrames();
+        assertServerMessages(handler);
+    }
+}

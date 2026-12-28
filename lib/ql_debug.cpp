@@ -139,6 +139,7 @@
 #include "qore/intern/QC_HttpAcceptPollOperationBase.h"
 #include "qore/intern/QC_HttpWebSocketPollOperationBase.h"
 #include "qore/intern/QC_WebSocketClientPollOperationBase.h"
+#include "qore/intern/WebSocketStreamFrameState.h"
 #include "qore/intern/NegotiatingConnectionPollOp.h"
 #include "qore/intern/RSection.h"
 #include "qore/intern/RSet.h"
@@ -61895,6 +61896,23 @@ static QoreValue f_dbg_http_ws_age_activity(const QoreListNode* params, RuntimeC
     return QoreValue();
 }
 
+//! feeds the decoder of a WebSocket stream while it is being fed, which its assertion does not allow
+/** The nested call is made by the callback that sends the answer to a PING, on the same thread, and has no data; the
+    process ends with the assertion of WebSocketStreamFrameState::feedData().
+*/
+static QoreValue f_dbg_ws_frame_state_nested_feed(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    WebSocketStreamFrameState* state = nullptr;
+    WebSocketStreamFrameState frame_state(nullptr, [&state](BinaryNode* frame) {
+        SimpleRefHolder<BinaryNode> holder(frame);
+        state->feedData(nullptr, 0);
+    }, /* is_server */ true);
+    state = &frame_state;
+    SimpleRefHolder<BinaryNode> ping(WebSocketFrameEncoder::encode(WSOP_PING, "p", 1, /* fin */ true, /* mask */ true));
+    frame_state.feedData(ping->getPtr(), ping->size());
+    return QoreValue();
+}
+
 //! simulates a peer that takes the data of an HTTP/2 or HTTP/3 client stream a little at a time
 /** The next \a reads reads of the stream's progress count (Socket::getQuicClientStreamAckedBytes() or
     Socket::getHttp2StreamTakenBytes(), which a send waiting for a full send buffer to drain makes at the start and
@@ -61993,9 +62011,11 @@ bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
             qore_dbg_callback_before_call_hold_armed.store(any, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::SyncExecSubmitted
                 || point == QoreDbgHttpHoldPoint::CancelSocketQueued
+                || point == QoreDbgHttpHoldPoint::SyncExecCancelQueued
                 || point == QoreDbgHttpHoldPoint::QuicEnqueueCompleted) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted)].reached
                 || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued)].reached
+                || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::SyncExecCancelQueued)].reached
                 || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted)].reached;
             qore_dbg_sync_exec_hold_armed.store(any, std::memory_order_relaxed);
         }
@@ -62280,6 +62300,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "cancel-socket-queued": AsyncIoControllerPriv::cancelAndCloseOnThread() pushed CancelAndCloseSocket onto the I/O
     thread's command queue and is about to wait for completion (armed for the socket's AbstractPollableIoObjectBase;
     qore#9379);
+    \c "sync-exec-cancel-queued": AsyncIoControllerPriv::cancelSyncExec() pushed the Cancel of the operation of an
+    interrupted exec() onto the I/O thread's command queue and is about to wait for completion (no target);
     \c "quic-enqueue-completed": QoreSocketObjectQuicEnqueuePollOperation::continuePoll() completed a
     Request/RequestStreaming submit and is about to return nullptr to the controller (armed for the socket's
     AbstractPollableIoObjectBase; qore#9379)
@@ -62450,6 +62472,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted);
     } else if (!strcmp(name->c_str(), "cancel-socket-queued")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued);
+    } else if (!strcmp(name->c_str(), "sync-exec-cancel-queued")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::SyncExecCancelQueued);
     } else if (!strcmp(name->c_str(), "quic-enqueue-completed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted);
     } else if (!strcmp(name->c_str(), "h3-session-ended")) {
@@ -62637,6 +62661,7 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::SyncExecCancelQueued)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted)) {
         qore_dbg_sync_exec_hold_armed.store(true, std::memory_order_relaxed);
     }
@@ -70153,6 +70178,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http2_simulate_stream_progress", f_dbg_quic_simulate_stream_progress,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stream_id",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "reads");
+    qns.addBuiltinVariant("dbg_ws_frame_state_nested_feed", f_dbg_ws_frame_state_nested_feed, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_http_ws_simulate_send_progress", f_dbg_http_ws_simulate_send_progress,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "rate",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "step_ms");

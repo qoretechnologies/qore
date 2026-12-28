@@ -35,6 +35,7 @@
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
 #include "qore/intern/AbstractHttpPollConnectionLink.h"
 #include "qore/intern/QoreEventNotifier.h"
+#include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/ql_debug.h"
 #include <qore/HttpClientConnection.h>
@@ -75,9 +76,10 @@ void AbstractHttpPollConnectionPriv::onConnectionReady() {
     // Signal outside lock to avoid lock inversion; deref to release our refs
     for (auto& [ptr, obj] : to_notify) {
         ptr->notify();
+        // an exception of a destructor is reported as unhandled: it is no error of the connection
         ExceptionSink xsink;
-        ptr->deref(&xsink);
-        obj->deref(&xsink);
+        qore_poll_step_release(ptr, &xsink, QorePollStepReleaseErrors::Report);
+        qore_poll_step_release(obj, &xsink, QorePollStepReleaseErrors::Report);
     }
 }
 
@@ -183,9 +185,10 @@ void AbstractHttpPollConnectionPriv::setClosed() {
     }
     for (auto& [ptr, obj] : to_notify) {
         ptr->notify();
+        // an exception of a destructor is reported as unhandled: it is no error of the connection
         ExceptionSink xsink;
-        ptr->deref(&xsink);
-        obj->deref(&xsink);
+        qore_poll_step_release(ptr, &xsink, QorePollStepReleaseErrors::Report);
+        qore_poll_step_release(obj, &xsink, QorePollStepReleaseErrors::Report);
     }
     // Outside the lock — implementations may take other locks here.
     // See AbstractHttpPollConnection.h docs and
