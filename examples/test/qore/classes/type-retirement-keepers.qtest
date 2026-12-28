@@ -92,10 +92,12 @@ class TypeRetirementKeepersTest inherits QUnit::Test {
                     "class B { }\n",
                 "kept": 3,
             },
+            # Box is not retired while D, which inherits it, is kept for the others: only B is, as the type Box<B> is
+            # built on it
             "a class with a generic base class": {
                 "src": "hashdecl L { hash<O> o; }\nhashdecl O { int i = 1; *D d; }\nclass D inherits Box<B> { }\n"
                     "class Box<T> { }\nclass B { }\n",
-                "before": 2,
+                "before": 1,
                 "kept": 4,
             },
         };
@@ -306,8 +308,9 @@ class TypeRetirementKeepersTest inherits QUnit::Test {
             auto v = p.callFunction("value");
             delete p;
             free();
-            # Box and Foo are retired, as the type Box<Foo> is built on them, and stay with it for the object's class
-            assertEq(2, retired() - base, src);
+            # Foo is retired, as the type Box<Foo> is built on it, and stays with it for the object's class; Box is not,
+            # as the object's class inherits it and can use all of it
+            assertEq(1, retired() - base, src);
             assertEq(1, types() - base_types, src);
             assertEq(3, v.b + v.c);
             # the type check reads the type of the base class
@@ -316,7 +319,11 @@ class TypeRetirementKeepersTest inherits QUnit::Test {
                 "bool sub check(auto o) { return o instanceof Box<int>; }\n", "other");
             assertFalse(other.callFunction("check", v), src);
             delete other;
+            free();
+            assertEq(1, retired() - base, src);
             remove v;
+            # Box is retired with the object's class gone
+            assertEq(2, retired() - base, src);
             free();
             assertEq(0, retired() - base, src);
             assertEq(0, types() - base_types, src);

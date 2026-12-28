@@ -465,6 +465,11 @@ that:
   group can be one of them without being retired yet: a derived type can be built on it while the group keeps it.  The
   last live member of a group is decided again after the group was collected (`qore_type_owner_released()`), as a member
   that leaves can keep it.
+- **Held members stay complete.**  A member of a group that is not retired can hold another one without a reference (a
+  subclass holds its base classes).  Each declaration counts the members that hold it so
+  (`QoreTypeOwner::type_owner_group_held_by`): while there is one, a declaration whose last reference is released is
+  kept for the group as it is, also if a derived type names it.  It is retired when it is released after it left the
+  group: when the members that held it were released, or keep it as retired declarations themselves.
 
 A concrete declaration of a generic hashdecl belongs to the cache of the generic one.  When the generic one is retired,
 its cache is closed: a concrete declaration that a cache gives up, or that is made afterwards, is retired when its last
