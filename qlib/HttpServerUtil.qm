@@ -6805,28 +6805,39 @@ public class AbstractStreamRequest {
                 }
                 # NOTE: cleanupQuicStream is called by the controller's on_exit handler
             } else {
-                # HTTP/2: drive inbound DATA frames through register_body_queue.
+                # HTTP/2: drive inbound DATA frames through open_body_queue (server-owned Queue, qore#9767)
+                # or fall back to register_body_queue for custom targets.
                 # The I/O thread drains frames into the Queue (NOTHING sentinel
                 # = END_STREAM); the handler thread never touches the H2 session.
-                *code<nothing(Queue)> register_body_queue
-                    = raw_cx."header-info".register_body_queue;
-                if (!register_body_queue) {
-                    throw "HTTP2-BODY-STREAMING-ERROR",
-                        sprintf("body_streaming dispatch missing register_body_queue "
-                            "closure for stream %d", sid);
+                Queue body_queue;
+                *code<nothing(string, string)> cancel_body_queue;
+                if (*code<Queue(*int)> open_body_queue = raw_cx."header-info".open_body_queue) {
+                    body_queue = open_body_queue();
+                    cancel_body_queue = raw_cx."header-info".cancel_body_queue;
+                } else {
+                    *code<nothing(Queue)> register_body_queue
+                        = raw_cx."header-info".register_body_queue;
+                    if (!register_body_queue) {
+                        throw "HTTP2-BODY-STREAMING-ERROR",
+                            sprintf("body_streaming dispatch missing register_body_queue "
+                                "closure for stream %d", sid);
+                    }
+                    body_queue = new Queue(-1);
+                    register_body_queue(body_queue);
                 }
-                Queue body_queue(-1);
-                register_body_queue(body_queue);
                 # Allow another thread to abort this body read by calling the
                 # registered cancel closure (e.g. a service stop deciding to
-                # interrupt an in-flight request).  Queue::setError() is
-                # thread-safe: the next body_queue.get() raises an exception
-                # with the supplied error name and any further pushes from the
-                # I/O thread silently no-op (see qore_queue_private), so the
-                # cancellation is race-free against the I/O thread.
+                # interrupt an in-flight request).  For a server-owned registered
+                # Queue, cancel_body_queue ends the read with the server's own
+                # authority so sandboxed handlers can cancel their own stream
+                # read without calling Queue::setError() directly (qore#9767).
                 setBodyCancel(sub () {
-                    body_queue.setError("STREAM-ABORTED",
-                        sprintf("inbound HTTP/2 body read cancelled on stream %d", sid));
+                    string desc = sprintf("inbound HTTP/2 body read cancelled on stream %d", sid);
+                    if (cancel_body_queue) {
+                        cancel_body_queue("STREAM-ABORTED", desc);
+                    } else {
+                        body_queue.setError("STREAM-ABORTED", desc);
+                    }
                 });
                 on_exit setBodyCancel(NOTHING);
                 while (True) {
@@ -7073,18 +7084,25 @@ public class AbstractStreamRequest {
         }
         io_wake();
 
-        # set up inbound DATA delivery: HTTP/2 registers a Queue the I/O thread fills (NOTHING
-        # sentinel = END_STREAM); HTTP/3 reads directly from the per-stream CV-driven QUIC reader
+        # set up inbound DATA delivery: HTTP/2 uses open_body_queue (server-owned Queue, qore#9767)
+        # or falls back to register_body_queue (NOTHING sentinel = END_STREAM); HTTP/3 reads directly
+        # from the per-stream CV-driven QUIC reader
         Queue body_queue;
+        *code<nothing(string, string)> cancel_body_queue;
         if (!http3) {
-            *code<nothing(Queue)> register_body_queue = raw_cx."header-info".register_body_queue;
-            if (!register_body_queue) {
-                throw "INTERACTIVE-STREAM-ERROR",
-                    sprintf("interactive streaming dispatch missing register_body_queue closure "
-                        "for stream %d", sid);
+            if (*code<Queue(*int)> open_body_queue = raw_cx."header-info".open_body_queue) {
+                body_queue = open_body_queue();
+                cancel_body_queue = raw_cx."header-info".cancel_body_queue;
+            } else {
+                *code<nothing(Queue)> register_body_queue = raw_cx."header-info".register_body_queue;
+                if (!register_body_queue) {
+                    throw "INTERACTIVE-STREAM-ERROR",
+                        sprintf("interactive streaming dispatch missing register_body_queue closure "
+                            "for stream %d", sid);
+                }
+                body_queue = new Queue(-1);
+                register_body_queue(body_queue);
             }
-            body_queue = new Queue(-1);
-            register_body_queue(body_queue);
         }
 
         # allow another thread (e.g. a service stop) to abort the inbound read
@@ -7096,8 +7114,12 @@ public class AbstractStreamRequest {
             });
         } else {
             setBodyCancel(sub () {
-                body_queue.setError("STREAM-ABORTED",
-                    sprintf("inbound interactive read cancelled on stream %d", sid));
+                string desc = sprintf("inbound interactive read cancelled on stream %d", sid);
+                if (cancel_body_queue) {
+                    cancel_body_queue("STREAM-ABORTED", desc);
+                } else {
+                    body_queue.setError("STREAM-ABORTED", desc);
+                }
             });
         }
         on_exit setBodyCancel(NOTHING);
@@ -9412,16 +9434,13 @@ public class AbstractHttpRequestHandler {
                         }
                     }
                 } else {
-                    # HTTP/2: register a Queue via the header_info closure; the
+                    # HTTP/2: obtain the server-owned Queue via open_body_queue; the
                     # I/O thread pushes binary DATA chunks and a NOTHING sentinel
                     # at END_STREAM, or a hash with "err" and "desc" keys instead
                     # of the sentinel if the body exceeds the maximum size
                     # (HTTP-BODY-TOO-LARGE) or ends before END_STREAM
                     # (HTTP-BODY-INCOMPLETE).
-                    code<nothing(Queue)> register_body_queue
-                        = cx."header-info".register_body_queue;
-                    Queue body_queue(-1);
-                    register_body_queue(body_queue);
+                    Queue body_queue = cx."header-info".open_body_queue();
                     while (True) {
                         auto chunk;
                         try {

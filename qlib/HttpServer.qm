@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.33";
+    version = "1.34";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -542,6 +542,11 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_34 HttpServer 1.34
+    - HTTP/2 request body streaming uses the server-owned @ref Qore::Thread::Queue "Queue" returned by
+      \c open_body_queue when available so sandboxed handlers of a registered server can stream request bodies
+      (<a href="https://github.com/qoretechnologies/qore/issues/9767">issue 9767</a>)
 
     @section http1_33 HttpServer 1.33
     - the requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time are limited, and the next
@@ -8475,22 +8480,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
                 # NOTE: cleanupQuicStream is called by the controller's on_exit handler
             } else {
-                # HTTP/2: drive inbound DATA frames through register_body_queue.
-                # The I/O thread drains frames into the Queue (NOTHING sentinel
-                # = END_STREAM) so the handler thread never touches the H2
-                # session lock.
-                *code<nothing(Queue)> register_body_queue
-                    = cx."header-info".register_body_queue;
-                if (!register_body_queue) {
-                    throw "HTTP2-BODY-STREAMING-ERROR",
-                        sprintf("body_streaming dispatch missing register_body_queue "
-                            "closure for stream %d", sid);
-                }
+                # HTTP/2: drive inbound DATA frames through open_body_queue (server-owned Queue, qore#9767)
+                # or fall back to register_body_queue for custom targets.
                 Queue body_queue;
                 if (deferred) {
                     # registered already
                     body_queue = deferred.getQueue();
+                } else if (*code<Queue(*int)> open_body_queue = cx."header-info".open_body_queue) {
+                    body_queue = open_body_queue();
                 } else {
+                    *code<nothing(Queue)> register_body_queue
+                        = cx."header-info".register_body_queue;
+                    if (!register_body_queue) {
+                        throw "HTTP2-BODY-STREAMING-ERROR",
+                            sprintf("body_streaming dispatch missing register_body_queue "
+                                "closure for stream %d", sid);
+                    }
                     body_queue = new Queue(-1);
                     register_body_queue(body_queue);
                 }
