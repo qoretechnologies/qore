@@ -577,6 +577,50 @@ the controller releases every `h3_token` and resets the drain flags. An HTTP/3
 listener's `h3_token` is released by `endH3Drain()` when its operation ends, which runs while some drain runs or an
 HTTP/3 listener stopped accepting (`h3_stop_tokens`).
 
+### Stops for sandboxed code (qore#10329)
+
+An object, a closure or a thread belongs to the sandbox of the code that makes it. When that code is interrupted
+(`SandboxManager::requestInterrupt()`), the methods of the object raise `PROGRAM-INTERRUPTED` in every thread. A host
+can make a stop for sandboxed code that it completes also after the interruption (the stop runs under
+`defer_thread_cancel()`), so what the stop hands over to other threads must not depend on that sandbox:
+
+- the drain tokens (`HttpDrainToken`) are made with `HttpDrainToken::make()`, in a trusted build
+  (`SandboxManager::createTrustedBuildCall()`): the thread that stops the server makes the token of a connection whose
+  response is being sent, and the I/O callbacks use it when the response has been sent. An error there left the
+  connection's entry with its token, and the drain waited for its whole time limit. Only the empty token is made in the
+  build: the drain's `Counter` is added after it, as it can belong to the code of another isolation domain (a listener
+  that this code opened), which a build that a sandboxed caller entered must not call
+- the threads of `HttpServer::stopNoWait()`, `HttpServer::stopListenerIDNoWait()` and `HttpListener::stopNoWait()` are
+  started with `SandboxManager::createSystemThreadCall()` (`Priv::StopThreads`) if the caller is sandboxed and the
+  server or the listener is not, nor its class. No sandbox governs them, and they do not count for the caller's thread
+  limit, so their number is bounded otherwise: the server's stop is claimed and the listener's is reserved by its ID
+  before the thread is started, and the calls of `HttpListener::stopNoWait()`, which claim nothing, have one running
+  thread for each listener: a stop that is asked for while it runs is made by the next thread, when it has ended. They
+  stop the server as if the host had called `stop()`: the handlers, the stop notifications and the `after_send`
+  callbacks that they call run in the sandbox of the code that made them, if any. A thread that is started in a
+  trusted build cannot be used here: it stays in the isolation domain of the caller and raises
+  `SANDBOX-ISOLATION-ERROR` when it calls code of another one. The threads of a server that sandboxed code made stay
+  in the sandbox of that code and count for its limits
+- the `Counter` of a listener's stop (`HttpServer::stop_reserved`), which other stops of the listener wait for, is made
+  in a trusted build (`Priv::StopReservation::make()`)
+- `stopNoWait()` and `stopListenerIDNoWait()` claim the stop and start its thread under `defer_thread_cancel()`: an
+  interruption between the two, whether the host defers it or not, would leave a claimed stop that nobody makes, and
+  the host could neither stop nor delete the server. `stopListenerIDNoWait()` enters the server's gate before that, as
+  a stop in progress can hold it while it calls the code of others, and a caller that waits for it must stay
+  interruptible
+- the thread that stops the handler pool stays in the sandbox of the caller and counts for its thread limit, but
+  signals its end under `defer_thread_cancel()`, as `waitPoolStop()` waits for the signal without a time limit
+
+A listener that sandboxed code opens itself belongs to that code. A host that opens one for sandboxed code, and must be
+able to stop it later, opens it in a trusted build.
+
+If the module was initialized by code that cannot create these calls, the tokens and the threads belong to the caller.
+
+`HttpServerStopFromSandbox.qtest` tests each stop with and without an interruption, the drains with HTTP/1.1, HTTP/2 and
+HTTP/3, a listener and a stop notification of another isolation domain, an interruption after the claim, and a host that
+waits for a stop in progress. `HttpServerLateRelease.qtest` calls `stopNoWait()` and `stopListenerIDNoWait()` when the
+static variables of the module have been released.
+
 ### Test hooks
 
 `HttpListener::dbgSetStopPhaseHook()` (debug builds of the library) reports `drain-started`, `drain-ended` or

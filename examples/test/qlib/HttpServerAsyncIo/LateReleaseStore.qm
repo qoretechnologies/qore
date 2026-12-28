@@ -27,6 +27,30 @@ public class LateReleaseStore {
     }
 }
 
+#! Calls a method of an object when it is released, and prints whether the method raised an exception
+public class LateReleaseCall {
+    private:internal {
+        object obj;
+        string method;
+        *softlist<auto> args;
+    }
+
+    constructor(object obj, string method, *softlist<auto> args) {
+        self.obj = obj;
+        self.method = method;
+        self.args = args;
+    }
+
+    destructor() {
+        try {
+            call_object_method_args(obj, method, args);
+            print("late call made\n");
+        } catch (hash<ExceptionInfo> ex) {
+            print(sprintf("late call: error %s: %s\n", ex.err, ex.desc));
+        }
+    }
+}
+
 #! Prints what is logged; it is defined here, as a logger of the program or of a module loaded later is gone by then
 public class LateReleaseLogger inherits LoggerInterface {
     bool isDebugEnabled() { return False; }
