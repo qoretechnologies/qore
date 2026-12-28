@@ -118,9 +118,9 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        # the owner check, then the REST clients (read once here), which get the logger only if the caller may give it
+        # to them, and the logger of the provider, which its child providers get: all or nothing (qore#9623, qore#10282)
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, rest_v2,));
     }
 
     #! Returns the supported reference data types for this provider
@@ -280,8 +280,23 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
             v2_url += (v1_url =~ /\/$/ ? "v2" : "/v2");
         }
         # the copy keeps the configuration of the v1 client, including the API key, and shares its connection manager
-        rest_v2 = cast<PdfCoRestClient::PdfCoRestClientIo>(rest.copyWithUrl(v2_url));
-        return rest_v2;
+        PdfCoRestClient::PdfCoRestClientIo v2 = cast<PdfCoRestClient::PdfCoRestClientIo>(rest.copyWithUrl(v2_url));
+        rest_v2 = v2;
+        # copyWithUrl() gave v2 the logger of rest; if the provider has a logger of its own or setLogger() ran
+        # concurrently before rest_v2 was stored, sync it (qore#10282)
+        *LoggerInterface l = logger ?? rest.getLogger();
+        if (l !== v2.getLogger()) {
+            Logger::LoggerWrapper::setLoggerOf(v2, l, self);
+        }
+        while (True) {
+            *LoggerInterface l2 = logger ?? rest.getLogger();
+            if (l2 === l) {
+                break;
+            }
+            l = l2;
+            Logger::LoggerWrapper::setLoggerOf(v2, l, self);
+        }
+        return v2;
     }
 
     #! Makes a GET request to the PDF.co API

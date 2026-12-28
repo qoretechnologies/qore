@@ -297,18 +297,29 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             # the TLS options of the App API client for the Track API, another server: its trust options, with which
             # the server is verified; a pin or a verification opt-out applies only to the App API's origin
             # (rest_tls_options_for_url(); qore#9124); and its proxy
-            track_rest = new RestClientIo::RestClientIo({
+            RestClientIo::RestClientIo tc = new RestClientIo::RestClientIo({
                 "url": base_url,
                 "username": site_id,
                 "password": tracking_api_key,
                 "data": "json",
                 "url_path_mask_source": rest,
             } + rest.getTlsOptionsForUrl(base_url) + rest.getConstructorOptions(){("proxy",)});
-            # the logger of the provider, else that of the App API client (qore#9623)
+            track_rest = tc;
+            # the logger of the provider, else that of the App API client (qore#9623); re-check after setting so a
+            # logger set or cleared concurrently is not missed or overwritten by an older read (qore#10282)
             *LoggerInterface l = getTrackLogger();
             if (l) {
-                Logger::LoggerWrapper::setLoggerOf(track_rest, l, self);
+                Logger::LoggerWrapper::setLoggerOf(tc, l, self);
             }
+            while (True) {
+                *LoggerInterface l2 = getTrackLogger();
+                if (l2 === l) {
+                    break;
+                }
+                l = l2;
+                Logger::LoggerWrapper::setLoggerOf(tc, l, self);
+            }
+            return tc;
         }
         return track_rest;
     }

@@ -187,17 +187,39 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
     */
     private RestClientIo::RestClientIo getApiRest() {
         if (!api_rest) {
-            api_rest = cast<SalesforceRestClient::SalesforceRestClientIo>(rest).getApiClient();
+            RestClientIo::RestClientIo c = cast<SalesforceRestClient::SalesforceRestClientIo>(rest).getApiClient();
+            api_rest = c;
+            if (c !== rest) {
+                # sync with the provider's logger (or rest's logger), re-checking so a concurrent setLogger() is not
+                # missed or overwritten by an older read (qore#10282)
+                *LoggerInterface l = logger ?? rest.getLogger();
+                if (l !== c.getLogger()) {
+                    Logger::LoggerWrapper::setLoggerOf(c, l, self);
+                }
+                while (True) {
+                    *LoggerInterface l2 = logger ?? rest.getLogger();
+                    if (l2 === l) {
+                        break;
+                    }
+                    l = l2;
+                    Logger::LoggerWrapper::setLoggerOf(c, l, self);
+                }
+            }
         }
         return api_rest;
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider and of its REST clients
+    /** Each REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        if (rest) {
-            Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
-        }
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, api_rest,));
     }
 
     #! Returns the REST client object

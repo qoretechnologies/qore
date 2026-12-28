@@ -218,10 +218,7 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        if (rest) {
-            Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
-        }
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns an asynchronous REST client created with the options and the connection path of a synchronous one
