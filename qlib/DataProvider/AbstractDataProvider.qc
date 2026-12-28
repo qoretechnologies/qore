@@ -8897,10 +8897,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                         }
                     }
                     if (!allowed) {
-                        # the value of a sensitive option, or a value that can hold credentials, is never given
+                        # the value of a sensitive option, or a value that can hold credentials, is never given; a
+                        # value that cannot be written as text is described without anything of it
                         error("OPTION-VALUE-ERROR", "Option %y does not accept %s; possible element values: %y",
                             i.key, (i.value.sensitive || i.value.sensitive_entries
-                                    || AbstractDataProvider::mayHoldCredentials(NOTHING, opt)
+                                    || (AbstractDataProvider::mayHoldCredentials(NOTHING, opt)
+                                        && exists AbstractDataProvider::getValueText(opt))
                                     || SensitiveOptionEntries::hasSensitiveType(i.value))
                                 ? "an element value given"
                                 : AbstractDataProvider::getErrorValueDesc("element value", opt),
