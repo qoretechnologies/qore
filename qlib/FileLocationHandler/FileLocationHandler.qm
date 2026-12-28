@@ -38,7 +38,7 @@
 %requires FtpClientIo >= 1.1
 
 module FileLocationHandler {
-    version = "3.22";
+    version = "3.23";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -722,6 +722,10 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_23 FileLocationHandler v3.23
+    - a location with options can end with a line feed; before, the options were used, but the location kept their
+      opening brace
 
     @section filelocationhandler_v3_22 FileLocationHandler v3.22
     - an input stream or a stream reader of an \c ftp(s) or \c sftp location that is dropped before its end ends the
