@@ -54654,11 +54654,12 @@ static QoreValue f_dbg_load_module_in_foreign_thread(const QoreListNode* params,
     return QoreValue();
 }
 
-//! waits until the background JIT compiler has no queued or in-progress work, detached work included
+//! returns the counters of the cache for patterns built at run time
 static QoreValue f_dbg_regex_cache_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_pcre2_debug_regex_cache_stats(xsink);
 }
 
+//! waits until the background JIT compiler has no queued or in-progress work, detached work included
 static QoreValue f_dbg_wait_bg_compile_idle(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreJIT::instance().waitForBgCompileQueue();
     return QoreValue();
