@@ -2246,6 +2246,10 @@
       @ref openapi3dataproviderintro "OpenApi3DataProvider" 1.2, @ref swaggerdataproviderintro "SwaggerDataProvider" 1.6,
       @ref restschemadataproviderintro "RestSchemaDataProvider" 2.6, @ref asyncapidataproviderintro "AsyncApiDataProvider" 1.4,
       and @ref restschemaactionsintro "RestSchemaActions" 1.1 are frozen and published when owned by a published schema (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>, <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - a type that refers to itself could not be registered with
+      @ref DataProvider::DataProvider::registerType() "DataProvider::registerType()"; the fields of each such type are
+      stored once, and the entries below them are made when they are read
+      (<a href="https://github.com/qoretechnologies/qore/issues/10289">issue 10289</a>)
     - a type registration in the @ref dataproviderintro "DataProvider" type cache that failed left the entries of its
       path in the cache, so that the path was reported as an intermediate node and its type loader was no longer
       called (see @ref DataProvider::DataProviderTypeCache::registerType() "DataProviderTypeCache::registerType()")

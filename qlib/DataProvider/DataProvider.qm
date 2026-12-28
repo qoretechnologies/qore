@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.64";
+    version = "3.67";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2432,6 +2432,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_67 DataProvider v3.67
+    - a type that refers to itself can be registered with
+      @ref DataProvider::DataProvider::registerType() "DataProvider::registerType()"; the fields of each type
+      that it refers to have entries at one place, and at any other place their entries are made when they are asked
+      for, and have no \c epheremal_type_id
+      (<a href="https://github.com/qoretechnologies/qore/issues/10289">issue 10289</a>)
+    - a type with more than one field that refers to itself can be frozen for the process-wide type cache
+    - the types of the members of a registered hashdecl type are shared objects, as the hashdecl type is
+    - added @ref DataProvider::DataTypeIdentities "DataTypeIdentities", which identifies types for code that follows the
+      types that a type refers to
 
     @section dataprovider_v3_64 DataProvider v3.64
     - added @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()", which the
