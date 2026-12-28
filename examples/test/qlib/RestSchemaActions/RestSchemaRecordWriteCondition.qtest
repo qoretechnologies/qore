@@ -78,6 +78,26 @@ class FailingClient inherits StoreClient {
     }
 }
 
+#! A table that cannot make the request for one of its records
+class NoRequestTable inherits RestSchemaTableDataProvider {
+    private {
+        #! the ID of the record
+        string no_request;
+    }
+
+    constructor(RestSchemaActionSet aset, hash<RestSchemaRecordTableInfo> info, StoreClient client, string no_request)
+            : RestSchemaTableDataProvider(aset, info, client) {
+        self.no_request = no_request;
+    }
+
+    private hash<auto> getActionId(string action, hash<auto> id) {
+        if (id.firstValue() == no_request) {
+            throw "NO-REQUEST", "cannot be made";
+        }
+        return RestSchemaTableDataProvider::getActionId(action, id);
+    }
+}
+
 public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
     private {
         const Manifest = (
@@ -162,6 +182,8 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         addTestCase("values in another form", \comparisonTest());
         addTestCase("text operators", \textTest());
         addTestCase("requests that fail", \failingTest());
+        addTestCase("an update without a request for the second record", \noRequestTest(), True);
+        addTestCase("a delete without a request for the second record", \noRequestTest(), False);
         set_return_value(main());
     }
 
@@ -185,7 +207,11 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
     }
 
     private RestSchemaTableDataProvider table(StoreClient client, *hash<auto> info) {
-        return new RestSchemaTableDataProvider(aset, cast<hash<RestSchemaRecordTableInfo>>(
+        return new RestSchemaTableDataProvider(aset, getInfo(info), client);
+    }
+
+    private hash<RestSchemaRecordTableInfo> getInfo(*hash<auto> info) {
+        return cast<hash<RestSchemaRecordTableInfo>>(
             <RestSchemaRecordTableInfo>{
                 "name": "items",
                 "display_name": "Items",
@@ -210,7 +236,7 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
                     "max_size": 100,
                     "has_more_path": ("has_more",),
                 },
-            } + info), client);
+            } + info);
     }
 
     #! checks which records an update and a delete change; returns the request for the listing
@@ -705,6 +731,21 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
             table(client).updateRecords({"ready": True}, all);
         });
         assertEq((), client.get("PATCH"));
+    }
+
+    # all requests are made before the first one is sent: only the list is read, and no record is changed
+    noRequestTest(bool update) {
+        StoreClient client(Records);
+        NoRequestTable t(aset, getInfo(), client, "b");
+        # the condition finds the records "a", "b" and "c"
+        hash<DataProviderExpression> cond = parse('@count > 0');
+        string text = "^NO-REQUEST: cannot be made$";
+        if (update) {
+            assertThrows("UPDATE-RECORDS-ERROR", text, \t.updateRecords(), ({"name": "new"}, cond));
+        } else {
+            assertThrows("DELETE-RECORDS-ERROR", text, \t.deleteRecords(), cond);
+        }
+        assertEq(("GET",), (map $1.split(" ")[0], client.requests));
     }
 
     #! returns the error of an update or a delete, or checks the number of records if there is none
