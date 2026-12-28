@@ -1,0 +1,887 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires FsUtil
+%requires Mime
+%requires WebSocketUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class DecompressionMemoryLimitTest
+
+#! Answers with a gzip-encoded body
+class GzipHandler inherits HttpServer::AbstractHttpRequestHandler {
+    private {
+        hash<string, binary> bodies;
+    }
+
+    constructor(hash<string, binary> bodies) {
+        self.bodies = bodies;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "body": hdr.path =~ /large/ ? bodies.large : bodies.small,
+            "hdr": {"Content-Encoding": "gzip", "Content-Type": MimeTypeOctetStream},
+        };
+    }
+}
+
+#! Gives its data one byte at a time, and calls code before a given byte
+#! Returns each part of the data with a call of its own
+class PartStream inherits InputStream {
+    private {
+        list<binary> parts;
+    }
+
+    constructor(list<binary> parts) {
+        self.parts = parts;
+    }
+
+    *binary read(int limit) {
+        return shift parts;
+    }
+
+    int peek() {
+        return parts ? parts[0][0] : -1;
+    }
+}
+
+class SingleByteStream inherits InputStream {
+    private {
+        binary data;
+        int pos = 0;
+        *int trigger;
+        *code action;
+    }
+
+    constructor(binary data, *int trigger, *code action) {
+        self.data = data;
+        self.trigger = trigger;
+        self.action = action;
+    }
+
+    *binary read(int limit) {
+        if (exists trigger && pos == trigger) {
+            action();
+        }
+        if (pos == data.size()) {
+            return;
+        }
+        return data.substr(pos++, 1);
+    }
+
+    int peek() {
+        return pos < data.size() ? data[pos] : -1;
+    }
+}
+
+#! Tests that decompressing data asks the memory limit of the sandbox before its output is allocated (qore#10367)
+/** The result can be many times larger than the input, so a limit that is only noticed afterwards does not hold.
+*/
+class DecompressionMemoryLimitTest inherits QUnit::Test {
+    public {
+        #! the size of the decompressed data
+        const Size = 6 * 1024 * 1024;
+
+        #! what a decoder may need for itself, with the string or binary object
+        const DecoderSize = 6 * 1024 * 1024;
+
+        const Formats = {
+            "zlib": <auto>{"bin": "uncompress_to_binary", "str": "uncompress_to_string",
+                "alg": COMPRESSION_ALG_ZLIB, "err": "ZLIB-ERROR"},
+            "gzip": <auto>{"bin": "gunzip_to_binary", "str": "gunzip_to_string", "alg": COMPRESSION_ALG_GZIP,
+                "err": "ZLIB-ERROR"},
+            "raw deflate": <auto>{"bin": "inflate_raw_to_binary", "str": "inflate_raw_to_string",
+                "err": "ZLIB-ERROR"},
+            "bzip2": <auto>{"bin": "bunzip2_to_binary", "str": "bunzip2_to_string", "alg": COMPRESSION_ALG_BZIP2,
+                "err": "BZIP2-DECOMPRESS-ERROR"},
+            "brotli": <auto>{"bin": "unbrotli_to_binary", "str": "unbrotli_to_string",
+                "alg": COMPRESSION_ALG_BROTLI, "err": "BROTLI-ERROR"},
+            "zstd": <auto>{"bin": "unzstd_to_binary", "str": "unzstd_to_string", "alg": COMPRESSION_ALG_ZSTD,
+                "err": "ZSTD-ERROR"},
+            "lz4": <auto>{"bin": "unlz4_to_binary", "str": "unlz4_to_string", "err": "LZ4-ERROR"},
+        };
+    }
+
+    private {
+        SandboxManager sm;
+        Program p;
+        #! the data
+        string text;
+        #! the compressed data for each format
+        hash<string, binary> input;
+    }
+
+    constructor() : QUnit::Test("DecompressionMemoryLimitTest", "1.0", \ARGV) {
+        sm = new SandboxManager();
+        # for the row of the HTTP client
+        sm.setNetworkDefaultPolicy(True);
+        p = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        # trusted code that the sandboxed code calls runs in its call
+        p.parse("%modern\nauto sub call(code c) { return c(); }", "sandboxed");
+
+        text = strmul("0123456789abcdef", Size / 16);
+        input = {
+            "zlib": compress(text),
+            "gzip": gzip(text),
+            "raw deflate": deflate_raw(text),
+            "bzip2": bzip2(text),
+            "brotli": brotli(text, 5),
+            "zstd": zstd(text),
+            "lz4": lz4(text),
+        };
+
+        addTestCase("data larger than the limit is refused before it is allocated", \refusedTest());
+        addTestCase("the memory of the process does not grow beyond the limit", \peakTest());
+        addTestCase("data just within the limit is decompressed", \withinTest());
+        addTestCase("without a limit nothing changes", \unlimitedTest());
+        addTestCase("results that are kept add up", \sumTest());
+        addTestCase("the lower of the limit and the maximum size of the caller counts", \maxSizeTest());
+        addTestCase("damaged data gives its memory back", \damagedTest());
+        addTestCase("a size that the data only claims is not allocated", \claimTest());
+        addTestCase("Zstd frames in old formats", \oldZstdTest());
+        addTestCase("Zstd streams after an error", \failedZstdTest());
+        addTestCase("streams after an error", \failedStreamTest());
+        addTestCase("the header of a Zstd frame arrives in pieces", \zstdHeaderTest());
+        addTestCase("the buffers of an LZ4 stream", \lz4StreamTest());
+        addTestCase("several threads share the limit", \threadTest());
+        addTestCase("a stream needs only its buffers and its decoder", \streamTest());
+        addTestCase("the bodies of HTTP messages", \httpTest());
+        addTestCase("WebSocket messages", \webSocketTest());
+        set_return_value(main());
+    }
+
+    #! Runs the code in a call of the sandbox with the given memory limit
+    private auto call(int limit, code c) {
+        sm.setMemoryLimit(limit);
+        return p.callFunction("call", c);
+    }
+
+    #! Calls the decompression function
+    /** LZ4 data has no size, and the default estimate is too small for the data of this test
+    */
+    private static auto unpack(string func, binary b) {
+        return func =~ /lz4/ ? call_function(func, b, Size * 2) : call_function(func, b);
+    }
+
+    private assertRefused(int limit, code c, string label) {
+        sm.setMemoryLimit(limit);
+        assertThrows("SANDBOX-MEMORY-LIMIT", "would exceed the sandbox memory limit", \p.callFunction(),
+            ("call", c), label);
+        assertEq(0, sm.getMemoryUsage(), label + ": the memory is given back");
+    }
+
+    refusedTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            binary b = input{i.key};
+            assertLt(Size / 100, b.size(), i.key + ": the input is small");
+            foreach string func in (i.value.bin, i.value.str) {
+                assertRefused(Size / 3, auto sub () { return unpack(func, b); }, func + "() far above");
+                # the data alone uses up the limit, without a decoder
+                assertRefused(Size - 1, auto sub () { return unpack(func, b); }, func + "() just above");
+            }
+        }
+        # LZ4 with the estimate, which is enough for this data
+        binary random = get_random_bytes(1024 * 1024);
+        binary b = lz4(random);
+        assertRefused(random.size() - 1, binary sub () { return unlz4_to_binary(b); }, "lz4 with the estimate");
+        assertEq(random, call(random.size() + 64 * 1024, binary sub () { return unlz4_to_binary(b); }),
+            "an estimate above the limit is not refused if the data fits");
+    }
+
+    peakTest() {
+        if (!is_file("/proc/self/status")) {
+            testSkip("needs /proc/self/status");
+        }
+        int size = 48 * 1024 * 1024;
+        int limit = 8 * 1024 * 1024;
+        string large = strmul("0123456789abcdef", size / 16);
+        TmpDir dir();
+        hash<string, binary> data = {
+            "zlib": compress(large),
+            "gzip": gzip(large),
+            "raw deflate": deflate_raw(large),
+            "bzip2": bzip2(large),
+            "brotli": brotli(large, 5),
+            "zstd": zstd(large),
+            "lz4": lz4(large),
+        };
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            string path = dir.path + "/input";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(data{i.key});
+            f.close();
+            foreach string func in (i.value.bin, i.value.str) {
+                string out = backquote(sprintf("%s %s/peak.q %s %s %d 2>&1", TestInterpreter::qore_interpreter(),
+                    get_script_dir(), func, path, limit));
+                assertRegex("^SANDBOX-MEMORY-LIMIT\n", out, func + "()");
+                *list<*string> m = (out =~ x/grown: ([0-9]+)/);
+                # with some room for the interpreter itself
+                assertLt((limit + 6 * 1024 * 1024) / 1024, m[0].toInt(), func + "() grows by less, in kB");
+            }
+        }
+    }
+
+    withinTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            binary b = input{i.key};
+            auto rv = call(Size + DecoderSize, auto sub () { return unpack(i.value.bin, b); });
+            assertEq(binary(text), rv, i.key + " to binary");
+            assertGe(Size, sm.getMemoryUsage(), i.key + ": the binary object is charged");
+            assertLt(Size + Size / 100, sm.getMemoryUsage(), i.key + ": only the binary object is charged");
+            remove rv;
+            assertEq(0, sm.getMemoryUsage());
+
+            rv = call(Size + DecoderSize, auto sub () { return unpack(i.value.str, b); });
+            assertEq(text, rv, i.key + " to string");
+            assertGe(Size, sm.getMemoryUsage(), i.key + ": the string is charged");
+            assertLt(Size + Size / 100, sm.getMemoryUsage(), i.key + ": only the string is charged");
+            remove rv;
+            assertEq(0, sm.getMemoryUsage());
+
+            # empty data
+            b = {
+                "zlib": compress(""), "gzip": gzip(""), "raw deflate": deflate_raw(""), "bzip2": bzip2(""),
+                "brotli": brotli(""), "zstd": zstd(""), "lz4": lz4(""),
+            }{i.key};
+            assertEq("", call(Size + DecoderSize, auto sub () { return unpack(i.value.str, b); }),
+                i.key + ": an empty string");
+            assertEq(0, call(Size + DecoderSize, auto sub () { return unpack(i.value.bin, b).size(); }),
+                i.key + ": an empty binary object");
+        }
+        # the decoder of these needs little, so the limit can be close to the data
+        foreach string key in ("zlib", "gzip", "raw deflate", "zstd", "lz4") {
+            binary b = input{key};
+            int extra = key == "zstd" ? 512 * 1024 : 64 * 1024;
+            assertEq(Size, call(Size + extra, int sub () { return unpack(Formats{key}.bin, b).size(); }),
+                key + " with the limit just above the data");
+            assertEq(0, sm.getMemoryUsage());
+        }
+    }
+
+    unlimitedTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            binary b = input{i.key};
+            # outside of a sandbox
+            assertEq(text, unpack(i.value.str, b), i.key + " to string outside of a sandbox");
+            assertEq(binary(text), unpack(i.value.bin, b), i.key + " to binary outside of a sandbox");
+            # in a sandbox without a memory limit
+            assertEq(text, call(0, auto sub () { return unpack(i.value.str, b); }), i.key + " without a limit");
+        }
+    }
+
+    sumTest() {
+        binary b = gzip(strmul("x", 1024 * 1024));
+        int count = 0;
+        assertRefused(10 * 1024 * 1024, sub () {
+            list<binary> l();
+            while (True) {
+                l += gunzip_to_binary(b);
+                ++count;
+            }
+        }, "many results");
+        assertGe(8, count, "results up to the limit are kept");
+        assertLt(10, count);
+
+        # results that are not kept do not add up
+        assertEq(50, call(4 * 1024 * 1024, int sub () {
+            int n = 0;
+            for (int i = 0; i < 50; ++i) {
+                n += gunzip_to_binary(b).size() / (1024 * 1024);
+            }
+            return n;
+        }));
+    }
+
+    maxSizeTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            if (i.key == "lz4") {
+                # the maximum size is the size of the buffer
+                continue;
+            }
+            binary b = input{i.key};
+            sm.setMemoryLimit(Size + DecoderSize);
+            assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \p.callFunction(),
+                ("call", auto sub () { return call_function(i.value.bin, b, Size / 2); }), i.key);
+            assertEq(0, sm.getMemoryUsage());
+            assertRefused(Size / 2, auto sub () { return call_function(i.value.bin, b, Size * 2); },
+                i.key + " with a higher maximum");
+            # a maximum above the size of the data changes nothing
+            assertEq(Size, call(Size + DecoderSize, int sub () {
+                return call_function(i.value.bin, b, Size).size();
+            }), i.key + " with the exact maximum");
+        }
+    }
+
+    damagedTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            # cut off near the end
+            binary b = input{i.key};
+            b = b.substr(0, b.size() - 12);
+            foreach int limit in (Size + DecoderSize, Size * 2 + DecoderSize) {
+                sm.setMemoryLimit(limit);
+                assertThrows(i.value.err, \p.callFunction(),
+                    ("call", auto sub () { return unpack(i.value.str, b); }), i.key);
+                assertEq(0, sm.getMemoryUsage(), i.key + ": the memory is given back");
+            }
+            # what is left of the Brotli and LZ4 data has no large result
+            if (i.key != "brotli" && i.key != "lz4") {
+                assertRefused(Size / 3, auto sub () { return unpack(i.value.str, b); }, i.key + " damaged");
+            }
+        }
+    }
+
+    claimTest() {
+        # frames with one byte of data in a raw block
+        # declares 64 MB of content in a single segment
+        binary content = <28b52ffda00000000409000058>;
+        # declares a window of 128 MB
+        binary window = <28b52ffd008809000058>;
+        assertRefused(4 * 1024 * 1024, binary sub () { return unzstd_to_binary(content); }, "claimed content");
+        assertRefused(4 * 1024 * 1024, binary sub () { return unzstd_to_binary(window); }, "claimed window");
+        # without a limit, the window is allowed
+        assertEq(binary("X"), unzstd_to_binary(window));
+        # the stream refuses the window as well
+        assertRefused(4 * 1024 * 1024, *binary sub () {
+            return new TransformInputStream(new BinaryInputStream(window),
+                get_decompressor(COMPRESSION_ALG_ZSTD)).read(10);
+        }, "claimed window in a stream");
+    }
+
+    #! Decompresses Zstd data as a stream
+    private static binary unzstdStream(InputStream input) {
+        TransformInputStream s(input, get_decompressor(COMPRESSION_ALG_ZSTD));
+        binary rv = binary();
+        while (*binary chunk = s.read(1000)) {
+            rv += chunk;
+        }
+        return rv;
+    }
+
+    #! Makes two calls and returns the errors of both
+    static hash<auto> twice(code first, code second) {
+        hash<auto> rv = {};
+        try {
+            first();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.first = ex.err;
+        }
+        try {
+            second();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.second = ex.err;
+            rv.desc = ex.desc;
+        }
+        return rv;
+    }
+
+    #! Checks that a stream that has failed refuses the next call
+    checkFailed(int limit, string label, code c, string err = "ZSTD-ERROR") {
+        label += sprintf(" with limit %d", limit);
+        *hash<auto> rv = call(limit, c);
+        assertEq(err, rv.first, label);
+        assertEq("ZSTD-ERROR", rv.second, label);
+        assertRegex("invalid Zstd decompression stream state", rv.desc ?? "", label);
+        # the texts were made in the sandbox
+        remove rv;
+        assertEq(0, sm.getMemoryUsage(), label + ": the memory is given back");
+    }
+
+    #! A stream does not go on after an error, whatever the error was
+    failedZstdTest() {
+        binary good = zstd("good");
+        int limit = 1024 * 1024;
+        foreach hash<auto> i in ({
+            # a window of 2 MB
+            "refused window": {"data": <28b52ffd005809000058>, "err": "SANDBOX-MEMORY-LIMIT", "limits": (limit,)},
+            "unknown format": {"data": <00010203040506>, "err": "ZSTD-ERROR", "limits": (limit, 0)},
+            "damaged header": {"data": <28b52ffd0800>, "err": "ZSTD-ERROR", "limits": (limit, 0)},
+            "extra data": {"data": good + <00>, "err": "ZSTD-ERROR", "limits": (limit, 0)},
+        }.pairIterator()) {
+            foreach int l in (i.value.limits) {
+                checkFailed(l, i.key, hash<auto> sub () {
+                    TransformOutputStream s(new BinaryOutputStream(), get_decompressor(COMPRESSION_ALG_ZSTD));
+                    return twice(sub () { s.write(i.value.data); }, sub () { s.write(good); });
+                }, i.value.err);
+            }
+        }
+        foreach int l in (limit, 0) {
+            # data after the end, in a call of its own
+            checkFailed(l, "data after the end", hash<auto> sub () {
+                TransformOutputStream s(new BinaryOutputStream(), get_decompressor(COMPRESSION_ALG_ZSTD));
+                s.write(good);
+                return twice(sub () { s.write(good); }, sub () { s.close(); });
+            });
+            # data that ends in the header
+            checkFailed(l, "end in the header", hash<auto> sub () {
+                TransformInputStream s(new BinaryInputStream(good.substr(0, 5)),
+                    get_decompressor(COMPRESSION_ALG_ZSTD));
+                return twice(sub () { s.read(100); }, sub () { s.read(100); });
+            });
+        }
+    }
+
+    #! The streams of all formats stay failed after an error
+    failedStreamTest() {
+        foreach hash<auto> i in ({
+            COMPRESSION_ALG_ZLIB: compress("good"),
+            COMPRESSION_ALG_GZIP: gzip("good"),
+            COMPRESSION_ALG_BZIP2: bzip2("good"),
+            COMPRESSION_ALG_BROTLI: brotli("good"),
+            COMPRESSION_ALG_ZSTD: zstd("good"),
+            COMPRESSION_ALG_LZ4: transformed("good", COMPRESSION_ALG_LZ4),
+        }.pairIterator()) {
+            foreach hash<auto> data in ({
+                "extra data": i.value + <00>,
+                "no data of this format": binary(strmul("\xff", 40)),
+            }.pairIterator()) {
+                hash<auto> rv = twice(sub () {
+                    TransformOutputStream s(new BinaryOutputStream(), get_decompressor(i.key));
+                    s.write(i.value);
+                    s.close();
+                }, sub () {});
+                assertNothing(rv.first, i.key + " can be read");
+                TransformOutputStream s(new BinaryOutputStream(), get_decompressor(i.key));
+                rv = twice(sub () { s.write(data.value); }, sub () { s.close(); });
+                string label = i.key + ": " + data.key;
+                assertRegex("-ERROR$", rv.first ?? "", label);
+                assertEq(rv.first, rv.second, label);
+                assertRegex("^invalid .* state$", rv.desc ?? "", label);
+            }
+        }
+    }
+
+    #! Compresses text with a stream
+    static binary transformed(string text, string alg) {
+        BinaryOutputStream os();
+        TransformOutputStream s(os, get_compressor(alg));
+        s.write(binary(text));
+        s.close();
+        return os.getData();
+    }
+
+    oldZstdTest() {
+        # each frame declares a window of 8 MB and has a raw block with "hello"
+        binary block = <400005> + binary("hello") + <c00000>;
+        hash<string, binary> old = {
+            "0.5": <25b52ffd0c> + block,
+            "0.6": <26b52ffd0b> + block,
+            "0.7": <27b52ffd0068> + block,
+        };
+        int limit = 4 * 1024 * 1024;
+        string text = "format from before Zstd 0.8";
+        binary good = zstd("good");
+
+        # magic numbers of formats that the library normally does not read at all
+        foreach binary magic in (<1eb52ffd>, <fd2fb51e>, <22b52ffd>, <23b52ffd>, <24b52ffd>) {
+            binary b = magic + <00> + block;
+            sm.setMemoryLimit(limit);
+            assertThrows("ZSTD-ERROR", \p.callFunction(), ("call", binary sub () { return unzstd_to_binary(b); }),
+                magic.toHex());
+            assertThrows("ZSTD-ERROR", \p.callFunction(), ("call", binary sub () {
+                return unzstdStream(new BinaryInputStream(b));
+            }), magic.toHex() + " in a stream");
+        }
+
+        list<string> unread = ();
+        foreach hash<auto> i in (old.pairIterator()) {
+            binary b = i.value;
+            hash<string, code> calls = {
+                "binary": auto sub () { return unzstd_to_binary(b); },
+                "string": auto sub () { return unzstd_to_string(b); },
+                "second frame": auto sub () { return unzstd_to_binary(good + b); },
+                "third frame": auto sub () { return unzstd_to_binary(good + good + b); },
+                "stream": auto sub () { return unzstdStream(new BinaryInputStream(b)); },
+            };
+            sm.setMemoryLimit(limit);
+            foreach hash<auto> c in (calls.pairIterator()) {
+                assertThrows("ZSTD-ERROR", text, \p.callFunction(), ("call", c.value), i.key + " " + c.key);
+                assertEq(0, sm.getMemoryUsage(), i.key + " " + c.key + ": the memory is given back");
+            }
+            # in single bytes, and after bytes that are no whole frame; after the start of a frame in the present
+            # format, the bytes are the rest of its header, which can declare a window above the limit
+            foreach binary data in (b, <28> + b, <28b5> + b, <28b52f> + b, <00> + b, <28b52ffd> + b, <28b52ffd00> + b,
+                <28b52ffd00ff> + b) {
+                int first = data.size() - b.size();
+                hash<string, bool> errs = {"ZSTD-ERROR": True};
+                if (first >= 4) {
+                    errs."SANDBOX-MEMORY-LIMIT" = True;
+                }
+                string err = "";
+                try {
+                    call(limit, sub () { unzstdStream(new SingleByteStream(data)); });
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertTrue(errs{err} ?? False, sprintf("%s in single bytes %s: %y", i.key, data.toHex(), err));
+                # the first bytes, then the frame at the start of the next input
+                if (first) {
+                    err = "";
+                    try {
+                        call(limit, sub () {
+                            BinaryOutputStream os();
+                            TransformOutputStream s(os, get_decompressor(COMPRESSION_ALG_ZSTD));
+                            s.write(data.substr(0, first));
+                            s.write(b);
+                            s.close();
+                        });
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    assertTrue(errs{err} ?? False, sprintf("%s after %s: %y", i.key,
+                        data.substr(0, first).toHex(), err));
+                }
+                # the text of the exception was made in the sandbox
+                err = "";
+                assertEq(0, sm.getMemoryUsage(), i.key + ": the memory is given back");
+            }
+
+            # after an error in a header of the present format, which the program catches
+            foreach int l in (limit, 0) {
+                checkFailed(l, i.key + " in an output stream", hash<auto> sub () {
+                    TransformOutputStream s(new BinaryOutputStream(), get_decompressor(COMPRESSION_ALG_ZSTD));
+                    return twice(sub () { s.write(<28b52ffd0800>); }, sub () { s.write(b); });
+                });
+                # the first byte of the old frame completes the damaged header; the input of a call that fails stays in
+                # the buffer of the stream, so the next call gets the whole old frame
+                checkFailed(l, i.key + " in an input stream", hash<auto> sub () {
+                    TransformInputStream s(new PartStream((<28b52ffd08>, b)),
+                        get_decompressor(COMPRESSION_ALG_ZSTD));
+                    return twice(sub () { s.read(100); }, sub () { s.read(100); });
+                });
+            }
+
+            # without a limit nothing changes: the library reads the frame if it was built with support for it
+            sm.setMemoryLimit(0);
+            try {
+                assertEq(binary("hello"), unzstd_to_binary(b), i.key + " without a limit");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("ZSTD-ERROR", ex.err);
+                assertEq(NOTHING, regex_extract(ex.desc, "(" + text + ")"), "the error of the library");
+                unread += i.key;
+                continue;
+            }
+            assertEq("hello", unzstd_to_string(b));
+            assertEq(binary("goodhello"), call(0, binary sub () { return unzstd_to_binary(good + b); }));
+            assertEq(binary("hello"), call(0, binary sub () {
+                return unzstdStream(new BinaryInputStream(b));
+            }), i.key + " in a stream");
+            # the library recognizes an old frame only if it gets at least 5 bytes at first
+            assertThrows("ZSTD-ERROR", "Unknown frame descriptor", \p.callFunction(), ("call", binary sub () {
+                return unzstdStream(new SingleByteStream(b));
+            }), i.key + " in single bytes");
+            assertEq(binary("hello"), call(0, binary sub () {
+                return unzstdStream(new PartStream((b.substr(0, 5), b.substr(5))));
+            }), i.key + " in two parts");
+
+            # a stream that was started without a limit is refused when there is one
+            BinaryOutputStream os();
+            TransformOutputStream s(os, get_decompressor(COMPRESSION_ALG_ZSTD));
+            call(0, sub () { s.write(b.substr(0, 8)); });
+            sm.setMemoryLimit(limit);
+            assertThrows("ZSTD-ERROR", text, \p.callFunction(), ("call", sub () { s.write(b.substr(8)); }),
+                i.key + " started without a limit");
+        }
+        if (unread) {
+            testSkip(sprintf("the Zstd library does not read frames in the formats %y", unread));
+        }
+    }
+
+    zstdHeaderTest() {
+        # every form of the header: windows, single segments, sizes of the content, frames that are skipped
+        list<binary> frames = (zstd("a"), zstd(""), zstd(strmul("ab", 200)), zstd(strmul("ab", 40000)),
+            <28b52ffd000809000058>, <28b52ffd200109000058>);
+        foreach binary b in (frames) {
+            string label = b.substr(0, 10).toHex();
+            string expected;
+            string err;
+            try {
+                expected = unzstd_to_string(b);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            foreach int limit in (0, 4 * 1024 * 1024) {
+                code c = binary sub () { return unzstdStream(new SingleByteStream(b)); };
+                if (err) {
+                    sm.setMemoryLimit(limit);
+                    assertThrows(err, \p.callFunction(), ("call", c), label);
+                } else {
+                    assertEq(binary(expected), call(limit, c), label);
+                }
+                # data that ends in the header or after it
+                foreach int size in (1, 3, 4, 5, 6, 7) {
+                    assertThrows("ZSTD-ERROR", "Unexpected end", \p.callFunction(), ("call", binary sub () {
+                        return unzstdStream(new SingleByteStream(b.substr(0, size)));
+                    }), sprintf("%s: %d bytes", label, size));
+                }
+            }
+            assertEq(0, sm.getMemoryUsage(), label);
+        }
+        # a frame that is skipped, without and with data
+        foreach binary b in (<502a4d1800000000>, <5f2a4d1803000000616263>) {
+            foreach int limit in (0, 1024 * 1024) {
+                assertEq(binary(), call(limit, binary sub () { return unzstdStream(new SingleByteStream(b)); }));
+                assertEq(binary(), call(limit, binary sub () { return unzstdStream(new BinaryInputStream(b)); }));
+                assertThrows("ZSTD-ERROR", "extra bytes", \p.callFunction(), ("call", binary sub () {
+                    return unzstdStream(new BinaryInputStream(b + zstd("a")));
+                }));
+            }
+        }
+
+        # what is free when the header is complete counts, not what was free at the first byte: a window of 2 MB
+        binary window = <28b52ffd005809000058>;
+        assertEq(binary("X"), call(4 * 1024 * 1024, binary sub () {
+            return unzstdStream(new SingleByteStream(window));
+        }));
+        foreach int trigger in (1, 4, 5) {
+            assertRefused(4 * 1024 * 1024, binary sub () {
+                binary held;
+                return unzstdStream(new SingleByteStream(window, trigger, sub () {
+                    held = binary(strmul("x", 3 * 1024 * 1024));
+                }));
+            }, "memory used before byte " + trigger);
+        }
+        # after the header the window is there already
+        assertRefused(4 * 1024 * 1024, binary sub () {
+            binary held;
+            return unzstdStream(new SingleByteStream(window, 6, sub () {
+                held = binary(strmul("x", 3 * 1024 * 1024));
+            }));
+        }, "the window counts as used");
+    }
+
+    lz4StreamTest() {
+        # the header declares the size of the blocks: 64 KB, 256 KB, 1 MB, and 4 MB; the decoder needs two of them. The
+        # frames have no data, the last byte of the header is its checksum
+        TransformInputStream cs(new BinaryInputStream(binary(text)), get_compressor(COMPRESSION_ALG_LZ4));
+        binary frame = binary();
+        while (*binary chunk = cs.read(65536)) {
+            frame += chunk;
+        }
+        code unlz4 = int sub (InputStream input) {
+            TransformInputStream s(input, get_decompressor(COMPRESSION_ALG_LZ4));
+            int size = 0;
+            while (*binary chunk = s.read(65536)) {
+                size += chunk.size();
+            }
+            return size;
+        };
+        assertEq(Size, call(1024 * 1024, int sub () { return unlz4(new BinaryInputStream(frame)); }));
+        assertEq(0, sm.getMemoryUsage(), "the decoder is released");
+        assertRefused(100 * 1024, int sub () { return unlz4(new BinaryInputStream(frame)); }, "blocks of 64 KB");
+        assertEq(Size, call(0, int sub () { return unlz4(new SingleByteStream(frame)); }), "single bytes, no limit");
+
+        # blocks of 4 MB that refer to the ones before: 8 MB and 128 KB
+        binary large = <04224d184070df00000000>;
+        assertEq(0, unlz4(new BinaryInputStream(large)), "without a sandbox");
+        assertEq(0, call(9 * 1024 * 1024, int sub () { return unlz4(new BinaryInputStream(large)); }));
+        assertRefused(8 * 1024 * 1024, int sub () { return unlz4(new BinaryInputStream(large)); }, "large blocks");
+        assertRefused(8 * 1024 * 1024, int sub () { return unlz4(new SingleByteStream(large)); },
+            "large blocks in single bytes");
+        # several open streams add up
+        assertRefused(20 * 1024 * 1024, int sub () {
+            list<TransformInputStream> l();
+            while (l.size() < 4) {
+                TransformInputStream s(new BinaryInputStream(large.substr(0, 7)),
+                    get_decompressor(COMPRESSION_ALG_LZ4));
+                try {
+                    s.read(1);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the data ends after the header
+                    if (ex.err != "LZ4-ERROR") {
+                        rethrow;
+                    }
+                }
+                push l, s;
+            }
+            return l.size();
+        }, "several streams");
+        # memory used before the header is complete counts
+        assertRefused(10 * 1024 * 1024, int sub () {
+            binary held;
+            return unlz4(new SingleByteStream(large, 4, sub () { held = binary(strmul("x", 3 * 1024 * 1024)); }));
+        }, "memory used after the first bytes");
+
+        # damaged headers and data that is skipped need no buffers
+        foreach binary b in (<00224d184070df00000000>, <04224d184000df00000000>, <04224d18>) {
+            sm.setMemoryLimit(100 * 1024);
+            assertThrows("LZ4-ERROR", \p.callFunction(), ("call", int sub () {
+                return unlz4(new BinaryInputStream(b));
+            }), b.toHex());
+        }
+        assertEq(0, call(100 * 1024, int sub () { return unlz4(new BinaryInputStream(<502a4d1800000000>)); }));
+        assertEq(0, sm.getMemoryUsage());
+    }
+
+    threadTest() {
+        binary b = input.gzip;
+        # two results fit
+        int limit = Size * 2 + 1024 * 1024;
+        code work = sub () {
+            for (int i = 0; i < 5; ++i) {
+                gunzip_to_binary(b);
+            }
+        };
+        # the code of the host counts the results, as each operation in the sandbox can be refused while the other
+        # threads hold the memory
+        hash<string, int> count = {"ok": 0, "refused": 0};
+        Mutex m();
+        sm.setMemoryLimit(limit);
+        {
+            Counter done(4);
+            for (int i = 0; i < 4; ++i) {
+                background sub () {
+                    on_exit done.dec();
+                    string key = "ok";
+                    try {
+                        p.callFunction("call", work);
+                    } catch (hash<ExceptionInfo> ex) {
+                        key = ex.err == "SANDBOX-MEMORY-LIMIT" ? "refused" : ex.err;
+                    }
+                    AutoLock al(m);
+                    count{key} = (count{key} ?? 0) + 1;
+                }();
+            }
+            done.waitForZero();
+        }
+        assertEq(4, count.ok + count.refused, sprintf("each thread ends with a result or the refusal: %y", count));
+        # the threads can still hold small values here, but no buffers
+        assertLt(Size / 10, sm.getMemoryUsage(), "the buffers of all threads are given back");
+
+        # the threads of one call; they only note an error that is not the refusal
+        list<string> errors = ();
+        call(limit, sub () {
+            Counter done(4);
+            for (int i = 0; i < 4; ++i) {
+                background sub () {
+                    on_exit done.dec();
+                    try {
+                        work();
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != "SANDBOX-MEMORY-LIMIT") {
+                            errors += ex.err;
+                        }
+                    }
+                }();
+            }
+            done.waitForZero();
+        });
+        assertEq((), errors, "threads of one call");
+        assertLt(Size / 10, sm.getMemoryUsage(), "the buffers of the threads of one call are given back");
+
+        # what another thread holds counts: only one result fits
+        Queue ready();
+        Queue go();
+        Counter done(1);
+        sm.setMemoryLimit(limit - Size);
+        *string err;
+        background sub () {
+            on_exit done.dec();
+            p.callFunction("call", sub () {
+                binary held = gunzip_to_binary(b);
+                ready.push(held.size());
+                go.get();
+            });
+        }();
+        assertEq(Size, ready.get());
+        try {
+            p.callFunction("call", int sub () { return gunzip_to_binary(b).size(); });
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        go.push(True);
+        done.waitForZero();
+        assertEq("SANDBOX-MEMORY-LIMIT", err, "the memory held by another thread counts");
+        # the string was created in the sandbox
+        remove err;
+        assertLt(Size / 10, sm.getMemoryUsage(), "the buffers of both threads are given back");
+    }
+
+    streamTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            if (!i.value.alg) {
+                continue;
+            }
+            binary b = input{i.key};
+            # the limit is smaller than the data
+            int limit = i.key == "brotli" ? Size - 1024 * 1024 : Size / 2;
+            assertEq(Size, call(limit, int sub () {
+                TransformInputStream s(new BinaryInputStream(b), get_decompressor(i.value.alg));
+                int size = 0;
+                while (*binary chunk = s.read(65536)) {
+                    size += chunk.size();
+                }
+                return size;
+            }), i.key);
+            assertEq(0, sm.getMemoryUsage(), i.key + ": the decoder is released");
+            # the memory of the decoder counts
+            if (i.key != "zlib" && i.key != "gzip") {
+                assertRefused(100 * 1024, *binary sub () {
+                    return new TransformInputStream(new BinaryInputStream(b), get_decompressor(i.value.alg))
+                        .read(65536);
+                }, i.key + ": the memory of the decoder");
+            }
+        }
+    }
+
+    httpTest() {
+        binary body = input.gzip;
+        # the decoding of request bodies in the HTTP server
+        foreach string coding in ("gzip", "deflate", "bzip2", "br", "zstd") {
+            binary b = input{{"deflate": "zlib", "br": "brotli"}{coding} ?? coding};
+            assertRefused(Size / 3, auto sub () { return AbstractHttpRequestHandler::decodeBody(coding, b); },
+                coding + " request body");
+            assertEq(Size, call(Size + DecoderSize, int sub () {
+                return AbstractHttpRequestHandler::decodeBody(coding, b, "utf-8").size();
+            }), coding + " request body within the limit");
+        }
+
+        # the client
+        # listener-tls: plain-http - a local server for the client's decoding only
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("gzip", new GzipHandler({
+            "large": body,
+            "small": gzip("small"),
+        }));
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        HTTPClient client({"url": "http://127.0.0.1:" + port});
+        sm.setMemoryLimit(Size / 3);
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(),
+            ("call", *data sub () { return client.get("/large"); }), "a large answer");
+        assertEq("small", call(Size / 3, string sub () { return client.get("/small").toString(); }),
+            "the client can be used after the refusal");
+        assertEq(Size, call(Size * 3, int sub () { return client.get("/large").size(); }),
+            "a large answer within the limit");
+    }
+
+    webSocketTest() {
+        PerMessageDeflateExtension ext();
+        ext.setActive(True);
+        binary msg = input."raw deflate";
+        hash<auto> ctx = {"rsv1": True, "op": WSOP_Binary};
+        sm.setMemoryLimit(Size / 3);
+        # a compiled function makes its constants at the first call and keeps them; they are charged to the sandbox of
+        # this call, so that a small value can stay after the first refusal, but it does not grow
+        *int held;
+        for (int i = 0; i < 3; ++i) {
+            assertThrows("WEBSOCKET-EXTENSION-ERROR", "SANDBOX-MEMORY-LIMIT", \p.callFunction(),
+                ("call", data sub () { return ext.transformIncoming(msg, ctx); }));
+            held = held ?? sm.getMemoryUsage();
+            assertLt(1024, held, "the memory of the message is given back");
+            assertEq(held, sm.getMemoryUsage(), "the memory after another refusal");
+        }
+        assertEq(Size, call(Size + DecoderSize, int sub () { return ext.transformIncoming(msg, ctx).size(); }));
+    }
+}

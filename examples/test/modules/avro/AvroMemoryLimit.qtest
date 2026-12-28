@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%requires avro
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class AvroMemoryLimitTest
+
+#! Tests that reading a container file asks the memory limit of the sandbox before a block is expanded (qore#10367)
+class AvroMemoryLimitTest inherits QUnit::Test {
+    public {
+        #! the size of the value in the file
+        const Size = 6 * 1024 * 1024;
+    }
+
+    private {
+        SandboxManager sm;
+        Program p;
+        AvroSchema schema;
+    }
+
+    constructor() : QUnit::Test("AvroMemoryLimitTest", "1.0", \ARGV) {
+        sm = new SandboxManager();
+        p = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        # trusted code that the sandboxed code calls runs in its call
+        p.parse("%modern\nauto sub call(code c) { return c(); }", "sandboxed");
+        schema = new AvroSchema('"bytes"');
+
+        addTestCase("a deflate block", \deflateTest());
+        addTestCase("sizes that a file only claims", \claimTest());
+        set_return_value(main());
+    }
+
+    private binary write(string codec, binary value) {
+        BinaryOutputStream os();
+        AvroFileWriter w(os, schema, {"codec": codec});
+        w.write(value);
+        w.close();
+        return os.getData();
+    }
+
+    private int read(binary file) {
+        return p.callFunction("call", int sub () {
+            AvroFileReader r(file);
+            int size = 0;
+            while (r.next()) {
+                size += r.getValue().size();
+            }
+            return size;
+        });
+    }
+
+    private assertRefused(int limit, binary file, string label) {
+        sm.setMemoryLimit(limit);
+        assertThrows("SANDBOX-MEMORY-LIMIT", "would exceed the sandbox memory limit", \read(), file, label);
+        assertEq(0, sm.getMemoryUsage(), label + ": the memory is given back");
+    }
+
+    deflateTest() {
+        binary file = write("deflate", binary(strmul("0123456789abcdef", Size / 16)));
+        assertLt(Size / 100, file.size(), "the file is small");
+        assertRefused(Size / 3, file, "far above the limit");
+        assertRefused(Size - 1, file, "just above the limit");
+        # the block and the value are held at the same time
+        sm.setMemoryLimit(Size * 2 + Size / 2);
+        assertEq(Size, read(file), "within the limit");
+        assertEq(0, sm.getMemoryUsage());
+        # without a limit
+        sm.setMemoryLimit(0);
+        assertEq(Size, read(file), "without a limit");
+
+        # data that does not get smaller: four times its size, the first estimate, does not fit the limit
+        binary random = get_random_bytes(Size);
+        file = write("deflate", random);
+        sm.setMemoryLimit(Size * 7 / 2);
+        assertEq(Size, read(file), "random data within the limit");
+        assertRefused(Size * 3 / 2, file, "random data above the limit");
+        file = write("deflate", binary(strmul("0123456789abcdef", Size / 16)));
+
+        # a damaged block
+        binary damaged = file.substr(0, file.size() - 2000) + parse_hex_string(strmul("ff", 1984)) + file.substr(-16);
+        sm.setMemoryLimit(Size * 3);
+        assertThrows("AVRO-CODEC-ERROR", \read(), damaged);
+        assertEq(0, sm.getMemoryUsage(), "damaged data gives its memory back");
+    }
+
+    claimTest() {
+        # a null-codec file that ends in its block, whose size is claimed as 200 MB: zigzag varint of 209715200
+        binary file = write("null", binary("abc"));
+        # the block: count (1 byte), size (1 byte), 4 bytes of data, the sync marker (16 bytes)
+        binary header = file.substr(0, file.size() - 22);
+        sm.setMemoryLimit(8 * 1024 * 1024);
+        assertThrows("AVRO-FILE-ERROR", "truncated", \read(), header + <02808080c801> + binary("abc"));
+        assertEq(0, sm.getMemoryUsage());
+        # the size of a metadata value: "Obj" 1, one entry, the key "k", the value of 200 MB
+        assertThrows("AVRO-FILE-ERROR", "truncated", \read(), <4f626a0102026b> + <808080c801>);
+        assertEq(0, sm.getMemoryUsage());
+    }
+}

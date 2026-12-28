@@ -391,7 +391,31 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   again: code that catches the exception and frees memory can go on (`clearSandboxLimit()` also checks memory).
 - Where the size of a large allocation is known in advance with an `ExceptionSink`, `qore_sb_check_alloc()` raises
   `SANDBOX-MEMORY-LIMIT` before allocating: `strmul()`, `range()`, `q_sb_malloc()`, `q_sb_realloc()`.
-- The allocator never fails because of a limit. Overshoot: one operation plus the balances threads have borrowed.
+- Decompression asks before each growth, as a small input can have a very large result:
+  - The one-shot functions share `DecompressionOutput` (`lib/ql_compression.qpp`), so they, the bodies that the HTTP
+    client and server decode as a whole and compressed WebSocket messages have the same check. The buffer is charged
+    while it grows, so threads of one sandbox see each other's buffers. A growth needs the new buffer beside the old
+    one; if both do not fit, the buffer is freed, the rest of the data is only counted, and a second pass gets a
+    buffer of exactly the right size. The count ends with the exception as soon as the data does not fit. A size that
+    a Zstd frame declares is treated like any other growth.
+  - LZ4 needs its whole buffer in advance. If the estimate (or the maximum that the caller gives) does not fit, the
+    size is read from the lengths in the block, without decompressing it.
+  - What the decoders allocate for themselves is charged and checked too (`QoreDecoderMemory`), also in the
+    transforms of streams, because the data declares it (a Zstd window can be 128 MB). Zstd has no allocation
+    functions in its stable API: `QoreZstdDecoderMemory` limits the window to what fits and charges what the decoder
+    reports. The limit is a power of 2, so a window can be refused that would just fit. It is set when the header of
+    a frame is complete, as the decoder allocates the window then; the transform collects the header for that.
+    Formats from before Zstd 0.8, which the library may read too, ignore this limit and are not reported, so such
+    frames are refused with `ZSTD-ERROR` while a memory limit applies. The decoder of LZ4 frames, which only streams
+    use, has buffers of a size that follows from the header of the frame (up to 8 MB); the transform reads it, and
+    checks and charges the size before the decoder gets the header.
+    A stream transform that has raised an exception refuses every later call, also without a limit: a decoder that
+    goes on after an error can take later input for the start of a frame, which has not been checked.
+  - The transforms of streams have output buffers of a fixed size, which are not charged.
+  - The `avro` module decompresses blocks itself, into an `AvroBuffer` on `q_sb_realloc()`. Its zlib
+    decoder allocates a small fixed amount (about 40 KB) for the time of the call, which is not charged.
+- The allocator never fails because of a limit. Overshoot: one operation plus the balances threads have borrowed;
+  for the operations above, which check first, only what other threads allocate between the check and the charge.
 - Fail-closed (phase 1-3 mechanism): a charge that cannot be allocated fails the call with `SANDBOX-ERROR` naming
   the memory limit (`QSB_LIMIT_MEMORY`).
 
@@ -426,6 +450,9 @@ Found on the way, not related to this work: `s += "x"` on a local string in a fu
 - `module-cpp-api/sandbox-memory/sandbox-memory.qtest`: `q_sb_malloc()` / `q_sb_realloc()` / `q_sb_free()` through
   the `cppapiuser` test module: charged in a call, resized and freed by the host, refused beyond the limit (and the
   buffer unchanged), not charged outside a sandbox call.
+- `decompression-memory-limit.qtest`: every format to binary and to string, above and just within the limit, with the
+  peak of the process measured in a child process; damaged data, claimed sizes, threads, streams, HTTP bodies and
+  WebSocket messages. `modules/avro/AvroMemoryLimit.qtest`: container files.
 
 ## Documentation
 
