@@ -2000,8 +2000,8 @@ public:
         arrive.  A Queue that is deleted or set to an error state ends the delivery for good (Queue::clearError()
         does not resume it): the stream's data is discarded from then on, with its credit granted.  The data that
         waits when the registration is replaced is taken by the next one, and when the Queue is deregistered or a
-        frame state takes over, it is buffered or given to the frame state in its order, with its credit granted.
-        The data is moved by the I/O thread of the async I/O controller that serves the session.
+        frame state takes over, it is buffered or given to the frame state in its order; a server defers its credit
+        until a registration takes it.  The I/O thread of the async I/O controller of the session moves the data.
 
         Ownership: the caller transfers ownership of one reference (+1 ref) to
         QuicSession.  QuicSession will call deref() when the registration ends
@@ -3535,7 +3535,7 @@ private:
             || streaming_body_data_.count(stream_id);
     }
 
-    //! Client: the stream credit deferred until the application consumes the data, per stream (issue #5820)
+    //! the stream credit deferred until the data is consumed, or on a server until a registration takes it, per stream
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, size_t> deferred_stream_credit_;
     //! the advance budget of the WebSocket messages in progress of a server's streams; made with the first frame state
