@@ -825,7 +825,8 @@ public:
     /** Deleting an object or a closure-bound variable releases what it holds, whose deletion would otherwise recurse
         for each link in a chain of objects and closures.  Deletions nested more than 16 deep on the thread's stack are
         deferred to a loop run by the deletion that is 16 levels up, which makes them in the depth-first order of the
-        recursion; see design/dgc.md, "Deleting long chains".
+        recursion; see design/dgc.md, "Deleting long chains".  A deletion that starts beyond the thread's stack limit
+        counts as 16 levels, so those that it causes are deferred.
 
         @param xsink for exceptions raised by destructors
         @param cleanup the other members of the object's collected recursive set, which are released after the

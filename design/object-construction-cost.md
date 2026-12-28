@@ -30,11 +30,12 @@ constructor without arguments (the constructor of a builtin class created withou
 constructor of a builtin base class) and a builtin destructor without a `CodeEvaluationHelper`
 (`qore_eval_direct_builtin_constructor()`, `QoreDirectBuiltinCall` in `lib/QoreClass.cpp`).  `QoreDirectBuiltinCall`
 makes what `CodeEvaluationHelper` makes for such a call, in the same order, and restores it in the same order: it
-takes the call site (a destructor hides it), takes the pending call of a call reference, applies the object's
-creation context (sandbox provenance) and checks it for tenant isolation, checks the stack, takes the pending caller
-parse options, sets the receiver type, the return type and the runtime flags of the variant, and pushes the variant's
-call stack frame (the same name, call type, location, statement and Program as the frame of `CodeEvaluationHelper`),
-so that exception locations, `get_thread_call_stack()` and every check that reads this state see the same thing.
+takes the call site (a destructor hides it), takes the pending call of a call reference, applies the object's creation
+context (sandbox provenance) and checks it for tenant isolation, checks the stack (not for a destructor, which must
+run at the stack limit too: `QCEF_BUILTIN_DESTRUCTOR` in `RuntimeConfig.h`), takes the pending caller parse options,
+sets the receiver type, the return type and the runtime flags of the variant, and pushes the variant's call stack
+frame (the same name, call type, location, statement and Program as the frame of `CodeEvaluationHelper`), so that
+exception locations, `get_thread_call_stack()` and every check that reads this state see the same thing.
 
 What the variant search and `CodeEvaluationHelper` check at run time for such a call, and how the shortcut keeps it:
 

@@ -9852,7 +9852,8 @@ private:
     was running when the floor was set returns, which restores the limit.  A destructor that recurses without end
     raises STACK-LIMIT-EXCEEDED at the floor, and once the slice is used up, a destructor fails as it did without it.
     The rest of the guard, below the floor, remains for raising the exception and the native frames of the functions
-    called.  Nothing is done until a check fails, so that a destructor costs nothing more.
+    called.  Nothing is done until a check fails, so that a destructor costs nothing more.  The call of a builtin
+    destructor makes no check of its own, at any limit, see @ref QCEF_BUILTIN_DESTRUCTOR.
 
     The limit is never moved in a call into a sandbox with a stack size limit, whatever the object (also one of
     trusted code, whose destructor runs within the sandbox's limit), or where a sandbox's stack is closed: a sandbox's
