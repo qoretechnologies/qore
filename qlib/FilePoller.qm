@@ -831,12 +831,12 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
             AutoLock al(sleep_m);
             run_state = state;
         }
-        on_error {
+        on_error defer_thread_cancel(sub () {
             AutoLock al(sleep_m);
             state.run = False;
             state.dropped = False;
             sleep_cond.broadcast();
-        }
+        });
 
         # the run is registered with the host before the thread is started; a host that is closing refuses it with
         # its own error, and nothing is started (qore#8815)
@@ -1021,10 +1021,10 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
                 AutoLock al(sleep_m);
                 run_state = state;
             }
-            on_error {
+            on_error defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 state.run = False;
-            }
+            });
             crun = close_ctl.open(FilePoller::closeRequestFactory(state, sleep_m, sleep_cond));
             if (!crun.threadStarted()) {
                 crun.finish();
@@ -1043,10 +1043,10 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
             crun.threadRunning();
         } catch (hash<ExceptionInfo> ex) {
             # the run does not run: the poller is left stopped
-            {
+            defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 state.run = False;
-            }
+            });
             sc.done();
             crun.threadNotStarted();
             crun.finish();
@@ -1253,10 +1253,10 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
     private:internal runInline(FilePollerRunState state) {
         # however the run ends (also with an error that is raised to the caller), its flag is cleared, so that the
         # poller is stopped and start() starts a new run (qore#8852)
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(sleep_m);
             state.run = False;
-        }
+        });
 
         while (state.run) {
             try {

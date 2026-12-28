@@ -442,29 +442,37 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     #! Clears the path that this call set on \a type only if \a type is not currently registered at \a type_path
     #! (qore#9071)
     private:internal clearTypePathOnError(AbstractDataProviderType type, list<string> type_path) {
-        bool needs_lock = !rwlock.lockOwner();
-        if (needs_lock) {
-            rwlock.readLock();
-        }
-        on_exit if (needs_lock) {
-            rwlock.readUnlock();
-        }
-        *DataProviderTypeEntry entry = getPathEntry(type_path);
-        if (!entry || entry.getType() != type) {
+        bool should_clear = False;
+        defer_thread_cancel(sub () {
+            bool needs_lock = !rwlock.lockOwner();
+            if (needs_lock) {
+                rwlock.readLock();
+            }
+            on_exit if (needs_lock) {
+                rwlock.readUnlock();
+            }
+            *DataProviderTypeEntry entry = getPathEntry(type_path);
+            should_clear = !entry || entry.getType() != type;
+        });
+        if (should_clear) {
             type.clearPath();
         }
     }
 
     #! Clears the path that this call set on \a type only if \a type is not currently registered on \a entry (qore#9071)
     private:internal clearEntryTypePathOnError(DataProviderTypeEntry entry, AbstractDataProviderType type) {
-        bool needs_lock = !rwlock.lockOwner();
-        if (needs_lock) {
-            rwlock.readLock();
-        }
-        on_exit if (needs_lock) {
-            rwlock.readUnlock();
-        }
-        if (!isAttached(entry) || entry.getType() != type) {
+        bool should_clear = False;
+        defer_thread_cancel(sub () {
+            bool needs_lock = !rwlock.lockOwner();
+            if (needs_lock) {
+                rwlock.readLock();
+            }
+            on_exit if (needs_lock) {
+                rwlock.readUnlock();
+            }
+            should_clear = !isAttached(entry) || entry.getType() != type;
+        });
+        if (should_clear) {
             type.clearPath();
         }
     }

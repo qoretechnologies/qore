@@ -326,13 +326,15 @@ public class ResilientKeyProvider inherits AbstractKeyProvider {
 
     #! Releases a half-open trial slot without recording a health verdict
     private clearTrial(string circuit_key) {
-        AutoLock al(lck);
-        *hash<KeyProviderCircuitState> circuit = circuits{circuit_key};
-        if (!exists circuit || !circuit.trial_in_flight) {
-            return;
-        }
-        circuit.trial_in_flight = False;
-        circuits{circuit_key} = circuit;
+        defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            *hash<KeyProviderCircuitState> circuit = circuits{circuit_key};
+            if (!exists circuit || !circuit.trial_in_flight) {
+                return;
+            }
+            circuit.trial_in_flight = False;
+            circuits{circuit_key} = circuit;
+        });
     }
 
     #! Records a successful call, closing the circuit

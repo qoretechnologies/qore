@@ -3304,10 +3304,10 @@ public class LlmAsyncOperation {
             AutoLock al(m);
             task_tid = gettid();
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(m);
             task_tid = 0;
-        }
+        });
         while (True) {
             hash<auto> item;
             {

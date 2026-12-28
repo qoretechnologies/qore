@@ -1133,12 +1133,19 @@ hash<auto> h = ws.getInfo();
     */
     private cancelStaleHelloWatchdog() {
         int current = getCurrentConnectionId();
-        bool stale;
-        {
+        int timer_id = 0;
+        defer_thread_cancel(sub () {
             AutoLock al(hello_watchdog_lock);
-            stale = hello_watchdog_timer && hello_watchdog_cid >= 0 && hello_watchdog_cid != current;
-            if (stale) {
-                cancelHelloWatchdogTimerUnlocked();
+            if (hello_watchdog_timer && hello_watchdog_cid >= 0 && hello_watchdog_cid != current) {
+                timer_id = hello_watchdog_timer;
+                hello_watchdog_timer = 0;
+            }
+        });
+        if (timer_id) {
+            AsyncSocketIo::AsyncSocketIoController controller = AsyncSocketIo::getGlobalAsyncIoController();
+            try {
+                controller.cancelTimer(timer_id);
+            } catch (hash<ExceptionInfo> ex) {
             }
         }
     }

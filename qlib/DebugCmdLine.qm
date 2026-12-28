@@ -2134,19 +2134,19 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             string tid = string(data.tid);
             list<string> others = beginResume(pid, tid, resumesWithWait(data));
             # a wait that the command did not take over, as after an error before it was sent, ends
-            on_exit {
+            on_exit defer_thread_cancel(sub () {
                 AutoLock al(stopLock);
                 if (stopArmed) {
                     stopArmed = False;
                     stopPending = False;
                     stopCond.broadcast();
                 }
-            }
+            });
             # a thread that the debug server does not resume, as one that is not stopped, is no longer resumed
-            on_error {
+            on_error defer_thread_cancel(sub () {
                 AutoLock al(stopAllLock);
                 remove resumingThreads{pid}{tid};
-            }
+            });
             foreach string other in (others) {
                 if (other == tid) {
                     continue;
@@ -3328,10 +3328,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             bool rv = True;
             string output;
             try {
-                on_exit {
+                on_exit defer_thread_cancel(sub () {
                     AutoLock al(commandOutputLock);
                     output = remove commandOutput{tid};
-                }
+                });
                 rv = processCmdLineIntern(line);
             } catch (hash<ExceptionInfo> ex) {
                 # the error is given in the result
@@ -3413,9 +3413,11 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
 
         #! Stops waiting for a thread to stop
         cancelStop() {
-            AutoLock al(stopLock);
-            stopPending = False;
-            stopCond.broadcast();
+            defer_thread_cancel(sub () {
+                AutoLock al(stopLock);
+                stopPending = False;
+                stopCond.broadcast();
+            });
         }
 
         #! Waits until a thread pauses, the thread that is waited for stops being debugged, or the program ends
@@ -3614,15 +3616,17 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 return;
             }
             string tid = string(data.tid);
-            AutoLock al(liveLock);
-            if (started) {
-                if (!liveThreads{tid}) {
-                    liveThreads{tid} = True;
-                    liveThreadCount.inc();
+            defer_thread_cancel(sub () {
+                AutoLock al(liveLock);
+                if (started) {
+                    if (!liveThreads{tid}) {
+                        liveThreads{tid} = True;
+                        liveThreadCount.inc();
+                    }
+                } else if (remove liveThreads{tid}) {
+                    liveThreadCount.dec();
                 }
-            } else if (remove liveThreads{tid}) {
-                liveThreadCount.dec();
-            }
+            });
         }
 
         #! Notes that the \c quit command that is processed leaves a program running; see getQuitNote()

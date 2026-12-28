@@ -149,9 +149,11 @@ public namespace DebugUtil {
 
         #! Stops waiting for a response, for a command that was answered without being sent to the receiver
         cancel() {
-            AutoLock al(m);
-            pending = False;
-            remove uid;
+            defer_thread_cancel(sub () {
+                AutoLock al(m);
+                pending = False;
+                remove uid;
+            });
         }
 
         #! Ends a wait for a response and every later one, as the receiver closed, as when its connection ended

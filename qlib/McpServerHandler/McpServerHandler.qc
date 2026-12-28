@@ -2363,8 +2363,10 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
 
     #! Forgets the summary that setOwnSummary() noted for the current thread
     private:internal static nothing clearOwnSummary() {
-        AutoLock al(own_summaries_m);
-        remove own_summaries{gettid().toString()};
+        defer_thread_cancel(sub () {
+            AutoLock al(own_summaries_m);
+            remove own_summaries{gettid().toString()};
+        });
     }
 
     #! Returns @ref True if the text is the summary that throwClientError() made on the current thread
@@ -5691,12 +5693,12 @@ hash<auto> sub myTool(*hash<auto> args) {
         if (!exists rid) {
             return;
         }
-        {
+        defer_thread_cancel(sub () {
             AutoWriteLock al(rwl);
             if (smap{cx.mcp_session}) {
                 remove smap{cx.mcp_session}.activeRequests{rid};
             }
-        }
+        });
         clearRequestCancellation(cx.mcp_session, rid);
     }
 
@@ -5706,16 +5708,18 @@ hash<auto> sub myTool(*hash<auto> args) {
         if (!exists rid) {
             return;
         }
-        AutoWriteLock al(rwl);
-        if (smap{sessionId}) {
-            remove smap{sessionId}.cancellations{rid};
-        }
-        if (cancelledRequestTombstones{sessionId}) {
-            remove cancelledRequestTombstones{sessionId}{rid};
-            if (!cancelledRequestTombstones{sessionId}) {
-                remove cancelledRequestTombstones{sessionId};
+        defer_thread_cancel(sub () {
+            AutoWriteLock al(rwl);
+            if (smap{sessionId}) {
+                remove smap{sessionId}.cancellations{rid};
             }
-        }
+            if (cancelledRequestTombstones{sessionId}) {
+                remove cancelledRequestTombstones{sessionId}{rid};
+                if (!cancelledRequestTombstones{sessionId}) {
+                    remove cancelledRequestTombstones{sessionId};
+                }
+            }
+        });
     }
 
     #! Returns the cancel registry key of a request in a session
@@ -5781,10 +5785,10 @@ hash<auto> sub myTool(*hash<auto> args) {
             smap{sessionId}.pendingRequests{requestId} = pending;
         }
 
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoWriteLock al(rwl);
             remove smap{sessionId}.pendingRequests{requestId};
-        }
+        });
 
         # Send the request
         conn.sendRequestWithId(id, method, params);

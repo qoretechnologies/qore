@@ -764,11 +764,13 @@ public namespace DebugProgramControl {
             @param pgm_id the ID of the program
         */
         private:internal programEntered(softstring pgm_id) {
-            DebugProgramControl::withLock(startedLock, sub () {
-                *Counter c = remove launchingPrograms{pgm_id};
-                if (c) {
-                    c.dec();
-                }
+            defer_thread_cancel(sub () {
+                DebugProgramControl::withLock(startedLock, sub () {
+                    *Counter c = remove launchingPrograms{pgm_id};
+                    if (c) {
+                        c.dec();
+                    }
+                });
             });
         }
 
@@ -2590,7 +2592,9 @@ public namespace DebugProgramControl {
             int id = addDataBreakpoint(pgm, target);
             on_error {
                 removeDataBreakpoint(pgm, id);
-                DebugProgramControl::withLock(dataBkptLock, sub () { remove dataBkpts{id}; });
+                defer_thread_cancel(sub () {
+                    DebugProgramControl::withLock(dataBkptLock, sub () { remove dataBkpts{id}; });
+                });
             }
             if (broadcast) {
                 string description = DebugProgramControl::formatDataBreakpointTarget(var, path);

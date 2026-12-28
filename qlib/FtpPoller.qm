@@ -1748,12 +1748,12 @@ public class FtpPoller {
             AutoLock al(sleep_m);
             run_state = state;
         }
-        on_error {
+        on_error defer_thread_cancel(sub () {
             AutoLock al(sleep_m);
             state.run = False;
             state.dropped = False;
             sleep_cond.broadcast();
-        }
+        });
 
         # the run is registered with the host before the thread is started; a host that is closing refuses it with
         # its own error, and nothing is started (qore#8815)
@@ -1893,10 +1893,10 @@ public class FtpPoller {
             run_state.stop_disconnect = True;
             sleep_cond.broadcast();
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(sleep_m);
             run_state.stop_disconnect = False;
-        }
+        });
 
         ftp.disconnect();
         sc.wait();
@@ -1957,10 +1957,10 @@ public class FtpPoller {
                 AutoLock al(sleep_m);
                 run_state = state;
             }
-            on_error {
+            on_error defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 state.run = False;
-            }
+            });
             crun = openRun(state);
             tid = gettid();
             # counted with the lock held, so that a stop() that takes the lock after this method waits for the run
@@ -1971,10 +1971,10 @@ public class FtpPoller {
             crun.threadRunning();
         } catch (hash<ExceptionInfo> ex) {
             # the run does not run: the poller is left stopped
-            {
+            defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 state.run = False;
-            }
+            });
             sc.done();
             crun.threadNotStarted();
             crun.finish();
@@ -2468,10 +2468,10 @@ public class FtpPoller {
     private:internal runInline(FtpPollerRunState state) {
         # however the run ends (also with an error that is raised to the caller), its flag is cleared, so that the
         # poller is stopped and start() starts a new run (qore#8852)
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(sleep_m);
             state.run = False;
-        }
+        });
 
         while (state.run) {
             try {

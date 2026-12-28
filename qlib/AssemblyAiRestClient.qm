@@ -649,10 +649,10 @@ public class AssemblyAiAudioUpload {
 
     #! Cancels the underlying stream
     close() {
-        {
+        defer_thread_cancel(sub () {
             AutoLock al(state_lock);
             finished = True;
-        }
+        });
         if (exists stream) {
             stream.cancel();
         }
