@@ -41,7 +41,7 @@
 module GoHighLevelDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for GoHighLevel CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1094,6 +1094,10 @@ module GoHighLevelDataProvider {
       the data provider factory for GoHighLevel
 
     @section gohighleveldataproviderrelnotes Release Notes
+
+    @subsection gohighleveldataproviderv1_5 GoHighLevelDataProvider v1.5
+    - the action to update a contact takes the custom fields of its form
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @subsection gohighleveldataproviderv1_4 GoHighLevelDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

@@ -20,15 +20,15 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         #! Types that are still made without their fields: file -> type names
         const KnownTypes = {};
 
-        #! Actions whose request type has no fields yet, as described in qore#10125: application -> actions
-        const KnownActions = {
-            "ZohoBooks": (
-                "create-bill", "create-contact", "create-estimate", "create-expense", "create-item", "create-payment",
-                "create-salesorder", "delete-bill", "delete-payment", "delete-salesorder", "get-bill", "get-contact",
-                "get-estimate", "get-expense", "get-item", "get-payment", "get-purchaseorder", "get-salesorder",
-                "update-bill", "update-contact", "update-estimate", "update-expense", "update-payment",
-                "update-salesorder",
-            ),
+        #! Actions whose request type does not fit the options of the form yet: application -> action -> the differences
+        const KnownDifferences = {
+            "ConstantContact": {
+                "update-custom-field": ("requires type",),
+            },
+            "Wave": {
+                "create-income-expense": ("requires anchor",),
+                "create-transaction": ("requires anchor",),
+            },
         };
 
         #! Applications with actions that cannot be checked here: application -> the reasons
@@ -41,7 +41,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         const KnownUnchecked = {
             "A2A": "connection",
             "BlackForestLabs": "options",
-            "ConstantContact": "options",
+            "ConstantContact": "path",
             "Db": "options",
             "Discord": "server",
             "Dynamics": "login",
@@ -178,7 +178,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
 
     #! Returns the name of the case that checks the modules
     private static string getActionsCaseName(list<string> batch) {
-        return sprintf("the request types of the actions of %s have fields", batch.join(", "));
+        return sprintf("the request types of the actions of %s have the options of the forms", batch.join(", "));
     }
 
     #! Adds the case if it is in the part of this test
@@ -279,7 +279,8 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         int checked = 0;
         int missing = 0;
         int errors = 0;
-        hash<string, list<string>> without;
+        hash<string, list<string>> without = {};
+        hash<string, hash<auto>> differences = {};
         # the applications with actions that were not checked, with the errors
         hash<string, string> unchecked = {};
         foreach hash<auto> info in (apps.iterator()) {
@@ -287,6 +288,9 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             if (info.without) {
                 without{info.app} = sort(info.without);
                 missing += info.without.size();
+            }
+            if (info.differences) {
+                differences{info.app} = info.differences;
             }
             if (info.errors) {
                 map errors += $1.size(), info.errors.iterator();
@@ -299,7 +303,9 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             missing, errors);
         # the modules of the batch register actions with fields, or only ones that cannot be checked here
         assertTrue(checked || errors || !apps, sprintf("actions whose request type has fields: %d", checked));
-        assertEq(KnownActions{keys apps} ?? {}, without ?? {}, "actions whose request type has no fields");
+        assertEq({}, without, "actions whose request type has no fields");
+        # a step with such an option fails with its first request, and a user cannot set a required value without one
+        assertEq(KnownDifferences{keys apps} ?? {}, differences, "actions whose request type does not fit their form");
         # an application that is new here can have actions without fields that nobody sees
         assertEq({}, unchecked - keys KnownUnchecked, "other applications with actions that were not checked");
     }
