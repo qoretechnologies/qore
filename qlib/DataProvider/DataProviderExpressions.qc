@@ -94,7 +94,9 @@ string text = dp_decrypt("aes256", encrypted, key).toString("UTF-8");
     @throw ENCRYPT-ERROR unknown cipher; invalid key or initialization vector; the cipher cannot be used here, such as
     the ciphers for TLS records
 
-    @note CCM ciphers accept less than 16 MiB of data with a nonce of 12 bytes
+    @note
+    - CCM ciphers accept less than 16 MiB of data with a nonce of 12 bytes
+    - with random nonces of 12 bytes, do not encrypt more than about 2^32 values with the same key
 
     @see
     - @ref dp_decrypt()
