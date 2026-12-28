@@ -449,7 +449,8 @@ module WaveDataProvider {
                 "type": <ActionOptionInfo>{
                     "display_name": "Type",
                     "short_desc": "The entry type",
-                    "desc": "The type of the entry: income or expense",
+                    "desc": "The type of the entry: income or expense; it is not sent to Wave, which takes it from the "
+                        "`direction` of the `anchor`",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
                         <AllowedValueInfo>{"value": "income", "display_name": "Income", "desc": "Income entry"},
@@ -1104,7 +1105,9 @@ printf("Created invoice: %s\n", invoice.id);
 
     @subsection wavedataproviderv1_5 WaveDataProvider v1.5
     - the actions \c create-transaction and \c create-income-expense have the options \c anchor, which their requests
-      require, and \c lineItems, and their \c date is a date as in the requests
+      require, and \c lineItems, and their \c date is a date, which is sent as a day without a time
+    - the \c type of \c create-income-expense is not sent any more, as the requests of Wave do not have it; the
+      direction of the anchor makes the entry an income or an expense
 
     @subsection wavedataproviderv1_4 WaveDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

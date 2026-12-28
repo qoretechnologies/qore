@@ -56,6 +56,8 @@ public class VertexAiGeneralRequestDataProvider inherits VertexAiDataProviderCom
 
         @return @ref True if the server has answered that it is busy or has an error.  Without an answer there is no
         metadata server, and an answer such as 404 means that the machine has no service account
+
+        @since VertexAiDataProvider 1.3
     */
     static bool isPassingError(hash<ExceptionInfo> ex) {
         *int status = ex.arg.typeCode() == NT_HASH ? ex.arg.status_code : NOTHING;

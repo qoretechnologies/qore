@@ -59,6 +59,7 @@ class FakeSystemeIoHandler inherits AbstractHttpRequestHandler {
         }
         hash<auto> request = {
             "request": hdr.method + " " + hdr.path,
+            "target": cx.raw_path,
             "key": hdr."x-api-key",
             "type": hdr."content-type",
             "body": body ? parse_json(body.typeCode() == NT_BINARY ? body.toString() : body) : NOTHING,
@@ -224,6 +225,13 @@ public class SystemeIoDataProviderTest inherits QUnit::Test {
         request = takeRequest();
         assertEq("DELETE api/contact_fields/company", request.request);
         assertNothing(request.body);
+
+        # the ID is one part of the address, whatever is in it
+        foreach hash<auto> i in ({"update-contact-field": "PATCH", "delete-contact-field": "DELETE"}.pairIterator()) {
+            assertThrows("REST-RESPONSE-ERROR", \get(i.key).doRequest(),
+                ({"slug": "a/b?c"} + (i.value == "PATCH" ? {"fieldName": "Firm"} : {}),), i.key);
+            assertEq("/api/contact_fields/a%2Fb%3Fc", takeRequest().target, i.key);
+        }
 
         # the records have the display name with the same key
         assertEq(field, get("get-contact-field").searchSingleRecordWithOptions({"slug": "company"}));

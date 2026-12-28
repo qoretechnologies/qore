@@ -157,7 +157,7 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
             if (!trim(search_options.submissionID).val()) {
                 throw "JOTFORM-ERROR", "the ID of the submission (submissionID) is empty";
             }
-            hash<auto> response = doGet(sprintf("/submission/%s", search_options.submissionID));
+            hash<auto> response = doGet("/submission/" + encode_url(search_options.submissionID, True));
             list<hash<auto>> records;
             if (response.content) {
                 records = (response.content,);

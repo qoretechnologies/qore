@@ -915,11 +915,24 @@ public class A2aClient {
     }
 
     #! Returns the addresses and the versions of the interfaces in an agent card for an error message
+    /** Of each address, the text has only the server and the path, without a user, a query, or a fragment
+    */
     private:internal static string describeInterfaces(softlist<auto> interfaces) {
-        list<string> l = map sprintf("%s (%s %s)", $1.url ?? "no address", $1.protocolBinding ?? "JSONRPC",
+        list<string> l = map sprintf("%s (%s %s)", A2aClient::describeAddress($1.url), $1.protocolBinding ?? "JSONRPC",
             $1.protocolVersion ?? A2aVersionV10), interfaces, $1.typeCode() == NT_HASH;
         string rv = l.join(", ");
         return rv.length() > MaxInterfacesLength ? rv.substr(0, MaxInterfacesLength) + "..." : rv;
+    }
+
+    #! Returns the server and the path of an address for an error message
+    private:internal static string describeAddress(auto address) {
+        *hash<string, string> endpoint = getEndpoint(address);
+        if (!endpoint) {
+            return address.val() ? "an invalid address" : "no address";
+        }
+        string path = endpoint.path;
+        path =~ s/[?#].*$//s;
+        return endpoint.server + path;
     }
 
     #! Returns the server and the path of an address to compare them, or @ref nothing if it is no address

@@ -193,6 +193,18 @@ public class WaveDataProviderBase inherits DataProvider::AbstractDataProvider {
         return {"didSucceed": True};
     }
 
+    #! Creates a transaction and returns it
+    /** @param req the request with the fields of the transaction; the date goes out as a day without a time
+
+        @return the new transaction
+    */
+    private hash<auto> createTransaction(hash<auto> req) {
+        if (req.date.typeCode() == NT_DATE) {
+            req.date = req.date.format("YYYY-MM-DD");
+        }
+        return doMutation(MoneyTransactionCreateMutation, {"input": req}, "moneyTransactionCreate", "transaction");
+    }
+
     #! Helper method to get client options from constructor options
     static *hash<auto> getClientOptions(*hash<auto> copts) {
         if (!copts) {

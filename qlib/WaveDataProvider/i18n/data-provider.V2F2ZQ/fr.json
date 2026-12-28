@@ -1004,8 +1004,8 @@
           "message": "Le type d'entrée"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.desc": {
-          "source": "The type of the entry: income or expense",
-          "message": "Le type d'entrée : revenu ou dépense"
+          "source": "The type of the entry: income or expense; it is not sent to Wave, which takes it from the `direction` of the `anchor`",
+          "message": "Le type de l’écriture : revenu ou dépense ; il n’est pas envoyé à Wave, qui le déduit de `direction` dans `anchor`"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.allowed-value.c3RyaW5nOmluY29tZQ.display_name": {
           "source": "Income",

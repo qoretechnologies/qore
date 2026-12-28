@@ -1004,8 +1004,8 @@
           "message": "Typ záznamu"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.desc": {
-          "source": "The type of the entry: income or expense",
-          "message": "Typ záznamu: príjem alebo výdavok"
+          "source": "The type of the entry: income or expense; it is not sent to Wave, which takes it from the `direction` of the `anchor`",
+          "message": "Typ záznamu: príjem alebo výdavok; do Wave sa neodosiela, pretože Wave ho preberá z poľa `direction` v `anchor`"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.allowed-value.c3RyaW5nOmluY29tZQ.display_name": {
           "source": "Income",

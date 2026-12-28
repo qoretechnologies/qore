@@ -1004,8 +1004,8 @@
           "message": "エントリータイプ"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.desc": {
-          "source": "The type of the entry: income or expense",
-          "message": "エントリーのタイプ: 収入または支出"
+          "source": "The type of the entry: income or expense; it is not sent to Wave, which takes it from the `direction` of the `anchor`",
+          "message": "エントリの種類（収入または支出）。Wave には送信されません。Wave は `anchor` の `direction` から判断します"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.allowed-value.c3RyaW5nOmluY29tZQ.display_name": {
           "source": "Income",

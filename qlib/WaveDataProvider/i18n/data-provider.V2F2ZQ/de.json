@@ -1004,8 +1004,8 @@
           "message": "Der Eintragstyp"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.desc": {
-          "source": "The type of the entry: income or expense",
-          "message": "Die Art des Eintrags: Einnahme oder Ausgabe"
+          "source": "The type of the entry: income or expense; it is not sent to Wave, which takes it from the `direction` of the `anchor`",
+          "message": "Der Typ des Eintrags: Einnahme oder Ausgabe; er wird nicht an Wave gesendet, da Wave ihn aus `direction` in `anchor` übernimmt"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.allowed-value.c3RyaW5nOmluY29tZQ.display_name": {
           "source": "Income",

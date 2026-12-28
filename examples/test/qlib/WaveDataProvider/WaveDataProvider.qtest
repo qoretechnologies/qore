@@ -1482,7 +1482,8 @@ public class WaveDataProviderTest inherits QUnit::Test {
             assertEq("t1", prov.doRequest(req).id, i.key);
             hash<auto> input = handler.requests[0].body.variables.input;
             assertEq(req{"anchor", "lineItems"}, input{"anchor", "lineItems"}, i.key);
-            assertRegex("^2025-01-15", input.date, i.key);
+            assertEq("2025-01-15", input.date, i.key);
+            assertEq(sort(keys (req - "type")), sort(keys input), i.key);
             # the request is refused without an anchor
             assertThrows("INVALID-REQUEST", "anchor", \prov.doRequest(), (req - "anchor",), i.key);
         }

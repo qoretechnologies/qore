@@ -1295,6 +1295,25 @@ class A2aClientTest inherits QUnit::Test {
             assertNRegex("interface", ex.desc);
         }
 
+        # of each address, the text has the server and the path only
+        agent.setCallStatus();
+        agent.setInterfaces((
+            {"url": "https://user:word1@one.example.com/a2a/?key=word2#word3", "protocolVersion": "1.0"},
+            {"url": "https://two.example.com:8443?key=word4", "protocolVersion": "1.0"},
+            {"url": "https://", "protocolVersion": "1.0"},
+            {"protocolVersion": "1.0"},
+        ));
+        A2aClient::A2aClient short(server + "/a", {"detect_version": True});
+        on_exit short.close();
+        try {
+            short.sendMessage(msg);
+            assertTrue(False, "the agent does not know the method");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("one\\.example\\.com:443/a2a/? \\(JSONRPC 1\\.0\\), two\\.example\\.com:8443/? "
+                "\\(JSONRPC 1\\.0\\), an invalid address \\(JSONRPC 1\\.0\\), no address \\(JSONRPC 1\\.0\\)", ex.desc);
+            assertNRegex("user|word|key", ex.desc);
+        }
+
         # a card with a great number of interfaces does not make the text long
         agent.setCallStatus();
         list<hash<auto>> interfaces = ();
@@ -1308,7 +1327,7 @@ class A2aClientTest inherits QUnit::Test {
             many.sendMessage(msg);
             assertTrue(False, "the agent does not know the method");
         } catch (hash<ExceptionInfo> ex) {
-            assertRegex("agent-0\\.example\\.com/a2a \\(JSONRPC 1\\.0\\).*\\.\\.\\.\\)$", ex.desc);
+            assertRegex("agent-0\\.example\\.com:443/a2a \\(JSONRPC 1\\.0\\).*\\.\\.\\.\\)$", ex.desc);
             assertTrue(ex.desc.length() < 600, ex.desc.length().toString());
         }
     }

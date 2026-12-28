@@ -343,7 +343,9 @@ class ActionBatchRegistrationTest inherits QUnit::Test {
         if (!update) {
             assertGt(0, checked_modules, "premise: checked parity for loaded modules");
             assertGt(0, checked_actions, "premise: checked parity for registered actions");
-            assertEq((), mismatches, sprintf("%d parity mismatch(es) across %d module/app entries:\n%s",
+            assertEq((), mismatches, sprintf("%d parity mismatch(es) across %d module/app entries; if they are "
+                "intended, run this test once with QORE_UPDATE_ACTION_SNAPSHOTS=1, which renews "
+                "action-batch-snapshots.json, and check the changes in the file:\n%s",
                 mismatches.size(), checked_modules, mismatches.join("\n")));
         }
 

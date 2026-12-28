@@ -1004,8 +1004,8 @@
           "message": "항목 유형"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.desc": {
-          "source": "The type of the entry: income or expense",
-          "message": "항목 유형: 수입 또는 지출"
+          "source": "The type of the entry: income or expense; it is not sent to Wave, which takes it from the `direction` of the `anchor`",
+          "message": "항목 유형: 수입 또는 지출. Wave로 전송되지 않으며, Wave는 `anchor`의 `direction`에서 유형을 가져옵니다"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.allowed-value.c3RyaW5nOmluY29tZQ.display_name": {
           "source": "Income",

@@ -108,7 +108,7 @@ public class SystemeIoContactFieldsDataProvider inherits SystemeIoDataProviderBa
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
         if (search_options.slug) {
-            hash<auto> result = doGet("contact_fields/" + string(search_options.slug));
+            hash<auto> result = doGet("contact_fields/" + encode_url(string(search_options.slug), True));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
                 where_cond, search_options);
         }

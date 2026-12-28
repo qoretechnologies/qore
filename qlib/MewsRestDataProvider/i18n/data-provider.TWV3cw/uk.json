@@ -423,30 +423,6 @@
           "source": "The upper limit of the updated date (and time) range; i.e. `UpdatedUtc` < <this date>",
           "message": "Верхня межа діапазону дати (й часу) оновлення; тобто `UpdatedUtc` < <this date>"
         },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged date start",
-          "message": "Початок дати стягнення плати"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the charged date",
-          "message": "Найраніша дата й час дати стягнення плати"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the charged date; i.e. `ChargedUtc` >= <this date>",
-          "message": "Найраніша дата й час дати стягнення плати; тобто `ChargedUtc` >= <this date>"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged date end",
-          "message": "Кінець дати стягнення плати"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
-          "source": "The upper limit of the charged date (and time) range",
-          "message": "Верхня межа діапазону дати (й часу) стягнення плати"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.desc": {
-          "source": "The upper limit of the charged date (and time) range; i.e. `ChargedUtc` < <this date>",
-          "message": "Верхня межа діапазону дати (й часу) стягнення плати; тобто `ChargedUtc` < <this date>"
-        },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.display_name": {
           "source": "Consumed date start",
           "message": "Початок дати споживання"

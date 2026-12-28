@@ -58,6 +58,7 @@ class FakeJotformHandler inherits AbstractHttpRequestHandler {
         requests += {
             "method": hdr.method,
             "path": hdr.path,
+            "target": cx.raw_path,
             "apikey": hdr.apikey,
             "content-type": hdr."content-type",
             "body": body ? body.toString() : NOTHING,
@@ -363,6 +364,10 @@ public class JotformDataProviderTest inherits QUnit::Test {
         # an ID that does not exist
         assertThrows("REST-RESPONSE-ERROR", \submissions.searchSingleRecordWithOptions(),
             ({"submissionID": "missing"},));
+        # the ID is one part of the address, whatever is in it
+        handler.requests = ();
+        assertThrows("REST-RESPONSE-ERROR", \submissions.searchSingleRecordWithOptions(), ({"submissionID": "a/b?c"},));
+        assertEq(("/submission/a%2Fb%3Fc",), (map $1.target, handler.requests));
         # the submissions of a form
         handler.requests = ();
         assertEq(("S1", "S2"), (map $1.id, submissions.searchRecordsWithOptions({"formID": "F1"})));

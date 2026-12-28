@@ -106,7 +106,7 @@ class MewsActionConditionsTest inherits QUnit::Test {
         const Actions = {
             "get-order-items": {
                 "path": "api/connector/v1/orderItems/getAll",
-                "ranges": ("ClosedUtc", "CreatedUtc", "UpdatedUtc", "ChargedUtc", "ConsumedUtc", "CanceledUtc"),
+                "ranges": ("ClosedUtc", "CreatedUtc", "UpdatedUtc", "ConsumedUtc", "CanceledUtc"),
                 "conditions": {
                     "EnterpriseId": ((Id,), "EnterpriseIds"),
                     "OrderItemId": ((Id, OtherId), "OrderItemIds"),

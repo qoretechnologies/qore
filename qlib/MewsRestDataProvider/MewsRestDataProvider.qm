@@ -210,6 +210,8 @@ module MewsRestDataProvider {
       information" offer are search options of the \c orderitems, \c payments, and \c customers tables, so that the
       actions work with them; before, they failed with a \c SEARCH-OPTION-ERROR
     - "Retrieve payment information" takes one payment type, as the Mews API does
+    - "Retrieve order items" and the \c orderitems table have no charged date any more, as order items of Mews have none
+    - the request for the end of a date range has the given time and one second more
 
     @subsection mewsrestdataprovider_v1_5 MewsRestDataProvider v1.5
     - fixed data providers created from constructor options (also through the factory): they check the REST client and

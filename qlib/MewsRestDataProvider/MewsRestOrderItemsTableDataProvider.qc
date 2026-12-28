@@ -73,20 +73,6 @@ public class MewsRestOrderItemsTableDataProvider inherits MewsRestTableDataProvi
                 "type": AbstractDataProviderTypeMap."date",
                 "example_value": 2024-02-01T00:00:00Z,
             },
-            "ChargedUtcStart": <ActionOptionInfo>{
-                "display_name": "Charged date start",
-                "short_desc": "The earliest date and time of the charged date",
-                "desc": "The earliest date and time of the charged date; i.e. `ChargedUtc` >= <this date>",
-                "type": AbstractDataProviderTypeMap."date",
-                "example_value": 2024-01-01T00:00:00Z,
-            },
-            "ChargedUtcEnd": <ActionOptionInfo>{
-                "display_name": "Charged date end",
-                "short_desc": "The upper limit of the charged date (and time) range",
-                "desc": "The upper limit of the charged date (and time) range; i.e. `ChargedUtc` < <this date>",
-                "type": AbstractDataProviderTypeMap."date",
-                "example_value": 2024-02-01T00:00:00Z,
-            },
             "ConsumedUtcStart": <ActionOptionInfo>{
                 "display_name": "Consumed date start",
                 "short_desc": "The earliest date and time of the consumed date",
@@ -201,7 +187,6 @@ public class MewsRestOrderItemsTableDataProvider inherits MewsRestTableDataProvi
         const ComparisonFields = {
             "CreatedUtc": True,
             "UpdatedUtc": True,
-            "ChargedUtc": True,
             "ConsumedUtc": True,
             "CanceledUtc": True,
             "ClosedUtc": True,

@@ -503,6 +503,9 @@ public class GrokDataProviderTest inherits QUnit::Test {
             assertEq(keys prov.getRequestType().getFields(), keys action.options, i.key);
             prov.doRequest({"id": "resp_1"});
             assertEq((i.value, "responses/resp_1"), (rest.last_method, rest.last_path), i.key);
+            # the ID is one part of the address, whatever is in it
+            prov.doRequest({"id": "a/b?c#d e"});
+            assertEq("responses/a%2Fb%3Fc%23d%20e", rest.last_path, i.key);
         }
     }
 
