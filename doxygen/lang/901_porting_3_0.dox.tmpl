@@ -2076,6 +2076,11 @@
     were @ref False "False"), an \c "int" value that does not fit is refused, and a value that is no date raises
     \c FIELD-VALUE-ERROR instead of \c INVALID-DATE; see @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
 
+    @par CsvUtil and FixedLengthUtil Check Thousands Separators
+    With a number format, the readers refuse a value whose thousands separators do not separate groups of three digits
+    with \c FIELD-VALUE-ERROR: \c "1.5" with the format \c ".,2" was read as \c 15; see
+    @ref csvutil_v1_18 "CsvUtil 1.18" and @ref fixedlengthnumericvalues "Numeric Field Values" (issue #10419).
+
     @par CsvUtil Writes Numbers with All Digits and Missing Values as Empty Fields
     Decimal numbers were written with 9 digits (99999999.99 as \c 100000000.0).  A missing \c "*bool" value, which was
     \c false, and \c NULL, which was \c null, are written as an empty field.  Infinite numbers and values that do not

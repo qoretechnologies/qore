@@ -15,6 +15,40 @@
 
 %exec-class CsvChangedValuesTest
 
+#! Values with the thousands separator "." and the decimal separator ","
+const GroupedValues = {
+    "1.234": 1234,
+    "12.345": 12345,
+    "1.234.567": 1234567,
+    "-1.234": -1234,
+    "+1.234": 1234,
+    "0.001": 1,
+    # groups as they are written in India
+    "12.34.567": 1234567,
+    # as without separators
+    "1234567": 1234567,
+};
+
+#! The same with decimals or an exponent
+const GroupedDecimals = {
+    "1.234,5": 1234.5,
+    "1.234.567,891": 1234567.891,
+    "12.34.567,75": 1234567.75,
+    "-1.234,5": -1234.5,
+    "1.234,": 1234.0,
+    "1.234,5e2": 123450.0,
+    "1.234e3": 1234000.0,
+    "1234,5": 1234.5,
+    "0,5": 0.5,
+};
+
+#! Texts with the separator "." where the format has no thousands separator, such as decimals in another format
+const WrongGroups = ("1.5", "-1.5", "1.23", "1.2345", "1234.567", "1..000", ".123", "+.123", "1.", "1.234.",
+    "1.2.345.67", "1.2345.678", "1.5e3");
+
+#! The same with a decimal separator
+const WrongDecimalGroups = ("1,5.000", "1,234.567", "1.234,567.8", "1.5,5", "1.,5", "1.234,5.");
+
 public class CsvChangedValuesTest inherits QUnit::Test {
     public {
         #! texts of whole numbers
@@ -50,6 +84,7 @@ public class CsvChangedValuesTest inherits QUnit::Test {
     constructor() : Test("CsvChangedValuesTest", "1.0") {
         addTestCase("int values", \intTest());
         addTestCase("int values with a number format", \intFormatTest());
+        addTestCase("thousands separators", \groupTest());
         addTestCase("values that are no dates", \dateTest());
         addTestCase("missing values of optional fields", \missingTest());
         addTestCase("NULL without field types", \untypedNullTest());
@@ -143,6 +178,36 @@ public class CsvChangedValuesTest inherits QUnit::Test {
         foreach string text in ("1.5", "1e1", "1,234.0") {
             check(err("int", sprintf("invalid int value: %y", text)), text, field);
         }
+    }
+
+    private groupTest() {
+        foreach string base in ("int", "float", "number") {
+            foreach string type in (base, "*" + base) {
+                foreach hash<auto> i in (({"field": {"type": type, "format": ".,2"}},
+                    {"field": type, "opts": {"number_format": ".,2"}})) {
+                    code conv = auto sub (auto v) {
+                        return base == "int" ? v : base == "float" ? float(v) : number(v);
+                    };
+                    map check(conv($1.value), $1.key, i.field, i.opts), GroupedValues.pairIterator();
+                    if (base == "float") {
+                        map check($1.value, $1.key, i.field, i.opts), GroupedDecimals.pairIterator();
+                    }
+                    map check(err(type, sprintf("invalid %s value: %y", base, $1)), $1, i.field, i.opts),
+                        WrongGroups + WrongDecimalGroups;
+                }
+            }
+        }
+        check(1234567.75n, "12.34.567,75", {"type": "number", "format": ".,"});
+        # only a thousands separator
+        check(1234567.0, "1.234.567", {"type": "float", "format": "."});
+        check(err("float", "invalid float value: \"1.5\""), "1.5", {"type": "float", "format": "."});
+        # a space as the separator, also around the value
+        check(1234.5, "1 234,5", {"type": "float", "format": " ,"});
+        check(1234.5, " 1234,5 ", {"type": "float", "format": " ,"});
+        check(err("float", "invalid float value: \"1 5\""), "1 5", {"type": "float", "format": " ,"});
+        # no thousands separator
+        check(1.5, "1.5", {"type": "float", "format": "?."});
+        check(1.5, "1.5", "float");
     }
 
     private dateTest() {

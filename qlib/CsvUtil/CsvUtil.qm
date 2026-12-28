@@ -245,6 +245,8 @@ module CsvUtil {
       (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>):
       - a field of type \c "int" reads \c "1e1" as 10 and no longer as 1, and refuses a value that does not fit into an
         integer with \c FIELD-VALUE-ERROR; it was the largest or smallest integer
+      - with a number format, a value whose thousands separators do not separate groups of three digits raises
+        \c FIELD-VALUE-ERROR: \c "1.5" with the format \c ".," was read as \c 15
       - a field of type \c "bool" reads \c "t" and \c "f", as PostgreSQL writes them
       - the writers write a \c "*bool" field without a value as an empty field and no longer as \c false, and \c NULL
         like a missing value and no longer as \c null

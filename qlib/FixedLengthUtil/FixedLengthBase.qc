@@ -103,6 +103,9 @@ public class FixedLengthBase {
         if (value =~ /^\s*$/) {
             return True;
         }
+        if (fmt && !FixedLengthBase::hasValidGroups(value, fmt)) {
+            return False;
+        }
         switch (type) {
             case "int":
                 # with a number format, only the thousands separator is removed: a value with the decimal separator is
@@ -112,6 +115,53 @@ public class FixedLengthBase {
                 return is_float(fmt ? FixedLengthBase::removeNumberSeparators(value, fmt) : value);
             case "number":
                 return is_number(fmt ? FixedLengthBase::removeNumberSeparators(value, fmt) : value);
+        }
+        return True;
+    }
+
+    #! Returns False if the thousands separators of a value are not where the given number format puts them
+    /** The last group before the decimal separator, the exponent or the end has three digits and every other group one
+        to three, so that a value in another format, such as \c "1.5" with the format \c ".,", is not taken as 15
+
+        @param val the value
+        @param fmt a number format: the thousands separator, optionally followed by the decimal separator and the
+        number of decimals (ex: \c ".," or \c ".,2")
+
+        @return True if the value has no thousands separator or only such groups
+
+        @since FixedLengthUtil 1.10
+    */
+    private static bool hasValidGroups(string val, string fmt) {
+        string sep = fmt[0];
+        if (val.find(sep) < 0) {
+            return True;
+        }
+        # a space can be the separator
+        string num = trim(val);
+        if (fmt.length() > 1) {
+            int pos = num.find(fmt[1]);
+            if (pos >= 0) {
+                if (num.find(sep, pos) >= 0) {
+                    return False;
+                }
+                num = num.substr(0, pos);
+            }
+        }
+        num =~ s/^[+-]//;
+        num =~ s/[eE].*$//;
+        # the length of the group that ends before each separator, from the last one
+        int end = num.length();
+        int pos = num.rfind(sep);
+        if (pos >= 0 && end - pos != 4) {
+            return False;
+        }
+        while (pos >= 0) {
+            end = pos;
+            pos = end ? num.rfind(sep, end - 1) : -1;
+            int len = end - pos - 1;
+            if (len < 1 || len > 3) {
+                return False;
+            }
         }
         return True;
     }

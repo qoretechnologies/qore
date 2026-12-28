@@ -43,7 +43,7 @@ public namespace CsvUtil {
         |\c "header_reorder"|\c bool|if @ref True "True" (default value) then if \"headers\" are provided by options or read from file then data fields are reordered to follow headers. It has a major effect on the return value of @ref AbstractCsvIterator::getRecordList() and also a minor effect on the hash result of AbstractCsvIterator::getRecord() when a program  depends on the order of keys. If this value is @ref False "False" then fields not yet specified are pushed at the end of the field definition.
         |\c "ignore_empty"|\c bool|if @ref True "True" (the default) then empty lines will be ignored; this option is processed with @ref Qore::parse_boolean() "parse_boolean()"
         |\c "ignore_whitespace"|\c bool|if @ref True "True" (the default) then leading and trailing whitespace will be stripped from non-quoted fields; this option is processed with @ref Qore::parse_boolean() "parse_boolean()"
-        |\c "number_format"|@ref string_type "string"|the default format for \c "int", \c "float", and \c "number" fields as a string giving the thousands separator character (\c "?" for none) optionally followed by a different decimal separator character and, for output, the number of decimals (ex: \c ".," for continental-European-style numbers); an \c "int" value with the decimal separator is invalid
+        |\c "number_format"|@ref string_type "string"|the default format for \c "int", \c "float", and \c "number" fields as a string giving the thousands separator character (\c "?" for none) optionally followed by a different decimal separator character and, for output, the number of decimals (ex: \c ".," for continental-European-style numbers); an \c "int" value with the decimal separator is invalid, and so is a value whose thousands separators do not separate groups of three digits (\c "1.5" with \c ".,"; the groups before the last one can have one to three digits)
         |\c "quote"|@ref string_type "string"|the field quote character (default: \c '\"'); a quote character in a quoted field is escaped by doubling it, as in RFC 4180 CSV data
         |\c "quote_escape"|@ref string_type "string"|the escape character(s) before a \c "quote" character in a quoted field that make it part of the field's text, in addition to doubling it; if not given or an empty string (the default), or if it is the quote character itself, a quote character in a quoted field is only escaped by doubling it and a backslash is an ordinary character, as in RFC 4180 CSV data; set to \c '\\' for data written by %CsvUtil before 1.12 with its default \c "quote_escape" (@since %CsvUtil 1.12)
         |\c "separator"|@ref string_type "string"|the string separating the fields in the file (default: \c ",")
@@ -832,6 +832,54 @@ while (i.next()) {
             return val;
         }
 
+        #! Returns False if the thousands separators of a value are not where the given number format puts them
+        /** The last group before the decimal separator, the exponent or the end has three digits and every other group
+            one to three, so that a value in another format, such as \c "1.5" with the format \c ".,", is not taken as
+            15
+
+            @param val the value
+            @param fmt a number format: the thousands separator, optionally followed by the decimal separator and the
+            number of decimals (ex: \c ".," or \c ".,2")
+
+            @return True if the value has no thousands separator or only such groups
+
+            @since %CsvUtil 1.18
+        */
+        private static bool hasValidGroups(string val, string fmt) {
+            string sep = fmt[0];
+            if (val.find(sep) < 0) {
+                return True;
+            }
+            # a space can be the separator
+            string num = trim(val);
+            if (fmt.length() > 1) {
+                int pos = num.find(fmt[1]);
+                if (pos >= 0) {
+                    if (num.find(sep, pos) >= 0) {
+                        return False;
+                    }
+                    num = num.substr(0, pos);
+                }
+            }
+            num =~ s/^[+-]//;
+            num =~ s/[eE].*$//;
+            # the length of the group that ends before each separator, from the last one
+            int end = num.length();
+            int pos = num.rfind(sep);
+            if (pos >= 0 && end - pos != 4) {
+                return False;
+            }
+            while (pos >= 0) {
+                end = pos;
+                pos = end ? num.rfind(sep, end - 1) : -1;
+                int len = end - pos - 1;
+                if (len < 1 || len > 3) {
+                    return False;
+                }
+            }
+            return True;
+        }
+
         #! Returns the value of a \c "bool" field
         /** @param type the field type for the exception
             @param val the value; a text that is no boolean value is not taken as @ref False "False", and a whole number
@@ -874,7 +922,7 @@ while (i.next()) {
         */
         private static int parseInt(string type, string val, *string fmt) {
             string num = fmt ? replace(val, fmt[0], "") : val;
-            if (is_int(num, True)) {
+            if (is_int(num, True) && (!fmt || hasValidGroups(val, fmt))) {
                 int rv = int(num);
                 # the largest and the smallest integer are also the results for values out of range
                 if (rv != 9223372036854775807 && rv != -9223372036854775807 - 1) {
@@ -950,7 +998,7 @@ while (i.next()) {
                     if (fmt) {
                         # check for invalid chars
                         string tmp = removeNumberSeparators(val, fmt);
-                        if (!is_float(tmp)) {
+                        if (!is_float(tmp) || !hasValidGroups(val, fmt)) {
                             throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
                         }
                         rv = parse_float(val, fmt);
@@ -967,7 +1015,7 @@ while (i.next()) {
                     if (fmt) {
                         # check for invalid chars
                         string tmp = removeNumberSeparators(val, fmt);
-                        if (!is_number(tmp)) {
+                        if (!is_number(tmp) || !hasValidGroups(val, fmt)) {
                             throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
                         }
                         rv = parse_number(val, fmt);

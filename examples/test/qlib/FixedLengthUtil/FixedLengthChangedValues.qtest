@@ -15,6 +15,40 @@
 
 %exec-class FixedLengthChangedValuesTest
 
+#! Values with the thousands separator "." and the decimal separator ","
+const GroupedValues = {
+    "1.234": 1234,
+    "12.345": 12345,
+    "1.234.567": 1234567,
+    "-1.234": -1234,
+    "+1.234": 1234,
+    "0.001": 1,
+    # groups as they are written in India
+    "12.34.567": 1234567,
+    # as without separators
+    "1234567": 1234567,
+};
+
+#! The same with decimals or an exponent
+const GroupedDecimals = {
+    "1.234,5": 1234.5,
+    "1.234.567,891": 1234567.891,
+    "12.34.567,75": 1234567.75,
+    "-1.234,5": -1234.5,
+    "1.234,": 1234.0,
+    "1.234,5e2": 123450.0,
+    "1.234e3": 1234000.0,
+    "1234,5": 1234.5,
+    "0,5": 0.5,
+};
+
+#! Texts with the separator "." where the format has no thousands separator, such as decimals in another format
+const WrongGroups = ("1.5", "-1.5", "1.23", "1.2345", "1234.567", "1..000", ".123", "+.123", "1.", "1.234.",
+    "1.2.345.67", "1.2345.678", "1.5e3");
+
+#! The same with a decimal separator
+const WrongDecimalGroups = ("1,5.000", "1,234.567", "1.234,567.8", "1.5,5", "1.,5", "1.234,5.");
+
 public class FixedLengthChangedValuesTest inherits QUnit::Test {
     public {
         #! the length of the field "v"
@@ -51,6 +85,7 @@ public class FixedLengthChangedValuesTest inherits QUnit::Test {
     constructor() : Test("FixedLengthChangedValuesTest", "1.0") {
         addTestCase("int values", \intTest());
         addTestCase("int values with a number format", \intFormatTest());
+        addTestCase("thousands separators", \groupTest());
         addTestCase("values that are no dates", \dateTest());
         addTestCase("the line of an error", \lineTest());
         addTestCase("values read as they were written", \roundTripTest());
@@ -167,6 +202,36 @@ public class FixedLengthChangedValuesTest inherits QUnit::Test {
             }
             check("FIELD-VALUE-ERROR: line 2: invalid int value %y for field \"v\" with number format \".,\"",
                 "1.234,5", i.field, i.opts);
+        }
+    }
+
+    private groupTest() {
+        foreach string type in ("int", "float", "number") {
+            foreach hash<auto> i in (({"field": {"type": type, "format": ".,2"}},
+                {"field": {"type": type}, "opts": {"number_format": ".,2"}})) {
+                code conv = auto sub (auto v) { return type == "int" ? v : type == "float" ? float(v) : number(v); };
+                map check(conv($1.value), $1.key, i.field, i.opts), GroupedValues.pairIterator();
+                if (type == "float") {
+                    map check($1.value, $1.key, i.field, i.opts), GroupedDecimals.pairIterator();
+                }
+                foreach string text in (WrongGroups + WrongDecimalGroups) {
+                    check("FIELD-VALUE-ERROR: line 2: invalid " + type + " value %y for field \"v\" with number format "
+                        "\".,2\"", text, i.field, i.opts);
+                }
+            }
+        }
+        # a space as the separator, also around the value
+        check(1234.5, "1 234,5", {"type": "float", "format": " ,"});
+        check(1234.5, "1234,5", {"type": "float", "format": " ,"});
+        check("FIELD-VALUE-ERROR: line 2: invalid float value %y", "1 5", {"type": "float", "format": " ,"});
+        # no thousands separator
+        check(1.5, "1.5", {"type": "float", "format": "?."});
+        check(1.5, "1.5", {"type": "float"});
+
+        # the writer writes a string in an "int" field as it is given, so it is refused in the same way
+        foreach string text in (WrongGroups) {
+            FixedLengthDataWriter w({"rec": {"v": {"length": 12, "type": "int", "format": ".,"}}});
+            assertThrows("FIELD-INPUT-ERROR", "field \"v\"", \w.write(), {"type": "rec", "record": {"v": text}});
         }
     }
 
