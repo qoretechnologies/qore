@@ -2752,6 +2752,9 @@ list<auto> hashes = parallel_map(auto sub(auto pw) {
     caller overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example
     <em>the callback's Program does not allow thread control (PO_NO_THREAD_CONTROL)</em>; see @ref MODULE_OWNED
 
+    @note This function returns when its worker threads have ended, including the destructors of the threads' local
+    data.
+
 */
 list<auto> parallel_map(code callable, list<auto> items, int thread_count = 0) [flags=NAMED_ARGS,MODULE_OWNED;dom=THREAD_CLASS,THREAD_CONTROL] {
     return parallel_exec(callable, items, thread_count, true, "parallel_map()",
@@ -2813,6 +2816,9 @@ try {
     %Program that allows what the caller may not.  The caller's own code (a closure, or a method that a class of the
     caller overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example
     <em>the callback's Program does not allow thread control (PO_NO_THREAD_CONTROL)</em>; see @ref MODULE_OWNED
+
+    @note This function returns when its worker threads have ended, including the destructors of the threads' local
+    data.
 
 */
 nothing parallel_foreach(code callable, list<auto> items, int thread_count = 0) [flags=NAMED_ARGS,MODULE_OWNED;dom=THREAD_CLASS,THREAD_CONTROL] {
