@@ -1322,8 +1322,9 @@ resolves the parent pointers of hashdecls that the match reads.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. Each format bump sets the minimum to the version that it writes: v60,
-the version of the AOT9 batch (the source kind and the operand with which map and
+range. Each format bump sets the minimum to the version that it writes: v61
+(class hashes made from the declarations of constants, qore#10212; v60,
+the version of the AOT9 batch, had the source kind and the operand with which map and
 select take a buffer as one value and iterate a slice of one, the checks of the limits
 of sandboxed code between the elements of operators, qore#10192, and the flag for untyped
 constant initializers, qore#10189; v59, the AOT8 batch, had the type of a cast to a class, if it has type parameters in its type arguments,
