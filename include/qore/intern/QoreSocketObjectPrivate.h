@@ -270,6 +270,11 @@ public:
     DLLLOCAL int flushHttp2PendingDataForAsyncPoll(ExceptionSink* xsink);
     //! Writes pending HTTP/2 session output once without blocking on any thread (qore#9816)
     DLLLOCAL int flushHttp2PendingDataNonBlocking(ExceptionSink* xsink);
+    //! Submits a lightweight flush operation on the current I/O thread when HTTP/2 output remains after a step
+    //! completes a request (qore#9967)
+    DLLLOCAL void submitHttp2SessionFlushOnIoThread(int initial_events);
+    //! Cancels any pending HTTP/2 session flush operation for this socket (qore#9967)
+    DLLLOCAL void cancelHttp2SessionFlush();
 
     //! Internal async-poll helper for HTTP/2 stream DATA enqueue.
     /** Public synchronous callers must use @ref sendHttp2StreamData(), which

@@ -462,6 +462,10 @@ bool qore_on_async_io_thread() {
     return on_async_io_thread;
 }
 
+AsyncIoControllerPriv* qore_current_async_io_controller() {
+    return const_cast<AsyncIoControllerPriv*>(current_io_controller);
+}
+
 int AsyncIoControllerPriv::ownIoThreadIndex() const {
     return current_io_controller == this ? current_io_thread_idx : -1;
 }
