@@ -153,6 +153,8 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     - an HTTP/2 or HTTP/3 connection is not closed by the idle timeout or for missed heartbeats while data from the
       client waits unread, as the server is late; a part of a message counts as activity on every connection
       (<a href="https://github.com/qoretechnologies/qore/issues/10351">issue 10351</a>)
+    - more of the internal cleanup that takes a lock completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section websockethandler_v2_24 Version 2.24
     - the internal cleanup that takes a lock also completes in a thread that is canceled

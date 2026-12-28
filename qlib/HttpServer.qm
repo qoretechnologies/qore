@@ -589,6 +589,8 @@ log("started listener on %s", lh.desc);
     - a stop of the server waits for the handlers of WebSocket messages over HTTP/2 and HTTP/3 that run
     - a listener can be stopped by a handler, for example of a WebSocket message, also if all other threads that
       \c max_handler_threads allows are busy; before, the stop could wait without end
+    - more of the internal cleanup that takes a lock completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section http1_37 HttpServer 1.37
     - the response to a \c HEAD request and a response with the status code 204 or 304 have neither a body nor a chunked

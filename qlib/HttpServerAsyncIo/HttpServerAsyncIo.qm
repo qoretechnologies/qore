@@ -284,6 +284,8 @@ module HttpServerAsyncIo {
     - the callback that makes the message of a heartbeat of an event stream
       (@ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback() "setHeartbeatMessageCallback()")
       runs on the handler pool; if it does not return in time, the stream sends its fixed message
+    - more of the internal cleanup that takes a lock completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection httpserverasyncio_v1_21 Version 1.21
     - the internal cleanup that takes a lock also completes in a thread that is canceled

@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.6.1";
+    version = "1.6.2";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -136,6 +136,10 @@ module QoreLlmTypes {
     thread of the executor (@ref QoreLlmUtils::AbstractLlmProvider::supportsAsyncChat() "supportsAsyncChat()").
 
     @section qorellmtypesrelnotes Release Notes
+
+    @subsection qorellmtypes_1_6_2 QoreLlmTypes 1.6.2
+    - more of the internal cleanup that takes a lock completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection qorellmtypes_1_6_1 QoreLlmTypes 1.6.1
     - the internal cleanup that takes a lock also completes in a thread that is canceled

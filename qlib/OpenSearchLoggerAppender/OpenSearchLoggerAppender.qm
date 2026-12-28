@@ -44,7 +44,7 @@
 %requires json
 
 module OpenSearchLoggerAppender {
-    version = "1.7";
+    version = "1.8";
     desc = "OpenSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -270,6 +270,10 @@ module OpenSearchLoggerAppender {
     released.
 
     @section opensearchloggerappenderrelnotes Release Notes
+
+    @subsection opensearchloggerappenderv18 v1.8
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection opensearchloggerappenderv17 v1.7
     - code in a sandbox or without access to external information cannot pass a document of its own to
