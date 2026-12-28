@@ -34,7 +34,7 @@
 module EdifactUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module for working with UN/EDIFACT messages";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -552,7 +552,11 @@ while (i.next()) {
       \c cache_error is \c warn
     - \c loader_opts: options passed to \c EdifactDirectoryLoader
       - \c strict: validate EDMD content strictly (segment table header, indentation, structure)
-      - wrapped segment-table continuation lines are ignored
+      - \c encoding: override character encoding for all files. By default each file is read as UTF-8 if valid.
+        A legacy file with DOS drawing rules and known text bytes is read as CP850. For other non-UTF-8 files,
+        specify the encoding explicitly.
+    - The loader joins wrapped table entries and reports invalid rows with the file and line number.
+      Empty directories are rejected. Older flat-directory caches require the source directory to rebuild.
 
     @code{.py}
 %requires EdifactUtil
@@ -624,6 +628,12 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
     @endverbatim
 */
 /** @page edifactutil_relnotes Release Notes
+
+    @section edifactutil_v1_4 Version 1.4
+    - The directory loader reads fixed lengths, change marks, wrapped entries and boxed segment
+      tables. The \c encoding loader option overrides automatic UTF-8 or legacy CP850 selection.
+      Invalid records and empty directories raise errors. Rebuild previous flat directory caches
+      from their source directories.
 
     @section edifactutil_v1_3 Version 1.3
     - Each search of an \c EdifactReadDataProvider reads its file or data from the beginning with its own
@@ -1025,6 +1035,7 @@ public namespace EdifactUtil {
         *string source;
         *string release;
         *string source_dir;
+        *int loader_version;
         *string raw_storage;
         bool parsed;
         *hash<string, string> parsed_files;
