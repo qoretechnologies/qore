@@ -2209,8 +2209,7 @@
 
     @par Option Strings of App Actions Hold Literal Values Only
     An app action option given as a string with \c %EVAL= or a file or URL placeholder (\c {a=$<file>}) raises
-    \c PARSE-ERROR, for all callers; pass such values as hashes from code or call
-    @ref Util::parse_to_qore_value() "Util::parse_to_qore_value()" on trusted text (issue 9695).
+    \c PARSE-ERROR, for all callers; pass such values as hashes from code (issue 9695).
 
     @par CdsRestDataProvider Queries Refuse Values and Names That OData Cannot Write
     In a query of the @ref cdsrestdataproviderintro "CdsRestDataProvider" module, a string whose encoding is invalid
@@ -2366,8 +2365,14 @@
 
     @par Util Does Not Hand Its Functional Domains to Restricted Callers
     @ref utilintro "Util"'s network retrieval functions are in the \c NETWORK domain; local files and
-    @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code restricted from the file system,
-    as does \c %EVAL= for code restricted from embedded logic (see @ref util_3_0 "Util 3.0").
+    @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code restricted from the file system (see
+    @ref util_3_0 "Util 3.0").
+
+    @par Util's parse_to_qore_value() Reads Plain Values Only
+    @ref Util::parse_to_qore_value() "parse_to_qore_value()" and its form for YAML raise \c LITERAL-VALUE-ERROR for
+    \c %EVAL=, the placeholders of files and URLs, and more than 100 nested levels; a command-line tool calls
+    @ref CommandLineValues::evaluate_command_line_value() "evaluate_command_line_value()" instead (see
+    @ref util_3_15 "Util 3.15").
 
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
     Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse, commit or

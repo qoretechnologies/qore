@@ -29,6 +29,7 @@
 %requires RestClientIo
 %requires Swagger
 %requires Util
+%requires CommandLineValues
 %requires Mime
 %requires ConnectionProvider
 %requires Logger
@@ -342,7 +343,7 @@ class RestCmd {
 
         if (exists body) {
             try {
-                body = parse_to_qore_value_with_yaml(body);
+                body = evaluate_command_line_value_with_yaml(body);
             } catch (hash<ExceptionInfo> ex) {
                 error("invalid request body: %s", ex.desc);
             }

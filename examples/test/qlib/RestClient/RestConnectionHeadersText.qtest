@@ -1,0 +1,174 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ConnectionProvider
+%requires RestClient
+%requires QUnit
+
+%exec-class RestConnectionHeadersTextTest
+
+#! the manager of the program that interrupt_program() stops
+our *SandboxManager interrupted;
+
+sub interrupt_program() {
+    interrupted.requestInterrupt();
+}
+
+#! The "headers" option of a REST connection given as text holds plain values only
+/** No connection is made; the texts are harmless: a constant, and the name of a file that does not exist
+*/
+public class RestConnectionHeadersTextTest inherits QUnit::Test {
+    private {
+        const string Url = "rest://127.0.0.1:1";
+
+        #! texts with a form that is not supported
+        const list<string> Refused = ("X-A=$<no-such-file>", "%EVAL={'X-A': 'no-such-value'}",
+            "X-A=b,X-B=$base64<no-such-file>", "{X-A=$string<no-such-file>}");
+    }
+
+    constructor() : Test("RestConnectionHeadersTextTest", "1.0") {
+        addTestCase("text", \textTest());
+        addTestCase("stored connections", \storedTest());
+        addTestCase("a cancellation or interruption is passed on", \stoppedTest());
+        set_return_value(main());
+    }
+
+    private RestConnection fromText(auto headers) {
+        return new RestConnection("bad", "test", Url, {}, {"headers": headers});
+    }
+
+    #! Creates a connection as a connection store does: from its stored configuration
+    /** A connection that cannot be created is kept as an invalid connection with the error
+    */
+    private AbstractConnection fromStore(string name, hash<auto> opts) {
+        hash<auto> config = {"name": name, "desc": "test", "url": Url, "opts": opts};
+        try {
+            return cast<AbstractConnection>(ConnectionSchemeCache::getScheme("rest").cls.newObject(config));
+        } catch (hash<ExceptionInfo> ex) {
+            return new InvalidConnection(config, {"error": sprintf("%s: %s", ex.err, ex.desc)});
+        }
+    }
+
+    textTest() {
+        assertEq({"X-A": "b", "X-N": "1"}, fromText("X-A=b,X-N=1").getInfo().opts.headers);
+        assertEq({"X-A": "b"}, fromText({"X-A": "b"}).getInfo().opts.headers);
+        # the values in a hash are texts already and are never read as another form
+        assertEq({"X-A": Refused[0], "X-B": Refused[1]},
+            fromText({"X-A": Refused[0], "X-B": Refused[1]}).getRealOptions().headers);
+
+        foreach string text in (Refused) {
+            try {
+                fromText(text);
+                fail(text);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("LITERAL-VALUE-ERROR", ex.err, text);
+                # the error names the connection and the option, says what to do, and shows nothing of the value
+                assertRegex("\"bad\".*\"headers\" option.*write the value of each header as plain text", ex.desc);
+                assertEq(-1, ex.desc.find("no-such"), text);
+                assertEq(-1, ex.desc.find("X-"), text);
+            }
+        }
+        # a syntax error shows nothing of the value either
+        try {
+            fromText("X-A='no-such-value");
+            fail("unterminated");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-ERROR", ex.err);
+            assertRegex("\"headers\" option string cannot be parsed", ex.desc);
+            assertEq(-1, ex.desc.find("no-such"));
+        }
+    }
+
+    #! an error that stops the code while the text is read is not an error of the option
+    stoppedTest() {
+        # checks that the error came from the reading of the text and has its own description after the connection name
+        code check = sub (hash<ExceptionInfo> ex, string err, string desc) {
+            assertEq(err, ex.err);
+            assertRegex("^Connection \"bad\": .*" + desc, ex.desc);
+            assertEq(-1, ex.desc.find("headers"), ex.desc);
+            assertEq(-1, ex.desc.find("X-"), ex.desc);
+        };
+
+        # the thread is cancelled while the error is deferred, so that it is raised in the call
+        Counter started(1);
+        Counter cancelled(1);
+        Queue result();
+        int tid = background sub () {
+            try {
+                defer_thread_cancel(sub () {
+                    started.dec();
+                    cancelled.waitForZero();
+                });
+                RestConnection::processOptions("bad", {"headers": "X-A=b,X-B=c"});
+                result.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                result.push(ex);
+            }
+        }();
+        assertEq(0, started.waitForZero(1m));
+        cancel_thread(tid);
+        cancelled.dec();
+        *hash<ExceptionInfo> ex = result.get(1m);
+        assertTrue(exists ex, "the call was cancelled");
+        check(ex, "THREAD-CANCELLED", "cancelled");
+
+        # the same for the program of the code
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.loadModule("RestClient");
+        p.importFunction("interrupt_program");
+        p.parse("%modern
+hash<auto> sub get() {
+    defer_thread_cancel(sub () { interrupt_program(); });
+    return RestConnection::processOptions('bad', {'headers': 'X-A=b,X-B=c'});
+}", "interrupted");
+        interrupted = sm;
+        on_exit interrupted = NOTHING;
+        *hash<ExceptionInfo> pex;
+        try {
+            p.callFunction("get");
+        } catch (hash<ExceptionInfo> ex1) {
+            pex = ex1;
+        }
+        sm.clearInterrupt();
+        assertTrue(exists pex, "the call was interrupted");
+        check(pex, "PROGRAM-INTERRUPTED", "interrupt");
+    }
+
+    #! a stored connection with such a text is listed and shown, does not affect the others, and can be corrected
+    storedTest() {
+        foreach string text in (Refused) {
+            hash<string, AbstractConnection> store = map {$1.name: $1}, (
+                fromStore("bad", {"headers": text, "timeout": 5000}),
+                fromStore("good", {"headers": {"X-A": "b"}}),
+            );
+            # the list
+            hash<string, string> types = map {$1.key: $1.value.getInfo().type}, store.pairIterator();
+            assertEq({"bad": "invalid", "good": "rest"}, types, text);
+            # shown with the reason; its options are not shown, and are kept as they are stored
+            hash<ConnectionInfo> info = store.bad.getInfo();
+            assertEq("bad", info.name);
+            assertEq(Url, info.url);
+            assertNothing(info.opts);
+            assertEq({"headers": text, "timeout": 5000}, store.bad.getRealOptions());
+            assertRegex("\"headers\"", cast<InvalidConnection>(store.bad).error);
+            assertEq(-1, cast<InvalidConnection>(store.bad).error.find("no-such"), text);
+            assertThrows("INVALID-CONNECTION", "\"headers\"", \store.bad.get());
+            # the option is corrected in the stored options, and the connection is created again
+            hash<auto> opts = store.bad.getRealOptions();
+            assertEq(text, opts.headers);
+            opts.headers = {"X-A": "b"};
+            store.bad = fromStore("bad", opts);
+            assertEq("rest", store.bad.getInfo().type);
+            assertEq({"headers": {"X-A": "b"}, "timeout": 5000}, store.bad.getInfo().opts{"headers", "timeout"});
+            # the other connection is as it was
+            assertEq({"X-A": "b"}, store.good.getInfo().opts.headers);
+        }
+    }
+}

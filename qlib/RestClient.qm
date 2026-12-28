@@ -34,7 +34,7 @@
 
 %allow-weak-references
 
-%requires Util >= 3.13
+%requires Util >= 3.15
 %requires Mime >= 1.7
 %requires DataProvider >= 3.67
 %requires HttpServerUtil >= 1.16
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.49";
+    version = "2.50";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -393,6 +393,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_50 RestClient v2.50
+    - the \c headers option of a @ref RestClient::RestConnection "RestConnection" given as a string holds plain values
+      only (see @ref Util::parse_to_qore_value() "parse_to_qore_value()"), and the error for a string that cannot be
+      read names the option and shows nothing of its value
 
     @section restclientv2_49 RestClient v2.49
     - the \c headers and \c ping_headers options declare which of their entries are sensitive, so that a program that
@@ -14405,7 +14410,21 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             case NT_HASH:
                 break;
             case NT_STRING: {
-                auto v = parse_to_qore_value(opts.headers);
+                auto v;
+                try {
+                    v = parse_to_qore_value(opts.headers);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a cancellation of the thread or an interruption of the program is no error of the option
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    # no part of the value: headers can carry credentials; the text of this error is fixed
+                    throw ex.err, ex.err == "LITERAL-VALUE-ERROR"
+                        ? sprintf("the \"headers\" option string cannot be read: %s; write the value of each header as "
+                            "plain text", ex.desc)
+                        : "the \"headers\" option string cannot be parsed; write the headers as a hash, or as a string "
+                            "with the value of each header as plain text";
+                }
                 if (v.typeCode() != NT_HASH) {
                     # only the type of the value: headers can carry credentials
                     throw "REST-CONNECTION-ERROR", sprintf("\"headers\" option string parsed to "

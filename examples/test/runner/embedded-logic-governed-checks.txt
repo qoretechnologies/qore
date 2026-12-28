@@ -4,7 +4,8 @@
 # it; that is right only where the code is not given input of the governed Program to evaluate as code.
 #
 # <path>	<function, or "module" for the domains of the module>	<why the host's answer is right>
-qlib/Util.qm	module	the module's own Programs (eval_text() checks the input with isCallerOrGovernedRestricted())
+qlib/CommandLineValues.qm	evaluate_command_line_value	calls check_tool_caller() before it reads the text
+qlib/CommandLineValues.qm	evaluate_command_line_value_with_yaml	calls check_tool_caller() before it reads the text
 qlib/WebUtil.qm	module	the Programs of templates and of the file root confinement; templates are compiled only through addIntern(), which checks with isCallerOrGovernedRestricted()
 qlib/WebUtil.qm	checkTemplateSandboxUnchanged	compares the template sandbox with its baseline; compiles nothing
 qlib/WebUtil.qm	checkTemplateProgram	checks the Program of a template; compiles nothing

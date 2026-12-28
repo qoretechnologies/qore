@@ -226,6 +226,7 @@ entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRes
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::registerChild
 entry never-handed-out+code qlib/CohereDataProvider/CohereDataProvider.qc CohereDataProvider::registerChild
+gate - qlib/CommandLineValues.qm check_tool_caller  # restricted code may not evaluate a command line or read its files
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::methodIsRestricted
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerBidiStream
