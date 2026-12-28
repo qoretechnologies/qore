@@ -155,14 +155,19 @@ public class ZohoBooksDiscountDataType inherits QoreStringDataTypeBase {
 /** A field without a value is left out of the request, and so is a line without one, so that an empty text does not
     become the number 0, and a required field without a value is refused; so an update does not clear a field
 
+    A request refuses a field that its type does not have.  A part of a request, such as a line item, an address, a
+    contact person, or a custom field, accepts other fields of the API and sends them without a check; the fields that
+    the type of the part has are checked
+
     @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksRequestDataType inherits HashDataType {
     #! Creates the type
     /** @param name the name of the type
         @param fields the definitions of the fields
-        @param organization \c True for a request, which has the organization, too; \c False for a part of a
-        request, such as a line item, which can have other fields of the API, too
+        @param organization \c True for a request, which has the organization, too, and refuses other fields; \c False
+        for a part of a request, such as a line item, which accepts other fields of the API and sends them without a
+        check
     */
     constructor(string name, hash<auto> fields, bool organization = False) : HashDataType(name) {
         if (organization) {
@@ -229,7 +234,9 @@ public class ZohoBooksRequestDataType inherits HashDataType {
 }
 
 #! A line item of an invoice
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksInvoiceLineItemRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -299,7 +306,9 @@ public class ZohoBooksInvoiceLineItemRequestDataType inherits ZohoBooksRequestDa
 }
 
 #! A line item of a bill that is created
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksBillLineItemRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -362,7 +371,9 @@ public class ZohoBooksBillLineItemRequestDataType inherits ZohoBooksRequestDataT
 }
 
 #! A line item of a bill that is updated
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksUpdateBillLineItemRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -431,7 +442,9 @@ public class ZohoBooksUpdateBillLineItemRequestDataType inherits ZohoBooksReques
 }
 
 #! A line item of an estimate that is created
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksEstimateLineItemRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -494,7 +507,9 @@ public class ZohoBooksEstimateLineItemRequestDataType inherits ZohoBooksRequestD
 }
 
 #! A line item of an estimate that is updated
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksUpdateEstimateLineItemRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -563,7 +578,9 @@ public class ZohoBooksUpdateEstimateLineItemRequestDataType inherits ZohoBooksRe
 }
 
 #! A line item of a sales order that is created
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksSalesOrderLineItemRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -632,7 +649,9 @@ public class ZohoBooksSalesOrderLineItemRequestDataType inherits ZohoBooksReques
 }
 
 #! A line item of a sales order that is updated
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksUpdateSalesOrderLineItemRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -707,7 +726,9 @@ public class ZohoBooksUpdateSalesOrderLineItemRequestDataType inherits ZohoBooks
 }
 
 #! A contact person of a contact that is created
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksContactPersonRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -776,7 +797,9 @@ public class ZohoBooksContactPersonRequestDataType inherits ZohoBooksRequestData
 }
 
 #! A contact person of a contact that is updated
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksUpdateContactPersonRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -851,7 +874,9 @@ public class ZohoBooksUpdateContactPersonRequestDataType inherits ZohoBooksReque
 }
 
 #! An address of a contact
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksAddressRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -920,7 +945,9 @@ public class ZohoBooksAddressRequestDataType inherits ZohoBooksRequestDataType {
 }
 
 #! An invoice that a payment is for
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksPaymentInvoiceRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -949,7 +976,9 @@ public class ZohoBooksPaymentInvoiceRequestDataType inherits ZohoBooksRequestDat
 }
 
 #! The value of a custom field
-/** @since ZohoBooksDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoBooksDataProvider 1.6
 */
 public class ZohoBooksCustomFieldRequestDataType inherits ZohoBooksRequestDataType {
     public {
@@ -1000,7 +1029,8 @@ public class ZohoBooksCreateInvoiceRequestDataType inherits ZohoBooksRequestData
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Invoice line items",
-                "desc": "The line items on the invoice",
+                "desc": "The line items on the invoice. Other fields of the API can be given here, too; they are "
+                    "sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksInvoiceLineItemRequestDataType(), False),
                 "required": True,
             },
@@ -1101,7 +1131,8 @@ public class ZohoBooksCreateInvoiceRequestDataType inherits ZohoBooksRequestData
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoBooksCustomFieldRequestDataType(), True),
             },
         };
@@ -1140,7 +1171,8 @@ public class ZohoBooksUpdateInvoiceRequestDataType inherits ZohoBooksRequestData
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Invoice line items",
-                "desc": "The line items on the invoice (replaces existing line items if provided)",
+                "desc": "The line items on the invoice (replaces existing line items if provided). Other fields of "
+                    "the API can be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksInvoiceLineItemRequestDataType(), False),
                 "required": True,
             },
@@ -1241,7 +1273,8 @@ public class ZohoBooksUpdateInvoiceRequestDataType inherits ZohoBooksRequestData
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoBooksCustomFieldRequestDataType(), True),
             },
         };
@@ -1297,7 +1330,8 @@ public class ZohoBooksCreateBillRequestDataType inherits ZohoBooksRequestDataTyp
                 "display_name": "Line items",
                 "short_desc": "Bill line items",
                 "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, "
-                    "`account_id`, `tax_id`",
+                    "`account_id`, `tax_id`. Other fields of the API can be given here, too; they are sent without "
+                    "a check.",
                 "type": new SoftListDataType(new ZohoBooksBillLineItemRequestDataType(), True),
             },
             "notes": {
@@ -1374,7 +1408,8 @@ public class ZohoBooksUpdateBillRequestDataType inherits ZohoBooksRequestDataTyp
                 "display_name": "Line items",
                 "short_desc": "Bill line items",
                 "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, "
-                    "`account_id`, `tax_id`",
+                    "`account_id`, `tax_id`. Other fields of the API can be given here, too; they are sent without "
+                    "a check.",
                 "type": new SoftListDataType(new ZohoBooksUpdateBillLineItemRequestDataType(), True),
             },
             "notes": {
@@ -1445,7 +1480,8 @@ public class ZohoBooksCreatePaymentRequestDataType inherits ZohoBooksRequestData
             "invoices": {
                 "display_name": "Invoices",
                 "short_desc": "Invoices to apply payment to",
-                "desc": "List of invoices with fields: `invoice_id`, `amount_applied`",
+                "desc": "List of invoices with fields: `invoice_id`, `amount_applied`. Other fields of the API can "
+                    "be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksPaymentInvoiceRequestDataType(), False),
                 "required": True,
             },
@@ -1531,7 +1567,8 @@ public class ZohoBooksUpdatePaymentRequestDataType inherits ZohoBooksRequestData
             "invoices": {
                 "display_name": "Invoices",
                 "short_desc": "Invoices to apply payment to",
-                "desc": "List of invoices with fields: `invoice_id`, `amount_applied`",
+                "desc": "List of invoices with fields: `invoice_id`, `amount_applied`. Other fields of the API can "
+                    "be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksPaymentInvoiceRequestDataType(), False),
                 "required": True,
             },
@@ -1595,7 +1632,8 @@ public class ZohoBooksCreateContactRequestDataType inherits ZohoBooksRequestData
                 "display_name": "Contact persons",
                 "short_desc": "List of contact persons",
                 "desc": "List of contact persons with fields: `salutation`, `first_name`, `last_name`, `email`, "
-                    "`phone`, `mobile`, `designation`, `department`, `is_primary_contact`",
+                    "`phone`, `mobile`, `designation`, `department`, `is_primary_contact`. Other fields of the API "
+                    "can be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksContactPersonRequestDataType(), True),
             },
             "website": {
@@ -1608,14 +1646,16 @@ public class ZohoBooksCreateContactRequestDataType inherits ZohoBooksRequestData
                 "display_name": "Billing address",
                 "short_desc": "Billing address details",
                 "desc": "Billing address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, "
-                    "`country`, `phone`, `fax`",
+                    "`country`, `phone`, `fax`. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new ZohoBooksAddressRequestDataType().getOrNothingType(),
             },
             "shipping_address": {
                 "display_name": "Shipping address",
                 "short_desc": "Shipping address details",
                 "desc": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, "
-                    "`country`, `phone`, `fax`",
+                    "`country`, `phone`, `fax`. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new ZohoBooksAddressRequestDataType().getOrNothingType(),
             },
             "payment_terms": {
@@ -1690,7 +1730,8 @@ public class ZohoBooksUpdateContactRequestDataType inherits ZohoBooksRequestData
                 "display_name": "Contact persons",
                 "short_desc": "List of contact persons",
                 "desc": "List of contact persons with fields: `salutation`, `first_name`, `last_name`, `email`, "
-                    "`phone`, `mobile`, `designation`, `department`, `is_primary_contact`",
+                    "`phone`, `mobile`, `designation`, `department`, `is_primary_contact`. Other fields of the API "
+                    "can be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksUpdateContactPersonRequestDataType(), True),
             },
             "website": {
@@ -1703,14 +1744,16 @@ public class ZohoBooksUpdateContactRequestDataType inherits ZohoBooksRequestData
                 "display_name": "Billing address",
                 "short_desc": "Billing address details",
                 "desc": "Billing address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, "
-                    "`country`, `phone`, `fax`",
+                    "`country`, `phone`, `fax`. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new ZohoBooksAddressRequestDataType().getOrNothingType(),
             },
             "shipping_address": {
                 "display_name": "Shipping address",
                 "short_desc": "Shipping address details",
                 "desc": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, "
-                    "`country`, `phone`, `fax`",
+                    "`country`, `phone`, `fax`. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new ZohoBooksAddressRequestDataType().getOrNothingType(),
             },
             "payment_terms": {
@@ -1927,7 +1970,7 @@ public class ZohoBooksCreateEstimateRequestDataType inherits ZohoBooksRequestDat
                 "display_name": "Line items",
                 "short_desc": "Estimate line items",
                 "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, "
-                    "`tax_id`",
+                    "`tax_id`. Other fields of the API can be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksEstimateLineItemRequestDataType(), False),
                 "required": True,
             },
@@ -2004,7 +2047,7 @@ public class ZohoBooksUpdateEstimateRequestDataType inherits ZohoBooksRequestDat
                 "display_name": "Line items",
                 "short_desc": "Estimate line items",
                 "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, "
-                    "`tax_id`",
+                    "`tax_id`. Other fields of the API can be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksUpdateEstimateLineItemRequestDataType(), True),
             },
             "date": {
@@ -2083,7 +2126,7 @@ public class ZohoBooksCreateSalesorderRequestDataType inherits ZohoBooksRequestD
                 "display_name": "Line items",
                 "short_desc": "Sales order line items",
                 "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, "
-                    "`tax_id`",
+                    "`tax_id`. Other fields of the API can be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksSalesOrderLineItemRequestDataType(), True),
             },
             "discount": {
@@ -2165,7 +2208,7 @@ public class ZohoBooksUpdateSalesorderRequestDataType inherits ZohoBooksRequestD
                 "display_name": "Line items",
                 "short_desc": "Sales order line items",
                 "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, "
-                    "`tax_id`",
+                    "`tax_id`. Other fields of the API can be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoBooksUpdateSalesOrderLineItemRequestDataType(), True),
             },
             "discount": {

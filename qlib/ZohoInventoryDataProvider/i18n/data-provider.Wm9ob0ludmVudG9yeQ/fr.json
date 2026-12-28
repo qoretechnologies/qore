@@ -1828,8 +1828,8 @@
           "message": "Lignes du colis"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of items with so_line_item_id and quantity",
-          "message": "Liste des articles avec so_line_item_id et quantity"
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Liste des articles avec so_line_item_id et quantity. D'autres champs de l'API peuvent aussi être indiqués ici ; ils sont envoyés sans vérification."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
           "source": "Quantity",
@@ -1948,8 +1948,8 @@
           "message": "Lignes du colis"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of items with so_line_item_id and quantity",
-          "message": "Liste des articles avec so_line_item_id et quantity"
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Liste des articles avec so_line_item_id et quantity. D'autres champs de l'API peuvent aussi être indiqués ici ; ils sont envoyés sans vérification."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
           "source": "Line item ID",
@@ -2680,8 +2680,8 @@
           "message": "Lignes de facture"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of line items with item_id, rate, quantity, etc.",
-          "message": "Liste des éléments de ligne avec item_id, rate, quantity, etc."
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Liste des éléments de ligne avec item_id, rate, quantity, etc. D'autres champs de l'API peuvent aussi être indiqués ici ; ils sont envoyés sans vérification."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",

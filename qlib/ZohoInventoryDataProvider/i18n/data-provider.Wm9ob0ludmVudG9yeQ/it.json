@@ -1828,8 +1828,8 @@
           "message": "Voci del collo"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of items with so_line_item_id and quantity",
-          "message": "Elenco di articoli con so_line_item_id e quantity"
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Elenco di articoli con so_line_item_id e quantity. Qui si possono indicare anche altri campi dell'API; vengono inviati senza controllo."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
           "source": "Quantity",
@@ -1948,8 +1948,8 @@
           "message": "Voci del collo"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of items with so_line_item_id and quantity",
-          "message": "Elenco di articoli con so_line_item_id e quantity"
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Elenco di articoli con so_line_item_id e quantity. Qui si possono indicare anche altri campi dell'API; vengono inviati senza controllo."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
           "source": "Line item ID",
@@ -2680,8 +2680,8 @@
           "message": "Voci della fattura"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of line items with item_id, rate, quantity, etc.",
-          "message": "Elenco di voci con item_id, rate, quantity, ecc."
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Elenco di voci con item_id, rate, quantity, ecc. Qui si possono indicare anche altri campi dell'API; vengono inviati senza controllo."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",

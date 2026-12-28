@@ -1828,8 +1828,8 @@
           "message": "Paketpositionen"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of items with so_line_item_id and quantity",
-          "message": "Liste der Artikel mit so_line_item_id und quantity"
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Liste der Artikel mit so_line_item_id und quantity. Hier können auch andere Felder der API angegeben werden; sie werden ohne Prüfung gesendet."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
           "source": "Quantity",
@@ -1948,8 +1948,8 @@
           "message": "Paketpositionen"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of items with so_line_item_id and quantity",
-          "message": "Liste der Artikel mit so_line_item_id und quantity"
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Liste der Artikel mit so_line_item_id und quantity. Hier können auch andere Felder der API angegeben werden; sie werden ohne Prüfung gesendet."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
           "source": "Line item ID",
@@ -2680,8 +2680,8 @@
           "message": "Rechnungspositionen"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of line items with item_id, rate, quantity, etc.",
-          "message": "Liste der Positionen mit item_id, rate, quantity usw."
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Liste der Positionen mit item_id, rate, quantity usw. Hier können auch andere Felder der API angegeben werden; sie werden ohne Prüfung gesendet."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",

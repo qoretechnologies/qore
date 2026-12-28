@@ -175,14 +175,19 @@ public class ZohoInvoiceNumberTextDataType inherits QoreStringDataTypeBase {
 /** A field without a value is left out of the request, and so is a line without one, so that an empty text does not
     become the number 0, and a required field without a value is refused; so an update does not clear a field
 
+    A request refuses a field that its type does not have.  A part of a request, such as a line item, an address, a
+    contact person, or a custom field, accepts other fields of the API and sends them without a check; the fields that
+    the type of the part has are checked
+
     @since ZohoInvoiceDataProvider 1.6
 */
 public class ZohoInvoiceRequestDataType inherits HashDataType {
     #! Creates the type
     /** @param name the name of the type
         @param fields the definitions of the fields
-        @param organization \c True for a request, which has the organization, too; \c False for a part of a
-        request, such as a line item, which can have other fields of the API, too
+        @param organization \c True for a request, which has the organization, too, and refuses other fields; \c False
+        for a part of a request, such as a line item, which accepts other fields of the API and sends them without a
+        check
     */
     constructor(string name, hash<auto> fields, bool organization = False) : HashDataType(name) {
         if (organization) {
@@ -249,7 +254,9 @@ public class ZohoInvoiceRequestDataType inherits HashDataType {
 }
 
 #! A line item of an invoice that is created
-/** @since ZohoInvoiceDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInvoiceDataProvider 1.6
 */
 public class ZohoInvoiceInvoiceLineItemRequestDataType inherits ZohoInvoiceRequestDataType {
     public {
@@ -321,7 +328,9 @@ public class ZohoInvoiceInvoiceLineItemRequestDataType inherits ZohoInvoiceReque
 }
 
 #! A line item of an invoice that is updated; the quantity is optional
-/** @since ZohoInvoiceDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInvoiceDataProvider 1.6
 */
 public class ZohoInvoiceUpdateInvoiceLineItemRequestDataType inherits ZohoInvoiceRequestDataType {
     public {
@@ -392,7 +401,9 @@ public class ZohoInvoiceUpdateInvoiceLineItemRequestDataType inherits ZohoInvoic
 }
 
 #! A line item of an estimate
-/** @since ZohoInvoiceDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInvoiceDataProvider 1.6
 */
 public class ZohoInvoiceEstimateLineItemRequestDataType inherits ZohoInvoiceRequestDataType {
     public {
@@ -458,7 +469,9 @@ public class ZohoInvoiceEstimateLineItemRequestDataType inherits ZohoInvoiceRequ
 }
 
 #! A line item of a recurring invoice
-/** @since ZohoInvoiceDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInvoiceDataProvider 1.6
 */
 public class ZohoInvoiceRecurringInvoiceLineItemRequestDataType inherits ZohoInvoiceRequestDataType {
     public {
@@ -521,7 +534,9 @@ public class ZohoInvoiceRecurringInvoiceLineItemRequestDataType inherits ZohoInv
 }
 
 #! A contact person of a contact
-/** @since ZohoInvoiceDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInvoiceDataProvider 1.6
 */
 public class ZohoInvoiceContactPersonRequestDataType inherits ZohoInvoiceRequestDataType {
     public {
@@ -578,7 +593,9 @@ public class ZohoInvoiceContactPersonRequestDataType inherits ZohoInvoiceRequest
 }
 
 #! The address of a contact
-/** @since ZohoInvoiceDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInvoiceDataProvider 1.6
 */
 public class ZohoInvoiceAddressRequestDataType inherits ZohoInvoiceRequestDataType {
     public {
@@ -647,7 +664,9 @@ public class ZohoInvoiceAddressRequestDataType inherits ZohoInvoiceRequestDataTy
 }
 
 #! An invoice that a payment is for
-/** @since ZohoInvoiceDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInvoiceDataProvider 1.6
 */
 public class ZohoInvoicePaymentInvoiceRequestDataType inherits ZohoInvoiceRequestDataType {
     public {
@@ -676,7 +695,9 @@ public class ZohoInvoicePaymentInvoiceRequestDataType inherits ZohoInvoiceReques
 }
 
 #! The value of a custom field
-/** @since ZohoInvoiceDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInvoiceDataProvider 1.6
 */
 public class ZohoInvoiceCustomFieldRequestDataType inherits ZohoInvoiceRequestDataType {
     public {
@@ -727,7 +748,8 @@ public class ZohoInvoiceCreateInvoiceRequestDataType inherits ZohoInvoiceRequest
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Invoice line items",
-                "desc": "The line items on the invoice",
+                "desc": "The line items on the invoice. Other fields of the API can be given here, too; they are "
+                    "sent without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceInvoiceLineItemRequestDataType(), False),
                 "required": True,
             },
@@ -837,7 +859,8 @@ public class ZohoInvoiceCreateInvoiceRequestDataType inherits ZohoInvoiceRequest
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };
@@ -876,7 +899,8 @@ public class ZohoInvoiceUpdateInvoiceRequestDataType inherits ZohoInvoiceRequest
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Invoice line items",
-                "desc": "The line items on the invoice (replaces existing line items if provided)",
+                "desc": "The line items on the invoice (replaces existing line items if provided). Other fields of "
+                    "the API can be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceUpdateInvoiceLineItemRequestDataType(), False),
                 "required": True,
             },
@@ -985,7 +1009,8 @@ public class ZohoInvoiceUpdateInvoiceRequestDataType inherits ZohoInvoiceRequest
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };
@@ -1053,7 +1078,8 @@ public class ZohoInvoiceCreateRecurringInvoiceRequestDataType inherits ZohoInvoi
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Invoice line items",
-                "desc": "The line items on the invoice",
+                "desc": "The line items on the invoice. Other fields of the API can be given here, too; they are "
+                    "sent without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceRecurringInvoiceLineItemRequestDataType(), True),
             },
             "reference_number": {
@@ -1065,7 +1091,8 @@ public class ZohoInvoiceCreateRecurringInvoiceRequestDataType inherits ZohoInvoi
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };
@@ -1121,7 +1148,8 @@ public class ZohoInvoiceCreateContactRequestDataType inherits ZohoInvoiceRequest
             "contact_persons": {
                 "display_name": "Contact persons",
                 "short_desc": "List of contact persons",
-                "desc": "List of contact persons",
+                "desc": "List of contact persons. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceContactPersonRequestDataType(), True),
             },
             "website": {
@@ -1133,7 +1161,8 @@ public class ZohoInvoiceCreateContactRequestDataType inherits ZohoInvoiceRequest
             "billing_address": {
                 "display_name": "Billing address",
                 "short_desc": "Billing address",
-                "desc": "Billing address",
+                "desc": "Billing address. Other fields of the API can be given here, too; they are sent without a "
+                    "check.",
                 "type": new ZohoInvoiceAddressRequestDataType().getOrNothingType(),
             },
             "payment_terms": {
@@ -1159,13 +1188,15 @@ public class ZohoInvoiceCreateContactRequestDataType inherits ZohoInvoiceRequest
             "shipping_address": {
                 "display_name": "Shipping address",
                 "short_desc": "Shipping address details",
-                "desc": "Shipping address details",
+                "desc": "Shipping address details. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new ZohoInvoiceAddressRequestDataType().getOrNothingType(),
             },
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };
@@ -1280,7 +1311,8 @@ public class ZohoInvoiceCreateExpenseRequestDataType inherits ZohoInvoiceRequest
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };
@@ -1409,7 +1441,8 @@ public class ZohoInvoiceCreateRecurringExpenseRequestDataType inherits ZohoInvoi
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };
@@ -1490,7 +1523,8 @@ public class ZohoInvoiceCreatePaymentRequestDataType inherits ZohoInvoiceRequest
             "invoices": {
                 "display_name": "Invoices",
                 "short_desc": "Invoices to apply payment to",
-                "desc": "List of invoices with fields: `invoice_id`, `amount_applied`",
+                "desc": "List of invoices with fields: `invoice_id`, `amount_applied`. Other fields of the API can "
+                    "be given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoInvoicePaymentInvoiceRequestDataType(), False),
                 "required": True,
             },
@@ -1521,7 +1555,8 @@ public class ZohoInvoiceCreatePaymentRequestDataType inherits ZohoInvoiceRequest
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };
@@ -1575,7 +1610,8 @@ public class ZohoInvoiceCreateEstimateRequestDataType inherits ZohoInvoiceReques
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Estimate line items",
-                "desc": "Estimate line items",
+                "desc": "Estimate line items. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceEstimateLineItemRequestDataType(), False),
                 "required": True,
             },
@@ -1654,7 +1690,8 @@ public class ZohoInvoiceCreateEstimateRequestDataType inherits ZohoInvoiceReques
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };
@@ -1693,7 +1730,8 @@ public class ZohoInvoiceUpdateEstimateRequestDataType inherits ZohoInvoiceReques
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Estimate line items",
-                "desc": "Estimate line items",
+                "desc": "Estimate line items. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceEstimateLineItemRequestDataType(), True),
             },
             "date": {
@@ -1771,7 +1809,8 @@ public class ZohoInvoiceUpdateEstimateRequestDataType inherits ZohoInvoiceReques
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };
@@ -1945,7 +1984,8 @@ public class ZohoInvoiceCreateItemRequestDataType inherits ZohoInvoiceRequestDat
             "custom_fields": {
                 "display_name": "Custom fields",
                 "short_desc": "Custom field values",
-                "desc": "Custom field values",
+                "desc": "Custom field values. Other fields of the API can be given here, too; they are sent "
+                    "without a check.",
                 "type": new SoftListDataType(new ZohoInvoiceCustomFieldRequestDataType(), True),
             },
         };

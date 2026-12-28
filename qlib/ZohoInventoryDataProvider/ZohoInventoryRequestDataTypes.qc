@@ -155,14 +155,19 @@ public class ZohoInventoryDiscountDataType inherits QoreStringDataTypeBase {
 /** A field without a value is left out of the request, and so is a line without one, so that an empty text does not
     become the number 0, and a required field without a value is refused; so an update does not clear a field
 
+    A request refuses a field that its type does not have.  A part of a request, such as a line item, an address, a
+    contact person, or a custom field, accepts other fields of the API and sends them without a check; the fields that
+    the type of the part has are checked
+
     @since ZohoInventoryDataProvider 1.6
 */
 public class ZohoInventoryRequestDataType inherits HashDataType {
     #! Creates the type
     /** @param name the name of the type
         @param fields the definitions of the fields
-        @param organization \c True for a request, which has the organization, too; \c False for a part of a
-        request, such as a line item, which can have other fields of the API, too
+        @param organization \c True for a request, which has the organization, too, and refuses other fields; \c False
+        for a part of a request, such as a line item, which accepts other fields of the API and sends them without a
+        check
     */
     constructor(string name, hash<auto> fields, bool organization = False) : HashDataType(name) {
         if (organization) {
@@ -229,7 +234,9 @@ public class ZohoInventoryRequestDataType inherits HashDataType {
 }
 
 #! A line item of an invoice
-/** @since ZohoInventoryDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInventoryDataProvider 1.6
 */
 public class ZohoInventoryInvoiceLineItemRequestDataType inherits ZohoInventoryRequestDataType {
     public {
@@ -298,7 +305,9 @@ public class ZohoInventoryInvoiceLineItemRequestDataType inherits ZohoInventoryR
 }
 
 #! A line item of a package that is created
-/** @since ZohoInventoryDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInventoryDataProvider 1.6
 */
 public class ZohoInventoryPackageLineItemRequestDataType inherits ZohoInventoryRequestDataType {
     public {
@@ -325,7 +334,9 @@ public class ZohoInventoryPackageLineItemRequestDataType inherits ZohoInventoryR
 }
 
 #! A line item of a package that is updated
-/** @since ZohoInventoryDataProvider 1.6
+/** Other fields of the API are accepted and sent without a check
+
+    @since ZohoInventoryDataProvider 1.6
 */
 public class ZohoInventoryUpdatePackageLineItemRequestDataType inherits ZohoInventoryRequestDataType {
     public {
@@ -532,7 +543,8 @@ public class ZohoInventoryCreatePackageRequestDataType inherits ZohoInventoryReq
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Package line items",
-                "desc": "List of items with so_line_item_id and quantity",
+                "desc": "List of items with so_line_item_id and quantity. Other fields of the API can be given "
+                    "here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoInventoryPackageLineItemRequestDataType(), False),
                 "required": True,
             },
@@ -582,7 +594,8 @@ public class ZohoInventoryUpdatePackageRequestDataType inherits ZohoInventoryReq
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Package line items",
-                "desc": "List of items with so_line_item_id and quantity",
+                "desc": "List of items with so_line_item_id and quantity. Other fields of the API can be given "
+                    "here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoInventoryUpdatePackageLineItemRequestDataType(), False),
                 "required": True,
             },
@@ -803,7 +816,8 @@ public class ZohoInventoryCreateInvoiceRequestDataType inherits ZohoInventoryReq
             "line_items": {
                 "display_name": "Line items",
                 "short_desc": "Invoice line items",
-                "desc": "List of line items with item_id, rate, quantity, etc.",
+                "desc": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be "
+                    "given here, too; they are sent without a check.",
                 "type": new SoftListDataType(new ZohoInventoryInvoiceLineItemRequestDataType(), False),
                 "required": True,
             },

@@ -380,8 +380,8 @@
           "message": "發票明細項目"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "The line items on the invoice",
-          "message": "發票上的明細項目"
+          "source": "The line items on the invoice. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "發票上的明細項目。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -695,6 +695,10 @@
           "source": "Custom field values",
           "message": "自訂欄位值"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
           "message": "自訂欄位 ID"
@@ -784,8 +788,8 @@
           "message": "發票明細項目"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "The line items on the invoice (replaces existing line items if provided)",
-          "message": "發票上的明細項目（若有提供則替換現有明細項目）"
+          "source": "The line items on the invoice (replaces existing line items if provided). Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "發票上的明細項目（若有提供則替換現有明細項目）。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -1098,6 +1102,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
@@ -1500,8 +1508,8 @@
           "message": "發票明細項目"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.desc": {
-          "source": "The line items on the invoice",
-          "message": "發票上的明細項目"
+          "source": "The line items on the invoice. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "發票上的明細項目。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -1618,6 +1626,10 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
@@ -1768,8 +1780,8 @@
           "message": "發票明細項目"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.desc": {
-          "source": "The line items on the invoice",
-          "message": "發票上的明細項目"
+          "source": "The line items on the invoice. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "發票上的明細項目。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -1886,6 +1898,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
@@ -2071,6 +2087,10 @@
           "source": "List of contact persons",
           "message": "聯絡人清單"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.desc": {
+          "source": "List of contact persons. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "聯絡人清單。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.display_name": {
           "source": "Email",
           "message": "電子郵件"
@@ -2174,6 +2194,10 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.short_desc": {
           "source": "Billing address",
           "message": "帳單地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.desc": {
+          "source": "Billing address. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "帳單地址。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.display_name": {
           "source": "Address",
@@ -2327,6 +2351,10 @@
           "source": "Shipping address details",
           "message": "運送地址詳細資料"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.desc": {
+          "source": "Shipping address details. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "運送地址詳細資料。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.display_name": {
           "source": "Address",
           "message": "地址"
@@ -2443,6 +2471,10 @@
           "source": "Custom field values",
           "message": "自訂欄位值"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
           "message": "自訂欄位 ID"
@@ -2534,6 +2566,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
           "source": "List of contact persons",
           "message": "聯絡人清單"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.desc": {
+          "source": "List of contact persons. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "聯絡人清單。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.display_name": {
           "source": "Email",
@@ -2638,6 +2674,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.short_desc": {
           "source": "Billing address",
           "message": "帳單地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.desc": {
+          "source": "Billing address. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "帳單地址。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.display_name": {
           "source": "Address",
@@ -2791,6 +2831,10 @@
           "source": "Shipping address details",
           "message": "運送地址詳細資料"
         },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.desc": {
+          "source": "Shipping address details. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "運送地址詳細資料。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.display_name": {
           "source": "Address",
           "message": "地址"
@@ -2906,6 +2950,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
@@ -3251,6 +3299,10 @@
           "source": "Custom field values",
           "message": "自訂欄位值"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
           "message": "自訂欄位 ID"
@@ -3430,6 +3482,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
@@ -3767,6 +3823,10 @@
           "source": "Custom field values",
           "message": "自訂欄位值"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
           "message": "自訂欄位 ID"
@@ -3970,6 +4030,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
@@ -4180,8 +4244,8 @@
           "message": "要套用付款的發票"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.desc": {
-          "source": "List of invoices with fields: `invoice_id`, `amount_applied`",
-          "message": "包含以下欄位的發票清單：`invoice_id`、`amount_applied`"
+          "source": "List of invoices with fields: `invoice_id`, `amount_applied`. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "包含以下欄位的發票清單：`invoice_id`、`amount_applied`。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.display_name": {
           "source": "Amount applied",
@@ -4262,6 +4326,10 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
@@ -4404,8 +4472,8 @@
           "message": "要套用付款的發票"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.desc": {
-          "source": "List of invoices with fields: `invoice_id`, `amount_applied`",
-          "message": "包含以下欄位的發票清單：`invoice_id`、`amount_applied`"
+          "source": "List of invoices with fields: `invoice_id`, `amount_applied`. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "包含以下欄位的發票清單：`invoice_id`、`amount_applied`。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.display_name": {
           "source": "Amount applied",
@@ -4486,6 +4554,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
@@ -4767,6 +4839,10 @@
           "source": "Estimate line items",
           "message": "估價單明細項目"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.desc": {
+          "source": "Estimate line items. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "估價單明細項目。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
           "message": "描述"
@@ -5003,6 +5079,10 @@
           "source": "Custom field values",
           "message": "自訂欄位值"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
           "message": "自訂欄位 ID"
@@ -5082,6 +5162,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.short_desc": {
           "source": "Estimate line items",
           "message": "估價單明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.desc": {
+          "source": "Estimate line items. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "估價單明細項目。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -5318,6 +5402,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
@@ -6047,6 +6135,10 @@
           "source": "Custom field values",
           "message": "自訂欄位值"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",
           "message": "自訂欄位 ID"
@@ -6198,6 +6290,10 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom field values",
           "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.desc": {
+          "source": "Custom field values. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "自訂欄位值。這裡也可以提供 API 的其他欄位；這些欄位會直接傳送，不經檢查。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
           "source": "Custom field ID",

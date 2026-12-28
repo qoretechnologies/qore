@@ -1828,8 +1828,8 @@
           "message": "패키지 라인 항목"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of items with so_line_item_id and quantity",
-          "message": "so_line_item_id 및 quantity가 포함된 품목 목록"
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "so_line_item_id 및 quantity가 포함된 품목 목록. API의 다른 필드도 여기에 지정할 수 있으며, 확인 없이 전송됩니다."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
           "source": "Quantity",
@@ -1948,8 +1948,8 @@
           "message": "패키지 라인 항목"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of items with so_line_item_id and quantity",
-          "message": "so_line_item_id 및 quantity가 포함된 품목 목록"
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "so_line_item_id 및 quantity가 포함된 품목 목록. API의 다른 필드도 여기에 지정할 수 있으며, 확인 없이 전송됩니다."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
           "source": "Line item ID",
@@ -2680,8 +2680,8 @@
           "message": "인보이스 품목 항목"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of line items with item_id, rate, quantity, etc.",
-          "message": "item_id, rate, quantity 등이 포함된 라인 항목 목록"
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "item_id, rate, quantity 등이 포함된 라인 항목 목록. API의 다른 필드도 여기에 지정할 수 있으며, 확인 없이 전송됩니다."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",

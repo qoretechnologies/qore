@@ -116,6 +116,9 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             "ZohoInvoice": {"organization_id": "o2"},
         };
 
+        #! What the form says at an option that is a part of the request, or a list of them
+        const PartText = "Other fields of the API can be given here, too; they are sent without a check.";
+
         #! The actions of Zoho Invoice that list records, with the address of the request
         const ListActions = {
             "list-contacts": "invoice/v3/contacts",
@@ -1004,6 +1007,10 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     addTestCase(sprintf("%s %s: sends dates, numbers, and lists as the API takes them", app.key, name),
                         \valuesTest(), (app.key, name));
                     addTestCase(sprintf("%s %s: sends a value of 0", app.key, name), \zeroTest(), (app.key, name));
+                    if (app.key =~ /^Zoho/) {
+                        addTestCase(sprintf("%s %s: refuses other fields and wrong types in its parts", app.key, name),
+                            \partsTest(), (app.key, name));
+                    }
                     addTestCase(sprintf("%s %s: sends all digits of a number", app.key, name), \digitsTest(),
                         (app.key, name));
                 }
@@ -1774,6 +1781,54 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     list<auto> without = expected;
                     without[3]{option} = (other,);
                     sent(app, prov, options + {option: (expected[3]{option}[0] + {field: value},)}, without, what);
+                }
+            }
+        }
+    }
+
+    #! A request refuses other fields; its parts accept them, but no value of another type in a field that they have
+    /** A part is a line item, an address, a contact person, a custom field, or an invoice of a payment
+    */
+    private partsTest(string app, string name) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
+        list<auto> expected = getExpected(app, name);
+        hash<auto> options = getOptions(app, action, expected[0]);
+        hash<string, AbstractDataField> fields = prov.getRequestType().getFields();
+        foreach auto value in (("a", 1, {"a": 1})) {
+            refused(prov, options + {"other_field": value}, sprintf("another field of the request: %y", value),
+                "other_field");
+        }
+
+        foreach string option in (keys expected[3]) {
+            bool in_list = expected[3]{option}.typeCode() == NT_LIST && expected[3]{option}[0].typeCode() == NT_HASH;
+            if (!in_list && expected[3]{option}.typeCode() != NT_HASH) {
+                assertEq(-1, (action.options{option}.desc ?? "").find(PartText), option + ": no part");
+                continue;
+            }
+            assertNeq(-1, (action.options{option}.desc ?? "").find(PartText), option + ": the form says it");
+            AbstractDataProviderType type = fields{option}.getType();
+            hash<string, AbstractDataField> part_fields = (in_list ? type.getElementType() : type).getFields();
+            hash<auto> part = in_list ? expected[3]{option}[0] : expected[3]{option};
+            assertGt(0, part.size(), option + ": has fields");
+
+            # other fields are sent as they are
+            foreach auto value in (("a", 1, True, {"a": ({"b": 1},)}, ("a", "b"))) {
+                hash<auto> other = part + {"other_field": value};
+                auto sent_value = in_list ? (other,) : other;
+                list<auto> with_other = expected;
+                with_other[3]{option} = sent_value;
+                sent(app, prov, options + {option: sent_value}, with_other, sprintf("%s: another field: %y", option,
+                    value));
+            }
+
+            # the fields that the part has are checked
+            foreach string field in (keys part) {
+                assertTrue(exists part_fields{field}, sprintf("%s: the part has %s", option, field));
+                foreach auto value in (({"a": 1}, ({"a": 1}, {"a": 2}))) {
+                    hash<auto> wrong = part + {field: value};
+                    refused(prov, options + {option: in_list ? (wrong,) : wrong},
+                        sprintf("%s: %s: %y", option, field, value), field);
                 }
             }
         }
