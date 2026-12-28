@@ -1641,6 +1641,13 @@
     - The release of the values of a reported exception ends after a fixed number of exceptions that its own
       destructors raise, one after the other; the rest is reported together in one line (see
       @ref exception_handling).
+    - a @ref Qore::Thread::ThreadPool "ThreadPool" worker keeps the @ref Qore::Program "Program" of a task in use until
+      the result of the task and all that the task left are released; the Program could be deleted before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9890">issue 9890</a>)
+    - a parse directive such as @ref requires "%requires" that runs out of memory while it loads a module raises
+      \c MEMORY-ALLOCATION-ERROR and releases the parse state; @ref try-module "%try-module" no longer takes the module
+      for one that is not available
+      (<a href="https://github.com/qoretechnologies/qore/issues/9202">issue 9202</a>)
 
     @section bug_fixes_3_0_http HTTP, Sockets and Network Clients
 
