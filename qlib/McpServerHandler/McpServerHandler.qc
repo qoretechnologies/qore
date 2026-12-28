@@ -800,6 +800,9 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         @param extra extra free-form info to store for the tool
         @param prov a data provider to resolve reference data for allowed values, if any
 
+        @throw TOOL-ARG-ERROR the description, or that of a type in it, is shortened
+        (@ref DataProvider::DataTypeInfo::shortened "shortened")
+
         @par Example:
         @code{.py}
 # the option's type is described in the data provider index; the Stripe module is not loaded
@@ -4078,6 +4081,12 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         # a reference to a type of the description's type table is that type, which has the reference's key
         if (info.type_ref) {
             info = McpServerHandler::getReferencedTypeInfo(info);
+        }
+        # what the type is made of is not known, so it must not be published as a type without fields
+        if (info.shortened) {
+            throw "TOOL-ARG-ERROR", sprintf("the description of type %s is shortened: it does not say what the type is "
+                "made of; use a complete description, such as the one with a type table that "
+                "DataTypeGraphBuilder::getDescription() returns", AbstractDataProvider::getErrorName(info.name));
         }
         # a type that the description refers to more than once, including with a recursion marker, is described
         # once in the schema's "$defs" and referred to with "$ref"
