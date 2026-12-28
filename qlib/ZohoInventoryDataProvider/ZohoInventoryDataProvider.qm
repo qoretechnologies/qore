@@ -2016,6 +2016,10 @@ map printf("Item: %s - %s\n", $1.name, $1.rate),
       number that the record is given.  The actions \c create-item-group and \c update-item-group return the item
       group of an answer that has the fields of the group beside its code and its message, as documented
       (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - two more answers are read as the API's documentation has them: \c get-item-group returns the item group of an
+      answer that has the fields of the group beside its code and its message, and returned nothing before; and a
+      search for packages finds those of an answer that has them under the name \c package, and found none before
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
     - the option \c discount of \c update-invoice is a text that takes a number, too, as it can be a percentage: the
       number of a saved action is accepted and sent as before
       (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)

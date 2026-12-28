@@ -1366,6 +1366,8 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         addTestCase("ZohoInvoice refund-payment: sends the date that is given", \refundDateTest());
         addTestCase("ZohoInventory: returns the record of each documented answer", \inventoryAnswerTest());
         addTestCase("ZohoInventory: returns the item group of the documented answer", \itemGroupAnswerTest());
+        addTestCase("ZohoInventory: returns the packages of the documented answer", \packageListTest());
+        addTestCase("ZohoInventory get-package: returns what the answer has", \packageAnswerTest());
         addTestCase("ZohoInventory create-item-adjustment: sends an adjustment of each type", \adjustmentTest());
         addTestCase("ZohoInventory update-item-group: sends all that an item of a saved action has",
             \updateItemGroupItemTest());
@@ -2295,15 +2297,53 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
     private itemGroupAnswerTest() {
         on_exit remove handler.answer;
         hash<auto> group = {"group_id": "g7", "group_name": "Bags", "items": ({"item_id": "i7", "name": "Small"},)};
-        foreach string name in (("create-item-group", "update-item-group")) {
+        foreach string name in (("create-item-group", "update-item-group", "get-item-group")) {
             hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory", name);
             hash<auto> options = getOptions("ZohoInventory", action, getExpected("ZohoInventory", name)[0]);
             AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx(name);
             handler.answer = {"code": 0, "message": "done"} + group;
             assertEq(group, request(prov, options), name + ": the item group");
+            handler.answer = {"code": 0, "message": "done", "item_group": group};
+            assertEq(group, request(prov, options), name + ": the item group under a name");
+            handler.answer = {"code": 0, "message": "done", "item_group": (group,)};
+            assertEq((group,), request(prov, options), name + ": a list with the item group");
             handler.answer = {"code": 0, "message": "done"};
             assertNothing(request(prov, options), name + ": no item group");
         }
+    }
+
+    #! The next step reads the answer of a saved action with the same path as before: a list is returned as a list
+    private packageAnswerTest() {
+        on_exit remove handler.answer;
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory",
+            "get-package");
+        hash<auto> options = getOptions("ZohoInventory", action, getExpected("ZohoInventory", "get-package")[0]);
+        hash<auto> record = {"package_id": "k7", "package_number": "P-7"};
+        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx("get-package");
+        foreach auto value in ((record, (record,))) {
+            handler.answer = {"code": 0, "message": "done", "package": value};
+            assertEq(value, request(prov, options), sprintf("%y", value));
+        }
+        handler.answer = {"code": 0, "message": "done"};
+        assertNothing(request(prov, options), "no package");
+    }
+
+    #! The documentation has the packages of a search under the name "package"
+    private packageListTest() {
+        on_exit remove handler.answer;
+        list<auto> packages = ({"package_id": "k7", "package_number": "P-7"}, {"package_id": "k8"});
+        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx("packages");
+        foreach string name in (("package", "packages")) {
+            handler.requests = ();
+            handler.answer = {"code": 0, "message": "done", name: packages};
+            assertEq(packages, map $1, prov.searchRecords(NOTHING, {"organization_id": "o2"}), name + ": the packages");
+            assertEq(1, handler.requests.size(), name + ": one request");
+            assertEq("inventory/v1/packages?organization_id=o2", handler.requests[0].path, name + ": the address");
+            handler.answer = {"code": 0, "message": "done", name: ()};
+            assertEq((), map $1, prov.searchRecords(NOTHING, {"organization_id": "o2"}), name + ": no packages");
+        }
+        handler.answer = {"code": 0, "message": "done"};
+        assertEq((), map $1, prov.searchRecords(NOTHING, {"organization_id": "o2"}), "an answer without packages");
     }
 
     #! The form has the fields that the documentation of the API names for an item; a saved action can have others
