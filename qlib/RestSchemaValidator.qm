@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.21";
+    version = "2.22";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -552,6 +552,10 @@ public namespace RestSchemaValidator {
 
     #! The views of the schemas that the thread runs code in (see AbstractRestSchemaValidator::runInView())
     thread_local *list<hash<auto>> rest_schema_views;
+
+    #! If the thread checks an alternative for an object, whose converted values are not sent: dates are checked there
+    #! as dates, and not as the text that is sent
+    thread_local *bool unsent_result;
 
     #! Thread-local staging cache for deferred type builds in an active catalog publication batch
     /** Scoped to the current thread's @ref DataProvider::DataProvider::getPublicationBatchId() "getPublicationBatchId()";
@@ -1138,6 +1142,10 @@ public namespace RestSchemaValidator {
             */
             hash<string, bool> enumValues;
 
+            #! The date values of the enumeration of a schema for a date; a date that is sent is compared with them as a
+            #! date, as their text is not known
+            *list<auto> enumDates;
+
             #! Every value of the enumeration in declared order, when one of them is a list or a hash
             /** The values of an enumeration can be of any type, including arrays and objects
                 (<a href="https://tools.ietf.org/html/draft-fge-json-schema-validation-00#section-5.5.1">JSON Schema
@@ -1406,8 +1414,8 @@ public namespace RestSchemaValidator {
             }
         }
 
-        #! Returns True if date/date-time string values should be converted to date objects during serialization
-        /** Override to return False if date-time strings should be kept as-is during serialization */
+        #! Returns @ref True if a text for a \c date or \c date-time is checked and sent in the form of RFC 3339
+        /** Override to return @ref False if such a text is sent as it is, without a check */
         bool serializeDateTimeStrings() {
             return True;
         }
@@ -1490,6 +1498,19 @@ public namespace RestSchemaValidator {
             checkPattern();
         }
 
+        #! Keeps the dates in the enumeration of a schema for a date
+        /** An unquoted date in a YAML document is a date value whose text is not known
+
+            @param format the format in the schema
+            @param values the values of the enumeration in the document
+        */
+        private setEnumDates(auto format, auto values) {
+            if (inlist(format, ("date", "date-time")) && values.typeCode() == NT_LIST) {
+                enumDates = select values, $1.typeCode() == NT_DATE;
+            }
+        }
+
+        #! Checks the text of a value
         private checkStringIntern(string path, string method, string name, string value) {
             string pl = getPathLabel();
             string ml = getMethodLabel();
@@ -1506,7 +1527,8 @@ public namespace RestSchemaValidator {
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the parameter string pattern "
                         "(pattern: %y)", name, pl, path, ml, method, pattern);
-            if ((enumValues || enumValueList) && !enumValues{value})
+            if ((enumValues || enumValueList) && !enumValues{value}
+                && (unsent_result || !(select enumDates, NotSchemaCheck::isSentDate(value, $1))))
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
                         name, pl, path, ml, method, enumValueList ?? keys enumValues);
@@ -1765,8 +1787,8 @@ public namespace RestSchemaValidator {
                     case "date":
                     case "date-time":
                         if (serializeDateTimeStrings()) {
-                            # issue #3847: with non-YAML serialization, this will always be a string
-                            value = date(v);
+                            # a text that is not a date is refused here
+                            value = unsent_result ? date(v) : NotSchemaCheck::getDateText(format, v);
                         }
                         break;
                 }
@@ -1823,15 +1845,8 @@ public namespace RestSchemaValidator {
                 } else {
                     switch (format) {
                         case "date":
-                            # https://xml2rfc.tools.ietf.org/public/rfc/html/rfc3339.html#anchor14
-                            value = v.format("YYYY-MM-DD");
-                            break;
                         case "date-time":
-                            # https://xml2rfc.tools.ietf.org/public/rfc/html/rfc3339.html#anchor14
-                            if (v.milliseconds() != 0)
-                                value = v.format("YYYY-MM-DDTHH:mm:SS.yZ");
-                            else
-                                value = v.format("YYYY-MM-DDTHH:mm:SSZ");
+                            value = NotSchemaCheck::formatDate(format, v);
                             break;
                         default:
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: parameters %y: cannot serialize a "
@@ -2077,6 +2092,118 @@ public namespace RestSchemaValidator {
         */
         abstract AbstractDataField getField(string name, *string desc, bool required = True, *object rest,
             auto default_value);
+    }
+
+    #! The value that is sent for a value and its schema
+    /** @since RestSchemaValidator 2.22
+    */
+    public class NotSchemaCheck {
+        #! Returns a value that is no list or hash as the check of a schema sends it
+        /** @param type the type of the schema
+            @param format the format of the schema
+            @param value the value
+            @param convert_dates if a text for a date is sent in the form of RFC 3339
+
+            @return the value that is sent
+        */
+        static auto getSentValue(string type, *string format, auto value, bool convert_dates) {
+            switch (value.typeCode()) {
+                case NT_DATE:
+                    if (type == "integer" && format == "unix-time") {
+                        return value.getEpochSeconds();
+                    }
+                    if (format == "date" || format == "date-time") {
+                        return formatDate(format, value);
+                    }
+                    break;
+                case NT_BINARY:
+                    return format == "byte" ? make_base64_string(value) : value;
+                case NT_STRING:
+                    switch (format) {
+                        case "byte": return make_base64_string(value);
+                        case "date":
+                        case "date-time":
+                            try {
+                                return convert_dates ? getDateText(format, value) : value;
+                            } catch (hash<ExceptionInfo> ex) {
+                                # the check refuses the value
+                            }
+                    }
+                    break;
+                # the media type is not known here: JSON has 5 for 5.0, but YAML and forms have 5.0 for a "number" 5, so an
+                # integer and a float are judged as they are given
+                case NT_NUMBER:
+                    return type == "number" ? value.toFloat() : value;
+            }
+            return value;
+        }
+
+        #! Returns the text that a date is sent as
+        /** @param format the format in the schema: \c "date" or \c "date-time"
+            @param value the date
+
+            @return the text in the form of RFC 3339
+        */
+        static string formatDate(string format, date value) {
+            # https://xml2rfc.tools.ietf.org/public/rfc/html/rfc3339.html#anchor14
+            if (format == "date") {
+                return value.format("YYYY-MM-DD");
+            }
+            return value.format(value.milliseconds() ? "YYYY-MM-DDTHH:mm:SS.yZ" : "YYYY-MM-DDTHH:mm:SSZ");
+        }
+
+        #! Returns the text that a date given as text is sent as
+        /** @param format the format in the schema: \c "date" or \c "date-time"
+            @param text the text of the date
+
+            @return the text itself if it has the form of RFC 3339, and otherwise the date in this form
+
+            @throw INVALID-DATE the text is not a date
+        */
+        static string getDateText(string format, string text) {
+            date value = date(text);
+            bool same = format == "date"
+                ? text =~ /^\d{4}-\d{2}-\d{2}\z/
+                : text =~ /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})\z/;
+            return same ? text : formatDate(format, value);
+        }
+
+        #! Returns the text for a date value in a schema
+        /** A date without a time in a YAML document is a time in UTC, so the text is made in UTC
+
+            @param format the format in the schema: \c "date" or \c "date-time"
+            @param value the value in the schema
+
+            @return the text for the same day or time, without the loss of a part of a second; a value that is not a
+            date is returned as it is
+        */
+        static auto getSchemaText(string format, auto value) {
+            return value.typeCode() != NT_DATE ? value : gmtime(value).format(format == "date" ? "YYYY-MM-DD"
+                : (value.microseconds() ? "YYYY-MM-DDTHH:mm:SS.y@" : "YYYY-MM-DDTHH:mm:SS@"));
+        }
+
+        #! Sets if the thread checks a value whose converted values are not sent, and returns the setting before
+        static *bool setUnsent(*bool unsent) {
+            on_exit unsent_result = unsent;
+            return unsent_result;
+        }
+
+        #! Returns if the thread checks a value whose converted values are not sent
+        static bool isUnsent() {
+            return unsent_result ?? False;
+        }
+
+        #! Returns if the text that is sent for a date is the same day or time as a date in a schema
+        static bool isSentDate(string text, date value) {
+            try {
+                return text.length() == 10 ? text == getSchemaText("date", value) : date(text) == value;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "INVALID-DATE") {
+                    rethrow;
+                }
+            }
+            return False;
+        }
     }
 
     #! Abstract base class for schema objects with composition support (allOf/oneOf/anyOf/not)

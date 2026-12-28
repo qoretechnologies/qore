@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.20
+%requires(reexport) RestSchemaValidator >= 2.22
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.68
 
@@ -855,6 +855,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
                 # a null value says that the value is nullable, as for the set (see get_value())
                 enumValueList = select oh."enum", exists $1;
             }
+            setEnumDates(oh.format, oh."enum");
         }
         if (keywords.multipleOf) {
             optional_field(obj_type, oh, "multipleOf", (NT_FLOAT: True, NT_INT: True), \multipleOf);
@@ -867,7 +868,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
             "maximum", "minimum", "exclusiveMax", "exclusiveMin",
             "exclusiveMaxValue", "exclusiveMinValue",
             "maxLength", "minLength", "pattern", "maxItems", "minItems",
-            "uniqueItems", "enumValues", "enumValueList", "multipleOf"), exists other.$1;
+            "uniqueItems", "enumValues", "enumValueList", "enumDates", "multipleOf"), exists other.$1;
 
         # the copy compiles its pattern into its own cache (qore#6947)
         checkPattern();
@@ -9510,6 +9511,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         if (!enumValues && source.enumValues) {
             enumValues = source.enumValues;
+            enumDates = source.enumDates;
             foreach string key in (("x-enumNames", "x-enum-descriptions")) {
                 if (!vendorExtensions.hasKey(key) && source.vendorExtensions.hasKey(key)) {
                     vendorExtensions{key} = source.vendorExtensions{key};
@@ -9625,7 +9627,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return;
         }
 
-        if (has_const && !SchemaObject::equalJsonValue(value, const_value)) {
+        if (has_const && !isConst(serialize, value)) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not match its const value",
                 method.upr(), path, name);
         }
@@ -9799,7 +9801,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             if (!prop || !exists i.value) {
                 continue;
             }
-            if (prop.has_const ? !SchemaObject::equalJsonValue(i.value, prop.const_value)
+            if (prop.has_const ? !prop.isConst(False, i.value) && !prop.isConst(True, i.value)
                 : (prop.enumValues && prop.type == "string" && !prop.format && i.value.typeCode() == NT_STRING
                     && !prop.enumValues{i.value})) {
                 return i.key;
@@ -9833,6 +9835,21 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             case "object": return tc == NT_HASH;
             default: return True;
         }
+    }
+
+    #! Returns if a value is the constant of the schema
+    /** The text that is sent for a date has to be the constant, too.  An unquoted date in a YAML document is a date value
+        whose text is not known, so the same day or time is the same constant when a value is sent
+    */
+    private bool isConst(bool serialize, auto value) {
+        bool same = SchemaObject::equalJsonValue(value, const_value);
+        if (!serialize || NotSchemaCheck::isUnsent() || value.typeCode() != NT_STRING
+            || (format != "date" && format != "date-time")) {
+            return same;
+        }
+        string text = NotSchemaCheck::getSentValue(type, format, value, True);
+        return const_value.typeCode() == NT_DATE ? NotSchemaCheck::isSentDate(text, const_value)
+            : same && text == const_value;
     }
 
     #! Compares JSON values without coercing strings or booleans to numbers
@@ -9953,6 +9970,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
+            # only this check uses the values that an alternative converts
+            *bool unsent = NotSchemaCheck::setUnsent(True);
+            on_exit NotSchemaCheck::setUnsent(unsent);
             foreach SchemaObject schema in (oneOf) {
                 budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
@@ -9997,6 +10017,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
+            # only this check uses the values that an alternative converts
+            *bool unsent = NotSchemaCheck::setUnsent(True);
+            on_exit NotSchemaCheck::setUnsent(unsent);
             foreach SchemaObject schema in (anyOf) {
                 budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
@@ -10030,6 +10053,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int mode = budget.getMode(value);
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
+            # only this check uses the values that the schema of the "not" converts
+            *bool unsent = NotSchemaCheck::setUnsent(True);
+            on_exit NotSchemaCheck::setUnsent(unsent);
             try {
                 budget.useAlternative(mode, start, value);
                 hash<auto> test_value = value;
