@@ -11,7 +11,15 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / "docker_test" / "macos-build-artifact.sh"
 
 
-@unittest.skipUnless(all(shutil.which(tool) for tool in ("git", "ninja", "tar", "bash")), "needs Git, Ninja and tar")
+def tar_writes_pax():
+    """The script runs on macOS only; the tar of BusyBox (Alpine) has no --format option"""
+    return bool(shutil.which("tar")) and subprocess.run(
+        ["tar", "--format", "pax", "-cf", os.devnull, SCRIPT.name], cwd=SCRIPT.parent,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+@unittest.skipUnless(all(shutil.which(tool) for tool in ("git", "ninja", "bash")) and tar_writes_pax(),
+                     "needs Git, Ninja and a tar that writes the pax format")
 class MacosArtifactTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
