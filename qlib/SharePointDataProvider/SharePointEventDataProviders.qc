@@ -777,6 +777,20 @@ public class SharePointEventsDataProvider inherits SharePointDataProviderBase {
         const ConnectionOptions = keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions;
     }
 
+    #! Returns the names of the options of an event's provider that are not options of the event
+    /** Its action does not offer them, and a value for them in the data context does not reach the event: the options
+        of the connection, and for a new list item also the document library, which a list does not have
+
+        @param name the name of the event
+
+        @return the names of the options that are left out
+
+        @since %SharePointDataProvider 1.7
+    */
+    static list<string> getExcludedOptions(string name) {
+        return name == EVENT_NEW_ROW ? ConnectionOptions + "drive_id" : ConnectionOptions;
+    }
+
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             : SharePointDataProviderBase(rest, options) {
     }
@@ -800,7 +814,7 @@ public class SharePointEventsDataProvider inherits SharePointDataProviderBase {
         if (!cls) {
             return;
         }
-        return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions, {
+        return DataProviderActionCatalog::createEventProvider(cls, rest, getExcludedOptions(name), {
             "site_id": default_site_id,
             "drive_id": default_drive_id,
         });

@@ -344,6 +344,12 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 }
                 assertEq(interval, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
                     .getPollIntervalSeconds(), label);
+
+                # nor is a value for an option of the event's provider that its action does not offer
+                if (*softlist<string> ignored = app.ignored{action.action}) {
+                    DataProviderDataContextHelper dch(map {$1: new TestClient("other")}, ignored);
+                    parent.getChildProviderEx(name);
+                }
             }
         }
     }

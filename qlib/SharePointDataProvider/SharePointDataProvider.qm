@@ -699,7 +699,7 @@ module SharePointDataProvider {
             "action_val": EVENT_NEW_FILE,
             "options": DataProviderActionCatalog::getEventActionOptions(
                 SharePointEventsDataProvider::ChildMap{EVENT_NEW_FILE},
-                SharePointEventsDataProvider::ConnectionOptions),
+                SharePointEventsDataProvider::getExcludedOptions(EVENT_NEW_FILE)),
             "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
         };
 
@@ -720,7 +720,7 @@ module SharePointDataProvider {
             "action_val": EVENT_FILE_MODIFIED,
             "options": DataProviderActionCatalog::getEventActionOptions(
                 SharePointEventsDataProvider::ChildMap{EVENT_FILE_MODIFIED},
-                SharePointEventsDataProvider::ConnectionOptions),
+                SharePointEventsDataProvider::getExcludedOptions(EVENT_FILE_MODIFIED)),
             "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
         };
 
@@ -737,7 +737,7 @@ module SharePointDataProvider {
             "action_val": EVENT_NEW_FOLDER,
             "options": DataProviderActionCatalog::getEventActionOptions(
                 SharePointEventsDataProvider::ChildMap{EVENT_NEW_FOLDER},
-                SharePointEventsDataProvider::ConnectionOptions),
+                SharePointEventsDataProvider::getExcludedOptions(EVENT_NEW_FOLDER)),
             "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
         };
 
@@ -754,7 +754,7 @@ module SharePointDataProvider {
             "action_val": EVENT_NEW_ROW,
             "options": DataProviderActionCatalog::getEventActionOptions(
                 SharePointEventsDataProvider::ChildMap{EVENT_NEW_ROW},
-                SharePointEventsDataProvider::ConnectionOptions + "drive_id"),
+                SharePointEventsDataProvider::getExcludedOptions(EVENT_NEW_ROW)),
             "output_type": SharePointListItemDataType,
         };
         DataProviderActionCatalog::registerActions(actions);
