@@ -3413,6 +3413,12 @@ class WebSocketStreamProcessor {
                 }
                 return;
             }
+            # asked again, as the stream can have been closed since the question above, for example by the thread that
+            # had the claim: the thread that closes it does all the work of the end, and this notification would take a
+            # thread and a place for nothing
+            if (isClosed()) {
+                return;
+            }
             processing = True;
             notify_pending = False;
         }
@@ -3503,6 +3509,8 @@ class WebSocketStreamProcessor {
                     pending_cleanup_work = handed + pending_cleanup_work;
                     handed = ();
                 }
+                # nothing that is a cancellation point may come between the submission and the return here: a cancelled
+                # thread would release the claim, which the new task has
                 if (handOver()) {
                     # another thread can have the claim already
                     return;

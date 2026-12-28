@@ -764,9 +764,11 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 }
             }
             if (turn_over) {
+                # given up first, as at the end of the operation below: the next drainer can end the operation before
+                # this thread goes on
+                releaseConnection(\conn, log_handler);
                 defer_thread_cancel(sub () { released = endTurn(); });
                 if (released) {
-                    releaseConnection(\conn, log_handler);
                     return;
                 }
                 # the pool takes no work, as when it stops: this thread goes on with the frames
