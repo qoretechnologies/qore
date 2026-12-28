@@ -468,7 +468,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         };
 
         #! The modules without a snapshot of their actions in action-batch-snapshots.json, with the reason
-        /** ActionBatchRegistration.qtest compares the actions and options of all other modules with their snapshots, so
+        /** ActionBatchRegistration-*.qtest compares the actions and options of all other modules with their snapshots, so
             that none is lost without notice
         */
         const NoSnapshot = {
@@ -759,7 +759,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         hash<auto> snapshots = parse_json(ReadOnlyFile::readTextFile(get_script_dir()
             + "/action-batch-snapshots.json"));
         assertEq(sort(keys NoSnapshot), (select in_parts, !snapshots{$1}),
-            "modules without a snapshot: see ActionBatchRegistration.qtest");
+            "modules without a snapshot: see ActionBatchRegistration.qc");
         # no snapshot is empty
         foreach hash<auto> i in (snapshots.pairIterator()) {
             assertEq((), (map $1.key, i.value.pairIterator(), !$1.value.actions), i.key);
