@@ -109,6 +109,29 @@ class BlockWriter inherits AbstractDataProcessor {
     }
 }
 
+# A bulk reader that gives the given number of blocks and then ends or raises an exception.
+class BlockReader inherits AbstractDataProviderBulkRecordInterface {
+    private {
+        int blocks;
+        bool fails;
+        int id = 0;
+    }
+
+    constructor(int blocks, bool fails) : AbstractDataProviderBulkRecordInterface(1) {
+        self.blocks = blocks;
+        self.fails = fails;
+    }
+
+    private *hash<auto> getValueImpl() {
+        if (id < blocks) {
+            return {"id": (++id,)};
+        }
+        if (fails) {
+            throw "READER-ERROR", "no more blocks can be read";
+        }
+    }
+}
+
 public class PipelineFlushTest inherits QUnit::Test {
     constructor() : Test("PipelineFlush", "1.0") {
         foreach bool sync in ((False, True)) {
@@ -123,6 +146,12 @@ public class PipelineFlushTest inherits QUnit::Test {
             addTestCase("error on the last record and reuse" + mode, \late(), (sync, 3, 3));
             addTestCase("error before the last record" + mode, \late(), (sync, 3, 4));
             addTestCase("sent blocks survive an error" + mode, \late(), (sync, 2501, 2600));
+            foreach int blocks in ((0, 2)) {
+                foreach bool fails in ((False, True)) {
+                    addTestCase(sprintf("bulk reader with %d blocks that %s%s", blocks, fails ? "fails" : "ends", mode),
+                        \bulkReader(), (sync, blocks, fails));
+                }
+            }
             addTestCase("abort with a pending record" + mode, \abortPending(), (sync,));
             addTestCase("terminal output stops after a sibling error" + mode, \duringFlush(), (sync, False, True));
             addTestCase("a sibling fails during flush" + mode, \duringFlush(), (sync, False));
@@ -179,6 +208,27 @@ public class PipelineFlushTest inherits QUnit::Test {
         assertEq(1, writer.calls);
         assertEq(sent + 1, writer.written.size());
         assertEq(9000, writer.written.last());
+    }
+
+    # waitDone() ends the run also if the reader raised an exception or had no data before anything was submitted
+    bulkReader(bool sync, int blocks, bool fails) {
+        DataProviderPipeline p(<PipelineOptionInfo>{"name": "reader", "synchronous": sync});
+        FlushStep step();
+        p.append(step);
+        if (fails) {
+            assertThrows("READER-ERROR", \p.submit(), new BlockReader(blocks, True));
+        } else {
+            p.submit(new BlockReader(blocks, False));
+        }
+        p.waitDone();
+        assertEq(blocks, step.seen);
+        assertEq(1, step.calls);
+        # the pipeline can be used again
+        p.reset();
+        p.submit(new BlockReader(1, False));
+        p.waitDone();
+        assertEq(blocks + 1, step.seen);
+        assertEq(2, step.calls);
     }
 
     abortPending(bool sync) {
