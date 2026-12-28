@@ -441,6 +441,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       shows or stores the options of a connection finds them; the information of a connection also redacts a header
       with the text of a login, such as \c "Bearer" and a token, that is no form of a sensitive option of the
       connection (see @ref dataprovider_sensitive_entries)
+    - the polling methods of a connection make the same checks as \c get()
 
     @section connectionprovider_3_33 ConnectionProvider 3.33
     - a connection scheme can declare which entries of an option's hash value are sensitive; the information of its
