@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.22";
+    version = "1.23";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -564,6 +564,10 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_23 RestHandler v1.23
+    - the debug message for a method that cannot take the arguments of a request names the types and names of its
+      parameters without their default values
 
     @section rh_1_22 RestHandler v1.22
     - only methods that are meant as REST actions are called: not the methods of the library's base classes, private
