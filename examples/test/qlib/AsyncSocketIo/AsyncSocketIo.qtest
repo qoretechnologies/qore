@@ -234,6 +234,7 @@ public class AsyncSocketIoTest inherits QUnit::Test {
         addTestCase("notifier timeout always delivered", \notifierTimeoutAlwaysDeliveredTest());
         addTestCase("deliver exactly once under cancel churn", \deliverExactlyOnceUnderCancelChurnTest());
         addTestCase("waitForNotifier explicit safety timeout", \waitForNotifierExplicitSafetyTimeoutTest());
+        addTestCase("waitForNotifier ended by other code", \waitForNotifierEndedTest());
         addTestCase("cancel then resubmit same socket accepted", \cancelThenResubmitSameSocketTest());
         addTestCase("cancelByOwner cascades into nested continuePoll op", \nestedContinuePollInheritedCancelTest());
         addTestCase("flushCallbacks ignores in-flight continuePoll", \flushCallbacksIgnoresBlockedContinuePollTest());
@@ -916,6 +917,48 @@ public class AsyncSocketIoTest inherits QUnit::Test {
         date elapsed = microseconds(clock_get_monotonic_us() - start);
         assertTrue(elapsed < 10s,
             sprintf("all %d waiters freed within bound (elapsed=%y)", N, elapsed));
+    }
+
+    #! the code given to the started argument of waitForNotifier() ends the wait
+    waitForNotifierEndedTest() {
+        AsyncSocketIoController io_controller();
+        EventNotifier n();
+        Queue waits();
+        Queue result();
+        background sub () {
+            result.push(io_controller.waitForNotifier(n, 60s, NOTHING, sub (code<nothing()> end) {
+                waits.push(end);
+            }));
+        }();
+        code<nothing()> end = waits.get(20s);
+        end();
+        end();
+        assertFalse(result.get(20s), "a wait ended by another thread");
+
+        # ended before it waits, also with a safety timeout
+        foreach *timeout safety in (NOTHING, 60s) {
+            assertFalse(io_controller.waitForNotifier(n, 60s, safety, sub (code<nothing()> end_now) { end_now(); }),
+                "a wait ended by the called code");
+        }
+
+        # the end has no effect on a wait that is over, nor on the next one
+        n.notify();
+        assertTrue(io_controller.waitForNotifier(n, 60s, NOTHING, sub (code<nothing()> end_later) {
+            end = end_later;
+        }), "a signaled notifier");
+        end();
+        assertTrue(io_controller.waitForNotifier(n, 60s), "still signaled");
+        n.acknowledge();
+        assertFalse(io_controller.waitForNotifier(n, 1ms), "a wait that times out");
+
+        assertThrows("TEST-ERROR", sub () {
+            io_controller.waitForNotifier(n, 60s, NOTHING, sub (code<nothing()> end_never) {
+                throw "TEST-ERROR";
+            });
+        });
+        # the operations of the waits are canceled: no one is left to take the event of the notifier
+        n.notify();
+        assertTrue(io_controller.waitForNotifier(n, 60s), "the notifier can be waited for again");
     }
 
     #! Layer 2: the explicit opt-in queue_safety_timeout to waitForNotifier()

@@ -288,7 +288,8 @@ YamlRpcClientIo client({"url": "http://localhost:8080/YAML", "timeout": 30000});
             return;
         }
         try {
-            close();
+            # without a new manager, which a destroyed client does not need
+            mgr.closeAll();
         } catch (hash<ExceptionInfo> ex) {
             # a client that restricted code which does not own its connection manager deletes does not close the
             # manager's connections (qore#7828): the manager closes them when it is deleted
@@ -414,11 +415,17 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
     #! Closes the client and releases resources
     /** The client can be reused after calling close(); a new connection will be established
         on the next request.
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
+        manager, such as code that the client is lent to, or may not make a new one; the client is not changed then
     */
     close() {
-        mgr.closeAll();
-        # Recreate the manager so the client can be reused after close
+        # a refusal changes nothing: the client gets its new manager only when the old one can be closed
+        # the closure does not keep the manager
+        HttpClientIo::HttpClientConnectionManager old = mgr;
+        code<nothing()> closer = old.getCloser();
         mgr = createConnectionManager();
+        closer();
     }
 
     #! Makes a YAML-RPC request string

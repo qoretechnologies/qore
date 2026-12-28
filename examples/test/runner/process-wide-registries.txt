@@ -205,6 +205,7 @@ entry never-handed-out+code qlib/AftershipDataProvider/AftershipDataProvider.qc 
 entry never-handed-out+code qlib/AnthropicDataProvider/AnthropicDataProvider.qc AnthropicDataProvider::registerChild
 getter frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::getRequestTypeImpl rest-schema-types
 entry frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::prepareCachedType rest-schema-types
+gate - qlib/AsyncSocketIo/ApplicationDelivery.qc DeliveryPools::open  # decides which thread pool delivers the events of the caller; the registry holds no value of a caller
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::constructor
 gate - qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::copy
 getter frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::getLogger

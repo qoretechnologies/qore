@@ -3769,7 +3769,8 @@ void ThreadPool::notifyWaiters(QoreSandboxManager* sm, const AbstractPrivateData
             auto i = sm ? slot_waiters.lower_bound(sm) : slot_waiters.begin();
             const auto e = sm ? slot_waiters.upper_bound(sm) : slot_waiters.end();
             for (; i != e; ++i) {
-                if (static_cast<const AbstractPrivateData*>(i->second) != except
+                // a pool of the parent process has no threads in a child created with fork(), and its lock can be held
+                if (static_cast<const AbstractPrivateData*>(i->second) != except && !i->second->inForkedChild()
                     && (!last || before(last, i->second)) && (!next || before(i->second, next))) {
                     next = i->second;
                 }

@@ -28,7 +28,7 @@
 %requires HttpServerUtil >= 1.17
 %requires WebSocketUtil >= 1.7
 %requires Util
-%requires AsyncSocketIo >= 3.8
+%requires AsyncSocketIo >= 3.10
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.12

@@ -199,6 +199,8 @@ module McpClient {
     @subsection McpClient_1_12 McpClient v1.12
     - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the
       original (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
+    - @ref McpClient::McpClient::close() "McpClient::close()" makes the new connection manager first: if this fails, the
+      client keeps the session, the open requests and the connections
 
     @subsection McpClient_1_11 McpClient v1.11
     - propagated \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE directly from streamable HTTP requests when

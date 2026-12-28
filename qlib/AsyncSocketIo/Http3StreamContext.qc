@@ -236,7 +236,7 @@ public class Http3StreamContext inherits AbstractStreamContext {
 
         @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
 
-        @since AsyncSocketIo 3.8
+        @since AsyncSocketIo 3.10
     */
     *bool isIdle(int since_us, int idle_us) {
         if (!uses_frame_state) {

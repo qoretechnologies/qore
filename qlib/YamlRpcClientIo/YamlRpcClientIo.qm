@@ -27,7 +27,7 @@
 %requires yaml
 %requires Util >= 3.13
 %requires Logger
-%requires HttpClientIo
+%requires HttpClientIo >= 1.8
 %requires(reexport) ConnectionProvider >= 3.2
 
 %modern
@@ -114,6 +114,8 @@ client.close();
     @subsection yamlrpcclientio_v1_6 YamlRpcClientIo v1.6
     - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the
       original (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
+    - @ref YamlRpcClientIo::YamlRpcClientIo::close() "YamlRpcClientIo::close()" leaves the client as it is if the
+      calling code may not close its connections or may not make new ones
 
     @subsection yamlrpcclientio_v1_5 YamlRpcClientIo v1.5
     - URLs in HTTP error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"

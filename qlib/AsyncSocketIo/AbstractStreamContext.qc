@@ -434,7 +434,7 @@ public class AbstractStreamContext {
         @return @ref True if the stream was idle for that time, also if it has ended, and always on a transport that
         does not know when its data arrives; @ref False if it was not; @ref nothing if this is not known yet
 
-        @since AsyncSocketIo 3.8
+        @since AsyncSocketIo 3.10
     */
     *bool isIdle(int since_us, int idle_us) {
         return True;

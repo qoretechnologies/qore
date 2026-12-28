@@ -1,0 +1,171 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - fork() and the threads of a pool of the parent process
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestSocketRecv.qm
+
+%exec-class ThreadPoolForkTest
+
+#! A pool that was created before fork() has no threads in the child: its use raises an exception there, and its
+#! deletion does not wait for them
+class ThreadPoolForkTest inherits QUnit::Test {
+    public {
+        #! a hang guard only, never a timing assertion
+        const Deadline = 60s;
+    }
+
+    constructor() : Test("ThreadPoolFork", "1.0", \ARGV) {
+        addTestCase("a pool of the parent in the child", \poolTest());
+        addTestCase("a pool with work in the child", \busyPoolTest());
+        addTestCase("a task creates the child", \workerTest());
+        set_return_value(main());
+    }
+
+    #! Runs code in a child, which sends the lines that the code returns, and returns them
+    private list<string> runChild(code<list<string>()> child) {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        if (!fork()) {
+            list<string> lines;
+            try {
+                lines = child();
+            } catch (hash<ExceptionInfo> ex) {
+                lines = ("child: " + ex.err + ": " + ex.desc,);
+            }
+            Socket s();
+            s.connect("127.0.0.1:" + port);
+            s.send(lines.join("\n"));
+            s.close();
+            exit(0);
+        }
+        *Socket s = listener.accept(Deadline);
+        assertTrue(exists s, "the child reports");
+        return TestSocketRecv::recv_until_close(s, Deadline).split("\n");
+    }
+
+    private static string getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    private static list<string> useInChild(ThreadPool tp) {
+        list<string> rv = (
+            "submit " + ThreadPoolForkTest::getError(sub () { tp.submit(sub () {}); }),
+            "stop " + ThreadPoolForkTest::getError(sub () { tp.stop(); }),
+            "stopWait " + ThreadPoolForkTest::getError(sub () { tp.stopWait(); }),
+            "cancel " + ThreadPoolForkTest::getError(sub () { tp.setTaskCancelCallback(sub (code t, auto d) {}); }),
+            "error " + ThreadPoolForkTest::getError(sub () {
+                tp.setTaskErrorCallback(bool sub (code t, auto d, hash<ExceptionInfo> ex) { return True; });
+            }),
+            sprintf("detach %y", tp.detachCurrentThread()),
+            sprintf("string %y", tp.toString() =~ /of the parent process$/),
+        );
+        # does not wait
+        delete tp;
+        rv += "deleted";
+        # a pool of the child works
+        ThreadPool own(2);
+        Queue q();
+        own.submit(sub () { q.push("own"); });
+        rv += q.get(Deadline);
+        own.stopWait();
+        return rv;
+    }
+
+    private checkChild(list<string> lines) {
+        assertEq(("submit THREADPOOL-ERROR", "stop THREADPOOL-ERROR", "stopWait THREADPOOL-ERROR",
+            "cancel THREADPOOL-ERROR", "error THREADPOOL-ERROR", "detach False", "string True", "deleted", "own"),
+            lines);
+    }
+
+    poolTest() {
+        ThreadPool tp(4, 1, 2);
+        Queue q();
+        tp.submit(sub () { q.push(1); });
+        assertEq(1, q.get(Deadline));
+        checkChild(runChild(list<string> sub () { return ThreadPoolForkTest::useInChild(tp); }));
+        # the pool of the parent goes on
+        tp.submit(sub () { q.push(2); });
+        assertEq(2, q.get(Deadline));
+        tp.stopWait();
+    }
+
+    workerTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        # a task creates the child process: its thread ends there with the task, and the child ends with it.  The
+        # child only writes to a pipe: a socket would start the library's I/O threads there, which end later
+        ThreadPool tp(2);
+        hash<PipeInfo> p = File::getPipe();
+        Queue q();
+        Counter hold(1);
+        # another worker is busy
+        tp.submit(sub () { hold.waitForZero(); });
+        tp.submit(sub () {
+            int pid = fork();
+            if (pid) {
+                q.push(pid);
+                return;
+            }
+            p.write.write("child\n");
+        });
+        int pid = q.get(Deadline);
+        # the end of the input comes when the child's writing end is closed, as it ends
+        p.write.close();
+        string out = "";
+        bool ended = False;
+        while (p.read.isDataAvailable(Deadline)) {
+            *string str = p.read.read(1);
+            if (!exists str) {
+                ended = True;
+                break;
+            }
+            out += str;
+        }
+        if (!ended) {
+            kill(pid, SIGKILL);
+        }
+        assertEq("child\n", out, "the task goes on in the child");
+        assertTrue(ended, "the child ends");
+        tp.submit(sub () { q.push("next"); });
+        assertEq("next", q.get(Deadline), "the worker goes on in the parent");
+        hold.dec();
+        tp.stopWait();
+    }
+
+    busyPoolTest() {
+        ThreadPool tp(1);
+        int cancelled = 0;
+        tp.setTaskCancelCallback(sub (code t, auto d) { ++cancelled; });
+        Counter started(1);
+        Counter hold(1);
+        tp.submit(sub () { started.dec(); hold.waitForZero(); });
+        started.waitForZero();
+        Queue q();
+        tp.submit(sub () { q.push("queued"); });
+        checkChild(runChild(list<string> sub () { return ThreadPoolForkTest::useInChild(tp); }));
+        hold.dec();
+        assertEq("queued", q.get(Deadline), "the queued task runs in the parent");
+        tp.stopWait();
+        assertEq(0, cancelled);
+        assertEq(0, q.size());
+    }
+}

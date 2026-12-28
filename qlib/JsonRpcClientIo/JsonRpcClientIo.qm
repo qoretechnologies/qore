@@ -27,7 +27,7 @@
 %requires json
 %requires Util >= 3.13
 %requires Logger
-%requires HttpClientIo
+%requires HttpClientIo >= 1.8
 %requires(reexport) ConnectionProvider >= 3.2
 
 %modern
@@ -114,6 +114,8 @@ client.close();
     @subsection jsonrpcclientio_v1_6 JsonRpcClientIo v1.6
     - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the
       original (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
+    - @ref JsonRpcClientIo::JsonRpcClientIo::close() "JsonRpcClientIo::close()" leaves the client as it is if the
+      calling code may not close its connections or may not make new ones
 
     @subsection jsonrpcclientio_v1_5 JsonRpcClientIo v1.5
     - responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module returns;

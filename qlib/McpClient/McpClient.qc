@@ -768,7 +768,7 @@ public class McpClient {
                 rethrow;
             }
         }
-        closeIntern(closer, False);
+        closeIntern(closer);
     }
 
     #! Returns the server URL
@@ -2085,21 +2085,21 @@ public class McpClient {
     /** The client can be initialized again after this call
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
-        manager, such as code that the client is lent to; the client is not changed then
+        manager, such as code that the client is lent to, or may not make a new one; the client is not changed then
     */
     close() {
         # first, so that a refusal changes nothing: the session is that of the code that owns the client (qore#9899)
         # the closure does not keep the manager, which the close() of another thread can replace meanwhile
         HttpClientIo::HttpClientConnectionManager current = mgr;
         code<nothing()> closer = current.getCloser();
-        closeIntern(closer, True);
+        closeIntern(closer, createConnectionManager());
     }
 
     #! Ends the session, closes the connections, and makes the client ready to be used again
     /** @param closer closes the connections of the manager; nothing if the calling code may not close them
-        @param reopen True if the client can be used again, False if it is destroyed
+        @param new_mgr the manager for the next requests; nothing if the client is destroyed
     */
-    private:internal closeIntern(*code<nothing()> closer, bool reopen) {
+    private:internal closeIntern(*code<nothing()> closer, *HttpClientIo::HttpClientConnectionManager new_mgr) {
         # Cancel any in-flight requests before closing connections
         cancelInflightRequests();
 
@@ -2143,12 +2143,11 @@ public class McpClient {
             on_exit endpoint_lck.unlock();
             sse_post_endpoint = NOTHING;
         }
+        if (new_mgr) {
+            mgr = new_mgr;
+        }
         if (closer) {
             closer();
-        }
-        if (reopen) {
-            # Recreate the manager so the client can be reused after close
-            mgr = createConnectionManager();
         }
 
         logDebug("MCP client closed");

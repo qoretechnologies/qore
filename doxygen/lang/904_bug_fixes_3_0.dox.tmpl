@@ -1153,6 +1153,9 @@
     - fixed heap corruption when threads used the process environment at the same time: %Qore serializes all its
       access to the environment, which binary modules can join with \c QoreEnvironmentReadLock and
       \c QoreEnvironmentValue
+    - a @ref Qore::Thread::ThreadPool "ThreadPool" that the parent process created raises \c THREADPOOL-ERROR in a child
+      process of @ref Qore::fork() "fork()", and its destructor returns at once; both could hang (see
+      @ref threadpool_fork "Child Processes")
     - fixed child processes of @ref Qore::fork() "fork()" hanging when other threads ran in the parent; binary modules
       register fork handlers for their own locks with \c qore_register_fork_handler(), and can make a child end with
       \c _exit() with \c qore_fork_child_exit_quickly()

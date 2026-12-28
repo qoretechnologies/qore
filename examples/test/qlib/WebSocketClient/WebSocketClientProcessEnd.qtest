@@ -1,0 +1,34 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# WebSocketClientProcessEnd.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+# test-exec-mode: children - each case is a process of its own, which ends while a client is released
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class WebSocketClientProcessEndTest
+
+public class WebSocketClientProcessEndTest inherits QUnit::Test {
+    constructor() : Test("WebSocketClientProcessEndTest", "1.0", \ARGV) {
+        addTestCase("released on the callback worker", \endTest(), "worker");
+        addTestCase("released in a task", \endTest(), "task");
+        addTestCase("not released", \endTest(), "open");
+        set_return_value(main());
+    }
+
+    #! the process ends without an error; one that does not end exceeds the time limit of the test
+    endTest(string kind) {
+        TmpFile err("process-end-", ".err");
+        int rc;
+        string out = backquote(sprintf("'%s' '%s/shared-threads-process-end.q' %s 2>'%s'",
+            TestInterpreter::qore_interpreter(), get_script_dir(), kind, err.path), \rc);
+        assertEq("", ReadOnlyFile::readTextFile(err.path) ?? "", "no error is reported");
+        assertEq("end\n", out);
+        assertEq(0, rc, "exit code");
+    }
+}
