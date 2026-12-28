@@ -244,7 +244,7 @@ public class SharedLoginTest inherits QUnit::Test {
 
         #! Methods for logins that make and change none
         const AnsweringMethods = ("canPingOAuth2Refresh", "getOAuth2Options", "isAuthTokenError",
-            "isTokenErrorResponse", "requiresOAuth2Token", "usingOAuth2");
+            "isTokenErrorResponse", "replaceRequestLogin", "requiresOAuth2Token", "usingOAuth2");
 
         #! gives a client a token
         const GiveCode = "%modern

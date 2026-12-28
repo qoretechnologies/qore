@@ -123,10 +123,14 @@ class OrgHandler inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{"code": 404};
         }
         string path = regex_subst(hdr.path, "^/+", "");
+        # a Bulk API request has the token in a header of its own, and an empty authorization header
+        *string auth = path =~ /^services\/async\// && !hdr.authorization.val() && hdr."x-sfdc-session".val()
+            ? "Bearer " + hdr."x-sfdc-session"
+            : hdr.authorization;
         AutoLock al(m);
         requests += {
             "path": path,
-            "authorization": hdr.authorization ?? "-",
+            "authorization": auth ?? "-",
             "body": body ? body.toString() : "",
         };
         cond.broadcast();
@@ -143,7 +147,7 @@ class OrgHandler inherits AbstractHttpRequestHandler {
                 "id": url + "/id/00Dxx0000001gPLEAY/005xx000001Sv6AAAS",
             }), {"Content-Type": MimeTypeJson});
         }
-        if (reject_all || hdr.authorization != "Bearer new-" + tokens) {
+        if (reject_all || auth != "Bearer new-" + tokens) {
             if (path == late_path) {
                 waitFor(bool sub () { return accepted > 0; });
             } else if (together) {
@@ -171,6 +175,16 @@ class AgedTokenClient inherits SalesforceRestClientIo {
         SalesforceRestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
         AutoWriteLock al(config_lock);
         token_timestamp = now_us() - RestClient::RestClient::MinimumTokenRefresh - 1s;
+    }
+}
+
+#! A client whose Bulk API requests have JSON bodies, for which no other module is needed
+class JsonBulkClient inherits SalesforceRestClient {
+    constructor(hash<auto> opts) : SalesforceRestClient(opts, True) {
+    }
+
+    setSerialization(string data = "auto") {
+        SalesforceRestClient::setSerialization(data == "rawxml" ? "json" : data);
     }
 }
 
@@ -273,6 +287,7 @@ class SalesforceExpiredTokenTest inherits QUnit::Test {
         addTestCase("requests at the same time", \togetherTest());
         addTestCase("a late rejection", \lateTest());
         addTestCase("a request with its own authorization header", \ownHeaderTest());
+        addTestCase("Bulk API requests", \bulkTest());
         addTestCase("isAuthTokenError()", \methodTest());
         set_return_value(main());
     }
@@ -749,48 +764,54 @@ class SalesforceExpiredTokenTest inherits QUnit::Test {
         foreach bool io in (False, True) {
             foreach hash<auto> i in (Expired.pairIterator()) {
                 string label = sprintf("%s, async: %y", i.key, io);
-                # the client's token is old: it is renewed, and the request is sent again with it
+                # the client's token is old, but the request has another one: the caller gets the answer
                 org.reset(i.value);
                 object rc = getClient(io);
-                assertEq({"ok": True}, request(rc, "POST", {"a": 1}, Own), label);
-                assertEq(("Bearer caller", "Bearer new-1"), org.getTokens(Path), label);
-                assertEq(1, org.getRefreshes(), label);
-
-                # the client's token was just issued: the rejection is raised, and the request is sent once
                 assertFails(i.value.code, rc, label, Own);
-                assertEq(("Bearer caller", "Bearer new-1", "Bearer caller"), org.getTokens(Path), label);
+                assertEq(("Bearer caller",), org.getTokens(Path), label);
+                assertEq(0, org.getRefreshes(), label);
+
+                # a request without such a header still gets a new token
+                assertEq({"ok": True}, request(rc, "POST", {"a": 1}), label);
                 assertEq(1, org.getRefreshes(), label);
+                assertEq("Bearer new-1", org.getTokens(Path).last(), label);
             }
         }
+    }
 
-        # requests that are rejected together get one new token: the first one is sent again with it.  The header of the
-        # other one does not tell that the token was replaced: it is sent again if it waited for the renewal, and its
-        # rejection is raised if the renewal had ended before, as the token was just issued then
-        foreach hash<auto> i in (Expired.pairIterator()) {
-            org.reset(i.value);
-            org.setTogether(2);
-            SalesforceRestClientIo rc = getClient(True);
-            Queue results();
-            for (int n = 0; n < 2; ++n) {
-                background sub () {
-                    try {
-                        results.push(request(rc, "GET", NOTHING, Own));
-                    } catch (hash<ExceptionInfo> ex) {
-                        results.push(ex.err + ": " + ex.desc);
+    #! The client gives these requests its login itself, and an empty authorization header
+    bulkTest() {
+        const string BulkPath = "services/async/60.0/job";
+        # the headers that a caller gives are replaced
+        foreach auto hdr in ((NOTHING, {"Authorization": "Bearer caller", "x-sfdc-session": "caller"})) {
+            foreach bool batch in (False, True) {
+                string label = sprintf("batch: %y headers: %y", batch, hdr);
+                org.reset(Expired."401");
+                JsonBulkClient rc(getOptions());
+                rc.processApis(Apis);
+                rc.setVerifyApi();
+                string path = BulkPath + (batch ? "/j1/batch" : "");
+                code send = sub () {
+                    if (batch) {
+                        assertEq({"ok": True}, rc.bulkJobAddBatch("j1", "a,b\n1,2\n", BulkJobCsv, NOTHING, hdr).body,
+                            label);
+                    } else {
+                        assertEq({"ok": True}, rc.bulkGet("job", NOTHING, NOTHING, hdr).body, label);
                     }
-                }();
+                };
+                send();
+                assertEq(("Bearer old", "Bearer new-1"), org.getTokens(path), label);
+                assertEq(1, org.getRefreshes(), label);
+                # the next requests use the new login
+                send();
+                assertEq("Bearer new-1", org.getTokens(path).last(), label);
+                assertEq({"ok": True}, request(rc, "POST", {"a": 1}), label);
+                assertEq(1, org.getRefreshes(), label);
+                # the rule for other requests is as before
+                org.reset(Expired."401");
+                assertFails(401, rc, label, {"Authorization": ""});
+                assertEq(0, org.getRefreshes(), label);
             }
-            int ok = 0;
-            for (int n = 0; n < 2; ++n) {
-                auto result = results.get(30s);
-                if (result === {"ok": True}) {
-                    ++ok;
-                } else {
-                    assertRegex("^REST-RESPONSE-ERROR: HTTP " + i.value.code + " ", result, i.key);
-                }
-            }
-            assertGt(0, ok, i.key);
-            assertEq(1, org.getRefreshes(), i.key);
         }
     }
 

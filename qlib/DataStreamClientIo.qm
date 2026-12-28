@@ -28,9 +28,9 @@
 %requires Util >= 3.0
 %requires DataStreamUtil >= 1.14
 %requires HttpUtil >= 1.7
-%requires RestClientIo >= 1.34
+%requires RestClientIo >= 1.40
 %requires HttpClientIo >= 1.22
-%requires RestClient >= 2.51
+%requires RestClient >= 2.55
 %requires ConnectionProvider >= 3.10
 %requires yaml
 %requires json
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.21";
+    version = "1.22";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -160,6 +160,10 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_22 DataStreamClientIo v1.22
+    - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
+      the caller (see @ref restclient_caller_authentication)
 
     @subsection datastreamclientio_v1_21 DataStreamClientIo v1.21
     - an error that the server reports with a text that has not the form of an error code raises
@@ -598,7 +602,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         add_note = refused && isRefusedResponse(raw);
 
         # the token was rejected: retry for OAuth2
-        if ((!refused || refused.same_origin) && canRenewToken(raw, hdr)) {
+        if (!prepared.request_context.authentication_given && (!refused || refused.same_origin)
+                && canRenewToken(raw, hdr)) {
             try {
                 refreshTokenForRequest(hdr);
             } catch () {

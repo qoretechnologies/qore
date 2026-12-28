@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.54";
+    version = "2.55";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -476,9 +476,34 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - \c request-serialization: the type of message serialization in the request; see
       @ref RestClient::RestClient::DataSerializationOptions for possible values when used with the null REST schema validator
 
+    @subsection restclient_caller_authentication Requests with Authentication of the Caller
+
+    A request whose caller gives the \c Authorization header, or the header in which the client sends its token (the
+    \c token_api_key_header option), is sent as the caller wrote it, and its answer, also one with status 401, is the
+    caller's: the client does not renew its token for the request, repeats it with no login of its own, and answers no
+    \c Basic, \c Digest or \c Negotiate challenge with its credentials.  The spelling of the header's name does not
+    matter, and a header with the value @ref nothing counts too: the request is then sent without a login.  A client
+    that has no login yet still logs in before its first request, as its URL can come with the login.
+
+    @code{.py}
+# with a token of another user: a 401 response is raised as an exception, and the client keeps its own token
+hash<auto> info;
+auto profile = rest.get("/profile", NOTHING, \info, {"Authorization": "Bearer " + user_token}).body;
+# without a login
+auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).body;
+    @endcode
+
+    This applies to blocking requests, poll operations, signed requests, pings with the \c ping_headers option and the
+    streams of @ref restclientiointro "RestClientIo" and its subclasses alike.
+
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_55 RestClient v2.55
+    - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
+      the caller, without a new token and without a second request with the login of the client; to have the token
+      renewed, leave the header to the client (see @ref restclient_caller_authentication)
 
     @section restclientv2_54 RestClient v2.54
     - clients that have the same OAuth2 login share its renewals: a client and its copies for the same origin, and the
@@ -577,7 +602,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       different spellings could send both values
       (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
     - after a 401 response and an OAuth2 refresh, a synchronous request replaces the caller's \c Authorization header with
-      the refreshed value regardless of its spelling, as @ref restclientiointro "RestClientIo" already does
+      the refreshed value regardless of its spelling, as @ref restclientiointro "RestClientIo" already does (such a
+      request is not repeated anymore since %RestClient 2.55)
 
     @section restclientv2_42 RestClient v2.42
     - OAuth2 token responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json
@@ -4165,6 +4191,15 @@ public hashdecl RestRequestContext {
         @since RestClient 2.51
     */
     bool redirected = False;
+
+    #! @ref True if the caller gave the authentication header, @ref False if not; no value before the first attempt
+    /** Set like \c content_encoding_given, and with the same rule for subclasses; a header with the value @ref nothing
+        counts as given here, as it takes the login of the client out of the request.  Such a request is sent as the
+        caller wrote it, and is not repeated with a login of the client (see @ref restclient_caller_authentication).
+
+        @since RestClient 2.55
+    */
+    *bool authentication_given;
 }
 
 #! What a client does with a request that was answered with a redirect whose target refuses the authentication
@@ -7482,6 +7517,26 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Replaces default headers
     abstract replaceDefaultHeaders(*hash<auto> hdr);
 
+    #! Returns @ref True if the headers of a request decide its authentication, whatever login the client has
+    /** @param hdr the headers that the caller gave for the request
+        @param token_header the name of the header in which the client sends its token, if not \c Authorization
+
+        @return @ref True if one of these headers is given, in any letter case and with any value, also @ref nothing,
+        which leaves the header of the client out of the request; see @ref restclient_caller_authentication
+
+        @since RestClient 2.55
+    */
+    static bool hasAuthenticationHeader(*hash<auto> hdr, *string token_header) {
+        *string token_name = token_header.val() ? token_header.lwr() : NOTHING;
+        foreach string name in (keys hdr) {
+            string key = name.lwr();
+            if (key == "authorization" || key === token_name) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Combines a client's default headers with the headers of one request
     /** @param defaults the client's default headers
         @param hdr the request headers, including any set to \c NOTHING to omit a default
@@ -9731,8 +9786,8 @@ rest.addDefaultHeaders({"Accept-Encoding": "compress"});
         Setting a request header to \c NOTHING omits the corresponding default regardless of letter case
         (since %RestClient 2.40). The defaults of later requests are unchanged.
 
-        @par Limits
-        If the client repeats a request after refreshing a token, it adds \c Authorization again even if omitted.
+        A request whose \c Authorization header is given or omitted in this way is not repeated with a login of the
+        client (since %RestClient 2.55; see @ref restclient_caller_authentication).
 
         @see @ref RestClient::RestClient::getDefaultHeaders() "RestClient::getDefaultHeaders()"
 
@@ -10661,6 +10716,7 @@ hash<auto> ans = rest.del("/orders/1");
         }
         hash<auto> info = {};
         checkLogin(\info);
+        bool own_auth = hasOwnAuthentication(hdr);
         string raw_path = getRequestTargetPath(target);
         string encoded_path = encodeRequestTargetPath(raw_path);
         if (raw) {
@@ -10674,7 +10730,9 @@ hash<auto> ans = rest.del("/orders/1");
             info += {"request-body": body, "request-serialization": ds};
         }
         *auto negotiate_context;
-        addPollPreemptiveNegotiateHeader(\hdr, \negotiate_context);
+        if (!own_auth) {
+            addPollPreemptiveNegotiateHeader(\hdr, \negotiate_context);
+        }
         {
             push rest_client_pre_encoded_target_stack, {
                 "obj": get_object_unique_hash(self),
@@ -10684,7 +10742,20 @@ hash<auto> ans = rest.del("/orders/1");
             on_exit pop rest_client_pre_encoded_target_stack;
             prepareAsyncSend(method, encoded_path, body, \hdr);
         }
-        return new RestRequestPollOperation(self, method, encoded_path, body, hdr, True, info, negotiate_context, True);
+        return new RestRequestPollOperation(self, method, encoded_path, body, hdr, True, info, negotiate_context, True,
+            own_auth);
+    }
+
+    #! Returns the headers of a refused request with the current login of the client
+    /** Called before a request is sent again with a new token.  A subclass that sends its token in another header
+        overrides this method.
+
+        @param hdr the headers of the refused request, which had the login of the client
+
+        @since %RestClient 2.55
+    */
+    hash<auto> replaceRequestLogin(hash<auto> hdr) {
+        return AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": getDefaultHeaders().Authorization});
     }
 
     #! Sets the URL of the client
@@ -13703,12 +13774,26 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
     #! Gives a request the current login of the client
     private:internal hash<auto> useCurrentLogin(hash<auto> hdr) {
-        *string auth = headers.Authorization;
         string id = get_object_unique_hash(self);
         if (rest_client_logins{id}) {
-            rest_client_logins{id}.auth = auth ?? "";
+            rest_client_logins{id}.auth = headers.Authorization ?? "";
         }
-        return AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": auth});
+        return replaceRequestLogin(hdr);
+    }
+
+    #! Returns @ref True if the headers given for a request decide its authentication
+    /** A subclass that sends its token in another header, or that gives a request its own login itself, overrides this
+        method.
+
+        @param hdr the headers given for the request
+
+        @return @ref True if the request is sent as it is written, with no new token and no second request; see
+        @ref restclient_caller_authentication
+
+        @since %RestClient 2.55
+    */
+    bool hasOwnAuthentication(*hash<auto> hdr) {
+        return AbstractRestClient::hasAuthenticationHeader(hdr, token_api_key_header);
     }
 
     #! Returns @ref True if a refused request is to be sent again with another token
@@ -15868,7 +15953,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             : headers;
         hash<auto> rv = AbstractRestClient::mergeRequestHeaders(client_headers, hdr);
         if (rest_client_logins{id}) {
-            if (client_headers.Authorization.val() && !(hdr && (select keys hdr, $1.lwr() == "authorization"))) {
+            bool given = hasOwnAuthentication(hdr);
+            rest_client_logins{id}.given = given;
+            if (client_headers.Authorization.val() && !given) {
                 rest_client_logins{id}.auth = client_headers.Authorization;
             } else {
                 rest_client_logins{id}.auth = "";
@@ -16179,8 +16266,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         hash<auto> h;
 
-        bool retry = !no_auth_retry;
-        bool negotiate_retry = !no_auth_retry;
+        # a request with authentication of the caller's own is sent as written, and its answer is the caller's
+        bool own_auth = rest_client_logins{get_object_unique_hash(self)}.given ?? False;
+        bool retry = !no_auth_retry && !own_auth;
+        bool negotiate_retry = retry;
         *auto negotiate_context;
         *string pre_encoded_path = getActivePreEncodedTarget(path);
         string orig_path = pre_encoded_path ?? path;
@@ -16247,7 +16336,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         pop rest_client_pre_encoded_target_stack;
                     }
                 }
-                maybeAddPreemptiveNegotiateHeader(\hdr, \negotiate_context);
+                if (!own_auth) {
+                    maybeAddPreemptiveNegotiateHeader(\hdr, \negotiate_context);
+                }
                 if (signer && shdr.val()) {
                     # the signature authenticates the request to its origin
                     HTTPClient::addSensitiveHeaders(shdr);
@@ -16447,6 +16538,7 @@ hash<auto> result = f.get();
         hash<auto> info = {};
         checkLogin(\info);
         # Phase 1: Prepare (synchronous — runs all subclass hooks)
+        bool own_auth = hasOwnAuthentication(hdr);
         *hash<auto> outer_login = getLoginRecord();
         on_exit restoreLoginRecord(outer_login);
         prepareMsg(m, path, \body, \hdr);
@@ -16461,14 +16553,16 @@ hash<auto> result = f.get();
         preparePath(\path);
 
         *auto negotiate_context;
-        addPollPreemptiveNegotiateHeader(\hdr, \negotiate_context);
+        if (!own_auth) {
+            addPollPreemptiveNegotiateHeader(\hdr, \negotiate_context);
+        }
 
         # allow subclasses to sign / modify the request
         prepareAsyncSend(m, path, body, \hdr);
 
         # Phase 2: Create poll operation
         return new RestRequestPollOperation(self, m, path, body, hdr, decode_errors,
-            info, negotiate_context);
+            info, negotiate_context, False, own_auth);
     }
 
     #! Starts an async GET request
@@ -19756,6 +19850,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
     private:internal {
         #! The logger of the ping
         *LoggerInterface ping_logger;
+
+        #! If the \c ping_headers option has the authentication of the ping, which no login of the client replaces
+        bool own_auth = False;
     }
 
     #! Creates the poller with the REST client and option hash
@@ -19788,6 +19885,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
         }
         body = method != "GET" ? real_opts.ping_body : NOTHING;
         headers += real_opts.ping_headers;
+        own_auth = rc.hasOwnAuthentication(real_opts.ping_headers);
 
         # the connection's logger itself, which RestClient::getLogger() gives restricted code only in a
         # RestrictedLogger
@@ -19815,7 +19913,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
             poller = FileLocationHandler::getIoPollerForLocation(real_opts.swagger);
         } else if (rc.requiresOAuth2Token()) {
             doStartGetToken();
-        } else if (rc.requiresRefresh()) {
+        } else if (!own_auth && rc.requiresRefresh()) {
             doStartRefresh();
         } else {
             doStartPing();
@@ -19898,7 +19996,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
                     mask_diagnostic_url(rc.getValidator().getTargetUrl() ?? ""));
                 if (rc.requiresOAuth2Token()) {
                     doStartGetToken();
-                } else if (rc.requiresRefresh()) {
+                } else if (!own_auth && rc.requiresRefresh()) {
                     doStartRefresh();
                 } else {
                     doStartPing();
@@ -19918,7 +20016,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
                     mask_diagnostic_url(rc.getValidator().getTargetUrl() ?? ""));
                 if (rc.requiresOAuth2Token()) {
                     doStartGetToken();
-                } else if (rc.requiresRefresh()) {
+                } else if (!own_auth && rc.requiresRefresh()) {
                     doStartRefresh();
                 } else {
                     doStartPing();
@@ -19991,7 +20089,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
                 hash<auto> resp = poller.getOutput();
                 string body = RestClient::getPollResponseBodyText(resp, rc.getAssumedEncoding());
                 bool oauth2_token = rc.getToken() && rc.usingOAuth2();
-                bool check_auth = oauth2_token && real_opts.oauth2_auto_refresh
+                bool check_auth = oauth2_token && !own_auth && real_opts.oauth2_auto_refresh
                     && (real_opts.oauth2_refresh_token || real_opts.custom_token_auth) && !in_refresh;
                 if (check_auth && rc.isAuthTokenError(resp."code",
                         resp.info."response-headers", False, resp.info."body-content-type", body)) {
@@ -20262,9 +20360,12 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         @param info the info hash from the prepare phase
         @param negotiate_context optional SPNEGO context from request preparation
         @param pre_encoded_target @ref True when \a path was normalized for explicit-target dispatch
+        @param authentication_given @ref True if the caller gave the authentication header of the request, which is
+        then not repeated with a login of the client (see @ref restclient_caller_authentication; since %RestClient 2.55)
     */
     constructor(RestClient rc, string method, string path, *data body, hash<auto> hdr,
-            bool decode_errors, hash<auto> info, *auto negotiate_context, bool pre_encoded_target = False) {
+            bool decode_errors, hash<auto> info, *auto negotiate_context, bool pre_encoded_target = False,
+            bool authentication_given = False) {
         self.rc = rc;
         self.method = method;
         self.path = path;
@@ -20274,9 +20375,10 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         self.info = info;
         self.negotiate_context = negotiate_context;
         self.pre_encoded_target = pre_encoded_target;
+        auth_refreshed = negotiate_retried = authentication_given;
 
         # check if OAuth2 token refresh is needed before sending
-        if (rc.requiresRefresh()) {
+        if (!authentication_given && rc.requiresRefresh()) {
             rc.detail("RestRequestPollOperation: token in expiry window; refreshing before request");
             doStartAuthRefresh();
         } else {
@@ -20349,8 +20451,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                         resp."code", resp.info."response-uri");
                 }
                 # update authorization header from new token
-                hdr = AbstractRestClient::mergeRequestHeaders(hdr,
-                    {"Authorization": rc.getDefaultHeaders().Authorization});
+                hdr = rc.replaceRequestLogin(hdr);
                 if (refused.repeat) {
                     # the client can have a URL of another origin with the new token
                     if (rc.isClientOrigin(refused.url)) {

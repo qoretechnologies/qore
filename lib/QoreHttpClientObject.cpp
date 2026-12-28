@@ -5563,19 +5563,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
 
         // the credentials configured on the client belong to the origin of its URL and are sent only there
         if (!cred_conn.username.empty() && !suppress_configured_origin_headers) {
-            // check for "Authorization" header
-            bool auth_found = false;
-            if (headers) {
-                ConstHashIterator hi(headers);
-                while (hi.next()) {
-                    if (!qore_ascii_strcasecmp(hi.getKey(), "Authorization")) {
-                        auth_found = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!auth_found) {
+            if (!hasAuthorizationHeader(headers)) {
                 QoreString tmp;
                 tmp.sprintf("%s:%s", cred_conn.username.c_str(), cred_conn.password.c_str());
                 QoreStringNode* auth_str = new QoreStringNode("Basic ");
@@ -6016,6 +6004,19 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         return hdr;
     }
 
+    //! Returns true if the headers given for a request have an \c Authorization header, whatever its value
+    DLLLOCAL static bool hasAuthorizationHeader(const QoreHashNode* headers) {
+        if (headers) {
+            ConstHashIterator hi(headers);
+            while (hi.next()) {
+                if (!qore_ascii_strcasecmp(hi.getKey(), "Authorization")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     //! Attempt to compute an auth response for a 401/407 challenge
     /** @param code HTTP status code (401 or 407)
         @param ans response hash with headers
@@ -6028,13 +6029,15 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         @param proxy_conn the request's copy of the client's proxy URL, which its connection manager connects
         through: its credentials answer a 407 challenge, never the client's current ones, which another thread can
         change meanwhile (qore#9509)
+        @param headers the headers that the caller gave for the request: a 401 challenge to a request whose
+        \c Authorization header the caller gave, also without a value, is not answered with the client's credentials
         @param nh request headers (will be modified to add auth header)
         @param xsink exception sink
         @return true if an auth header was computed and the request should be retried
     */
     bool tryAuthChallenge(int code, QoreHashNode& ans, const char* meth,
             const char* mpath, const con_info& req_conn, const con_info& client_conn, const con_info& proxy_conn,
-            QoreHashNode* nh, ExceptionSink* xsink) {
+            const QoreHashNode* headers, QoreHashNode* nh, ExceptionSink* xsink) {
 #ifdef DEBUG
         if (code == 407) {
             debugSetProxyUrlAt(QoreHttpClientDrainDebug::PROXY_POINT_AUTH_CHALLENGE);
@@ -6044,7 +6047,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         const char* auth_hdr = (code == 401) ? "Authorization" : "Proxy-Authorization";
         const con_info& creds = (code == 401) ? client_conn : proxy_conn;
 
-        if (creds.username.empty()) {
+        if (creds.username.empty() || (code == 401 && hasAuthorizationHeader(headers))) {
             return false;
         }
 
@@ -9497,7 +9500,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         if (!auth_retried && !client_snapshot.error_passthru
                                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
                             if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
-                                    client_snapshot.proxy, *nh, xsink)) {
+                                    client_snapshot.proxy, headers, *nh, xsink)) {
                                 if (*xsink) {
                                     channel->close();
                                     return nullptr;
@@ -10021,7 +10024,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     if (!auth_retried && !client_snapshot.error_passthru
                             && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
                         if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
-                                client_snapshot.proxy, *nh, xsink)) {
+                                client_snapshot.proxy, headers, *nh, xsink)) {
                             if (*xsink) {
                                 channel->close();
                                 return nullptr;
@@ -10551,7 +10554,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         if (!auth_retried && !client_snapshot.error_passthru
                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
             if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
-                client_snapshot.proxy, *nh, xsink)) {
+                client_snapshot.proxy, headers, *nh, xsink)) {
                 if (*xsink) {
                     return nullptr;
                 }

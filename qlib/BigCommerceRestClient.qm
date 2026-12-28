@@ -35,13 +35,13 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.53
+%requires(reexport) RestClient >= 2.55
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
 %requires Util >= 3.10
 
 module BigCommerceRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "User module for calling BigCommerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -100,6 +100,11 @@ printf("Product count: %d\n", result.body.data.product_count);
     @endcode
 
     @section bigcommercerestclientrelnotes Release Notes
+
+    @subsection bigcommercerestclientv1_6 BigCommerceRestClient v1.6
+    - a request whose caller gives its authentication header is sent as written, without a new token and a second
+      request (see @ref restclient_caller_authentication)
+    - a request of a synchronous client that was refused is sent again with the new token; it was sent with the old one
 
     @subsection bigcommercerestclientv1_5 BigCommerceRestClient v1.5
     - the store of a login whose thread was stopped is set when the next request completes the login (see
@@ -394,6 +399,20 @@ BigCommerceRestClient bc({
         }
 
         return rv;
+    }
+
+    #! Returns @ref True if the headers given for a request decide its authentication
+    /** @since %BigCommerceRestClient 1.6
+    */
+    bool hasOwnAuthentication(*hash<auto> hdr) {
+        return AbstractRestClient::hasAuthenticationHeader(hdr, "X-Auth-Token");
+    }
+
+    #! Returns the headers of a refused request with the current token in the \c X-Auth-Token header
+    /** @since %BigCommerceRestClient 1.6
+    */
+    hash<auto> replaceRequestLogin(hash<auto> hdr) {
+        return AbstractRestClient::mergeRequestHeaders(hdr, {"X-Auth-Token": getDefaultHeaders()."X-Auth-Token"});
     }
 
     #! Performs OAuth2 authentication and sets the store from the token response, if any

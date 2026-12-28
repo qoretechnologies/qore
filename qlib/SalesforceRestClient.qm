@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.53
+%requires(reexport) RestClient >= 2.55
 %requires(reexport) RestClientIo >= 1.37
 %requires(reexport) ConnectionProvider >= 3.19
 
@@ -43,7 +43,7 @@
 %requires Logger >= 1.8
 
 module SalesforceRestClient {
-    version = "2.15";
+    version = "2.16";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,6 +170,11 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_16 SalesforceRestClient v2.16
+    - a request whose caller gives its authentication header is sent as written, without a new token and a second
+      request (see @ref restclient_caller_authentication)
+    - a Bulk API request that was refused is sent again with the new token; it was sent with the old one
 
     @subsection salesforcerestclientv2_15 SalesforceRestClient v2.15
     - a login whose thread was stopped after the server had answered is completed by the next request (see
@@ -364,6 +369,10 @@ rc.bulkJobClose(h.id);
 public namespace SalesforceRestClient {
 #! The unique hash of the client that sets the API with a token that was just issued to it in the current thread, if any
 thread_local *string salesforce_login_client;
+
+# the clients whose Bulk API request this thread sends: such a request has the login of the client in a header of its
+# own
+thread_local hash<string, bool> salesforce_bulk_requests;
 
 #! Checks a URL that an OAuth2 login response gives
 /** The URL must have the \c https scheme (or \c http, if the token URL has it), a host name or an IPv4 address, and
@@ -1117,6 +1126,8 @@ hash<auto> ans = rest.doBulkRequest("POST", "job", job);
             "Authorization": "",
         });
 
+        bool outer = startBulkRequest();
+        on_exit endBulkRequest(outer);
         return RestClient::doRequest(m, path, body, \info, decode_errors, hdr);
     }
 
@@ -1345,6 +1356,8 @@ printf("batch ID: %y batch state: %y\n", h.id, h.state);
         string path = sprintf("job/" + jobid + "/batch");
         preparePath(\path);
 
+        bool outer = startBulkRequest();
+        on_exit endBulkRequest(outer);
         return sendAndDecodeResponse(batch_data, "POST", path, hdr, \info, True);
     }
 
@@ -1663,6 +1676,42 @@ sfrest.logout();
             addDefaultHeaders({"Accept": SalesforceRestClientBase::JsonAcceptHeader});
         } else {
             delete headers.Accept;
+        }
+    }
+
+    #! Returns @ref True if the headers given for a request decide its authentication
+    /** @since %SalesforceRestClient 2.16
+    */
+    bool hasOwnAuthentication(*hash<auto> hdr) {
+        return !isBulkRequest(hdr) && RestClient::hasOwnAuthentication(hdr);
+    }
+
+    #! Returns the headers of a refused request with the current login of the client
+    /** @since %SalesforceRestClient 2.16
+    */
+    hash<auto> replaceRequestLogin(hash<auto> hdr) {
+        return isBulkRequest(hdr)
+            ? AbstractRestClient::mergeRequestHeaders(hdr, {"X-SFDC-Session": token})
+            : RestClient::replaceRequestLogin(hdr);
+    }
+
+    #! Returns @ref True if the headers are those of a Bulk API request that this thread sends with the client's login
+    private:internal bool isBulkRequest(*hash<auto> hdr) {
+        return hdr."X-SFDC-Session".val() && salesforce_bulk_requests{get_object_unique_hash(self)};
+    }
+
+    #! Marks the Bulk API request of this thread; returns the previous state
+    private:internal bool startBulkRequest() {
+        string id = get_object_unique_hash(self);
+        bool rv = salesforce_bulk_requests{id} ?? False;
+        salesforce_bulk_requests{id} = True;
+        return rv;
+    }
+
+    #! Restores the state before a Bulk API request
+    private:internal endBulkRequest(bool outer) {
+        if (!outer) {
+            remove salesforce_bulk_requests{get_object_unique_hash(self)};
         }
     }
 

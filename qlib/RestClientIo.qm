@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.54
+%requires(reexport) RestClient >= 2.55
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.42
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.39";
+    version = "1.40";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -173,6 +173,9 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
     - Asynchronous requests and poll operations renew a refused login too (see @ref restclientio_async_renewal)
     - Configurable basic auth for token requests
 
+    A request whose caller gives or omits the authentication header itself is sent as written, and its answer is the
+    caller's, also with status 401 (see @ref restclient_caller_authentication).
+
     The \c update_options constructor callback receives changed token options after initial login
     and renewal, including when no token was previously configured. The payload contains \c token,
     \c token_type, and \c oauth2_refresh_token only when those values change, plus
@@ -270,6 +273,7 @@ resp = rc.restGet("/api/data");
 
     The caller renews the login in the following cases:
     - requests that were started with \c skip_ensure_token, for callers that look after the token themselves
+    - requests with an authentication header of the caller (see @ref restclient_caller_authentication)
     - event streams (@ref RestClientIo::RestClientIo::restSseReader() "restSseReader()", for example): the login is
       renewed before the request if it has expired, but not when the server refuses the request
     - an answer that reports the refusal only in the body of a successful response
@@ -277,6 +281,11 @@ resp = rc.restGet("/api/data");
       asynchronous requests, no other thread sends a request to another origin for such code
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_40 Version 1.40
+    - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
+      the caller, without a new token and without a second request with the login of the client; to have the token
+      renewed, leave the header to the client (see @ref restclient_caller_authentication)
 
     @subsection restclientio_v1_39 Version 1.39
     - asynchronous requests and poll operations renew a login that the server refuses, and are sent again: before, they
@@ -3442,9 +3451,9 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         /** The token request is a part of the request that it is made for, and goes to a server that the options of the
             client name
         */
-        private:internal ensureRequestToken() {
+        private:internal ensureRequestToken(*hash<auto> hdr) {
             HttpClientIo::HttpClientOwnerIdentity::callLimited(
-                getRequestStarterIntern(RestClientIoStreamMaker::get(), self, False), sub () { ensureToken(); });
+                getRequestStarterIntern(RestClientIoStreamMaker::get(), self, False), sub () { ensureTokenFor(hdr); });
         }
 
         #! Shares the internally created manager's lifetime owner with a copied client
@@ -4211,7 +4220,7 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
-            ensureToken();
+            ensureTokenFor(hdr);
             # the thread can be in a request of its own with this client
             enterRequestLogin();
             on_exit leaveRequestLogin();
@@ -4257,6 +4266,7 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                         path, deadline);
                     *hash<auto> response = response_start.response;
                     if (!redirected && !negotiate_retried && response && response.status_code == 401
+                            && !request_context.authentication_given
                             && tryNegotiateAuthRetry(response.headers ?? {}, \hdr,
                                 \negotiate_context)) {
                         negotiate_retried = True;
@@ -4481,8 +4491,9 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             the stream is read, so that a body of any size can be processed without being held in memory.
 
             The request is made as with @ref restDoRawRequestWithOptions(): redirects are followed, authentication
-            challenges are answered, and a refused token is renewed once, before the method returns.  A client that
-            signs its requests signs this one too.  A response with an error status raises an exception unless
+            challenges are answered, and a refused token is renewed once, before the method returns, unless the caller
+            gave the authentication header (see @ref restclient_caller_authentication).  A client that signs its
+            requests signs this one too.  A response with an error status raises an exception unless
             \c error_passthru is set.
 
             @par Example
@@ -5180,11 +5191,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow $1.err, RestClient::RedirectedRequest::addNote($1.desc, refused), $1.arg;
                 }
             }
-            ensureToken();
+            ensureTokenFor(hdr);
 
             # 1. Snapshot config state and serialize body (or skip serialization for raw)
             hash<auto> prepared = prepareRequestAttempt(method, \path, body, \hdr, raw, request_context, keep_stream);
             request_context = prepared.request_context;
+            # a request with authentication of the caller's own is not repeated: the answer is the caller's
+            bool own_auth = request_context.authentication_given ?? False;
             *auto negotiate_context = prepared.negotiate_context;
 
             log(LoggerLevel::DEBUG, "%s() %s %s%s", raw ? "restDoRawRequest" : "restDoRequest",
@@ -5225,14 +5238,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             add_note = refused && isRefusedResponse(raw_resp);
 
             # 3. If 401 and Negotiate is configured, run one SPNEGO challenge retry
-            if (raw_resp.status_code == 401 && (!refused || refused.repeat)
+            if (!own_auth && raw_resp.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw_resp.headers, \hdr, \negotiate_context)) {
                 raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
                     False, req_opts, NOTHING, NOTHING, keep_stream);
             }
 
             # 3b. If 401 and the client has a user name and password, answer a Basic or Digest challenge once
-            if (raw_resp.status_code == 401 && (!refused || refused.repeat)
+            if (!own_auth && raw_resp.status_code == 401 && (!refused || refused.repeat)
                     && tryHttpAuthRetry(raw_resp.headers, \hdr)) {
                 raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
                     False, req_opts, NOTHING, NOTHING, keep_stream);
@@ -5240,10 +5253,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             # 4. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
             # a subclass can decide by the body of the response if the token was rejected
-            if (keep_stream && raw_resp.status_code >= 300 && (canRetryAuth() || canUseNewLogin(hdr))) {
+            if (!own_auth && keep_stream && raw_resp.status_code >= 300 && (canRetryAuth() || canUseNewLogin(hdr))) {
                 loadStreamedErrorBody(\raw_resp);
             }
-            if ((!refused || refused.same_origin) && canRenewToken(raw_resp - "body_stream", hdr)) {
+            if (!own_auth && (!refused || refused.same_origin) && canRenewToken(raw_resp - "body_stream", hdr)) {
                 try {
                     refreshTokenForRequest(hdr);
                 } catch () {
@@ -5288,7 +5301,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # payload when the token has expired; refresh and retry once
             if (isBodyAuthError(resp)) {
                 bool repeat = !refused || refused.repeat;
-                if ((!refused || refused.same_origin)
+                if (!own_auth && (!refused || refused.same_origin)
                         && (canRetryAuth() || canUseNewLogin(hdr))) {
                     try {
                         refreshTokenForRequest(hdr);
@@ -6488,7 +6501,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
             }
             if (!skip_ensure_token) {
-                ensureRequestToken();
+                ensureRequestToken(hdr);
             }
 
             Promise p();
@@ -6924,7 +6937,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_exit leaveRequestOptions(entered);
 
             if (!skip_ensure_token) {
-                ensureRequestToken();
+                ensureRequestToken(hdr);
             }
 
             if (!request_context && call_opts) {
@@ -7980,13 +7993,15 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 rethrow safe.err, safe.desc, safe.arg;
             }
             *hash<RestClient::RestRequestContext> request_context;
-            ensureToken();
+            ensureTokenFor(hdr);
 
             # 1. Snapshot config state and serialize body
             hash<auto> prepared = prepareRequest(method, \path, body, \hdr, request_context);
             # the name of the signed header stays in the context of the prepared request for each attempt
             prepared.request_context.signer_header = shdr;
             request_context = prepared.request_context;
+            # a request with authentication of the caller's own is not repeated: the answer is the caller's
+            bool own_auth = request_context.authentication_given ?? False;
             *auto negotiate_context = prepared.negotiate_context;
 
             # 2. Call signer with request context
@@ -8005,7 +8020,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             add_note = refused && isRefusedResponse(raw);
 
             # 4. If 401 and Negotiate is configured, run one SPNEGO challenge retry
-            if (raw.status_code == 401 && (!refused || refused.repeat)
+            if (!own_auth && raw.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw.headers, \hdr, \negotiate_context)) {
                 raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
                     getCookieRequestOptions(shdr), shdr, signer);
@@ -8013,7 +8028,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
 
             # 5. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
-            if ((!refused || refused.same_origin) && canRenewToken(raw, hdr)) {
+            if (!own_auth && (!refused || refused.same_origin) && canRenewToken(raw, hdr)) {
                 try {
                     refreshTokenForRequest(hdr);
                 } catch () {
@@ -8045,7 +8060,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # 7. Body-level auth error retry (see restDoRequest)
             if (isBodyAuthError(resp)) {
                 bool repeat = !refused || refused.repeat;
-                if ((!refused || refused.same_origin)
+                if (!own_auth && (!refused || refused.same_origin)
                         && (canRetryAuth() || canUseNewLogin(hdr))) {
                     try {
                         refreshTokenForRequest(hdr);
@@ -8257,6 +8272,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         private hash<auto> prepareRequestIntern(string method, reference<string> path, auto body,
                 reference<*hash<auto>> hdr, bool raw, *hash<RestClient::RestRequestContext> request_context) {
             *hash<auto> request_headers = hdr;
+            # the headers of a repeated request can hold the login of the client, so this is decided only once
+            *bool own_auth = request_context.authentication_given;
+            if (!exists own_auth) {
+                own_auth = hasOwnAuthentication(hdr);
+            }
             hash<auto> client_headers;
             *string req_sct;
             *hash<auto> req_seh;
@@ -8273,7 +8293,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 if (rest_io_logins && (*list<string> logins = rest_io_logins{get_object_unique_hash(self)})) {
                     # only a login that the client gave the request is replaced by a new one (see isLoginReplaced())
                     string auth_name = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
-                    logins[logins.size() - 1] = (select keys hdr, $1.lwr() == auth_name)
+                    logins[logins.size() - 1] = own_auth || (select keys hdr, $1.lwr() == auth_name)
                         ? ""
                         : (client_headers{auth_name} ?? "");
                     rest_io_logins{get_object_unique_hash(self)} = logins;
@@ -8295,6 +8315,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 req_validator = request_context.validator;
                 req_view_base_path = request_context.validator_base_path;
             }
+            request_context.authentication_given = own_auth;
 
             # Apply per-call options without mutating shared client state
             *hash<auto> call_opts = getActiveCallOptions(request_context);
@@ -8377,7 +8398,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
 
             *auto negotiate_context;
-            maybeAddPreemptiveNegotiateHeader(\hdr, \negotiate_context);
+            if (!own_auth) {
+                maybeAddPreemptiveNegotiateHeader(\hdr, \negotiate_context);
+            }
 
             *data serialized_body;
             if (raw) {
@@ -8429,7 +8452,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
 
             # the credentials of the client answer a Digest challenge received earlier
-            if (req_basic_auth && req_basic_auth.hasDigestChallenge()
+            if (!own_auth && req_basic_auth && req_basic_auth.hasDigestChallenge()
                     && hdr.authorization == req_basic_auth.getBasicCredentials()) {
                 hdr.authorization = req_basic_auth.getAuthorization(method, path, serialized_body);
             }
@@ -10114,6 +10137,23 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
         }
 
+        #! Ensures a valid token before a request, which needs none if the caller gave its authentication header
+        /** The client logs in in any case if it has no login yet, as its URL can come with the login
+        */
+        private:internal ensureTokenFor(*hash<auto> hdr) {
+            if (hasOwnAuthentication(hdr)) {
+                checkLogin();
+            } else {
+                ensureToken();
+            }
+        }
+
+        #! Returns True if the caller gave the authentication header of a request
+        private:internal bool hasOwnAuthentication(*hash<auto> hdr) {
+            AutoReadLock al(config_lock);
+            return AbstractRestClient::hasAuthenticationHeader(hdr, token_api_key_header_val);
+        }
+
         #! Returns @ref True if a response rejects the token of the request
         /** The default is an answer with HTTP status code 401; subclasses for servers that report an expired token
             in another way can override this method.
@@ -11260,7 +11300,7 @@ obs.observersReady();
                 auto body, *hash<auto> hdr, *hash<RestClient::RestRequestContext> request_context,
                 RestClientIoStreamFormat format = RestClientIoStreamFormat::Sse, bool raw = False,
                 *int start_timeout_ms) {
-            ensureRequestToken();
+            ensureRequestToken(hdr);
             RestClientIoSseObservableStartOperation op(self, obs, method, path,
                 body, hdr, request_context, format, raw, start_timeout_ms);
             op.start();
@@ -12939,7 +12979,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 delete pending_stream;
 
                 # Negotiate authenticates the original request; a redirect target is not challenged
-                if (resp.status_code == 401 && !negotiate_retried && !isRedirected() && !repeated_target
+                if (resp.status_code == 401 && !negotiate_retried && !isRedirected()
+                        && !repeated_target && !request_context.authentication_given
                         && rcio.tryPingNegotiateAuthRetry(resp.headers, \hdr,
                             \negotiate_context)) {
                     negotiate_retried = True;
@@ -12952,7 +12993,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 }
 
                 # the user name and password of the client answer a Basic or Digest challenge once
-                if (resp.status_code == 401 && !http_auth_retried && !isRedirected() && !repeated_target
+                if (resp.status_code == 401 && !http_auth_retried && !isRedirected()
+                        && !repeated_target && !request_context.authentication_given
                         && rcio.tryHttpAuthRetry(resp.headers, \hdr)) {
                     http_auth_retried = True;
                     delete prepared_attempt;
@@ -13029,7 +13071,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     private:internal bool startRenewal(hash<auto> resp) {
         refused = RestClient::RedirectedRequest::getRefused(method, resp.redirects);
         noteAnswered(resp);
-        if ((refused && !refused.same_origin)
+        # a request with the authentication of its caller is not repeated with that of the client
+        if (request_context.authentication_given || (refused && !refused.same_origin)
                 || !rcio.canRenewTokenFor(RestClientIoRenewalAccess::get(), resp, hdr, request_login)) {
             return False;
         }
@@ -13832,6 +13875,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
 
         # Negotiate authenticates the original request; a redirect target is not challenged
         if (status_code == 401 && !negotiate_retried && !isRedirected()
+                && !request_context.authentication_given
                 && rcio.tryPingNegotiateAuthRetry(response_headers, \hdr,
                     \negotiate_context)) {
             negotiate_retried = True;
@@ -14189,6 +14233,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
 
         #! HTTP headers for the ping request
         *hash<auto> ping_headers;
+        #! If the \c ping_headers option has the authentication of the ping, which no login of the client replaces
+        bool own_auth = False;
     }
 
     #! Creates the poll operation and submits the first ping (or queues a token refresh)
@@ -14219,6 +14265,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         ping_path = ping_opts.ping_path ?? "/";
         ping_body = ping_method != "GET" ? ping_opts.ping_body : NOTHING;
         ping_headers = ping_opts.ping_headers;
+        own_auth = AbstractRestClient::hasAuthenticationHeader(ping_headers, ping_opts.token_api_key_header);
 
         # Create RestClientIo with skip_login to avoid blocking OAuth2 I/O in the
         # constructor — token refresh is handled by the state machine if needed.
@@ -14291,7 +14338,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         ping_context = rcio.resolveRequestTarget(target, ping_method);
 
         # If the token is in the expiry window, refresh it before the first request
-        if (rcio.tokenRequiresRefresh()) {
+        if (!own_auth && rcio.tokenRequiresRefresh()) {
             doStartOAuth2Refresh();
             # Pre-warm the connection concurrently with the OAuth2 refresh — discard the
             # notifier here; doStartConnecting() will get a fresh one after the refresh
@@ -14555,7 +14602,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 }
 
                 # 401: attempt Kerberos/SPNEGO Negotiate challenge retry once
-                if (status_code == 401 && !negotiate_retried
+                if (status_code == 401 && !negotiate_retried && !own_auth
                         && rcio.tryPingNegotiateAuthRetry(resp.headers, \ping_headers,
                             \negotiate_context)) {
                     negotiate_retried = True;
@@ -14570,7 +14617,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 # canPingOAuth2Refresh() prevents a non-OAuth (e.g. API-key) connection
                 # from entering the OAuth2 refresh path merely because oauth2_auto_refresh
                 # defaults to True — the 401 is surfaced as a normal ping error instead.
-                if (!auth_retried && rcio.isTokenErrorResponse(resp)
+                if (!auth_retried && !own_auth && rcio.isTokenErrorResponse(resp)
                         && (ping_opts.oauth2_auto_refresh ?? True)
                         && rcio.canPingOAuth2Refresh()) {
                     auth_retried = True;
