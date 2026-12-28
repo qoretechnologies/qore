@@ -3876,10 +3876,12 @@ SandboxManager::checkPublishedObjects({"entry": h});
 
     An HTTP connection manager that the host creates for several clients is bound in the same way if the host gives it a
     proof, as with @ref RestClientIo::RestClientIo::buildConnectionManager() "RestClientIo::buildConnectionManager()":
-    restricted code that uses the manager, or a client that the host created with it, reaches only the target, the proxy
-    and the CA certificate locations of the proof; the host gives the manager the same proxy and CA certificate
-    locations as the proof.  The manager belongs to the Program that took the proof.  A manager without a proof is not
-    bound.
+    bound code that uses the manager, or a client that the host created with it, reaches only the target, the proxy and
+    the CA certificate locations of the proof; the host gives the manager the same proxy and CA certificate locations as
+    the proof.  The proof binds code restricted from the \c NETWORK domain, and code that a sandbox restricts (see
+    @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") unless it is code of the Program that
+    took the proof, to which the manager belongs.  Code that parse options restrict from other domains only, such as
+    \c FILESYSTEM, is not bound.  A manager without a proof is not bound.
 
     The connections whose clients are not HTTP clients (for example Telnet, SMTP, POP3, IMAP, FTP, Redis,
     Memcached, MLLP, MongoDB, Connect, file and datasource connections, and the poll operations of WebSocket and
