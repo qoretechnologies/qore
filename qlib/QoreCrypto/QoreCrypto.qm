@@ -32,8 +32,9 @@ module QoreCrypto {
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
     license = "MIT";
-    # the module's own code waits between retries with usleep() (ResilientKeyProvider)
-    domains = "PROCESS_CONTROL";
+    # the module's own code waits between retries with usleep() and defers thread cancellation while its cleanup holds a
+    # lock (defer_thread_cancel()) (ResilientKeyProvider)
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 /** @mainpage QoreCrypto Module

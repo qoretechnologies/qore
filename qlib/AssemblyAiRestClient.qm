@@ -49,7 +49,8 @@ module AssemblyAiRestClient {
             new AssemblyAiTranscriberFactory());
     };
     # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
-    domains = "PROCESS_CONTROL";
+    # and defers thread cancellation while its cleanup holds a lock (defer_thread_cancel())
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 #! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
