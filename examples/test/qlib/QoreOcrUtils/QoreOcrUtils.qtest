@@ -10,12 +10,39 @@
 %requires QoreOcrUtils
 %requires Util
 %requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%prepend-module-path "${SCRIPT_DIR}/../../../../modules/ocr/test"
+%requires OcrTestImages
+%requires json
+%requires Logger
 
 %try-module ocr
 %define NoOcr
 %endtry
 
+%try-module imagemagick >= 1.1
+%define NoImageMagick
+%endtry
+
 %exec-class QoreOcrUtilsTest
+
+#! An OCR service that tells the size of each image that it gets
+class OcrService inherits AbstractHttpRequestHandler {
+    public {
+        list<string> images = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        binary data = parse_base64_string(parse_json(body).image);
+        push images, sprintf("%s %d", make_hex_string(data.substr(0, 4)), data.size());
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": make_json({"text": "page " + images.size(), "confidence": 0.5}),
+            "hdr": {"Content-Type": "application/json"},
+        };
+    }
+}
 
 public class QoreOcrUtilsTest inherits QUnit::Test {
     constructor() : Test("QoreOcrUtilsTest", "1.0") {
@@ -29,6 +56,13 @@ public class QoreOcrUtilsTest inherits QUnit::Test {
         addTestCase("OcrEngine - native mode", \ocrNativeModeTest());
         addTestCase("OcrEngine - native OCR with image", \ocrNativeImageTest());
 %endif
+
+        # DocumentOcrEngine and PdfOcrEngine
+        addTestCase("options are checked", \optionsTest());
+        addTestCase("DocumentOcrEngine - pages", \pagesTest());
+        addTestCase("DocumentOcrEngine - limits are reported", \limitTest());
+        addTestCase("DocumentOcrEngine - formats", \formatTest());
+        addTestCase("DocumentOcrEngine - pages with an HTTP service", \httpPagesTest());
 
         # ScannedPdfDetector tests
         addTestCase("ScannedPdfDetector - empty text is scanned", \pdfEmptyTest());
@@ -65,7 +99,9 @@ public class QoreOcrUtilsTest inherits QUnit::Test {
             "mode": "http",
             "url": "http://localhost:1",
         });
-        assertTrue(True);
+        assertEq("OcrEngine", engine.className());
+        # an HTTP service has no pages
+        assertThrows("OCR-ERROR", "only the native mode can read page 1", \engine.extractText(), (<00>, 1));
     }
 
 %ifndef NoOcr
@@ -114,6 +150,132 @@ public class QoreOcrUtilsTest inherits QUnit::Test {
             sprintf("extracted text should contain 'OCR', got: %y", trim(result.text)));
     }
 %endif
+
+    # ===================== DocumentOcrEngine Tests =====================
+
+    #! An engine that needs no language data: its service cannot be reached
+    private DocumentOcrEngine makeHttpEngine(hash<auto> options = {}) {
+        return new DocumentOcrEngine(cast<hash<DocumentOcrConfig>>({"ocr_mode": "http", "ocr_url": "http://localhost:1"}
+            + options));
+    }
+
+    private DocumentOcrEngine makeDocumentEngine(hash<auto> options = {}) {
+        # skips the test case without the language data
+%ifndef NoOcr
+        makeNativeEngine();
+%else
+        testSkip("the ocr module is not available");
+%endif
+        return new DocumentOcrEngine(cast<hash<DocumentOcrConfig>>(options));
+    }
+
+    optionsTest() {
+        hash<string, list<int>> wrong = {"dpi": (0, -1, 601, 4294967296), "max_pages": (0, -1, 65536)};
+        hash<string, list<int>> right = {"dpi": (1, 300, 600), "max_pages": (1, 1000, 65535)};
+        foreach hash<auto> i in (wrong.pairIterator()) {
+            foreach int value in (i.value) {
+                assertThrows("OCR-CONFIG-ERROR", i.key + " must be from 1", \makeHttpEngine(), {i.key: value});
+                assertThrows("OCR-CONFIG-ERROR", i.key + " must be from 1", sub () {
+                    new PdfOcrEngine(cast<hash<PdfOcrConfig>>({"ocr_mode": "http", "ocr_url": "http://localhost:1",
+                        i.key: value}));
+                });
+            }
+        }
+        foreach hash<auto> i in (right.pairIterator()) {
+            map assertEq("DocumentOcrEngine", makeHttpEngine({i.key: $1}).className()), i.value;
+        }
+    }
+
+    pagesTest() {
+        DocumentOcrEngine engine = makeDocumentEngine({"page_separator": "|"});
+        binary data = TestImage::tiff(("ONE", "TWO", "THREE"));
+        hash<DocumentOcrResult> result = engine.processDocument(data);
+        assertEq("ONE|TWO|THREE", regex_subst(result.text, "\\s+", "", RE_Global));
+        assertEq({"detected_format": "TIFF", "page_count": 3, "ocr_page_count": 3},
+            result{"detected_format", "page_count", "ocr_page_count"});
+        assertEq((0, 1, 2), (map $1.page_index, result.pages));
+        assertEq(("ocr", "ocr", "ocr"), (map $1.status, result.pages));
+        assertGt(0.5, result.avg_confidence);
+        assertFloatEq((foldl $1 + $2, (map $1.confidence, result.pages)) / 3, result.avg_confidence, 0.000001);
+        # one page
+        result = engine.processDocument(TestImage::tiff(("TWO",)));
+        assertEq("TWO", trim(result.text));
+        assertEq(1, result.page_count);
+        # an empty page
+        result = engine.processDocument(TestImage::tiff(("ONE", "")));
+        assertEq(("ocr", "unreadable"), (map $1.status, result.pages));
+        assertEq((NOTHING, "OCR-NO-TEXT"), (map $1.error, result.pages));
+
+        # more pages than allowed
+        engine = makeDocumentEngine({"max_pages": 2});
+        assertThrows("OCR-LIMIT-ERROR", "has 3 pages; up to 2", \engine.processDocument(), (data,));
+        assertEq(2, engine.processDocument(TestImage::tiff(("ONE", "TWO"))).page_count);
+    }
+
+    limitTest() {
+        # an image that is too large isn't given to another decoder
+        DocumentOcrEngine engine = makeDocumentEngine();
+        foreach binary data in ((TestImage::pngHeader(20000, 20000), TestImage::bmpHeader(20000, 20000),
+                TestImage::tiffHeader(20000, 20000), TestImage::bigTiffHeader(20000, 20000))) {
+            assertThrows("OCR-LIMIT-ERROR", "20000 x 20000", \engine.processDocument(), (data,));
+        }
+        assertThrows("OCR-LIMIT-ERROR", "up to 100 scans", \engine.processDocument(), (TestImage::jpeg(101),));
+%ifndef NoImageMagick
+        # ImageMagick reads this one: to detect the format, and to convert it if the type is given
+        binary bitmap = binary("P4\n20000 20000\n" + strmul("x", 20000 * 20000 / 8));
+        assertThrows("OCR-LIMIT-ERROR", \engine.processDocument(), (bitmap,));
+        assertThrows("OCR-LIMIT-ERROR", \engine.processDocument(), (bitmap, "image/x-portable-bitmap"));
+%endif
+    }
+
+    formatTest() {
+        DocumentOcrEngine engine = makeHttpEngine();
+        binary svg = binary("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>");
+%ifndef NoImageMagick
+        assertThrows("OCR-FORMAT-ERROR", "'SVG'", \engine.processDocument(), (svg,));
+%else
+        assertThrows("OCR-DEPENDENCY-ERROR", "imagemagick", \engine.processDocument(), (svg,));
+%endif
+        foreach string text in (("just a text", "%!PS-Adobe-3.0\n", "push graphic-context\n")) {
+            assertThrows("OCR-FORMAT-ERROR", "cannot detect.*GIF, WebP\\)", \engine.processDocument(), (binary(text),));
+        }
+    }
+
+    httpPagesTest() {
+%ifdef NoImageMagick
+        testSkip("the imagemagick module is not available");
+%endif
+        OcrService service();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("local", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("ocr", service);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        DocumentOcrEngine engine(<DocumentOcrConfig>{
+            "ocr_mode": "http",
+            "ocr_url": "http://127.0.0.1:" + port,
+            "max_pages": 3,
+        });
+        hash<DocumentOcrResult> result = engine.processDocument(TestImage::tiff(("ONE", "TWO", "THREE")));
+        assertEq(3, result.page_count);
+        assertEq(("page 1", "page 2", "page 3"), (map trim($1.text), result.pages));
+        # each page is an image of its own
+        assertEq(3, service.images.size());
+        assertEq(3, (select service.images, $1 =~ /^89504e47/).size());
+        # THREE is wider than TWO
+        assertNeq(service.images[1], service.images[2]);
+
+        # too many pages: the service isn't asked
+        assertThrows("OCR-LIMIT-ERROR", "has 4 pages; up to 3", \engine.processDocument(),
+            (TestImage::tiff(("ONE", "TWO", "TWO", "ONE")),));
+        assertEq(3, service.images.size());
+%ifndef NoOcr
+        # the pages are counted before any is decoded: these have no pixels
+        list<list<int>> page = ((256, 4, 1, 100), (257, 4, 1, 100), (258, 3, 1, 1), (273, 4, 1, 8));
+        assertThrows("OCR-LIMIT-ERROR", "has 4 pages; up to 3", \engine.processDocument(),
+            (TestImage::tiffPages((page, page, page, page)),));
+%endif
+    }
 
     # ===================== ScannedPdfDetector Tests =====================
 
