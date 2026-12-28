@@ -416,6 +416,10 @@ public class TelnetClient {
     /** @param connect the hostname of the Telnet server or a hostname:port specification (use [hostname] or [address] for ipv6 connections); also accepts URLs with a scheme \c "telnet://", any other scheme, or of the URL contains a username, password, or path, an \c INVALID-TARGET exception will be thrown
         @param log a @ref closure "closure" or @ref call_reference "call reference" for log messages; a single string argument will be passed to this code for logging
         @param dbglog a @ref closure "closure" or @ref call_reference "call reference" for debugging/technical log messages; a single string argument will be passed to this code for logging
+        @param opts optional client options:
+        - \c max_response_size: (int) maximum bytes returned by getAvailableData() or buffered in a subnegotiation
+          (default: 0 = no limit for getAvailableData(); subnegotiations are always bounded by
+          @ref DefaultMaxSubnegotiationSize)
 
         @note a UNIX domain socket target can be given with a URL in the following format:
         <tt><b>scheme://socket=</b></tt><i>url_encoded_path</i><tt><b>/path</b></tt>, where <i>url_encoded_path</i>

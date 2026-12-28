@@ -796,6 +796,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
     #! Decodes a RESP response from the socket
     /** @param recv_timeout read timeout in milliseconds (-1 for no limit)
+        @param state the counters of the current response, which are checked against the limits
 
         @return the decoded value (string, int, list, or NOTHING for null)
 
