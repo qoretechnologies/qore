@@ -22,6 +22,9 @@ public class SandboxProcFileSystemTest inherits QUnit::Test {
 
         const Denied = "FILESYSTEM-ACCESS-DENIED";
 
+        #! links of the proc file system that lead to files of other file systems
+        const Links = ("exe", "cwd", "root");
+
         #! code of a sandboxed Program: each function returns "allowed" or the error code, and never the data
         const Code = "
 string sub t(code c) { try { c(); return 'allowed'; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
@@ -32,6 +35,25 @@ string sub dir(string p) { return t(sub () { Dir d(); d.chdir(p); d.list(); }); 
 string sub write(string p) { return t(sub () { File f(); f.open2(p, O_WRONLY); }); }
 string sub create(string p) { return t(sub () { File f(); f.open2(p, O_CREAT | O_WRONLY); f.write('x'); }); }
 string sub mode(string p) { return t(sub () { File f(); f.open2(p, O_RDWR); f.chmod(0600); }); }
+string sub link_text(string p) { return t(sub () { readlink(p); }); }
+string sub link_stat(string p) { return t(sub () { hlstat(p); }); }
+string sub del_file(string p) { return t(sub () { unlink(p); }); }
+string sub link_owner(string p) { return t(sub () { lchown(p, -1, -1); }); }
+string sub zone(string p) { return t(sub () { TimeZone z(p); }); }
+bool sub listed_full(string d, string e) {
+    Dir dir();
+    dir.chdir(d);
+    return (map True, dir.list(True), $1.name == e)[0] ?? False;
+}
+string sub text(string p) {
+    try { hstat(p); return ''; } catch (hash<ExceptionInfo> ex) { return ex.desc; }
+}
+string sub nested(string code, string f, string p, SandboxManager sm) {
+    Program c(PO_NEW_STYLE);
+    c.setSandboxManager(sm);
+    c.parse(code, 'nested');
+    return c.callFunction(f, p);
+}
 string sub unnamed(string d, string p) {
     return t(sub () { File f(); f.openUnnamed(d); f.write('x'); f.linkUnnamed(p); });
 }
@@ -58,7 +80,11 @@ string sub unnamed(string d, string p) {
         addTestCase("the host grants it", \grantTest());
         addTestCase("denied paths and the default policy of denial", \denialTest());
         addTestCase("a change of a policy in use", \liveTest());
+        addTestCase("a sandbox in a sandbox", \nestedTest());
         addTestCase("a check of the host", \queryTest());
+        addTestCase("links of the proc file system", \linkTest());
+        addTestCase("the file system changes after the check of the name", \changedTest());
+        addTestCase("the system does not tell the file system", \unknownTest());
         addTestCase("files of other file systems", \otherFilesTest());
         addTestCase("code without a sandbox", \noSandboxTest());
         set_return_value(main());
@@ -88,6 +114,8 @@ string sub unnamed(string d, string p) {
             assertEq(Denied, p.callFunction("dir", d), "directory " + d);
         }
         assertEq(Denied, p.callFunction("write", "/proc/self/comm"), "write");
+        assertRegex("/proc/self/status.* denied: files of the proc file system must be allowed with a path in it",
+            p.callFunction("text", "/proc/self/status"));
         # a name that does not exist gives no other answer
         assertEq(Denied, p.callFunction("get_stat", "/proc/self/none"), "no such file");
         assertEq(Denied, p.callFunction("get_stat", "/proc/none/none"), "no such directory");
@@ -138,11 +166,131 @@ string sub unnamed(string d, string p) {
         assertEq(Denied, p.callFunction("read", "/proc/self/status"), "default policy changed in use");
         sm.addFilesystemAllowedPath("/proc", QSEC_READ);
         assertEq("allowed", p.callFunction("read", "/proc/self/status"), "granted in use");
-        # a Program with a manager that is a composition: each member decides
+        # a grant is one of the manager
         SandboxManager other();
         other.setFilesystemDefaultPolicy(True);
-        Program p1 = getProgram(other);
-        assertEq(Denied, p1.callFunction("read", "/proc/self/status"), "the grant is one of the manager");
+        assertEq(Denied, getProgram(other).callFunction("read", "/proc/self/status"), "another manager");
+    }
+
+    #! each sandbox decides: an open file and the status of a name are checked in different places
+    nestedTest() {
+        SandboxManager outer();
+        outer.setFilesystemDefaultPolicy(True);
+        Program p = getProgram(outer);
+        SandboxManager inner();
+        inner.setFilesystemDefaultPolicy(True);
+        inner.addFilesystemAllowedPath("/proc", QSEC_READ);
+        foreach string f in ("read", "get_stat", "link_text") {
+            string path = f == "link_text" ? "/proc/self/exe" : "/proc/self/status";
+            assertEq(Denied, p.callFunction("nested", Code, f, path, inner), f + ": the outer sandbox refuses it");
+        }
+        outer.addFilesystemAllowedPath("/proc", QSEC_READ);
+        SandboxManager strict();
+        strict.setFilesystemDefaultPolicy(True);
+        foreach string f in ("read", "get_stat", "link_text") {
+            string path = f == "link_text" ? "/proc/self/exe" : "/proc/self/status";
+            assertEq("allowed", p.callFunction("nested", Code, f, path, inner), f + ": both grant it");
+            assertEq(Denied, p.callFunction("nested", Code, f, path, strict), f + ": the inner sandbox refuses it");
+        }
+    }
+
+    #! an operation on a link of the proc file system is one on that file system, wherever the link leads
+    linkTest() {
+        File f();
+        f.open2(tmp.path + "/linked", O_CREAT | O_RDWR);
+        list<string> links = map "/proc/self/" + $1, Links;
+        links += sprintf("/proc/%d/fd/%d", getpid(), f.getPollableDescriptor());
+        SandboxManager allow();
+        allow.setFilesystemDefaultPolicy(True);
+        SandboxManager root();
+        root.addFilesystemAllowedPath("/", QSEC_ALL);
+        foreach hash<auto> i in (({"sm": allow, "what": "default policy"}, {"sm": root, "what": "allowed path /"})) {
+            Program p = getProgram(i.sm);
+            foreach string link in (links) {
+                foreach string func in ("link_text", "link_stat", "del_file", "link_owner") {
+                    assertEq(Denied, p.callFunction(func, link), sprintf("%s: %s of %s", i.what, func, link));
+                }
+                # the link followed is the file that it leads to
+                assertEq("allowed", p.callFunction("get_stat", link), sprintf("%s: %s followed", i.what, link));
+            }
+            # the mount point is on another file system than its directory
+            assertEq(Denied, p.callFunction("link_stat", "/proc"), i.what + ": the mount point");
+            assertFalse(p.callFunction("listed_full", "/", "proc"), i.what + ": the mount point in a list");
+            i.sm.addFilesystemAllowedPath("/proc", QSEC_READ);
+            foreach string link in (links) {
+                foreach string func in ("link_text", "link_stat") {
+                    assertEq("allowed", p.callFunction(func, link), sprintf("%s, granted: %s of %s", i.what, func,
+                        link));
+                }
+            }
+            assertTrue(p.callFunction("listed_full", "/", "proc"), i.what + ", granted: the mount point in a list");
+            assertTrue(p.callFunction("listed_full", "/proc/self", "exe"), i.what + ", granted: a link in a list");
+        }
+        # a link of another file system is not one of the proc file system
+        Program p = getProgram(allow);
+        assertEq("allowed", p.callFunction("link_text", tmp.path + "/link"), "the text of a link elsewhere");
+    }
+
+    #! returns False and skips the test case without the debug function that changes the answer for a file system
+    private bool setProcfsMode(int mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return False;
+        }
+        call_function("dbg_fs_procfs_mode", mode);
+        return True;
+    }
+
+    #! the file opened and the object pinned answer, not the path that was checked before
+    changedTest() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        # the sandbox can load time zones from paths
+        sm.setTimeZonePathLimits(10, 1024 * 1024);
+        Program p = getProgram(sm);
+        string zone_file = tmp.path + "/zone";
+        File f();
+        f.open2(zone_file, O_CREAT | O_WRONLY);
+        f.write(File::readBinaryFile("/usr/share/zoneinfo/Etc/UTC"));
+        f.close();
+        if (!setProcfsMode(1)) {
+            testSkip("this needs a debug build of the library");
+        }
+        on_exit setProcfsMode(0);
+        foreach string name in (names) {
+            foreach string f in ("read", "open", "get_stat") {
+                assertEq(Denied, p.callFunction(f, name), f + " of " + name);
+            }
+        }
+        assertEq(Denied, p.callFunction("dir", "/proc/self"), "a directory");
+        assertEq(Denied, p.callFunction("get_stat", "/proc"), "the mount point");
+        assertEq(Denied, p.callFunction("write", "/proc/self/comm"), "write");
+        assertEq(Denied, p.callFunction("zone", "/proc/self/status"), "a time zone file");
+        assertEq("allowed", p.callFunction("create", tmp.path + "/file-changed"), "another file system");
+        assertEq("allowed", p.callFunction("zone", zone_file), "another time zone file");
+        sm.addFilesystemAllowedPath("/proc", QSEC_READ);
+        assertEq("TZINFO-ERROR", p.callFunction("zone", "/proc/self/status"), "granted: the file has no time zone");
+        checkNames(p, "allowed", "granted");
+    }
+
+    #! nothing is allowed by an error
+    unknownTest() {
+        string file = tmp.path + "/file-unknown";
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.addFilesystemAllowedPath(tmp.path, QSEC_ALL);
+        Program p = getProgram(sm);
+        assertEq("allowed", p.callFunction("create", file));
+        if (!setProcfsMode(2)) {
+            testSkip("this needs a debug build of the library");
+        }
+        {
+            on_exit setProcfsMode(0);
+            foreach string f in ("read", "open", "get_stat", "del_file") {
+                assertEq(Denied, p.callFunction(f, file), f);
+            }
+            assertRegex("it is not known if it is a file of the proc file system: ", p.callFunction("text", file));
+        }
+        assertEq("allowed", p.callFunction("read", file), "the system tells it again");
     }
 
     queryTest() {

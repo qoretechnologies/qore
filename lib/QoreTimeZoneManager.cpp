@@ -3501,12 +3501,14 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
         }
         return nullptr;
     }
+    // the file opened answers whether it is on procfs (qore#9106)
+    int procfs = q_procfs_fd(fd);
     if (charge && !charge->policy_managers.empty()) {
         // the policies of the Program that is parsed decide, for the file that was opened (qore#7566)
         for (QoreSandboxManager* sm : charge->policy_managers) {
             ExceptionSink xsink2;
             if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(), name, QSEC_READ,
-                    &xsink2)) {
+                    procfs, &xsink2)) {
                 QoreStringDataHelper err(xsink2.getExceptionErr());
                 QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");
                 xsink2.clear();
@@ -3514,8 +3516,20 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
                 return nullptr;
             }
         }
-    } else if (canon != path && checkPathPolicy(name, canon, xsink)) {
-        return nullptr;
+    } else {
+        if (canon != path && checkPathPolicy(name, canon, xsink)) {
+            return nullptr;
+        }
+        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+        if (smh && procfs) {
+            ExceptionSink xsink2;
+            if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*smh.get(), canon.c_str(), name, QSEC_READ,
+                    procfs, &xsink2)) {
+                xsink2.clear();
+                raisePathDenied(name, "FILESYSTEM-ACCESS-DENIED", xsink);
+                return nullptr;
+            }
+        }
     }
     std::string data;
     struct stat rbuf;

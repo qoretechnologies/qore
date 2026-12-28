@@ -5253,7 +5253,12 @@ sm.addFilesystemAllowedPath("/proc/cpuinfo", QSEC_READ);
 
     The file system of the resolved path decides, wherever it is mounted and whatever link leads to it (\c /dev/fd is a
     link to \c /proc/self/fd, for example); any other access raises \c FILESYSTEM-ACCESS-DENIED.  A link in the \c proc
-    file system that leads to a file of another file system (such as \c /proc/self/fd/0) is checked as that file.
+    file system that leads to a file of another file system (such as \c /proc/self/fd/0) is checked as that file when it
+    is followed; an operation on the link itself (such as readlink()) is one on the \c proc file system.  Files of other
+    file systems that are mounted in the \c /proc directory (such as \c /proc/sys/fs/binfmt_misc) are not files of the
+    \c proc file system.  An allowed path is resolved when it is added, so <tt>"/proc/self"</tt> allows the files of
+    the process that adds it, and not those of a child process after fork().  If the system does not tell which file
+    system a file is on, the access is refused as well.
 
     This rule alone does not make the policy a restricting one
     (@ref Qore::SandboxManager::filesystemRestricts() "SandboxManager::filesystemRestricts()"): code that the host

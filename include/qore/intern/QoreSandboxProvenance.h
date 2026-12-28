@@ -137,17 +137,19 @@ public:
         @param canon the canonical path, absolute and without a link
         @param path the path as the caller gave it, for errors
         @param mode the QSEC_* access
+        @param procfs whether the object is on procfs, as q_procfs_at(), q_procfs_fd() or q_procfs_path() returned it:
+        the object pinned or opened answers where there is one, as the file system at a path can change
         @param xsink for the exception of a denial
 
         @return true if the access is allowed
     */
     DLLLOCAL static bool checkCanonicalFilesystemAccess(QoreSandboxManager& sm, const char* canon, const char* path,
-            int mode, ExceptionSink* xsink);
+            int mode, int procfs, ExceptionSink* xsink);
 
 private:
     //! Checks the access of a file system policy to a canonical path (see checkCanonicalFilesystemAccess())
     DLLLOCAL static bool checkCanonicalAccess(QoreFilesystemSecurityManager& fs, const char* canon, const char* path,
-            int mode, ExceptionSink* xsink);
+            int mode, int procfs, ExceptionSink* xsink);
 };
 
 //! Captures provenance, returning nullptr when no sandbox governs execution and no origin is recorded.

@@ -1044,7 +1044,7 @@ int qore_qf_private::checkUnnamedPolicy(QoreSandboxManager& smgr, const char* wh
     }
     ExceptionSink xsink2;
     if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(smgr, unnamed_dir.c_str(), unnamed_dir.c_str(),
-            QSEC_CREATE | QSEC_WRITE, &xsink2)) {
+            QSEC_CREATE | QSEC_WRITE, q_procfs_fd(fd), &xsink2)) {
         // only a denial is replaced; any other error (ex: a pending thread cancellation) is raised as it is
         QoreValue err = xsink2.getExceptionErr();
         QoreStringDataHelper err_str(err);
@@ -1532,13 +1532,18 @@ int q_check_opened_file_policy(QoreSandboxManager& sm, int fd, const char* name,
             "identified by a path, so the security policy cannot be applied to it", qore_msg_path(name).c_str());
         return -1;
     }
+    // the file opened answers whether it is on procfs: a file system that got to the path after the name was checked is
+    // not found by the path alone (qore#9106)
+    int procfs = q_procfs_fd(fd);
     // the name was checked before it was opened
-    if (canon == name) {
+    if (canon == name && !procfs) {
         return 0;
     }
     // errors name the file as given, not the file reached
     ExceptionSink xsink2;
-    if (!sm.checkFilesystemAccess(canon.c_str(), access_mode, &xsink2)) {
+    if (procfs ? !QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, canon.c_str(), name, access_mode, procfs,
+                &xsink2)
+            : !sm.checkFilesystemAccess(canon.c_str(), access_mode, &xsink2)) {
         QoreValue err = xsink2.getExceptionErr();
         QoreStringDataHelper err_str(err);
         QoreString code(err_str ? err_str.c_str() : "FILESYSTEM-ACCESS-DENIED");
