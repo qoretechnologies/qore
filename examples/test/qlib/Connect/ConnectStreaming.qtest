@@ -136,6 +136,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("H2 unary", \testH2Unary());
         addTestCase("H2 server-streaming", \testH2ServerStream());
         addTestCase("H2 client-streaming", \testH2ClientStream());
+        addTestCase("H2 client-streaming empty and list messages", \testH2ClientStreamEmptyAndList());
         addTestCase("H2 bidi-streaming", \testH2BidiStream());
         addTestCase("H2 server-streaming error", \testH2ServerStreamError());
         addTestCase("H2 empty server stream", \testH2EmptyServerStream());
@@ -251,6 +252,37 @@ l50Xb2GWQesIt9k5jF5IOw==
             sub (Connect::ConnectServerStream stream, hash<auto> metadata) {
                 while (*auto msg = stream.read()) {
                     stream.write({"reply": "echo:" + msg.text});
+                }
+            });
+
+        # --- Client-streaming: collects all messages (including empty/null and lists) using exists ---
+        handler.registerClientStream("Test", "CollectAll",
+            auto sub (Connect::ConnectServerStream stream, hash<auto> metadata) {
+                list<hash<auto>> items = ();
+                while (exists (*auto msg = stream.read())) {
+                    push items, {
+                        "type": msg.type(),
+                        "is_null": msg === NULL,
+                        "value": msg,
+                    };
+                }
+                return {
+                    "count": items.size(),
+                    "items": items,
+                    "eof_is_nothing": stream.read() === NOTHING,
+                    "reads_done": stream.readsDone(),
+                };
+            });
+
+        # --- Bidi: echoes each message's type and value (including empty/null and lists) using exists ---
+        handler.registerBidiStream("Test", "BidiCollectAll",
+            sub (Connect::ConnectServerStream stream, hash<auto> metadata) {
+                while (exists (*auto msg = stream.read())) {
+                    stream.write({
+                        "type": msg.type(),
+                        "is_null": msg === NULL,
+                        "value": msg,
+                    });
                 }
             });
 
@@ -1313,6 +1345,76 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testH3StressServerStream() {
         testStressServerStream("h3", 50);
+    }
+
+    testH2ClientStreamEmptyAndList() {
+        HttpClientIo::HttpClientConnectionManager mgr = createMgr("h2");
+        on_exit delete mgr;
+
+        # 1. [1], null, [2] in client-streaming: empty message is NULL (exists==True) and [2] after it is delivered
+        {
+            binary body = Connect::ConnectHelper::frameMessage(binary("[1]"))
+                + Connect::ConnectHelper::frameMessage(binary("null"))
+                + Connect::ConnectHelper::frameMessage(binary("[2]"))
+                + Connect::ConnectHelper::frameEndStream();
+            hash<auto> resp = mgr.request(url(), "POST", "/Test/CollectAll", streamHeaders(), body);
+            assertEq(200, resp.status_code, "CollectAll [1], null, [2] status");
+            hash<auto> parsed = parseStreamResponse(respBody(resp));
+            assertEq(1, parsed.messages.size(), "CollectAll single response message");
+            hash<auto> res = parsed.messages[0];
+            assertEq(3, res.count, "all 3 messages delivered (including null and [2] after it)");
+            assertEq((1,), res.items[0].value, "first message is list [1]");
+            assertEq("NULL", res.items[1].type, "second message (JSON null) has type NULL");
+            assertTrue(res.items[1].is_null, "second message is Qore NULL (distinguishable from NOTHING)");
+            assertEq((2,), res.items[2].value, "third message [2] delivered after null");
+            assertTrue(res.eof_is_nothing, "read() after last message returns NOTHING");
+            assertTrue(res.reads_done, "readsDone() is True at EOF");
+        }
+
+        # 2. [1], null (empty message as LAST message) and single null alone
+        {
+            binary body = Connect::ConnectHelper::frameMessage(binary("[1]"))
+                + Connect::ConnectHelper::frameMessage(binary("null"))
+                + Connect::ConnectHelper::frameEndStream();
+            hash<auto> resp = mgr.request(url(), "POST", "/Test/CollectAll", streamHeaders(), body);
+            assertEq(200, resp.status_code, "CollectAll trailing null status");
+            hash<auto> res = parseStreamResponse(respBody(resp)).messages[0];
+            assertEq(2, res.count, "trailing null message is delivered and distinct from EOF");
+            assertEq((1,), res.items[0].value, "first message [1]");
+            assertTrue(res.items[1].is_null, "trailing null is Qore NULL");
+        }
+        {
+            binary body = Connect::ConnectHelper::frameMessage(binary("null"))
+                + Connect::ConnectHelper::frameEndStream();
+            hash<auto> resp = mgr.request(url(), "POST", "/Test/CollectAll", streamHeaders(), body);
+            assertEq(200, resp.status_code, "CollectAll single null status");
+            hash<auto> res = parseStreamResponse(respBody(resp)).messages[0];
+            assertEq(1, res.count, "single null message is delivered");
+            assertTrue(res.items[0].is_null, "single null is Qore NULL");
+        }
+
+        # 3. List message [1, 2] stays one message (not split), plus falsy values and null in bidi-streaming
+        {
+            binary body = Connect::ConnectHelper::frameMessage(binary("[1, 2]"))
+                + Connect::ConnectHelper::frameMessage(binary("0"))
+                + Connect::ConnectHelper::frameMessage(binary("\"\""))
+                + Connect::ConnectHelper::frameMessage(binary("false"))
+                + Connect::ConnectHelper::frameMessage(binary("null"))
+                + Connect::ConnectHelper::frameMessage(binary("[]"))
+                + Connect::ConnectHelper::frameMessage(binary("{}"))
+                + Connect::ConnectHelper::frameEndStream();
+            hash<auto> resp = mgr.request(url(), "POST", "/Test/BidiCollectAll", streamHeaders(), body);
+            assertEq(200, resp.status_code, "BidiCollectAll status");
+            list<auto> msgs = parseStreamResponse(respBody(resp)).messages;
+            assertEq(7, msgs.size(), "all 7 messages delivered in bidi stream");
+            assertEq((1, 2), msgs[0].value, "list [1, 2] delivered as single message");
+            assertEq(0, msgs[1].value, "falsy 0 delivered");
+            assertEq("", msgs[2].value, "falsy empty string delivered");
+            assertEq(False, msgs[3].value, "falsy false delivered");
+            assertTrue(msgs[4].is_null, "JSON null delivered as NULL");
+            assertEq((), msgs[5].value, "empty list [] delivered");
+            assertEq({}, msgs[6].value, "empty hash {} delivered");
+        }
     }
 }
 
