@@ -1010,6 +1010,10 @@ public:
     /** Call this before starting a blocking operation that should be cancellable.
         The callback will be invoked when requestInterrupt() is called.
 
+        The callback is registered also with each other sandbox that the calling thread runs in, so call this in the
+        thread that makes the call that the operation belongs to; it is invoked at most once for a registration if more
+        than one of them is interrupted.
+
         @param context Unique context pointer (used to unregister)
         @param callback The callback function to invoke on interrupt
 
@@ -1020,7 +1024,7 @@ public:
     DLLEXPORT void registerCancelCallback(void* context, cancel_callback_t callback);
 
     //! Unregisters a cancel callback
-    /** Call this after the blocking operation completes.
+    /** Call this after the blocking operation completes; it can be called from any thread.
 
         @param context The context pointer used during registration
     */
@@ -1034,6 +1038,9 @@ public:
     //! Checks if interrupt has been requested and raises exception if so
     /** This is a convenience method for I/O operations that need to check
         for interrupts and raise an exception if interrupted.
+
+        It asks only this sandbox.  Code that can run inside of other sandboxes as well calls qore_check_cancel(),
+        which asks each of them and checks for the cancellation of the thread, too.
 
         @param xsink Exception sink for error reporting
         @param operation Description of the operation being interrupted (e.g., "reading file")
@@ -1270,7 +1277,7 @@ private:
     }
     QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
     if (governing) {
-        governing->checkIOInterrupt(xsink, "reading file");
+        governing->registerCancelCallback(this, cancel);
     }
     @endcode
 

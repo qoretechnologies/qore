@@ -6321,6 +6321,21 @@ sm.clearInterrupt();
     children remain in the current process group and receive terminal signals (for example, Ctrl-C) along with the
     parent.
 
+    @subsection sandbox_interrupt_enclosing Sandboxes Inside of a Sandbox
+
+    Sandboxed code can call a @ref Qore::Program "Program" that has a sandbox of its own. The code of that Program runs
+    inside of both sandboxes, and an interrupt that is requested of either one ends it at its next check point; a
+    thread that waits there is woken.
+    - The interrupt ends what runs inside of the interrupted sandbox only: when several callers share the inner
+      Program, the calls of the others go on, and the inner Program can be called again at once.
+    - It is requested until @ref Qore::SandboxManager::clearInterrupt() "SandboxManager::clearInterrupt()" is called
+      for the same sandbox: code that catches the exception gets it again at its next check point.
+    - Threads, @ref Qore::Thread::ThreadPool "ThreadPool" tasks, timers and asynchronous operations that the inner code
+      starts are ended with the sandboxes in which they were started, also when the call that started them has returned.
+    - The interrupt of a caller does not reach a trusted build or the initialization of a module, nor what they start
+      (see @ref sandbox_which_capability); it does end code of the caller that a trusted build calls, such as a
+      @ref closure "closure" that the caller supplied.
+
     @subsection sandbox_interrupt_polling Waking Blocked Threads
 
     A thread blocked at a check point (a sleep, a lock or condition wait, or a wait for I/O) is woken as soon as

@@ -3017,6 +3017,63 @@ private:
     bool work = false;
 };
 
+//! The sandboxes of the calls that enclose the code that a sandbox governs, for work that continues that code
+/** The sandbox that governs code is that of the innermost Program with a sandbox of its own; the calls that this
+    Program was entered from can have sandboxes, too, whose interrupts end the code as well (see
+    qore_check_program_interrupt() and "Enclosing sandboxes" in design/cooperative-cancellation.md).  A thread finds
+    them on its stack; a context that continues the code elsewhere (a thread that it starts, a task, a timer, a step of
+    an asynchronous operation) records them here.  Empty, without an allocation, where only the governing sandbox is
+    found.  Holds references
+*/
+class QoreEnclosingSandboxes {
+public:
+    QoreEnclosingSandboxes() = default;
+
+    DLLLOCAL QoreEnclosingSandboxes(const QoreEnclosingSandboxes& other);
+
+    DLLLOCAL QoreEnclosingSandboxes(QoreEnclosingSandboxes&& other) noexcept : managers(std::move(other.managers)) {
+        other.managers.clear();
+    }
+
+    DLLLOCAL ~QoreEnclosingSandboxes();
+
+    QoreEnclosingSandboxes& operator=(const QoreEnclosingSandboxes&) = delete;
+
+    DLLLOCAL QoreEnclosingSandboxes& operator=(QoreEnclosingSandboxes&& other) noexcept {
+        managers.swap(other.managers);
+        return *this;
+    }
+
+    //! Adds a sandbox (the members of a composition) unless it is recorded already or a member of one of the others
+    /** @param sm the sandbox to add
+        @param known1 a sandbox that is known without this record, or nullptr
+        @param known2 another one, or nullptr
+
+        May throw std::bad_alloc
+    */
+    DLLLOCAL void add(QoreSandboxManager* sm, const QoreSandboxManager* known1, const QoreSandboxManager* known2);
+
+    DLLLOCAL bool empty() const {
+        return managers.empty();
+    }
+
+    //! Returns true if both hold the same sandboxes, in any order
+    DLLLOCAL bool same(const QoreEnclosingSandboxes& other) const;
+
+    DLLLOCAL const std::vector<QoreSandboxManager*>& get() const {
+        return managers;
+    }
+
+private:
+    std::vector<QoreSandboxManager*> managers;
+};
+
+//! Adds the sandboxes of all calls that the current thread is in to \a out, without those of \a known1 and \a known2
+/** May throw std::bad_alloc; \a out then holds the sandboxes added before
+*/
+DLLLOCAL void qore_get_enclosing_sandboxes(QoreEnclosingSandboxes& out, const QoreSandboxManager* known1,
+    const QoreSandboxManager* known2 = nullptr);
+
 //! The sandbox managers that govern the current thread, captured to continue an operation on another thread
 /** An operation started by sandboxed code (possibly through module code running in an unsandboxed Program) and
     continued on a callback worker must be governed by the sandbox of the thread that started it: the worker's own
@@ -3104,6 +3161,9 @@ public:
     //! Provenance is additive even when an ordinary inherited sandbox is shadowed by a nearer Program.
     QoreSandboxManager* provenance_manager = nullptr;
     QoreSandboxManager* provenance_policy_manager = nullptr;
+    //! The sandboxes of the calls that enclose the capturing code, besides @ref manager and @ref provenance_manager,
+    //! for a continuation, empty otherwise: their interrupts end the work that continues it as well
+    QoreEnclosingSandboxes enclosing;
     //! The call budgets of the capturing thread (referenced) for a continuation, empty otherwise
     QoreSandboxBudgetList budgets;
     //! true if the context was captured in a trusted build (see QoreSandboxBudgetStack::attach())

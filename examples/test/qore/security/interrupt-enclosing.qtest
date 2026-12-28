@@ -1,0 +1,784 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An interrupt that is requested of a sandbox ends all code that runs inside of it, also the code of a Program with a
+# sandbox of its own that the code of the interrupted sandbox called, and what that code started.  It ends nothing else:
+# other callers of the same inner Program go on, and the sandbox of the inner Program is not changed.
+#
+# A case waits until the code under test has announced its thread and, where it is to wait, until that thread waits in
+# a cancellable wait, and only then requests the interrupt.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class InterruptEnclosingTest
+
+#! an object of the host, which a sandbox governs if a governed call creates it
+class InnerCaller {
+    auto call(Program p, code c) {
+        return p.callFunction("call_code", c);
+    }
+}
+
+class InterruptEnclosingTest inherits QUnit::Test {
+    private {
+        #! the time limit of the waits, which no successful case reaches
+        const Timeout = 60s;
+
+        #! the sandboxes of the current case
+        list<SandboxManager> managers;
+
+        #! the loops and waits of the code under test: each one ends with an interrupt only
+        const Kinds = ("while", "for", "do", "foreach", "map", "sort", "sleep", "usleep", "queue", "counter",
+            "condition", "mutex", "gate", "accept", "system");
+
+        #! the kinds that wait
+        const Waits = ("sleep", "usleep", "queue", "counter", "condition", "mutex", "gate", "accept");
+
+        #! the code that is to be ended
+        const Code = "
+class Endless inherits AbstractIterator {
+    bool next() { return True; }
+    bool valid() { return True; }
+    auto getValue() { return 1; }
+}
+
+# announces the thread and runs until it is interrupted
+auto sub run(string how, Queue started, *Mutex held) {
+    switch (how) {
+        case 'while': started.push(gettid()); while (True) {} break;
+        case 'for': started.push(gettid()); for (int i = 0; True; ++i) {} break;
+        case 'do': started.push(gettid()); do {} while (True); break;
+        case 'foreach': started.push(gettid()); foreach auto v in (new Endless()) {} break;
+        case 'map': started.push(gettid()); return foldl $2, new Endless();
+        case 'sort': {
+            started.push(gettid());
+            list<int> l = range(1000);
+            return sort(l, int sub (auto a, auto b) { while (True) {} return 0; });
+        }
+        case 'sleep': started.push(gettid()); sleep(1h); break;
+        case 'usleep': started.push(gettid()); usleep(1h); break;
+        case 'queue': started.push(gettid()); return (new Queue()).get(1h);
+        case 'counter': started.push(gettid()); return (new Counter(1)).waitForZero(1h);
+        case 'condition': {
+            Mutex m();
+            Condition c();
+            started.push(gettid());
+            m.lock();
+            on_exit m.unlock();
+            while (True) { c.wait(m, 1h); }
+            break;
+        }
+        case 'mutex': started.push(gettid()); held.lock(); on_exit held.unlock(); break;
+        case 'gate': {
+            Queue ready();
+            Gate g();
+            background sub () { g.enter(); on_exit g.exit(); ready.push(True); usleep(1h); }();
+            ready.get();
+            started.push(gettid());
+            g.enter();
+            break;
+        }
+        case 'accept': {
+            Socket s();
+            s.bind('127.0.0.1:0');
+            s.listen();
+            started.push(gettid());
+            s.accept(1h);
+            break;
+        }
+        case 'system': started.push(gettid()); return system('sleep 3600');
+        default: throw 'UNKNOWN', how;
+    }
+    return 'ended';
+}
+
+# catches the interrupt as often as it can
+int sub catch_all(Queue started) {
+    started.push(gettid());
+    for (int i = 0; i < 5; ++i) {
+        try {
+            usleep(1h);
+        } catch (hash<ExceptionInfo> ex) {
+            started.push(ex.err);
+        }
+    }
+    return 5;
+}
+
+# waits for a message and returns it
+auto sub get(Queue started, Queue q) {
+    started.push(gettid());
+    return q.get(60s);
+}
+
+# returns code of this Program that starts a thread
+code sub get_starter(Queue started, Queue result) {
+    return sub () { start('background', started, result); };
+}
+
+# starts code that goes on elsewhere, which reports the error that ended it
+sub start(string how, Queue started, Queue result) {
+    code c = sub () {
+        try {
+            result.push(run('queue', started));
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
+    };
+    switch (how) {
+        case 'background': background c(); break;
+        case 'call_async': call_async(c); break;
+        case 'thread of a thread': background sub () { background c(); }(); break;
+        case 'timer': AsyncIoController::addTimer(1ms, c); break;
+        case 'timer of a timer': AsyncIoController::addTimer(1ms, sub () {
+            AsyncIoController::addTimer(1ms, c);
+        }); break;
+        default: throw 'UNKNOWN', how;
+    }
+}
+
+sub submit(ThreadPool tp, Queue started, Queue result) {
+    tp.submit(sub () {
+        try {
+            result.push(run('queue', started));
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
+    });
+}
+
+class LoopingOperation inherits AbstractPollOperation<auto> {
+    private {
+        Queue started;
+    }
+    constructor(Queue started) { self.started = started; }
+    string getGoal() { return 'looping'; }
+    string getState() { return 'looping'; }
+    bool goalReached() { return False; }
+    *hash<SocketPollInfo> continuePoll() {
+        started.push(gettid());
+        while (True) {}
+    }
+    abort() {}
+}
+
+Queue sub submit_operation(EventNotifier notifier, Queue started) {
+    return AsyncIoController::submit(<SocketPollOperationInfo>{
+        'sock': notifier, 'spop': new LoopingOperation(started), 'owner': 'interrupt-enclosing',
+    });
+}
+
+# the call of the host's code is the first thing that this code does; a loop follows
+auto sub after(code first) {
+    first();
+    while (True) {}
+}
+
+auto sub call_code(code c) {
+    return c();
+}
+
+# returns code of this Program
+code sub get_waiter(string how, Queue started) {
+    return auto sub () { return run(how, started); };
+}
+
+int sub ok() {
+    int n = 0;
+    while (n < 10) { ++n; }
+    return n;
+}
+";
+
+        #! the code that calls an inner Program that the host set up before
+        const Outer = "
+our Program inner;
+sub set_inner(Program p) {
+    inner = p;
+}
+auto sub call(string f, *softlist<auto> args) {
+    return inner.callFunctionArgs(f, args);
+}
+# reports the error that reaches this code, and the one that its next wait gets
+sub call_and_report(Queue report, string f, *softlist<auto> args) {
+    try {
+        inner.callFunctionArgs(f, args);
+    } catch (hash<ExceptionInfo> ex) {
+        report.push(ex.err);
+        rethrow;
+    }
+}
+# goes on after the inner code was ended
+string sub call_and_go_on(string f, *softlist<auto> args) {
+    try {
+        inner.callFunctionArgs(f, args);
+    } catch (hash<ExceptionInfo> ex) {
+        usleep(1ms);
+        return 'went on after ' + ex.err;
+    }
+    return 'not ended';
+}
+auto sub call_with(string f, code arg) {
+    return inner.callFunction(f, arg());
+}
+";
+    }
+
+    constructor() : Test("InterruptEnclosingTest", "1.0", \ARGV) {
+        # first, as a request that a failed case leaves pending would count here
+        addTestCase("without a request no sandbox is looked up", \costTest());
+        addTestCase("loops and waits in an inner sandbox", \kindsTest());
+        addTestCase("other callers of the inner Program go on", \otherCallersTest());
+        addTestCase("the outer sandbox can go on once the interrupt is cleared", \clearTest());
+        addTestCase("inner code that catches the interrupt does not end it", \catchTest());
+        addTestCase("the exception reaches the outer code", \outerCodeTest());
+        addTestCase("the interrupt of the inner sandbox does not end the outer code", \innerOnlyTest());
+        addTestCase("three levels", \levelsTest());
+        addTestCase("the same sandbox twice", \sameSandboxTest());
+        addTestCase("an interrupt before the first check of the inner code", \beforeFirstCheckTest());
+        addTestCase("threads and timers that the inner code starts", \startedTest());
+        addTestCase("a task of a pool", \poolTest());
+        addTestCase("a step of an asynchronous operation", \operationTest());
+        addTestCase("work of another caller on the same pool goes on", \poolOtherTest());
+        addTestCase("the inner Program is replaced while its thread runs", \replacedTest());
+        addTestCase("a system-policy capability", \systemPolicyTest());
+        addTestCase("a trusted build is not ended by the interrupt of its caller", \trustedBuildTest());
+        addTestCase("code of the caller that a trusted build calls", \callerInBuildTest());
+        addTestCase("a build whose own code has the sandbox of its caller", \buildOfCallerTest());
+        addTestCase("a method of an object that the outer sandbox governs", \governedObjectTest());
+        addTestCase("code of the outer Program that runs in another Program", \foreignCodeTest());
+        addTestCase("a governed call", \governedTest());
+
+        set_return_value(main());
+    }
+
+    tearDown() {
+        managers = ();
+    }
+
+    #! ends what a failed case leaves behind
+    /** Its code can end with an interrupt only, and the release of a Program waits for the threads that run its code
+    */
+    private endAll() {
+        map $1.requestInterrupt(), managers;
+    }
+
+    #! returns a Program with a sandbox
+    private list<auto> make(string source, string label = "code") {
+        SandboxManager sm();
+        sm.setNetworkBindDefaultPolicy(True);
+        sm.addFilesystemAllowedPath("/bin/sh", QSEC_EXECUTE);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(source, label);
+        p.setSandboxManager(sm);
+        managers += (sm,);
+        return (p, sm);
+    }
+
+    #! returns an outer and an inner Program with their sandboxes
+    private hash<auto> makeTwo() {
+        (Program inner, SandboxManager inner_sm) = make(Code, "inner");
+        (Program outer, SandboxManager outer_sm) = make(Outer + Code, "outer");
+        outer.callFunction("set_inner", inner);
+        return {"outer": outer, "outer_sm": outer_sm, "inner": inner, "inner_sm": inner_sm};
+    }
+
+    #! runs code in a thread of the host; returns a queue that gets its result or its error
+    private Queue go(code c) {
+        Queue rv();
+        background sub () {
+            try {
+                rv.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        return rv;
+    }
+
+    #! waits until the code under test runs, and until it waits if it is to wait
+    private running(Queue started, bool waits, string label = "waits") {
+        on_error endAll();
+        int tid = started.get(Timeout);
+%ifdef QoreDebug
+        # a release build cannot tell; a request that comes before the wait ends it as well
+        if (waits) {
+            assertTrue(dbg_wait_for_cancellable_wait(tid, 60000), label);
+        }
+%endif
+    }
+
+    private assertInterrupted(Queue result, string label = "interrupted") {
+        on_error endAll();
+        assertRegex("^PROGRAM-INTERRUPTED", result.get(Timeout), label);
+    }
+
+    costTest() {
+%ifdef QoreDebug
+        hash<auto> h = makeTwo();
+        (Program p, SandboxManager sm) = make("int sub f() { int n = 0; while (n < 1000) { ++n; } return n; }");
+        h.outer.callFunction("set_inner", p);
+        int before = dbg_get_cancel_sandbox_lookup_count();
+        assertEq(1000, p.callFunction("f"));
+        assertEq(1000, h.outer.callFunction("call", "f"));
+        assertEq(before, dbg_get_cancel_sandbox_lookup_count());
+%else
+        testSkip("requires a debug build");
+%endif
+    }
+
+    kindsTest() {
+        hash<auto> h = makeTwo();
+        Mutex held();
+        held.lock();
+        on_exit held.unlock();
+        foreach string how in (Kinds) {
+            Queue started();
+            Queue result = go(auto sub () {
+                return h.outer.callFunction("call", "run", (how, started, held));
+            });
+            running(started, inlist(how, Waits), how);
+            h.outer_sm.requestInterrupt();
+            on_exit h.outer_sm.clearInterrupt();
+            assertInterrupted(result, how);
+            assertFalse(h.inner_sm.isInterruptRequested(), how);
+        }
+        # both Programs can be used again
+        assertEq(10, h.outer.callFunction("call", "ok"));
+    }
+
+    otherCallersTest() {
+        hash<auto> h = makeTwo();
+        on_error endAll();
+        (Program other, SandboxManager other_sm) = make(Outer, "other");
+        other.callFunction("set_inner", h.inner);
+        Queue q();
+        Queue s1();
+        Queue s2();
+        Queue s3();
+        Queue r1 = go(auto sub () { return h.outer.callFunction("call", "get", (s1, new Queue())); });
+        Queue r2 = go(auto sub () { return other.callFunction("call", "get", (s2, q)); });
+        Queue r3 = go(auto sub () { return h.inner.callFunction("get", s3, q); });
+        running(s1, True);
+        running(s2, True);
+        running(s3, True);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        assertInterrupted(r1);
+        # the others were woken, too, and wait again; the inner Program can be called
+        assertEq(10, h.inner.callFunction("ok"));
+        assertEq(10, other.callFunction("call", "ok"));
+        assertFalse(h.inner_sm.isInterruptRequested());
+        q.push("done");
+        q.push("done");
+        assertEq("done", r2.get(Timeout));
+        assertEq("done", r3.get(Timeout));
+    }
+
+    clearTest() {
+        hash<auto> h = makeTwo();
+        h.outer_sm.requestInterrupt();
+        assertThrows("PROGRAM-INTERRUPTED", \h.outer.callFunction(), ("call", "ok"));
+        h.outer_sm.clearInterrupt();
+        assertEq(10, h.outer.callFunction("call", "ok"));
+    }
+
+    catchTest() {
+        hash<auto> h = makeTwo();
+        on_error endAll();
+        Queue started();
+        Queue result = go(auto sub () { return h.outer.callFunction("call", "catch_all", started); });
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        assertInterrupted(result);
+        # the code got it at most once for each of its waits, and the call did not return a value
+        assertLe(5, started.size());
+        while (started.size()) {
+            assertEq("PROGRAM-INTERRUPTED", started.get(Timeout));
+        }
+    }
+
+    outerCodeTest() {
+        hash<auto> h = makeTwo();
+        on_error endAll();
+        Queue started();
+        code report = sub (string err) {
+            started.push(err);
+        };
+        Queue result = go(auto sub () {
+            try {
+                return h.outer.callFunction("call", "run", ("queue", started));
+            } catch (hash<ExceptionInfo> ex) {
+                report(ex.err);
+                rethrow;
+            }
+        });
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        assertInterrupted(result);
+        assertEq("PROGRAM-INTERRUPTED", started.get(Timeout));
+        # the outer code cannot go on after it caught the exception
+        Queue result2 = go(auto sub () {
+            return h.outer.callFunction("call_and_go_on", "run", ("queue", started));
+        });
+        assertInterrupted(result2);
+    }
+
+    innerOnlyTest() {
+        hash<auto> h = makeTwo();
+        on_error endAll();
+        Queue started();
+        Queue result = go(auto sub () {
+            return h.outer.callFunction("call_and_go_on", "run", ("queue", started));
+        });
+        running(started, True);
+        h.inner_sm.requestInterrupt();
+        on_exit h.inner_sm.clearInterrupt();
+        assertEq("went on after PROGRAM-INTERRUPTED", result.get(Timeout));
+    }
+
+    levelsTest() {
+        foreach int level in ((0, 1, 2)) {
+            hash<auto> h = makeTwo();
+            (Program top, SandboxManager top_sm) = make(Outer, "top");
+            top.callFunction("set_inner", h.outer);
+            list<SandboxManager> sms = (top_sm, h.outer_sm, h.inner_sm);
+            foreach string how in (("while", "queue")) {
+                Queue started();
+                Queue result = go(auto sub () {
+                    return top.callFunction("call", "call", ("run", (how, started)));
+                });
+                running(started, how == "queue");
+                sms[level].requestInterrupt();
+                assertInterrupted(result, how + " " + level);
+                sms[level].clearInterrupt();
+            }
+            assertEq(10, top.callFunction("call", "call", ("ok",)));
+        }
+    }
+
+    sameSandboxTest() {
+        # an outer and an inner Program with one sandbox, with another one between them
+        hash<auto> h = makeTwo();
+        (Program top, SandboxManager top_sm) = make(Outer, "top");
+        Program same(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        same.parse(Code, "same");
+        same.setSandboxManager(h.outer_sm);
+        top.callFunction("set_inner", same);
+        h.outer.callFunction("set_inner", top);
+        foreach SandboxManager sm in ((h.outer_sm, top_sm)) {
+            Queue started();
+            Queue result = go(auto sub () {
+                return h.outer.callFunction("call", "call", ("run", ("queue", started)));
+            });
+            running(started, True);
+            sm.requestInterrupt();
+            assertInterrupted(result);
+            sm.clearInterrupt();
+        }
+        assertEq(10, h.outer.callFunction("call", "call", ("ok",)));
+    }
+
+    beforeFirstCheckTest() {
+        hash<auto> h = makeTwo();
+        code request = nothing sub () {
+            h.outer_sm.requestInterrupt();
+        };
+        # in the inner code, before its first loop
+        Queue result = go(auto sub () { return h.outer.callFunction("call", "after", request); });
+        assertInterrupted(result, "after the entry");
+        h.outer_sm.clearInterrupt();
+        # after the last check of the outer code: the argument of the call requests the interrupt
+        Queue started();
+        code arg = string sub () {
+            h.outer_sm.requestInterrupt();
+            return "while";
+        };
+        (Program inner, SandboxManager inner_sm) = make("auto sub run(string how) { while (True) {} }", "inner");
+        h.outer.callFunction("set_inner", inner);
+        result = go(auto sub () { return h.outer.callFunction("call_with", "run", arg); });
+        assertInterrupted(result, "before the entry");
+        h.outer_sm.clearInterrupt();
+        assertFalse(inner_sm.isInterruptRequested());
+    }
+
+    startedTest() {
+        foreach string how in (("background", "call_async", "thread of a thread", "timer", "timer of a timer")) {
+            hash<auto> h = makeTwo();
+            Queue started();
+            Queue result();
+            Queue other_started();
+            Queue other_result();
+            h.outer.callFunction("call", "start", (how, started, result));
+            # started by the same inner Program without the outer one
+            h.inner.callFunction("start", how, other_started, other_result);
+            running(started, True, how);
+            running(other_started, True, how);
+            h.outer_sm.requestInterrupt();
+            assertEq("PROGRAM-INTERRUPTED", endOf(result, h.outer_sm), how);
+            assertEq(0, other_result.size(), how);
+            h.inner_sm.requestInterrupt();
+            assertEq("PROGRAM-INTERRUPTED", endOf(other_result, h.inner_sm), how);
+        }
+    }
+
+    #! returns what the code under test reports; the interrupt is cleared after it
+    private auto endOf(Queue result, SandboxManager sm) {
+        on_error endAll();
+        on_success sm.clearInterrupt();
+        return result.get(Timeout);
+    }
+
+    poolTest() {
+        hash<auto> h = makeTwo();
+        ThreadPool tp(2);
+        on_exit tp.stopWait();
+        Queue started();
+        Queue result();
+        h.outer.callFunction("call", "submit", (tp, started, result));
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        assertEq("PROGRAM-INTERRUPTED", endOf(result, h.outer_sm));
+    }
+
+    poolOtherTest() {
+        # two submitters whose tasks differ only in the enclosing sandbox; one worker runs both
+        hash<auto> h = makeTwo();
+        (Program other, SandboxManager other_sm) = make(Outer, "other");
+        other.callFunction("set_inner", h.inner);
+        ThreadPool tp(1);
+        on_exit tp.stopWait();
+        on_error endAll();
+        Queue started();
+        Queue result();
+        h.outer.callFunction("call", "submit", (tp, started, result));
+        other.callFunction("call", "submit", (tp, started, result));
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        assertEq("PROGRAM-INTERRUPTED", result.get(Timeout));
+        # the second task runs with the interrupt of the first submitter pending
+        running(started, True);
+        assertEq(0, result.size());
+        other_sm.requestInterrupt();
+        assertEq("PROGRAM-INTERRUPTED", endOf(result, other_sm));
+    }
+
+    operationTest() {
+        hash<auto> h = makeTwo();
+        on_error endAll();
+        EventNotifier notifier();
+        Queue started();
+        Queue result = h.outer.callFunction("call", "submit_operation", (notifier, started));
+        running(started, False);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        hash<auto> res = result.get(Timeout);
+        assertEq("PROGRAM-INTERRUPTED", res.ex.err);
+    }
+
+    replacedTest() {
+        hash<auto> h = makeTwo();
+        Queue started();
+        Queue result();
+        h.outer.callFunction("call", "start", ("background", started, result));
+        running(started, True);
+        # neither the inner Program nor its sandbox is referenced by the outer one any more
+        (Program other, SandboxManager other_sm) = make(Code, "other");
+        h.outer.callFunction("set_inner", other);
+        remove h.inner_sm;
+        h.outer_sm.requestInterrupt();
+        assertEq("PROGRAM-INTERRUPTED", endOf(result, h.outer_sm));
+    }
+
+    systemPolicyTest() {
+        hash<auto> h = makeTwo();
+        Program inner = h.inner;
+        Queue started();
+        code c = SandboxManager::createSystemPolicyCall(auto sub () {
+            return inner.callFunction("run", "queue", started);
+        });
+        Queue result = go(auto sub () { return h.outer.callFunction("call_code", c); });
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        assertInterrupted(result);
+    }
+
+    trustedBuildTest() {
+        # the build calls the inner Program for itself: only the inner sandbox can end it
+        hash<auto> h = makeTwo();
+        on_error endAll();
+        Program inner = h.inner;
+        Queue started();
+        Queue q();
+        Queue built();
+        code build = SandboxManager::createTrustedBuildCall(auto sub () {
+            built.push(inner.callFunction("get", started, q));
+            # and what the build starts belongs to it
+            inner.callFunction("start", "background", started, built);
+            return True;
+        });
+        Queue result = go(auto sub () { return h.outer.callFunction("call_code", build); });
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        q.push("built");
+        assertEq("built", built.get(Timeout));
+        # the caller is ended when the build has returned, or its value is dropped
+        result.get(Timeout);
+        running(started, True);
+        assertEq(0, built.size());
+        h.inner_sm.requestInterrupt();
+        assertEq("PROGRAM-INTERRUPTED", endOf(built, h.inner_sm));
+    }
+
+    callerInBuildTest() {
+        # the outer code calls the inner code, which calls a build that calls a closure of the inner code: the closure
+        # is part of the call of its caller, also with a build in the build, and in a thread that it starts
+        hash<auto> h = makeTwo();
+        foreach string how in (("while", "queue", "thread")) {
+            foreach SandboxManager sm in ((h.outer_sm, h.inner_sm)) {
+                Queue started();
+                Queue result();
+                code c;
+                if (how == "thread") {
+                    c = h.inner.callFunction("get_starter", started, result);
+                } else {
+                    c = h.inner.callFunction("get_waiter", how, started);
+                }
+                code build = SandboxManager::createTrustedBuildCall(auto sub () { return c(); });
+                if (how == "while") {
+                    code first = build;
+                    build = SandboxManager::createTrustedBuildCall(auto sub () { return first(); });
+                }
+                Queue call_result = go(auto sub () { return h.outer.callFunction("call", "call_code", build); });
+                if (how == "thread") {
+                    call_result.get(Timeout);
+                }
+                running(started, how != "while", how);
+                sm.requestInterrupt();
+                if (how == "thread") {
+                    assertEq("PROGRAM-INTERRUPTED", endOf(result, sm), how);
+                } else {
+                    assertInterrupted(call_result, how);
+                    sm.clearInterrupt();
+                }
+            }
+        }
+        # the same closure in a build that the host calls: the outer sandbox has no part in it
+        on_error endAll();
+        Queue started();
+        code c = h.inner.callFunction("get_waiter", "queue", started);
+        Queue result = go(SandboxManager::createTrustedBuildCall(auto sub () { return c(); }));
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        assertEq(10, h.inner.callFunction("ok"));
+        assertEq(0, result.size());
+        h.outer_sm.clearInterrupt();
+        h.inner_sm.requestInterrupt();
+        assertInterrupted(result);
+        h.inner_sm.clearInterrupt();
+    }
+
+    #! returns a build that calls code of the inner Program, which waits
+    /** The build ends the search for the governing sandbox, so an interrupt of the outer one reaches the code only
+        through the calls outside of the build
+    */
+    private code getWaitingBuild(Program inner, Queue started) {
+        code c = inner.callFunction("get_waiter", "queue", started);
+        return SandboxManager::createTrustedBuildCall(auto sub () { return c(); });
+    }
+
+    buildOfCallerTest() {
+        # the build's own code is governed by the sandbox that governs its caller as well: it is no code of the caller
+        hash<auto> h = makeTwo();
+        on_error endAll();
+        h.inner_sm.setUncontrolledApiPolicy(True);
+        Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        creator.parse("
+code sub get_build(Queue started, Queue q) {
+    return SandboxManager::createTrustedBuildCall(auto sub () {
+        started.push(gettid());
+        return q.get(60s);
+    });
+}
+", "creator");
+        creator.setSandboxManager(h.inner_sm);
+        Queue started();
+        Queue q();
+        Queue built();
+        code build = creator.callFunction("get_build", started, q);
+        code call = auto sub () {
+            built.push(build());
+            return True;
+        };
+        Queue result = go(auto sub () { return h.outer.callFunction("call", "call_code", call); });
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        q.push("built");
+        assertEq("built", built.get(Timeout));
+        # the caller is ended when the build has returned, or its value is dropped
+        result.get(Timeout);
+    }
+
+    governedObjectTest() {
+        # the outer sandbox governs the object, no Program that the thread has entered
+        hash<auto> h = makeTwo();
+        InnerCaller o = SandboxManager::callGoverned(InnerCaller sub () { return new InnerCaller(); }, h.outer);
+        Queue started();
+        code build = getWaitingBuild(h.inner, started);
+        Queue result = go(auto sub () { return o.call(h.inner, build); });
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        assertInterrupted(result);
+    }
+
+    foreignCodeTest() {
+        # a debug hook puts the outer Program's code on the thread's stack without an entry into the Program: no Qore
+        # code shape does
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug hooks");
+        }
+        hash<auto> h = makeTwo();
+        Queue started();
+        code build = getWaitingBuild(h.inner, started);
+        code call = auto sub () { return h.inner.callFunction("call_code", build); };
+        Queue result = go(auto sub () { return call_function("dbg_sandbox_foreign_code_call", h.outer, call); });
+        running(started, True);
+        h.outer_sm.requestInterrupt();
+        on_exit h.outer_sm.clearInterrupt();
+        assertInterrupted(result);
+    }
+
+    governedTest() {
+        # code of the host that runs under both sandboxes, called by the code of the outer one
+        hash<auto> h = makeTwo();
+        Program inner = h.inner;
+        code wait = auto sub (Queue started) {
+            started.push(gettid());
+            return (new Queue()).get(1h);
+        };
+        foreach SandboxManager sm in ((h.outer_sm, h.inner_sm)) {
+            Queue started();
+            code governed = auto sub () {
+                return SandboxManager::callGovernedComposed(wait, inner, started);
+            };
+            Queue result = go(auto sub () { return h.outer.callFunction("call_code", governed); });
+            running(started, True);
+            sm.requestInterrupt();
+            assertInterrupted(result);
+            sm.clearInterrupt();
+        }
+    }
+}

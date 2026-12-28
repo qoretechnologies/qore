@@ -1,0 +1,161 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A driver registers a cancel callback with the sandbox that governs its caller, so that an interrupt ends an operation
+# that makes no check while it waits, such as a query.  An interrupt of any sandbox that the call runs in calls it.
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxCancelCallbackTest
+
+class SandboxCancelCallbackTest inherits QUnit::Test {
+    private {
+        #! the time in ms after which an operation that nothing ended ends by itself; no successful case reaches it
+        const TimeoutMs = 60000;
+
+        const Outer = "
+our Program inner;
+sub set_inner(Program p) { inner = p; }
+auto sub call(string f, *softlist<auto> args) { return inner.callFunctionArgs(f, args); }
+auto sub call_code(code c) { return c(); }
+";
+    }
+
+    constructor() : QUnit::Test("SandboxCancelCallbackTest", "1.0", \ARGV) {
+        addTestCase("the interrupt of the governing sandbox", \governingTest());
+        addTestCase("the interrupt of an enclosing sandbox", \enclosingTest());
+        addTestCase("an operation of another caller goes on", \otherCallerTest());
+        addTestCase("interrupts of both sandboxes call the callback once", \bothTest());
+        addTestCase("nothing is called after the operation", \afterTest());
+        addTestCase("a thread that the inner code starts", \threadTest());
+        set_return_value(main());
+    }
+
+    private list<auto> make(string source) {
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(source, "code");
+        p.setSandboxManager(sm);
+        return (p, sm);
+    }
+
+    #! returns an outer and an inner Program with their sandboxes
+    /** The inner code calls the operation through the host's closure, as the module's functions are not for sandboxed
+        code
+    */
+    private hash<auto> makeTwo() {
+        (Program inner, SandboxManager inner_sm) = make("
+auto sub call_code(code c) { return c(); }
+sub call_in_thread(code c) { background c(); }
+");
+        (Program outer, SandboxManager outer_sm) = make(Outer);
+        outer.callFunction("set_inner", inner);
+        return {"outer": outer, "outer_sm": outer_sm, "inner": inner, "inner_sm": inner_sm};
+    }
+
+    #! returns code that runs the operation and pushes its result and the number of calls of its callback
+    private code operation(code started, Queue result, int timeout_ms = TimeoutMs) {
+        return sub () {
+            bool ended = sb_cancellable_operation(started, timeout_ms);
+            result.push({"ended": ended, "calls": sb_get_cancellable_operation_calls()});
+        };
+    }
+
+    #! runs code in a thread; returns a queue that gets its error, or "ok"
+    private Queue go(code c) {
+        Queue rv();
+        background sub () {
+            try {
+                c();
+                rv.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(ex.err);
+            }
+        }();
+        return rv;
+    }
+
+    governingTest() {
+        hash<auto> h = makeTwo();
+        Queue result();
+        code op = operation(nothing sub () { h.inner_sm.requestInterrupt(); }, result);
+        Queue end = go(sub () { h.inner.callFunction("call_code", op); });
+        assertEq({"ended": True, "calls": 1}, result.get(60s));
+        end.get(60s);
+        h.inner_sm.clearInterrupt();
+    }
+
+    enclosingTest() {
+        hash<auto> h = makeTwo();
+        (Program top, SandboxManager top_sm) = make(Outer);
+        top.callFunction("set_inner", h.outer);
+        foreach SandboxManager sm in ((top_sm, h.outer_sm, h.inner_sm)) {
+            Queue result();
+            code op = operation(nothing sub () { sm.requestInterrupt(); }, result);
+            Queue end = go(sub () { top.callFunction("call", "call", ("call_code", op)); });
+            assertEq({"ended": True, "calls": 1}, result.get(60s));
+            end.get(60s);
+            sm.clearInterrupt();
+        }
+    }
+
+    otherCallerTest() {
+        # the operation of a call of the inner Program from outside; the interrupt of the outer sandbox is requested
+        # while it runs, and it ends by its time limit
+        hash<auto> h = makeTwo();
+        on_exit h.outer_sm.clearInterrupt();
+        Queue result();
+        code op = operation(nothing sub () { h.outer_sm.requestInterrupt(); }, result, 50);
+        h.inner.callFunction("call_code", op);
+        assertEq({"ended": False, "calls": 0}, result.get(60s));
+    }
+
+    bothTest() {
+        hash<auto> h = makeTwo();
+        Queue result();
+        code op = operation(nothing sub () {
+            h.outer_sm.requestInterrupt();
+            h.inner_sm.requestInterrupt();
+        }, result);
+        Queue end = go(sub () { h.outer.callFunction("call", "call_code", op); });
+        assertEq({"ended": True, "calls": 1}, result.get(60s));
+        end.get(60s);
+        h.outer_sm.clearInterrupt();
+        h.inner_sm.clearInterrupt();
+    }
+
+    afterTest() {
+        # an operation that ended by itself left no registration behind: the next one counts its own calls
+        hash<auto> h = makeTwo();
+        Queue result();
+        h.outer.callFunction("call", "call_code", operation(nothing sub () {}, result, 1));
+        assertEq({"ended": False, "calls": 0}, result.get(60s));
+        h.outer_sm.requestInterrupt();
+        h.inner_sm.requestInterrupt();
+        h.outer_sm.clearInterrupt();
+        h.inner_sm.clearInterrupt();
+        assertEq(0, sb_get_cancellable_operation_calls());
+        # the sandboxes and Programs can be released
+        remove h.outer;
+        remove h.inner;
+        h.outer_sm.requestInterrupt();
+        h.outer_sm.clearInterrupt();
+    }
+
+    threadTest() {
+        hash<auto> h = makeTwo();
+        Queue result();
+        code op = operation(nothing sub () { h.outer_sm.requestInterrupt(); }, result);
+        h.outer.callFunction("call", "call_in_thread", op);
+        assertEq({"ended": True, "calls": 1}, result.get(60s));
+        h.outer_sm.clearInterrupt();
+    }
+}

@@ -211,6 +211,9 @@ static std::shared_ptr<QoreSandboxCapture> sb_capture_get(int64 handle, Exceptio
     return i->second;
 }
 
+// the number of calls of the cancel callback of the sb_cancellable_operation() call that ended last
+static std::atomic<int> sb_cancellable_operation_calls{0};
+
 // fills a hash with the restriction predicates of the resolved manager
 static void sb_fill_restricts(QoreHashNode& rv, const QoreSandboxManagerHelper& sm, ExceptionSink* xsink) {
     rv.setKeyValue("sandboxed", static_cast<bool>(sm), xsink);
@@ -3054,6 +3057,61 @@ hash<auto> sb_governing_restricts(bool policy = False) {
     QoreSandboxManagerHelper sm(policy ? QoreSandboxManagerHelper::Policy : QoreSandboxManagerHelper::All);
     sb_fill_restricts(**rv, sm, xsink);
     return rv.release();
+}
+
+//! Runs an operation that only a cancel callback of the sandbox ends, as a query of a database driver
+/** The callback is registered with the governing manager (QoreSandboxManager::registerCancelCallback()); the operation
+    makes no cancellation check while it waits, so a request ends it only through the callback
+
+    @param started called when the callback is registered, before the operation waits
+    @param timeout_ms the time after which the operation ends by itself
+
+    @return @ref True "True" if the callback ended the operation
+*/
+bool sb_cancellable_operation(code started, int timeout_ms) {
+    struct Operation {
+        std::mutex lck;
+        std::condition_variable cond;
+        int calls = 0;
+        bool ended = false;
+    };
+    std::shared_ptr<Operation> op = std::make_shared<Operation>();
+    QoreSandboxManagerHelper sm(QoreSandboxManagerHelper::All);
+    if (!sm) {
+        return xsink->raiseException("SB-CANCEL-ERROR", "no sandbox governs the caller");
+    }
+    // a second registration with another context, which must stay when the first one is removed, and the reverse
+    int other = 0;
+    sm->registerCancelCallback(&other, []() -> bool { return false; });
+    sm->registerCancelCallback(op.get(), [op]() -> bool {
+        std::lock_guard<std::mutex> lock(op->lck);
+        ++op->calls;
+        // a callback that was not removed is counted as well
+        if (op->ended) {
+            ++sb_cancellable_operation_calls;
+        }
+        op->cond.notify_all();
+        return true;
+    });
+    sm->unregisterCancelCallback(&other);
+    ValueHolder res(started->execValue(nullptr, xsink), xsink);
+    bool ended = false;
+    if (!*xsink) {
+        std::unique_lock<std::mutex> lock(op->lck);
+        ended = op->cond.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&op]() { return op->calls > 0; });
+    }
+    sm->unregisterCancelCallback(op.get());
+    std::lock_guard<std::mutex> lock(op->lck);
+    op->ended = true;
+    sb_cancellable_operation_calls = op->calls;
+    return ended;
+}
+
+//! Returns the number of calls of the cancel callback of the sb_cancellable_operation() call that ended last
+/** Calls that are made after the operation has ended are counted, too
+*/
+int sb_get_cancellable_operation_calls() {
+    return sb_cancellable_operation_calls.load();
 }
 
 //! Resolves the governing manager, calls a callback, and reports the predicates before and after it
