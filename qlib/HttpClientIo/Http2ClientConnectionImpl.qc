@@ -424,6 +424,27 @@ public class Http2ClientConnection inherits HttpClientConnection {
         return poll_op.getStreamLastDataUs(stream_id);
     }
 
+    #! Returns @ref True if a stream had no data to read for the idle period
+    /** @see HttpClientStreamHandle::isIdle()
+    */
+    bool isStreamIdle(int stream_id, int since_us, int idle_us) {
+        *bool rv = poll_op.isStreamIdle(stream_id, since_us, idle_us);
+        if (exists rv) {
+            return rv;
+        }
+        *AsyncSocketIoController ctl;
+        {
+            AutoLock al(lock);
+            ctl = controller_ref;
+        }
+        # without a controller, nothing reads the connection's data
+        if (!ctl) {
+            return True;
+        }
+        ctl.wakeSocket(sock: getSocketIntern());
+        return False;
+    }
+
     #! Submits a request with streaming support (HTTP/2-specific)
     /** @param method HTTP method
         @param path request path

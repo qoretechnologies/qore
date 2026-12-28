@@ -80,6 +80,8 @@ class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
         EventNotifier notifier;
         code<bool(int)> drain;
         code<nothing(int)> done;
+        #! Tells if the last idle check asked the connection for one more read
+        code<bool()> read_asked;
         #! The number of the start of the stream
         int id;
         bool complete = False;
@@ -90,11 +92,12 @@ class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
     }
 
     constructor(EventNotifier notifier, int id, code<bool(int)> drain, code<nothing(int)> done,
-            int idle_timeout_ms = 0) {
+            code<bool()> read_asked, int idle_timeout_ms = 0) {
         self.id = id;
         self.notifier = notifier;
         self.drain = drain;
         self.done = done;
+        self.read_asked = read_asked;
         self.idle_timeout_ms = idle_timeout_ms;
     }
 
@@ -115,6 +118,8 @@ class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
             return NOTHING;
         }
 
+        # True if the answer to an idle check is expected soon
+        bool check_soon;
         try {
             notifier.acknowledge();
             if (drain(id)) {
@@ -122,6 +127,7 @@ class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
                 done(id);
                 return NOTHING;
             }
+            check_soon = idle_timeout_ms > 0 && read_asked();
         } catch (hash<ExceptionInfo> ex) {
             complete = True;
             done(id);
@@ -139,8 +145,8 @@ class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
             # Clamp to 1ms minimum: idle_timeout_ms == 1 would round to 0 and
             # omit poll_timeout_ms entirely, suppressing the periodic tick
             # that detects dead streams.
-            int half = idle_timeout_ms / 2;
-            rv.poll_timeout_ms = half > 0 ? half : 1;
+            int next_ms = check_soon ? min(idle_timeout_ms / 10, 1000) : idle_timeout_ms / 2;
+            rv.poll_timeout_ms = next_ms > 0 ? next_ms : 1;
         }
         return rv;
     }
@@ -209,6 +215,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
 
         #! Monotonic microseconds of the last SSE message received (data or heartbeat)
         int last_event_us = 0;
+
+        #! True if the last idle check asked the connection for one more read; set by the poll operation
+        /** Only the time of the next check depends on it: a poll operation of an earlier start can also set it
+        */
+        bool idle_read_asked = False;
 
         #! Stop flag
         bool stop = False;
@@ -317,8 +328,12 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         - \c idle_timeout: inactivity deadline; if no SSE data (complete events,
           heartbeat comments, or bytes of an event still arriving) arrives
           within this window, the stream is treated as dead and closed via
-          @ref EVENT_SSE_CLOSED with \c reason = \c "idle-timeout". Set \c 0 to
-          disable. Default \c 45s.
+          @ref EVENT_SSE_CLOSED with \c reason = \c "idle-timeout"; data that has
+          arrived and was not read yet counts as well, so the stream stays open
+          for as long as the I/O thread of its connection does not answer. A dead
+          stream is closed when that thread has answered, normally within a tenth
+          of the timeout (at most 1 second) after it. Set \c 0 to disable. Default
+          \c 45s.
         - \c emit_heartbeat: if \c True (default), deliver comment-only SSE
           messages (e.g. \c ":hb\\n\\n") to observers via
           @ref EVENT_SSE_HEARTBEAT; if \c False, consume them silently while
@@ -794,7 +809,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             AsyncSocketIo::AsyncSocketIoController controller =
                 AsyncSocketIo::getGlobalAsyncIoController();
             Priv::SseNotifierPollOperation poll_op(own_notifier, id, \drainNotifierEvents(),
-                \notifierDone(), idle_timeout_ms);
+                \notifierDone(), \isIdleReadAsked(), idle_timeout_ms);
             # Prime the idle-timeout deadline so the first drain pass has a
             # reference point; reset on every received event inside the drain.
             last_event_us = clock_get_monotonic_us();
@@ -912,6 +927,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         return stop;
     }
 
+    #! Returns True if the last idle check asked the connection for one more read, so that the next one follows soon
+    private bool isIdleReadAsked() {
+        return idle_read_asked;
+    }
+
     #! Drains queued SSE events after notifier wakeup
     /** Reads parsed SSE events from the Queue without blocking, optionally
         deserializes JSON, and notifies observers.
@@ -997,18 +1017,13 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             auto item = own_queue.tryGet();
             if (!exists item) {
                 # Nothing queued — check idle-timeout before returning to
-                # the notifier wait.  Use the later of last_event_us and the
-                # stream's last received data timestamp so an event that is
-                # still arriving in chunks counts as activity (qore#10188).
-                if (idle_timeout_ms > 0 && last_event_us > 0) {
-                    int last_activity_us = last_event_us;
-                    if (own_stream) {
-                        int data_us = own_stream.getLastDataUs();
-                        if (data_us > last_activity_us) {
-                            last_activity_us = data_us;
-                        }
-                    }
-                    if ((clock_get_monotonic_us() - last_activity_us) / 1000 >= idle_timeout_ms) {
+                # the notifier wait.  The stream also counts an event that is
+                # still arriving in chunks as activity (qore#10188), and data
+                # that its connection has not read yet (qore#10349).
+                if (idle_timeout_ms > 0 && last_event_us > 0
+                    && (clock_get_monotonic_us() - last_event_us) / 1000 >= idle_timeout_ms) {
+                    int idle_us = idle_timeout_ms * 1000;
+                    if (!own_stream || own_stream.isIdle(last_event_us, idle_us)) {
                         # through notifyClosed() so the @ref closed guard is set;
                         # a direct notifyObservers() call here would leave the
                         # guard clear and let a later teardown deliver a second
@@ -1017,6 +1032,10 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                         terminate = True;
                         return True;
                     }
+                    # the connection may have been asked for one more read
+                    idle_read_asked = (clock_get_monotonic_us() - own_stream.getLastDataUs()) >= idle_us;
+                } else {
+                    idle_read_asked = False;
                 }
                 return False;
             }
