@@ -141,16 +141,22 @@ public class MemcachedResponseSizeLimitTest inherits QUnit::Test {
             cs.recvBinary(25, 5s);
             binary val = binary(strmul("z", 128));
             cs.send(makeRespHeader(0x00, 0, 4, 0x0000, 4 + val.size()) + <00000000> + val);
+            try {
+                cs.recvBinary(1, 2s);
+            } catch () {
+            }
         });
         on_exit srv.done.waitForZero(5s);
 
         MemcachedConnection conn("mtest", "mtest", sprintf("memcached://127.0.0.1:%d", srv.port), {}, {
-            "max_response_size": 0,
+            "max_response_size": 64,
         });
         MemcachedClient c = conn.get(True);
-        assertEq(0, c.getMaxResponseSize());
-        assertEq(128, c.get("k").value.size(), "max_response_size=0 disables limit");
-        c.disconnect();
+        assertEq(64, c.getMaxResponseSize());
+        assertThrows("MEMCACHED-RESPONSE-TOO-LARGE", "64", sub () {
+            c.get("k");
+        });
+        assertFalse(c.isConnected(), "MemcachedConnection forwarded limit disconnects on refusal");
 
         assertThrows("MEMCACHED-OPTION-ERROR", sub () {
             new MemcachedClient({"host": "127.0.0.1", "max_response_size": -1});

@@ -171,10 +171,12 @@ public class MemcachedClient {
         - \c ssl_ca_file: (string) a location of a file with CA certificates in PEM format, read when the client is
           created, that the server is verified against instead of the CA certificates of the system; an empty value
           counts as not set; with \c ssl_ca_cert_data, the server is verified against the certificates of both
+        - \c max_response_size: (int) maximum response body size in bytes (default: 0 = no limit; for multi-get and
+          stats, counts the cumulative total across all responses)
 
         @throw MEMCACHED-OPTION-ERROR the \c ssl_verify_cert option is not a boolean, or the \c ssl_ca_file or
         \c ssl_ca_cert_data option is invalid (not a string, or it holds no certificate in PEM format, a private key
-        or a malformed certificate)
+        or a malformed certificate), or \c max_response_size is negative
         @throw FILE-OPEN2-ERROR (or another error of the read) the location of the \c ssl_ca_file option cannot be read
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
@@ -829,6 +831,10 @@ public class MemcachedClient {
         }
     }
 
+    #! Reads a binary protocol response packet
+    /** @throw MEMCACHED-RESPONSE-TOO-LARGE the response body or cumulative multi-get/stats total exceeds
+        \c max_response_size; the client disconnects so the connection is not reused
+    */
     private hash<auto> readResponse(*reference<int> total_bytes) {
         # Read 24-byte header
         binary header;

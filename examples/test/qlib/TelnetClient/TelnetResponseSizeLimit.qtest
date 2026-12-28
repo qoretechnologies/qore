@@ -124,19 +124,21 @@ public class TelnetResponseSizeLimitTest inherits QUnit::Test {
         hash<auto> srv = startMockServer(sub (Socket cs) {
             cs.send(strmul("B", 128));
             try {
-                cs.recv(1, 1s);
+                cs.recv(1, 2s);
             } catch () {
             }
         });
         on_exit srv.done.waitForZero(5s);
 
         TelnetConnection conn("ttest", "ttest", sprintf("telnet://127.0.0.1:%d", srv.port), {}, {
-            "max_response_size": 0,
+            "max_response_size": 32,
         });
         TelnetClient c = conn.get(True);
-        assertEq(0, c.getMaxResponseSize());
-        assertEq(128, c.getAvailableData(5s).size(), "max_response_size=0 disables limit");
-        c.disconnect();
+        assertEq(32, c.getMaxResponseSize());
+        assertThrows("TELNET-RESPONSE-TOO-LARGE", "32", sub () {
+            c.getAvailableData(5s);
+        });
+        assertFalse(c.isConnected(), "TelnetConnection forwarded limit disconnects on refusal");
 
         assertThrows("TELNET-OPTION-ERROR", sub () {
             new TelnetClient("127.0.0.1", 23, NOTHING, NOTHING, {"max_response_size": -1});

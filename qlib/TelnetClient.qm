@@ -385,6 +385,12 @@ public class TelnetClient {
         @param port the port number of the telnet server
         @param log a closure or call reference for log messages; a single string argument will be passed to this code for logging
         @param dbglog a closure for debugging/technical log messages; a single string argument will be passed to this code for logging
+        @param opts optional client options:
+        - \c max_response_size: (int) maximum bytes returned by getAvailableData() or buffered in a subnegotiation
+          (default: 0 = no limit for getAvailableData(); subnegotiations are always bounded by
+          @ref DefaultMaxSubnegotiationSize)
+
+        @throw TELNET-OPTION-ERROR \c max_response_size is negative
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
             the network cannot create the client; a client that the host created and lent connects for the code that
@@ -635,6 +641,9 @@ public class TelnetClient {
         (which holds the \c DISPLAY variable), and the value returned by getTerminalType() or getDisplay() contains a
         NUL character; the subnegotiation is read in full and not answered, so the data after it is read by the next
         call
+        @throw TELNET-RESPONSE-TOO-LARGE the data read exceeds \c max_response_size (or a subnegotiation exceeds
+        \c max_response_size / @ref DefaultMaxSubnegotiationSize); the client disconnects so the connection is not
+        reused
 
         @note
         - This method could throw any exception that Socket::recvu1() could throw except SOCKET-CLOSED (in which case the exception is caught and NOTHING is returned)

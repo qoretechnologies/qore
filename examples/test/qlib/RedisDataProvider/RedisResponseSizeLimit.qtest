@@ -176,24 +176,30 @@ public class RedisResponseSizeLimitTest inherits QUnit::Test {
     }
 
     testConnectionAndOptions() {
-        # RedisConnection forwards max_response_size, max_array_depth, max_array_elements
+        # RedisConnection forwards non-zero max_response_size, max_array_depth, max_array_elements and enforces them
         hash<auto> srv = startMockServer(sub (Socket cs) {
             cs.recv(0, 5s);
             cs.send("$128\r\n" + strmul("x", 128) + "\r\n");
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
         });
         on_exit srv.done.waitForZero(5s);
 
         RedisConnection conn("rtest", "rtest", sprintf("redis://127.0.0.1:%d", srv.port), {}, {
-            "max_response_size": 0,
-            "max_array_depth": 0,
-            "max_array_elements": 0,
+            "max_response_size": 64,
+            "max_array_depth": 7,
+            "max_array_elements": 9,
         });
         RedisClient c = conn.get(True);
-        assertEq(0, c.getMaxResponseSize());
-        assertEq(0, c.getMaxArrayDepth());
-        assertEq(0, c.getMaxArrayElements());
-        assertEq(128, c.command("GET", "k").size(), "max_response_size=0 allows response without limit");
-        c.disconnect();
+        assertEq(64, c.getMaxResponseSize());
+        assertEq(7, c.getMaxArrayDepth());
+        assertEq(9, c.getMaxArrayElements());
+        assertThrows("REDIS-RESPONSE-TOO-LARGE", "64", sub () {
+            c.command("GET", "k");
+        });
+        assertFalse(c.isConnected(), "RedisConnection forwarded limit disconnects on refusal");
 
         # Negative options rejected on both RedisClient and RedisConnection
         assertThrows("REDIS-OPTION-ERROR", sub () {

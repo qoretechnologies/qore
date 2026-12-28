@@ -120,6 +120,15 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
         #! Maximum total elements in a RESP array response (0 = no limit)
         int max_array_elements = DefaultMaxArrayElements;
+
+        #! Bytes decoded in the current response (or pipeline)
+        int resp_bytes = 0;
+
+        #! Array elements decoded in the current response (or pipeline)
+        int resp_elements = 0;
+
+        #! Current array nesting depth in the current response
+        int resp_depth = 0;
     }
 
     #! Restores the client; code restricted from the network cannot deserialize one (qore#6943)
@@ -139,8 +148,11 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         max_response_size = DefaultMaxResponseSize;
         max_array_depth = DefaultMaxArrayDepth;
         max_array_elements = DefaultMaxArrayElements;
+        resp_bytes = 0;
+        resp_elements = 0;
+        resp_depth = 0;
         # the socket and the connection state are not data, and the logger of the parent class is not this class's
-        self += members - ("sock", "connected", "logger");
+        self += members - ("sock", "connected", "logger", "resp_bytes", "resp_elements", "resp_depth");
         # a deserialized client is not connected
         connected = False;
     }
@@ -167,10 +179,15 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
           that the server is verified against instead of the CA certificates of the system; an empty value counts as
           not set; with \c ssl_ca_cert_data, the server is verified against the certificates of both
         - \c no_connect: if @ref True "True", the client is not connected by the constructor (default: False)
+        - \c max_response_size: (int) maximum response size in bytes (default: 0 = no limit; with pipeline(), counts
+          all answers of the pipeline together)
+        - \c max_array_depth: (int) maximum nesting depth for RESP arrays (default: 0 = no limit)
+        - \c max_array_elements: (int) maximum total elements decoded in a RESP array response (default: 0 = no limit;
+          with pipeline(), counts all answers of the pipeline together)
 
         @throw REDIS-OPTION-ERROR the \c ssl_verify_cert option is not a boolean, or the \c ssl_ca_file or
         \c ssl_ca_cert_data option is invalid (not a string, or it holds no certificate in PEM format, a private key
-        or a malformed certificate)
+        or a malformed certificate), or \c max_response_size, \c max_array_depth, or \c max_array_elements is negative
         @throw FILE-OPEN2-ERROR (or another error of the read) the location of the \c ssl_ca_file option cannot be read
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
@@ -517,6 +534,9 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         try {
             sock.send(encoded, io_timeout);
             # Read and decode response
+            resp_bytes = 0;
+            resp_elements = 0;
+            resp_depth = 0;
             result = decodeRESP(recv_timeout);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "REDIS-ERROR") {
@@ -577,13 +597,15 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         # connection stays in step with the server
         list<auto> results = ();
         *hash<ExceptionInfo> error;
-        hash<auto> state = {"bytes": 0, "elements": 0, "depth": 0};
+        resp_bytes = 0;
+        resp_elements = 0;
+        resp_depth = 0;
         for (int i = 0; i < commands.size(); ++i) {
             list<auto> cmdlist = commands[i];
             timeout recv_timeout = getCommandReadTimeout(string(cmdlist[0]),
                 cmdlist.size() > 1 ? cmdlist[1..] : ());
             try {
-                push results, decodeRESP(recv_timeout, \state);
+                push results, decodeRESP(recv_timeout);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "REDIS-ERROR") {
                     disconnect();
@@ -798,13 +820,8 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         max_array_elements
     */
     private auto decodeRESP(timeout recv_timeout = io_timeout) {
-        hash<auto> state = {"bytes": 0, "elements": 0, "depth": 0};
-        return decodeRESP(recv_timeout, \state);
-    }
-
-    private auto decodeRESP(timeout recv_timeout, reference<hash<auto>> state) {
         # Read the type byte
-        string line = readLine(recv_timeout, \state);
+        string line = readLine(recv_timeout);
         if (!line.val()) {
             throw "REDIS-PROTOCOL-ERROR", "empty response from Redis server";
         }
@@ -827,11 +844,11 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
             case "$":
                 # Bulk string
-                return readBulkString(data.toInt(), recv_timeout, \state);
+                return readBulkString(data.toInt(), recv_timeout);
 
             case "*":
                 # Array
-                return readArray(data.toInt(), recv_timeout, \state);
+                return readArray(data.toInt(), recv_timeout);
 
             default:
                 throw "REDIS-PROTOCOL-ERROR", sprintf("unknown RESP type byte: %y", type);
@@ -839,8 +856,9 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     }
 
     #! Reads a line from the socket (terminated by CRLF)
-    private string readLine(timeout recv_timeout, reference<hash<auto>> state) {
+    private string readLine(timeout recv_timeout) {
         string line = "";
+        int limit = max_response_size > 0 ? max_response_size - resp_bytes : -1;
         while (True) {
             string byte = sock.recv(1, recv_timeout);
             if (!byte.val()) {
@@ -854,46 +872,67 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
                 }
                 break;
             }
-            if (max_response_size > 0 && state.bytes >= max_response_size) {
+            if (limit >= 0 && line.size() >= limit) {
                 throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis response exceeds maximum response size of %d bytes "
                     "(max_response_size)", max_response_size);
             }
-            ++state.bytes;
             line += byte;
+        }
+        if (limit >= 0) {
+            resp_bytes += line.size();
         }
         return line;
     }
 
     #! Reads a bulk string of the given length
-    private *string readBulkString(int length, timeout recv_timeout, reference<hash<auto>> state) {
+    private *string readBulkString(int length, timeout recv_timeout) {
         if (length < 0) {
             # Null bulk string
             return NOTHING;
         }
         # Check the stated length before allocating or reading from the socket
-        if (max_response_size > 0 && (length > max_response_size || state.bytes > max_response_size - length)) {
-            throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis bulk string of %d bytes exceeds maximum response size "
-                "of %d bytes (max_response_size)", length, max_response_size);
+        if (max_response_size > 0) {
+            if (length > max_response_size || resp_bytes > max_response_size - length) {
+                throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis bulk string of %d bytes exceeds maximum response size "
+                    "of %d bytes (max_response_size)", length, max_response_size);
+            }
+            resp_bytes += length;
         }
-        state.bytes += length;
         if (length == 0) {
             # Empty string - still need to read CRLF
             sock.recv(2, recv_timeout);  # Read and discard CRLF
             return "";
         }
-        # Read in bounded chunks so a server-stated length never reserves memory before the bytes arrive,
-        # even when max_response_size is 0 (no limit)
-        string data = "";
-        int remaining = length;
-        while (remaining > 0) {
-            int to_read = remaining > ReadChunkSize ? ReadChunkSize : remaining;
-            string chunk = sock.recv(to_read, recv_timeout);
-            if (!chunk.val()) {
-                throw "REDIS-PROTOCOL-ERROR", sprintf("unexpected end of data while reading bulk string (%d of %d "
-                    "bytes remaining)", remaining, length);
+        string data;
+        if (length <= ReadChunkSize) {
+            data = sock.recv(length, recv_timeout);
+            if (data.size() < length) {
+                int remaining = length - data.size();
+                while (remaining > 0) {
+                    string chunk = sock.recv(remaining, recv_timeout);
+                    if (!chunk.val()) {
+                        throw "REDIS-PROTOCOL-ERROR", sprintf("unexpected end of data while reading bulk string (%d of "
+                            "%d bytes remaining)", remaining, length);
+                    }
+                    data += chunk;
+                    remaining -= chunk.size();
+                }
             }
-            data += chunk;
-            remaining -= chunk.size();
+        } else {
+            # Read in bounded chunks so a server-stated length never reserves memory before the bytes arrive,
+            # even when max_response_size is 0 (no limit)
+            data = "";
+            int remaining = length;
+            while (remaining > 0) {
+                int to_read = remaining > ReadChunkSize ? ReadChunkSize : remaining;
+                string chunk = sock.recv(to_read, recv_timeout);
+                if (!chunk.val()) {
+                    throw "REDIS-PROTOCOL-ERROR", sprintf("unexpected end of data while reading bulk string (%d of %d "
+                        "bytes remaining)", remaining, length);
+                }
+                data += chunk;
+                remaining -= chunk.size();
+            }
         }
         # Read trailing CRLF
         sock.recv(2, recv_timeout);
@@ -904,28 +943,34 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     /** Each element is one entry of the list returned, also a null or an array element.  An error element is raised
         after all elements have been read, so that the connection stays in step with the server.
     */
-    private *list<auto> readArray(int length, timeout recv_timeout, reference<hash<auto>> state) {
+    private *list<auto> readArray(int length, timeout recv_timeout) {
         if (length < 0) {
             # Null array
             return NOTHING;
         }
-        ++state.depth;
-        on_exit --state.depth;
-        if (max_array_depth > 0 && state.depth > max_array_depth) {
-            throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis array nesting depth %d exceeds maximum array depth of "
-                "%d (max_array_depth)", state.depth, max_array_depth);
+        if (max_array_depth > 0) {
+            ++resp_depth;
+            if (resp_depth > max_array_depth) {
+                --resp_depth;
+                throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis array nesting depth %d exceeds maximum array depth of "
+                    "%d (max_array_depth)", resp_depth + 1, max_array_depth);
+            }
         }
-        if (max_array_elements > 0
-                && (length > max_array_elements || state.elements > max_array_elements - length)) {
-            throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis array of %d elements exceeds maximum array element "
-                "limit of %d (max_array_elements)", length, max_array_elements);
+        on_exit if (max_array_depth > 0) {
+            --resp_depth;
         }
-        state.elements += length;
+        if (max_array_elements > 0) {
+            if (length > max_array_elements || resp_elements > max_array_elements - length) {
+                throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis array of %d elements exceeds maximum array element "
+                    "limit of %d (max_array_elements)", length, max_array_elements);
+            }
+            resp_elements += length;
+        }
         list<auto> result = ();
         *hash<ExceptionInfo> error;
         for (int i = 0; i < length; ++i) {
             try {
-                push result, decodeRESP(recv_timeout, \state);
+                push result, decodeRESP(recv_timeout);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "REDIS-ERROR") {
                     rethrow;

@@ -198,7 +198,8 @@ module McpClient {
 
     @subsection McpClient_1_10 McpClient v1.10
     - propagated \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE directly from streamable HTTP requests when
-      \c max_response_body_size is exceeded on JSON or buffered event-stream responses
+      \c max_response_body_size is exceeded on JSON or buffered event-stream responses (note: on the legacy HTTP+SSE
+      transport, replies arrive as events on the GET SSE stream and are not bounded by \c max_response_body_size)
       (<a href="https://github.com/qoretechnologies/qore/issues/10294">issue 10294</a>)
 
     @subsection McpClient_1_9 McpClient v1.9
