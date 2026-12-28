@@ -248,6 +248,8 @@ hashdecl OwnerSetup {
 class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
     private {
         string owner_source;
+        #! the Programs of the owners by name, which all test cases share; they are never deleted
+        hash<string, Program> owners;
     }
 
     constructor() : Test("RestHandlerPersistentSessionOwner", "1.0", \ARGV) {
@@ -331,7 +333,18 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         addTestCase("the persistence of another owner's class on a dedicated connection", \dedicatedTest());
         addTestCase("a request that is taken from the queue after the session", \drainTest());
         addTestCase("staticPersistenceCleanup() needs the right to control threads", \cleanupTest());
-        set_return_value(main());
+
+        # the threads of a server can still release objects of the owners' classes when its test case has ended, and no
+        # Program may be deleted before them: exit() ends the process without deleting the Programs, also after a
+        # failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
     }
 
     #! the first requests of the process, which are not checked: they take the code of the server, the client and the
@@ -348,11 +361,15 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
 
     #! returns the Program of an owner; a sandbox governs it unless it is the host's
     private Program owner(string name, bool sandboxed = True) {
+        if (*Program known = owners{name}) {
+            return known;
+        }
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         p.parse(owner_source, name);
         if (sandboxed) {
             p.setSandboxManager(new SandboxManager());
         }
+        owners{name} = p;
         return p;
     }
 
