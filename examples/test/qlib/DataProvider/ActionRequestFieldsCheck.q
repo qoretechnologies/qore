@@ -6,15 +6,18 @@
 #
 # usage: ActionRequestFieldsCheck.q MODULE...
 #
-# Prints one line of JSON for each application that the modules register: the number of actions whose request type has
-# fields ("checked"), the actions whose request type has none ("without"), the actions whose request type does not fit
-# the options of the form ("differences": action -> texts), and the errors of the actions that could not be checked
-# ("errors": error -> actions).
+# Prints one line of JSON for each application that the modules register: the number of actions that fit their data
+# provider ("checked"), the actions whose request type has no fields ("without"), the actions whose data provider does
+# not fit the options of the form ("differences": action -> texts), the errors of the actions whose data provider
+# cannot be created ("errors": error -> actions), and the protocol that a connection of the application uses
+# ("protocol"; none for an application without connections, or if the connection cannot be created).
 #
-# The data provider of an action is created from a connection with invented options and the address of this host, or the
-# application's own address if its data provider accepts no other (see Hosts).  The code that creates it runs with a
-# sandbox that denies the network connections of Qore's own APIs, so that a provider that connects to a service by
-# itself fails and is reported as not checked.
+# Every action is checked: requests, searches, and triggers.  The data provider of an action is created as an
+# application does it: from a connection of the type that the application is registered with, or from the class of the
+# action, and then along the path of the action.  The connection has invented options and the address of this host, or
+# the application's own address if its data provider accepts no other (see Hosts).  The code that creates it runs with
+# a sandbox that denies the network connections of Qore's own APIs, so that a provider that connects to a service by
+# itself fails and is reported with this error.
 
 %modern
 
@@ -46,6 +49,12 @@ class ActionRequestFieldsCheck {
         */
         const Hosts = {
             "assemblyai": "api.assemblyai.com",
+            "bfl": "api.bfl.ai",
+        };
+
+        #! The logins of schemes that take them from the address
+        const Logins = {
+            "imap": "test:test@",
         };
 
         #! Options that data providers need for a host of one's own although they are not required
@@ -79,6 +88,9 @@ class ActionRequestFieldsCheck {
         }
 
         hash<string, bool> done = map {$1.name: True}, DataProviderActionCatalog::getAllApps() ?? ();
+        # REST connections load this module when their data provider is made; a module that is loaded under the lock has
+        # its restrictions, and the action of this module could not be checked
+        load_module("RestClientDataProvider");
         foreach string mod in (ARGV) {
             load_module(mod);
             foreach hash<DataProviderAppInfo> app in (DataProviderActionCatalog::getAllApps() ?? ()) {
@@ -96,34 +108,40 @@ class ActionRequestFieldsCheck {
         sock.connect(NoServer, 1s);
     }
 
-    #! Checks all request actions of an application that have options
+    #! Checks all actions of an application
     private checkApp(hash<DataProviderAppInfo> app) {
         list<string> credentials = ();
         if (app.scheme) {
             credentials = SandboxManager::callGoverned(\ActionRequestFieldsCheck::findCredentials(), locked,
                 app.scheme);
         }
+        *string protocol;
+        if (app.scheme) {
+            try {
+                protocol = SandboxManager::callGoverned(\ActionRequestFieldsCheck::getProtocol(), locked,
+                    (app.scheme, credentials));
+            } catch (hash<ExceptionInfo> ex) {
+                # the actions are reported with the error
+            }
+        }
         int checked = 0;
         list<string> without = ();
         hash<string, list<string>> differences = {};
         hash<string, list<string>> errors = {};
         foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.name) ?? ()) {
-            if (action.action_code != DPAT_API || !action.options) {
+            # a pipeline processor has no data provider of a connection
+            if (action.action_code == DPAT_PIPELINE_PROCESSOR) {
                 continue;
             }
             try {
-                *AbstractDataProviderType type = SandboxManager::callGoverned(
-                    \ActionRequestFieldsCheck::getRequestType(), locked, (app, action, credentials));
-                if (!type) {
-                    continue;
-                }
-                if (!type.getFields()) {
+                hash<auto> result = SandboxManager::callGoverned(\ActionRequestFieldsCheck::checkAction(), locked,
+                    (app, action, credentials));
+                if (result.without) {
                     without += action.action;
-                    continue;
-                }
-                ++checked;
-                if (list<string> texts = getDifferences(action, type)) {
-                    differences{action.action} = texts;
+                } else if (result.differences) {
+                    differences{action.action} = result.differences;
+                } else {
+                    ++checked;
                 }
             } catch (hash<ExceptionInfo> ex) {
                 errors{ex.err} += (action.action,);
@@ -135,6 +153,7 @@ class ActionRequestFieldsCheck {
             "without": without,
             "differences": differences,
             "errors": errors,
+            "protocol": protocol,
         }));
     }
 
@@ -162,28 +181,93 @@ class ActionRequestFieldsCheck {
         return rv;
     }
 
-    #! Returns the request type of the action, or NOTHING if its form has no option for the request
-    private static *AbstractDataProviderType getRequestType(hash<DataProviderAppInfo> app,
-            hash<DataProviderActionInfo> action, list<string> credentials) {
-        if (!getRequestOptions(action)) {
-            return;
+    #! Returns the options of the form that a search refuses, and the search options that it requires without an option
+    /** An application gives all options of the form to the search as search options: none is a condition.  The form of
+        an action without options has the search options that the application is registered with; if it depends on the
+        values, the data provider adds its own
+    */
+    private static list<string> getSearchDifferences(hash<DataProviderActionInfo> action,
+            *hash<string, hash<DataProviderOptionInfo>> search_options) {
+        *hash<auto> form = action.options ?? action.data_provider_info.search_options;
+        list<string> rv = map "refuses " + $1, (action.options ? getRequestOptions(action) : keys form) ?? (),
+            !search_options{$1};
+        rv += map "condition " + $1.key, action.options.pairIterator(), $1.value.loc == "where";
+        rv += map "requires " + $1.key, search_options.pairIterator(), $1.value.required && !form{$1.key}
+            && !exists $1.value.default_value && (action.options || !action.data_dependent_options);
+        return rv;
+    }
+
+    #! Creates the data provider of the action and compares it with the form
+    /** @return a hash with the differences, if any ("differences"), or with True as the value of "without" for a
+        request whose type has no fields
+    */
+    private static hash<auto> checkAction(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
+            list<string> credentials) {
+        AbstractDataProvider prov = getProvider(app, action, credentials);
+        switch (action.action_code) {
+            case DPAT_API: {
+                if (!prov.supportsRequest()) {
+                    return {"differences": ("no requests",)};
+                }
+                *AbstractDataProviderType type = prov.getRequestTypeWithOptions();
+                if (!type) {
+                    break;
+                }
+                if (type.getFields()) {
+                    # a form without options shows no fields, unless the application asks the data provider for them
+                    return action.options || !action.data_dependent_options
+                        ? {"differences": getDifferences(action, type)} : {};
+                }
+                return getRequestOptions(action) ? {"without": True} : {};
+            }
+
+            case DPAT_FIND:
+            case DPAT_FIND_SINGLE:
+                return {"differences": getSearchDifferences(action, prov.getInfo().search_options)};
+
+            case DPAT_EVENT:
+                if (!prov.supportsObservable()) {
+                    return {"differences": ("no events",)};
+                }
+                break;
         }
+        return {};
+    }
+
+    #! Creates the data provider of the action as an application does it
+    /** The connection must have the type that the application is registered with, and a data provider
+    */
+    private static AbstractDataProvider getProvider(hash<DataProviderAppInfo> app,
+            hash<DataProviderActionInfo> action, list<string> credentials) {
         AbstractDataProvider prov;
         if (app.scheme) {
-            prov = createConnection(app.scheme, credentials).getDataProvider(action.subtype);
+            AbstractConnection conn = createConnection(app.scheme, credentials);
+            if (!ConnectionSchemeCache::getSchemeEx(app.scheme).schemes{conn.getType()}) {
+                throw "WRONG-CONNECTION-TYPE", sprintf("a connection made for %y has type %y", app.scheme,
+                    conn.getType());
+            }
+            if (!conn.hasDataProvider()) {
+                throw "NO-DATA-PROVIDER", sprintf("connections of type %y have no data provider", conn.getType());
+            }
+            prov = conn.getDataProvider(action.subtype);
         } else {
             if (action.cls_mod) {
                 load_module(action.cls_mod);
             }
-            prov = Class::forName(action.cls).newObject();
+            hash<auto> opts = map {$1.key: $1.value.example_value ?? "test"}, action.options.pairIterator(),
+                $1.value.loc == "constructor" && $1.value.required && !exists $1.value.default_value;
+            prov = opts ? Class::forName(action.cls).newObject(opts) : Class::forName(action.cls).newObject();
         }
         foreach string segment in (action.path[1..].split("/")) {
             if (*string name = (segment =~ x/^\{([^\}]+)\}$/)[0]) {
-                segment = (action.options{name}.example_value ?? "x").toString();
+                # an option in the path has a name that the data provider gives, unless it accepts any
+                *hash<auto> option = action.path_vars{name} ?? action.options{name};
+                segment = (option.example_value ?? option.allowed_values[0].value ?? prov.getChildProviderNames()[0]
+                    ?? "x").toString();
             }
             prov = prov.getChildProviderEx(segment);
         }
-        return prov.getRequestTypeWithOptions();
+        return prov;
     }
 
     #! Returns the credential options that a data provider of the scheme can be created with
@@ -203,8 +287,17 @@ class ActionRequestFieldsCheck {
         return ();
     }
 
+    #! Returns the protocol of the address that a connection of the scheme uses, ex: \c "https"
+    /** A connection that has its address itself gets none, as in an application: \c "x" stands for it
+    */
+    private static *string getProtocol(string scheme, list<string> credentials) {
+        AbstractConnection conn = createConnection(scheme, credentials,
+            ConnectionSchemeCache::getSchemeEx(scheme).auto_url ? "x" : NOTHING);
+        return ((conn.real_url ?? conn.url) =~ x/^([^:]+):/)[0];
+    }
+
     #! Creates a connection with invented options
-    private static AbstractConnection createConnection(string scheme, list<string> credentials) {
+    private static AbstractConnection createConnection(string scheme, list<string> credentials, *string host) {
         hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
         hash<string, bool> names = map {$1: True}, credentials;
         # the first of the alternative groups of required options
@@ -214,7 +307,7 @@ class ActionRequestFieldsCheck {
         return info.cls.newObject({
             "name": "test",
             "desc": "test",
-            "url": sprintf("%s://%s", scheme, Hosts{scheme} ?? NoServer),
+            "url": sprintf("%s://%s%s", scheme, Logins{scheme}, host ?? Hosts{scheme} ?? NoServer),
             "opts": opts,
         });
     }

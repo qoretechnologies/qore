@@ -20,44 +20,160 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         #! Types that are still made without their fields: file -> type names
         const KnownTypes = {};
 
-        #! Actions whose request type does not fit the options of the form yet: application -> action -> the differences
-        const KnownDifferences = {
-            "ConstantContact": {
-                "update-custom-field": ("requires type",),
+        #! Actions that cannot be checked here: application -> action, or "*" for all -> the reason
+        /** Every reason is something that this check cannot have:
+            - \c file: the data provider reads a file when it is created
+            - \c login: the data provider needs real credentials
+            - \c options: the data provider cannot be created with invented options
+            - \c server: the data provider needs an answer of its server
+        */
+        const Unchecked = {
+            "BusinessCentral": {
+                "create-record": "server",
+                "delete-records": "server",
+                "find-records": "server",
+                "find-single-record": "server",
+                "update-records": "server",
             },
-            "Wave": {
-                "create-income-expense": ("requires anchor",),
-                "create-transaction": ("requires anchor",),
+            "Csv": {
+                "read": "file",
+            },
+            "DataGenerator": {
+                "generate-from-template": "options",
+            },
+            "Db": {
+                "*": "options",
+            },
+            "Discord": {
+                "guild-info": "server",
+                "send-message": "server",
+                "watch-channel-messages": "server",
+                "watch-guild-messages": "server",
+            },
+            "Dynamics": {
+                "*": "login",
+            },
+            "Edifact": {
+                "read": "file",
+                "schema": "options",
+                "schema-summary": "options",
+            },
+            "EmpathicBuilding": {
+                "watch-sensor": "server",
+            },
+            "FTP": {
+                "delete-file": "server",
+                "ftp-file-event": "server",
+                "get-file": "server",
+                "send-file": "server",
+            },
+            "FixedLength": {
+                "read": "options",
+                "write": "options",
+            },
+            "Gmail": {
+                "watch": "options",
+                "watch-attachment": "options",
+            },
+            "GoogleCalendar": {
+                "create-event": "server",
+                "delete-event": "server",
+                "get-event": "server",
+                "list-events": "server",
+                "quick-add-event": "server",
+                "update-event": "server",
+                "watch-event-change": "server",
+                "watch-event-delete": "server",
+                "watch-event-new": "server",
+            },
+            "GoogleCloudStorage": {
+                "*": "login",
+            },
+            "Grok": {
+                "create-response": "server",
+                "stream-response": "server",
+            },
+            "HL7v2": {
+                "read": "file",
+                "read-data": "options",
+                "schema": "options",
+                "schema-summary": "options",
+            },
+            "LinkedInOrganizations": {
+                "new-post": "options",
+            },
+            "MCP": {
+                "ping": "server",
+            },
+            "Memcached": {
+                "*": "server",
+            },
+            "MongoDB": {
+                "*": "server",
+            },
+            "OpenAI": {
+                "create-response": "server",
+                "delete-file": "server",
+                "stream-response": "server",
+            },
+            "Qdrant": {
+                "search-points": "server",
+            },
+            "Redis": {
+                "*": "server",
+            },
+            "SMTP": {
+                "send-email": "server",
+            },
+            "Salesforce": {
+                "*": "server",
+            },
+            "ServiceNow": {
+                "create-incident": "server",
+                "create-record": "server",
+                "delete-incidents": "server",
+                "delete-records": "server",
+                "find-incidents": "server",
+                "find-records": "server",
+                "find-single-incident": "server",
+                "find-single-record": "server",
+                "update-incidents": "server",
+                "update-records": "server",
+            },
+            "Smartsheet": {
+                "create-row": "server",
+                "delete-rows": "server",
+                "find-rows": "server",
+                "update-rows": "server",
             },
         };
 
-        #! Applications with actions that cannot be checked here: application -> the reasons
-        /** - \c connection: the connection of the application has no data provider
-            - \c login: the data provider needs real credentials
-            - \c options: the data provider cannot be created with invented options or with the defaults
-            - \c path: the data provider of the connection has no child provider with the path of the action
-            - \c server: the data provider connects to a server when it is created
+        #! The errors of an action whose path, connection, or data provider is wrong: these are never an exception
+        const WrongActionErrors = {
+            "INVALID-CHILD-PROVIDER": True,
+            "NO-DATA-PROVIDER": True,
+            "RUNTIME-OVERLOAD-ERROR": True,
+            "WRONG-CONNECTION-TYPE": True,
+        };
+
+        #! Applications whose users run the server themselves, so that their connections can use HTTP
+        /** The connection of any other application uses HTTPS with the type that the application is registered with,
+            as the application makes the connection with it
         */
-        const KnownUnchecked = {
-            "A2A": "connection",
-            "BlackForestLabs": "options",
-            "ConstantContact": "path",
-            "Db": "options",
-            "Discord": "server",
-            "Dynamics": "login",
-            "ElasticSearch": "path",
-            "FHIR": "path",
-            "FTP": "server",
-            "GoogleCalendar": "server",
-            "GoogleCloudStorage": "login",
-            "Grok": "path, server",
-            "IMAP": "connection",
-            "Lemlist": "path",
-            "OpenAI": "options, server",
-            "SMTP": "server",
-            "Salesforce": "server",
-            "SystemeIo": "path",
-            "VertexAI": "path",
+        const OwnServers = {
+            "A2A": True,
+            "BgeM3FastApi": True,
+            "Chroma": True,
+            "ElasticSearch": True,
+            "FHIR": True,
+            "GenericRest": True,
+            "MCP": True,
+            "Milvus": True,
+            "Ollama": True,
+            "OpenSearch": True,
+            "Qdrant": True,
+            "SGLang": True,
+            "Weaviate": True,
         };
 
         #! The number of modules that are checked in one process
@@ -281,8 +397,11 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         int errors = 0;
         hash<string, list<string>> without = {};
         hash<string, hash<auto>> differences = {};
-        # the applications with actions that were not checked, with the errors
-        hash<string, string> unchecked = {};
+        # the actions that were not checked, with the errors
+        hash<string, hash<auto>> unchecked = {};
+        # the exceptions that are none any more
+        list<string> checked_exceptions = ();
+        list<string> without_tls = ();
         foreach hash<auto> info in (apps.iterator()) {
             checked += info.checked;
             if (info.without) {
@@ -294,9 +413,23 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             }
             if (info.errors) {
                 map errors += $1.size(), info.errors.iterator();
-                unchecked{info.app} = (map sprintf("%d %s", $1.value.size(), $1.key),
-                    info.errors.pairIterator()).join(", ");
-                printf("%s: not checked: %s\n", info.app, unchecked{info.app});
+                foreach hash<auto> i in (info.errors.pairIterator()) {
+                    printf("%s: not checked: %s: %s\n", info.app, i.key, sort(i.value).join(", "));
+                    map unchecked{info.app}{$1} = i.key, i.value,
+                        WrongActionErrors{i.key} || (!Unchecked{info.app}{$1} && !Unchecked{info.app}."*");
+                }
+            }
+            *hash<string, bool> failed = map {$1: True}, (foldl $1 + $2, (info.errors ?? {}).iterator()) ?? ();
+            if (info.protocol == "http" && !OwnServers{info.app}) {
+                without_tls += info.app;
+            }
+            if (info.protocol != "http" && OwnServers{info.app}) {
+                checked_exceptions += info.app;
+            }
+            foreach string action in (keys Unchecked{info.app}) {
+                if (action == "*" ? !failed : !failed{action}) {
+                    checked_exceptions += sprintf("%s/%s", info.app, action);
+                }
             }
         }
         printf("%d applications: %d actions with fields, %d without, %d not checked\n", apps.size(), checked,
@@ -305,9 +438,11 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         assertTrue(checked || errors || !apps, sprintf("actions whose request type has fields: %d", checked));
         assertEq({}, without, "actions whose request type has no fields");
         # a step with such an option fails with its first request, and a user cannot set a required value without one
-        assertEq(KnownDifferences{keys apps} ?? {}, differences, "actions whose request type does not fit their form");
-        # an application that is new here can have actions without fields that nobody sees
-        assertEq({}, unchecked - keys KnownUnchecked, "other applications with actions that were not checked");
+        assertEq({}, differences, "actions whose data provider does not fit their form");
+        # an application makes no step without the data provider of its action
+        assertEq({}, unchecked, "actions whose data provider cannot be created, with the error");
+        assertEq((), without_tls, "applications of public services whose connections do not use HTTPS");
+        assertEq((), checked_exceptions, "exceptions in Unchecked and OwnServers that are none");
     }
 
     #! Returns the results of the check for the applications of the modules
