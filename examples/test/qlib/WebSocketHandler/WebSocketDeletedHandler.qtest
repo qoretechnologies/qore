@@ -1250,7 +1250,10 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         # waits for the thread that started the connection
         h.server.stop();
         assertTrue(events.destroyed.get(HangGuard), "the connection's object was released");
-        list<string> errors = getLoggedErrors(events);
+        # the server can stop while the end of the client's stream arrives: no thread processes it then, which the
+        # server logs as a warning; it says nothing about the start
+        list<string> errors = select getLoggedErrors(events),
+            $1 !~ /WARNING: .*no handler thread for the messages of a WebSocket.*ThreadPool is being destroyed/;
         if (how == "returns") {
             assertEq((), errors, "a start that succeeded stays a success");
         } else {
