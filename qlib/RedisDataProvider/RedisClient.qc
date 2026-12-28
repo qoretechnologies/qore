@@ -59,8 +59,8 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         #! Default maximum response size in bytes (0 = no limit)
         const DefaultMaxResponseSize = 0;
 
-        #! Default maximum nesting depth for RESP arrays (protects the call stack)
-        const DefaultMaxArrayDepth = 64;
+        #! Default maximum nesting depth for RESP arrays (0 = no limit)
+        const DefaultMaxArrayDepth = 0;
 
         #! Default maximum total elements decoded in a RESP array response (0 = no limit)
         const DefaultMaxArrayElements = 0;
@@ -538,6 +538,9 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         @throw REDIS-ERROR if any command fails; the error of the first command that failed is raised after the
         replies to all commands have been read
         @throw REDIS-NOT-CONNECTED if not connected to the server
+        @throw REDIS-RESPONSE-TOO-LARGE if the combined pipeline responses exceed \c max_response_size or
+        \c max_array_elements, or any response exceeds \c max_array_depth (with \c pipeline(), \c max_response_size
+        and \c max_array_elements count all answers of the pipeline together)
 
         @par Example
         @code{.py}

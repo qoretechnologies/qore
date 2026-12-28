@@ -211,7 +211,7 @@ public class RedisResponseSizeLimitTest inherits QUnit::Test {
     }
 
     testDefaultOptionsNoPreallocation() {
-        # Default options: max_response_size=0, max_array_elements=0, max_array_depth=64
+        # Default options: max_response_size=0, max_array_elements=0, max_array_depth=0
         # 1. Server states 1 GiB bulk string and closes without sending body: must not pre-allocate 1 GiB
         hash<auto> srv1 = startMockServer(sub (Socket cs) {
             cs.recv(0, 5s);
@@ -222,7 +222,7 @@ public class RedisResponseSizeLimitTest inherits QUnit::Test {
         RedisClient c1({"host": "127.0.0.1", "port": srv1.port, "timeout": 5s});
         assertEq(0, c1.getMaxResponseSize());
         assertEq(0, c1.getMaxArrayElements());
-        assertEq(64, c1.getMaxArrayDepth());
+        assertEq(0, c1.getMaxArrayDepth());
         *hash<ExceptionInfo> ex1;
         try {
             c1.command("GET", "k");
@@ -251,5 +251,48 @@ public class RedisResponseSizeLimitTest inherits QUnit::Test {
         }
         assertTrue(exists ex2, "default options fail cleanly on truncated 1B-element array");
         assertFalse(c2.isConnected(), "client disconnects on truncated 1B-element array");
+
+        # 3. Nested arrays of depth 65 and 500 decode cleanly with default options (max_array_depth=0)
+        foreach int depth in ((65, 500)) {
+            hash<auto> srv_d = startMockServer(sub (Socket cs) {
+                cs.recv(0, 5s);
+                cs.send(strmul("*1\r\n", depth) + ":7\r\n");
+            });
+            on_exit srv_d.done.waitForZero(5s);
+
+            RedisClient cd({"host": "127.0.0.1", "port": srv_d.port, "timeout": 5s});
+            auto val = cd.command("EVAL", "return nested", 0);
+            int unwrapped = 0;
+            while (val.typeCode() == NT_LIST) {
+                assertEq(1, val.size(), sprintf("depth %d level %d", depth, unwrapped));
+                val = val[0];
+                ++unwrapped;
+            }
+            assertEq(depth, unwrapped, sprintf("default options decode depth %d", depth));
+            assertEq(7, val, sprintf("default options preserve leaf value at depth %d", depth));
+            cd.disconnect();
+        }
+
+        # 4. A depth beyond the call stack raises STACK-LIMIT-EXCEEDED and disconnects
+        hash<auto> srv_stack = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            try {
+                cs.send(strmul("*1\r\n", 10000) + ":1\r\n");
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv_stack.done.waitForZero(5s);
+
+        RedisClient c_stack({"host": "127.0.0.1", "port": srv_stack.port, "timeout": 5s});
+        *hash<ExceptionInfo> ex_stack;
+        try {
+            c_stack.command("EVAL", "return deep", 0);
+        } catch (hash<ExceptionInfo> ex) {
+            ex_stack = ex;
+        }
+        assertTrue(exists ex_stack, "depth beyond call stack throws");
+        assertEq("STACK-LIMIT-EXCEEDED", ex_stack.err, "depth beyond call stack raises STACK-LIMIT-EXCEEDED");
+        assertFalse(c_stack.isConnected(), "client disconnects after STACK-LIMIT-EXCEEDED");
     }
 }

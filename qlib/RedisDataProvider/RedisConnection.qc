@@ -95,15 +95,15 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
                     "display_name": "Maximum Array Depth",
                     "short_desc": "Maximum nesting depth for RESP arrays (0 = no limit)",
                     "type": "int",
-                    "desc": "Maximum nesting depth for RESP arrays in server responses (default 64, protecting the "
-                        "call stack from deeply nested replies); 0 disables the limit",
+                    "desc": "Maximum nesting depth for RESP arrays in server responses; 0 disables the limit",
                     "default_value": RedisClient::DefaultMaxArrayDepth,
                 },
                 "max_array_elements": <ConnectionOptionInfo>{
                     "display_name": "Maximum Array Elements",
                     "short_desc": "Maximum total elements in a RESP array response (0 = no limit)",
                     "type": "int",
-                    "desc": "Maximum total elements decoded in a RESP array response; 0 disables the limit",
+                    "desc": "Maximum total elements decoded in a RESP array response (with pipeline(), counts all "
+                        "answers of the pipeline together); 0 disables the limit",
                     "default_value": RedisClient::DefaultMaxArrayElements,
                 },
                 "max_response_size": <ConnectionOptionInfo>{
@@ -111,7 +111,8 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
                     "short_desc": "Maximum response size in bytes (0 = no limit)",
                     "type": "int",
                     "desc": "Maximum size in bytes of a Redis response (checked before reading stated bulk lengths "
-                        "and while reading lines); 0 disables the limit",
+                        "and while reading lines; with pipeline(), counts all answers of the pipeline together); 0 "
+                        "disables the limit",
                     "default_value": RedisClient::DefaultMaxResponseSize,
                 },
                 "password": <ConnectionOptionInfo>{
