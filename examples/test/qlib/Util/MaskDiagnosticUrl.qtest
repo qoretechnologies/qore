@@ -109,16 +109,41 @@ class MaskDiagnosticUrlTest inherits QUnit::Test {
             "https://h/x{headers={a=SECRET}": "https://h/x{headers=<masked>}",
             "https://u:SECRET@h/x{timeout=5}": "https://u:<masked>@h/x{timeout=5}",
             # the brace can be a part of a password
-            "http://u:12{SECRET=1@h/x}": "<masked>{SECRET=<masked>}",
-            "http://u:a@b{k=SECRET@h/x}": "<masked>{k=<masked>}",
-            "https://h/x?k={a=SECRET}": "https://h/x?k=<masked>",
+            "http://u:12{SECRET=1@h/x}": "<masked>",
+            "http://u:12{SECRET=1@h/x": "<masked>",
+            "http://u:a/b{SECRET=1@h/x": "<masked>",
+            "http://u:a@b{k=SECRET@h/x}": "<masked>",
+            "https://h/x{proxy=\"http://u:SECRET@h\"}": "<masked>",
+            # after a query, a fragment, or a path parameter
+            "https://h/x?k={a=SECRET}": "https://h/x?k={a=<masked>}",
+            "https://h/x?a=1{password=ab;SECRET,timeout=5}": "https://h/x?a=<masked>{password=<masked>,timeout=5}",
+            "https://h/x?a=1{password=ab&SECRET,timeout=5}": "https://h/x?a=<masked>{password=<masked>,timeout=5}",
+            "https://h/x?a=1{timeout=5,headers={\"Cookie\"=\"a=1; SECRET\"},method=GET}":
+                "https://h/x?a=<masked>{timeout=5,headers=<masked>}",
+            "https://h/x#f{password=a#SECRET}": "https://h/x#<masked>{password=<masked>}",
+            "https://h/x;v=1{password=a;SECRET}": "https://h/x;v=<masked>{password=<masked>}",
+            # white space or other text at the end, and no closing brace
+            "https://h/x{password=SECRET}\n": "https://h/x{password=<masked>}",
+            "https://h/x{timeout=5,password=SECRET} ": "https://h/x{timeout=5,password=<masked>}",
+            "https://h/x{password=SECRET}\r\n": "https://h/x{password=<masked>}",
+            "https://h/x{password=SECRET} x": "https://h/x{password=<masked>}",
+            "https://h/x{password=SECRET": "https://h/x{password=<masked>}",
+            "https://h/x{timeout=5, password=SECRET": "https://h/x{timeout=5, password=<masked>}",
+            "https://h/x{ \"password\" = SECRET": "https://h/x{<masked>}",
+            "https://h/{a}/b{password=SECRET": "https://h/{a}/b{password=<masked>}",
+            "https://h/{a}/b{password=SECRET}": "https://h/{a}/b{password=<masked>}",
+            "https://h/x{a.b=SECRET,c={d=1}}": "https://h/x{<masked>}",
             # no options
             "/users/{id}": "/users/{id}",
+            "/users/{id}\n": "/users/{id}\n",
             "https://h/{a}/b=c": "https://h/{a}/b=c",
         }.pairIterator()) {
             assertEq(i.value, mask_diagnostic_url(i.key), i.key);
             assertEq(i.value, mask_diagnostic_url(i.value), i.key + ": masked twice");
         }
+        # with a closing brace, the options are read from the first brace on, whose text has a "=" here
+        assertEq("https://h/{a}/b=c{password=<masked>}", mask_diagnostic_url("https://h/{a}/b=c{password=SECRET"));
+        assertEq("https://h/{<masked>}", mask_diagnostic_url("https://h/{a}/b=c{password=SECRET}"));
         # multibyte characters before and in the options, and another encoding
         assertEq("/né/ž{encoding=UTF-8,password=<masked>,k=<masked>}",
             mask_diagnostic_url("/né/ž{encoding=UTF-8,password=žSECRET,k=é}"));
