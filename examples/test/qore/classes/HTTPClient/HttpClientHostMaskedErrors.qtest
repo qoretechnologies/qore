@@ -106,11 +106,12 @@ class HostInfoConnection inherits HttpClientConnection {
         return new Socket();
     }
 
-    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr) {
+    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr, *reference<bool> sent) {
         return 0;
     }
 
-    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n) {
+    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n,
+            *reference<bool> sent) {
         return 0;
     }
 
@@ -151,11 +152,12 @@ class DrainingHostConnection inherits HttpClientConnection {
         return new Socket();
     }
 
-    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr) {
+    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr, *reference<bool> sent) {
         return 0;
     }
 
-    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n) {
+    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n,
+            *reference<bool> sent) {
         return 0;
     }
 

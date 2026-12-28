@@ -935,6 +935,11 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                             self_signaled = True;
                             return getPollInfo(conn_notifier);
                         }
+                        if (stream && stream.isSubmitted()) {
+                            # the request was sent before its connection ended, which is therefore not a failed
+                            # connection attempt; resendAfter() decides if it is sent again (qore#10254)
+                            remove tracked;
+                        }
                         rethrow;
                     }
                     # a used connection that closes later is not a failed connection attempt

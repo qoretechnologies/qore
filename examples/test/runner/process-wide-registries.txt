@@ -652,6 +652,7 @@ gate - qlib/HttpClientIo/Http2ClientPollOperationImpl.qc Http2ClientPollOperatio
 entry never-handed-out+code qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::dbgSetBeforeQuicSubmitHook
 gate - qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::getSocket
 gate - qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::callerOwnsConnection
+entry never-handed-out+code qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::dbgSetAfterSubmitHook
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkAcquireCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkLeaseCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkPinCaller

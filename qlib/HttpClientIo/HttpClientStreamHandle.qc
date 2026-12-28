@@ -153,6 +153,13 @@ public class HttpClientStreamHandle {
         */
         bool released_unsent = False;
 
+        #! True once the request of the last submission can have reached the server (qore#10254)
+        /** The connection sets it in its submit, before anything there can fail that comes after the request was given
+            to the protocol: a submission that then fails records no stream ID, but its request was sent.  Reset when
+            the stream takes the next request; a request that is refused for its method, headers or body is not taken
+            and changes nothing.  A single member, written by the submitting thread and read without the lock */
+        bool request_sent = False;
+
         #! True once the request of the stream ended and its response was delivered (qore#7570)
         bool request_ended = False;
 
@@ -645,8 +652,12 @@ public class HttpClientStreamHandle {
     }
 
     #! Returns True if a request has been submitted on this stream
+    /** Also if the submission then failed, for example because the connection ended right after it: the request can
+        have reached the server, and is sent again only if its method allows it.  A submission that is refused because
+        of the method, the headers or the body changes nothing here (qore#10254)
+    */
     bool isSubmitted() {
-        return exists stream_id;
+        return request_sent || exists stream_id;
     }
 
     #! Marks that a pending stream reservation is held on the connection
@@ -1005,15 +1016,18 @@ public class HttpClientStreamHandle {
     }
 
     #! Raises \c HTTPCLIENT-NOT-READY for a failed notifier-mode submission when the connection takes no request
-    /** A notifier-mode submission only queues the request for the I/O thread, so when it fails, nothing was
-        sent.  If the connection can take no request any more, the request failed because the connection is not
+    /** Nothing is raised for a request that was submitted before the submission failed (see @ref isSubmitted()): it can
+        have reached the server, and the caller must not take it for one that was not sent (qore#10254).
+
+        If the connection can take no request any more, the request failed because the connection is not
         ready, and callers acquire another connection, as they do for a connection that is still connecting.  An
         HTTP/3 connection whose peer sent GOAWAY, for example, refuses every new stream from the moment the
         GOAWAY is read, before the I/O thread marks the connection draining.  The poll operation records a
         refusal at once, while the connection's own state is updated later on the I/O thread, so both are
         checked.
 
-        Returns if the connection can still take requests; the caller then rethrows the original exception.
+        Returns if the request was sent or the connection can still take requests; the caller then rethrows the
+        original exception.
 
         @param ex the exception that the submission raised; its code and description are given in the argument
         of the \c HTTPCLIENT-NOT-READY exception (see @ref getNotReadyArg())
@@ -1021,6 +1035,9 @@ public class HttpClientStreamHandle {
         @throw HTTPCLIENT-NOT-READY the connection takes no request
     */
     private checkSubmissionRefused(hash<ExceptionInfo> ex) {
+        if (isSubmitted()) {
+            return;
+        }
         HttpClientPollOperation op = conn.getPollOperation();
         if (conn.isReady() && !op.isClosed() && !op.hasError()) {
             return;
@@ -1565,6 +1582,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
         }
         # the submission ends with this call, whatever its result (see cancel())
         on_exit endSubmission();
@@ -1630,7 +1648,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         hash<auto> submit_result;
         try {
             checkTls();
-            submit_result = conn.submitRequest(method, path, headers, body);
+            submit_result = conn.submitRequest(method, path, headers, body, False, \request_sent);
         } catch (hash<ExceptionInfo> ex) {
             # the connection's submit releases no reservation, also when it fails (qore#7309)
             releaseReservationIfHeld();
@@ -1877,6 +1895,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
         }
         # the submission ends with this call, whatever its result (see cancel())
         on_exit endSubmission();
@@ -1961,6 +1980,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
         }
         # the submission ends with this call, whatever its result (see cancel())
         on_exit endSubmission();
@@ -2036,6 +2056,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
         }
         # the submission ends with this call, whatever its result (see cancel())
         on_exit endSubmission();
@@ -2107,6 +2128,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
         }
         # the submission ends with this call, whatever its result (see cancel())
         on_exit endSubmission();

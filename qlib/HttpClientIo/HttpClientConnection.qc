@@ -129,6 +129,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     }
 
     private:internal {
+        #! The test hook that a request calls right after it was submitted on its connection (see
+        #! dbgSetAfterSubmitHook(); qore#10254): not readable by subclasses
+        static *code<nothing(HttpClientConnection)> dbg_after_submit_hook;
+
         #! Static lock for connection ID counter
         static Mutex connection_id_lock();
 
@@ -371,9 +375,11 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @param headers request headers (optional)
         @param body request body (optional)
         @param promise Promise to resolve with the response (pure C++ dispatch)
+        @param sent if given, to be set to @ref True as soon as the request can have reached the server, also when the
+        method then raises an exception (qore#10254)
     */
     abstract int submitRequestImpl(string method, string path, *hash<auto> headers,
-        *data body, Promise promise);
+        *data body, Promise promise, *reference<bool> sent);
 
     #! Submits a request using CompositeAction (Promise + EventNotifier) — protocol-specific
     /** @param method HTTP method
@@ -382,9 +388,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @param body request body (optional)
         @param promise Promise to resolve with the response
         @param notifier EventNotifier to signal after the Promise is resolved
+        @param sent as for @ref submitRequestImpl()
     */
     abstract int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers,
-        *data body, Promise promise, EventNotifier notifier);
+        *data body, Promise promise, EventNotifier notifier, *reference<bool> sent);
 
     #! Cancels a request (protocol-specific)
     abstract cancelRequestImpl(int stream_id);
@@ -862,6 +869,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @param body request body (optional)
         @param suppress_wake if True, suppresses the I/O controller wake after
         submitting the request.
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return a hash with "stream_id" (int) and "future" (Future) keys
 
@@ -873,7 +882,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @ref tryReserveStream()) releases it after this call returns, on success or failure (qore#7309)
     */
     hash<auto> submitRequest(string method, string path, *hash<auto> headers, *data body,
-            bool suppress_wake = False) {
+            bool suppress_wake = False, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body);
         *AsyncSocketIoController ctl;
         bool ready;
@@ -893,7 +903,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         Future f = p.getFuture();
         int stream_id;
         try {
-            stream_id = submitRequestImpl(method, path, headers, body, p);
+            stream_id = submitRequestImpl(method, path, headers, body, p, \sent);
         } catch (hash<ExceptionInfo> ex) {
             # Mark connection Closed only for connection-fatal errors so the
             # pool evicts it immediately; transient errors leave it Ready
@@ -901,12 +911,14 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             rethrow;
         }
         @assert(stream_id >= 0);
+        sent = True;
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
 
         # the active stream of the request was counted by submitRequestImpl(); the caller releases its reservation
         # after this call, whatever its result (qore#7309)
 
+        callAfterSubmitHookIfSet();
         if (!suppress_wake && ctl) {
             ctl.wakeSocket(sock: HttpClientIoSocketAccess::socketOf(getPollOperation()));
         }
@@ -931,6 +943,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @param headers request headers (optional)
         @param body request body (optional)
         @param notifier EventNotifier to signal on response completion
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return a hash with "stream_id" (int), "future" (Future), and "promise" (Promise)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
@@ -939,7 +953,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @note No stream reservation is released, as by @ref submitRequest() (qore#7309)
     */
     hash<auto> submitRequestWithNotifier(string method, string path, *hash<auto> headers,
-            *data body, EventNotifier notifier) {
+            *data body, EventNotifier notifier, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body);
         *AsyncSocketIoController ctl;
         bool ready;
@@ -959,15 +974,17 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         Future f = p.getFuture();
         int stream_id;
         try {
-            stream_id = submitRequestWithNotifierImpl(method, path, headers, body, p, notifier);
+            stream_id = submitRequestWithNotifierImpl(method, path, headers, body, p, notifier, \sent);
         } catch (hash<ExceptionInfo> ex) {
             submitFailed(ex);
             rethrow;
         }
         @assert(stream_id >= 0);
+        sent = True;
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
 
+        callAfterSubmitHookIfSet();
         if (ctl) {
             ctl.wakeSocket(sock: HttpClientIoSocketAccess::socketOf(getPollOperation()));
         }
@@ -977,6 +994,36 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             "future": f,
             "promise": p,
         };
+    }
+
+    #! Sets the test hook that a request calls right after it was submitted on its connection
+    /** For tests (qore#10254): the hook is process-wide (it is called by every submit of an HTTP client connection), so
+        only trusted code with process control can set it, and it is called only in a debug build of the library
+
+        @param hook the hook, called with the connection in the requesting thread, after the request was given to the
+        protocol and before the I/O thread is woken for it, or @ref nothing to remove it; an exception that it raises
+        leaves the submit, as an error of the wake does
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
+    */
+    static dbgSetAfterSubmitHook(*code<nothing(HttpClientConnection)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the after-submit hook of HTTP client connections", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the after-submit hook of HTTP client connections from a context "
+                "with restricted process control";
+        }
+        dbg_after_submit_hook = hook;
+    }
+
+    #! Calls the after-submit test hook if one is set (see dbgSetAfterSubmitHook())
+    private final callAfterSubmitHookIfSet() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_after_submit_hook) {
+            dbg_after_submit_hook(self);
+        }
     }
 
     #! Cancels a pending request

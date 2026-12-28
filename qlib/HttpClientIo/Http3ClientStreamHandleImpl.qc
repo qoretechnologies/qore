@@ -215,13 +215,14 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
     */
     hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers,
             *data body) {
-        return conn.submitRequest(method, path, headers, body);
+        return conn.submitRequest(method, path, headers, body, False, \request_sent);
     }
 
     #! Protocol-specific async submission with EventNotifier signaling
     hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers,
             *data body, EventNotifier notifier) {
-        return conn.submitRequestWithNotifier(method, path, headers, body, notifier);
+        return conn.submitRequestWithNotifier(method, path, headers, body, notifier,
+            \request_sent);
     }
 
     #! Cancels a submitted request whose stream ID this stream does not have, and releases its records
@@ -256,7 +257,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
     private hash<auto> submitAsyncWithDatagramImpl(string method, string path, *hash<auto> headers,
             *data body, binary datagram) {
         # Submit the HTTP/3 request without waking the I/O controller
-        hash<auto> result = conn.submitRequest(method, path, headers, body, True);
+        hash<auto> result = conn.submitRequest(method, path, headers, body, True, \request_sent);
         int sid = result.stream_id;
 
         # Queue the datagram (both request and datagram are now pending)
@@ -323,6 +324,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
             streaming = True;
             request_body_streaming = body_streaming;
             data_channel = new Channel(-1);
@@ -393,7 +395,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             # ChannelAction::trySend (pure C++ on I/O thread)
             checkTls();
             cancelled = recordSubmittedStream(h3conn.submitRequestStreamingWithChannel(method, path, headers,
-                body, data_channel, body_streaming, notifier, sse_install_eligible));
+                body, data_channel, body_streaming, notifier, sse_install_eligible,
+                \request_sent));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             # before the lock, which raises an interrupt again
@@ -437,6 +440,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
             streaming = True;
         }
         # the submission ends with this call, whatever its result (see cancel())
@@ -486,7 +490,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         bool cancelled;
         try {
             checkTls();
-            cancelled = recordSubmittedStream(h3conn.submitRequestSse(method, path, headers, body, queue, notifier));
+            cancelled = recordSubmittedStream(h3conn.submitRequestSse(method, path, headers, body, queue, notifier,
+                \request_sent));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             # before the lock, which raises an interrupt again
