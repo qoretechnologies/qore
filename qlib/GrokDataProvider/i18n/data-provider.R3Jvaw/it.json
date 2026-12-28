@@ -4539,18 +4539,6 @@
           "source": "Retrieve a previously stored response by its unique identifier",
           "message": "Recupera una risposta memorizzata in precedenza tramite il suo identificatore univoco"
         },
-        "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.cmVzcG9uc2U.display_name": {
-          "source": "Response",
-          "message": "Risposta"
-        },
-        "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.cmVzcG9uc2U.short_desc": {
-          "source": "The ID of the response to retrieve",
-          "message": "L'ID della risposta da recuperare"
-        },
-        "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.cmVzcG9uc2U.desc": {
-          "source": "The unique identifier of the response to retrieve",
-          "message": "L'identificatore univoco della risposta da recuperare"
-        },
         "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.aWQ.display_name": {
           "source": "Response ID",
           "message": "ID risposta"
@@ -4574,18 +4562,6 @@
         "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.desc": {
           "source": "Delete a previously stored response by its unique identifier",
           "message": "Elimina una risposta memorizzata in precedenza tramite il suo identificatore univoco"
-        },
-        "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.cmVzcG9uc2U.display_name": {
-          "source": "Response",
-          "message": "Risposta"
-        },
-        "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.cmVzcG9uc2U.short_desc": {
-          "source": "The ID of the response to delete",
-          "message": "L'ID della risposta da eliminare"
-        },
-        "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.cmVzcG9uc2U.desc": {
-          "source": "The unique identifier of the response to delete",
-          "message": "L'identificatore univoco della risposta da eliminare"
         },
         "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.aWQ.display_name": {
           "source": "Response ID",

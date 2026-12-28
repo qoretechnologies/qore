@@ -4539,18 +4539,6 @@
           "source": "Retrieve a previously stored response by its unique identifier",
           "message": "Pobierz wcześniej zapisaną odpowiedź na podstawie jej unikalnego identyfikatora"
         },
-        "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.cmVzcG9uc2U.display_name": {
-          "source": "Response",
-          "message": "Odpowiedź"
-        },
-        "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.cmVzcG9uc2U.short_desc": {
-          "source": "The ID of the response to retrieve",
-          "message": "Identyfikator odpowiedzi do pobrania"
-        },
-        "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.cmVzcG9uc2U.desc": {
-          "source": "The unique identifier of the response to retrieve",
-          "message": "Unikalny identyfikator odpowiedzi do pobrania"
-        },
         "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.aWQ.display_name": {
           "source": "Response ID",
           "message": "ID odpowiedzi"
@@ -4574,18 +4562,6 @@
         "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.desc": {
           "source": "Delete a previously stored response by its unique identifier",
           "message": "Usuń wcześniej zapisaną odpowiedź na podstawie jej unikalnego identyfikatora"
-        },
-        "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.cmVzcG9uc2U.display_name": {
-          "source": "Response",
-          "message": "Odpowiedź"
-        },
-        "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.cmVzcG9uc2U.short_desc": {
-          "source": "The ID of the response to delete",
-          "message": "ID odpowiedzi do usunięcia"
-        },
-        "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.cmVzcG9uc2U.desc": {
-          "source": "The unique identifier of the response to delete",
-          "message": "Unikalny identyfikator odpowiedzi do usunięcia"
         },
         "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.aWQ.display_name": {
           "source": "Response ID",

@@ -4539,18 +4539,6 @@
           "source": "Retrieve a previously stored response by its unique identifier",
           "message": "Získať predtým uloženú odpoveď podľa jej jedinečného identifikátora"
         },
-        "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.cmVzcG9uc2U.display_name": {
-          "source": "Response",
-          "message": "Odpoveď"
-        },
-        "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.cmVzcG9uc2U.short_desc": {
-          "source": "The ID of the response to retrieve",
-          "message": "ID odpovede, ktorá sa má získať"
-        },
-        "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.cmVzcG9uc2U.desc": {
-          "source": "The unique identifier of the response to retrieve",
-          "message": "Jedinečný identifikátor odpovede, ktorá sa má získať"
-        },
         "app.R3Jvaw.action.Z2V0LXJlc3BvbnNl.option.aWQ.display_name": {
           "source": "Response ID",
           "message": "ID odpovede"
@@ -4574,18 +4562,6 @@
         "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.desc": {
           "source": "Delete a previously stored response by its unique identifier",
           "message": "Odstrániť predtým uloženú odpoveď podľa jej jedinečného identifikátora"
-        },
-        "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.cmVzcG9uc2U.display_name": {
-          "source": "Response",
-          "message": "Odpoveď"
-        },
-        "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.cmVzcG9uc2U.short_desc": {
-          "source": "The ID of the response to delete",
-          "message": "ID odpovede, ktorá sa má odstrániť"
-        },
-        "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.cmVzcG9uc2U.desc": {
-          "source": "The unique identifier of the response to delete",
-          "message": "Jedinečný identifikátor odpovede, ktorá sa má odstrániť"
         },
         "app.R3Jvaw.action.ZGVsZXRlLXJlc3BvbnNl.option.aWQ.display_name": {
           "source": "Response ID",

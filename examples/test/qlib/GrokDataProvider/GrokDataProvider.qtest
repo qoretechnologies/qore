@@ -172,6 +172,7 @@ public class GrokDataProviderTest inherits QUnit::Test {
         addTestCase("create response", \createResponseTest());
         addTestCase("get response", \getResponseTest());
         addTestCase("delete response", \deleteResponseTest());
+        addTestCase("the actions of a stored response", \responseActionsTest());
         addTestCase("deferred completion", \deferredCompletionTest());
         addTestCase("conversation context", \conversationContextTest());
         addTestCase("stream context save with metadata", \streamContextMetadataTest());
@@ -271,14 +272,14 @@ public class GrokDataProviderTest inherits QUnit::Test {
         action = DataProviderActionCatalog::getAppAction(
             GrokDataProvider::AppName, "get-response"
         );
-        assertEq("/responses/{response}/get", action.path);
+        assertEq("/responses/get", action.path);
         assertEq(DPAT_API, action.action_code);
 
         # verify delete-response action
         action = DataProviderActionCatalog::getAppAction(
             GrokDataProvider::AppName, "delete-response"
         );
-        assertEq("/responses/{response}/delete", action.path);
+        assertEq("/responses/delete", action.path);
         assertEq(DPAT_API, action.action_code);
 
         # verify deferred-completion action
@@ -486,6 +487,23 @@ public class GrokDataProviderTest inherits QUnit::Test {
         assertEq("DELETE", rest.last_method);
         assertEq("responses/resp_abc123", rest.last_path);
         assertEq(True, result.deleted);
+    }
+
+    #! The form of each action has the ID of the response once, and its data provider is found
+    responseActionsTest() {
+        checkModule();
+        foreach hash<auto> i in ({"get-response": "GET", "delete-response": "DELETE"}.pairIterator()) {
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+                GrokDataProvider::AppName, i.key);
+            assertEq(("id",), keys action.options, i.key);
+            assertTrue(action.options.id.required, i.key);
+            assertEq(NOTHING, action.path_vars, i.key);
+            FakeGrokRestClientIo rest();
+            AbstractDataProvider prov = new GrokDataProvider(rest).getChildProviderPath(action.path);
+            assertEq(keys prov.getRequestType().getFields(), keys action.options, i.key);
+            prov.doRequest({"id": "resp_1"});
+            assertEq((i.value, "responses/resp_1"), (rest.last_method, rest.last_path), i.key);
+        }
     }
 
     deferredCompletionTest() {
