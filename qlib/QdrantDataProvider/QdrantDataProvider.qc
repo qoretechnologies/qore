@@ -74,6 +74,7 @@ public class QdrantDataProvider inherits QdrantDataProviderBase {
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `RestClientIo` constructor; only used if a `RestClientIo` object is "
                     "created for a call to the Qdrant server",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

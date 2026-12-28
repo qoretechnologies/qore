@@ -514,8 +514,8 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             sprintf("rest://u:abcd1234@127.0.0.1:%d", port), {}, {
                 "token": "abcd1234efgh5678",
                 "headers": {
-                    "X-Ov-Short-Boundary": "Bearer abcd1234",
-                    "X-Ov-Long-Boundary": "Bearer abcd1234efgh5678",
+                    "X-Ov-Short-Boundary": "Other abcd1234",
+                    "X-Ov-Long-Boundary": "Other abcd1234efgh5678",
                     "X-Ov-Long-Attached": "prefixabcd1234efgh5678suffix",
                     "X-Ov-Short-In-Long": "zzabcd1234yy",
                     "X-Safe": "visible",
@@ -535,13 +535,15 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "oauth2_client_secret": "éé",
                 "headers": {
                     # 4-byte ASCII secret at boundary and digit-adjacent -> MUST be redacted
-                    "X-Four-Bytes": "Bearer abcd",
+                    "X-Four-Bytes": "Other abcd",
                     "X-Four-Bytes-Digit": "9abcd9",
                     # 3-byte ASCII secret: exact match redacted, substring match NOT redacted
                     "X-Three-Bytes-Exact": "abc",
-                    "X-Three-Bytes-Sub": "Bearer abc",
+                    "X-Three-Bytes-Sub": "part abc",
+                    # the text of a login is redacted whatever its length
+                    "X-Three-Bytes-Login": "Bearer abc",
                     # 2-char 4-byte UTF-8 secret ("éé", size() == 4, length() == 2) -> MUST be redacted
-                    "X-Utf8-4Bytes": "Bearer éé",
+                    "X-Utf8-4Bytes": "Other éé",
                     "X-Safe": "visible",
                 },
             });
@@ -552,8 +554,9 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "4-byte secret adjacent to digits must be redacted");
         assertEq("<redacted>", th_info.opts.headers."X-Three-Bytes-Exact",
             "3-byte secret exact match must be redacted");
-        assertEq("Bearer abc", th_info.opts.headers."X-Three-Bytes-Sub",
+        assertEq("part abc", th_info.opts.headers."X-Three-Bytes-Sub",
             "3-byte secret (< 4 bytes) must not redact via substring");
+        assertEq("<redacted>", th_info.opts.headers."X-Three-Bytes-Login", "the text of a login");
         assertEq("<redacted>", th_info.opts.headers."X-Utf8-4Bytes",
             "2-char 4-byte UTF-8 secret must be redacted using byte threshold");
         assertEq("visible", th_info.opts.headers."X-Safe");
@@ -563,7 +566,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             sprintf("rest://u:pass1234@127.0.0.1:%d", port), {}, {
                 "token": "ééé",
                 "headers": {
-                    "X-Utf8-6Bytes": "Bearer ééé",
+                    "X-Utf8-6Bytes": "Other ééé",
                     "X-Safe": "visible",
                 },
             });
@@ -590,8 +593,8 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             sprintf("rest://testuser:%s@127.0.0.1:%d", encoded_url_pass, port), {}, {
                 "token": tok_sec,
                 "headers": {
-                    "X-Upstream-Basic": "Basic " + b64_basic_decoded,
-                    "X-Upstream-Basic-Raw": "Basic " + b64_basic_encoded,
+                    "X-Upstream-Basic": "Other " + b64_basic_decoded,
+                    "X-Upstream-Basic-Raw": "Other " + b64_basic_encoded,
                     "X-Sig-Exact": b64_tok,
                     "X-Sig-Prefixed": "Sig " + b64_tok,
                     "X-Url-Pass-Encoded": "Key " + encoded_url_pass,
@@ -629,7 +632,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "username": "alice",
             "password": opt_pw,
             "headers": {
-                "X-Upstream": "Basic " + opt_b64,
+                "X-Upstream": "Other " + opt_b64,
                 "X-Safe": "visible",
             },
         });
@@ -647,7 +650,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         RestConnection rc_enc_user("enc-user-test", "test",
             sprintf("rest://%s:%s@127.0.0.1:%d", encoded_user, user_pw, port), {}, {
                 "headers": {
-                    "X-Decoded-User-Basic": "Basic " + b64_decoded_user,
+                    "X-Decoded-User-Basic": "Other " + b64_decoded_user,
                     "X-Safe": "visible",
                 },
             });
@@ -688,7 +691,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                     "X-HTML-Form": "v=my+tok%2Fen%40x",
                     "X-HTML-Form-PlusOnly": "my+tok/en@x",
                     "X-Python-Quote": "v=my%20tok/en%40x",
-                    "X-B64-Unpadded": "Bearer " + b64_unpadded,
+                    "X-B64-Unpadded": "Other " + b64_unpadded,
                     "X-Malformed-Safe": "plain%ZZvalue%2trailing%",
                     "X-Malformed-With-Secret": "bad%ZZmy%20tok/en%40x%2",
                     "X-Safe": "visible-control",
@@ -770,8 +773,8 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "token": tok_slash,
                 "headers": {
                     "X-B64Url-Slash": "Sig " + b64url_slash,
-                    "X-Basic-Unpadded": "Basic " + b64_basic_unpadded,
-                    "X-Basic-B64Url": "Basic " + b64url_basic,
+                    "X-Basic-Unpadded": "Other " + b64_basic_unpadded,
+                    "X-Basic-B64Url": "Other " + b64url_basic,
                     "X-Safe": "visible",
                 },
             });
@@ -807,8 +810,8 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                     "X-Best-Effort-Pw": "Key " + best_effort_pw,
                     "X-Bin-B64": "Sig " + b64_raw_pw,
                     "X-Bin-B64-Unpadded": "Sig " + b64_raw_pw_unpadded,
-                    "X-Bin-Basic": "Basic " + b64_basic_raw_pw,
-                    "X-Bin-Basic-Unpadded": "Basic " + b64_basic_raw_pw_unpadded,
+                    "X-Bin-Basic": "Other " + b64_basic_raw_pw,
+                    "X-Bin-Basic-Unpadded": "Other " + b64_basic_raw_pw_unpadded,
                     "X-Safe": "visible",
                 },
             });
@@ -868,9 +871,9 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "ping_method": "GET",
                 "ping_path": "/health",
                 "headers": {
-                    "X-User-Bin-Basic": "Basic " + b64_basic_raw_user,
-                    "X-User-Bin-Basic-Unpadded": "Basic " + b64_basic_raw_user_unpadded,
-                    "X-User-Best-Basic": "Basic " + b64_basic_best_user,
+                    "X-User-Bin-Basic": "Other " + b64_basic_raw_user,
+                    "X-User-Bin-Basic-Unpadded": "Other " + b64_basic_raw_user_unpadded,
+                    "X-User-Best-Basic": "Other " + b64_basic_best_user,
                     "X-Safe": "visible-u",
                 },
             });
@@ -906,7 +909,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         RestConnection rc_rurp("bad-rurp-pct-test", "test",
             sprintf("rest://%s:%s@127.0.0.1:%d", raw_user, raw_pw2, port), {}, {
                 "headers": {
-                    "X-RuRp-Basic-Unpadded": "Basic " + b64_basic_rurp_unpadded,
+                    "X-RuRp-Basic-Unpadded": "Other " + b64_basic_rurp_unpadded,
                     "X-Safe": "visible-rurp",
                 },
             });
@@ -1520,17 +1523,20 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "username": iso_user,
             "password": iso_pw,
             "headers": {
-                "X-A": wire_auth,
-                "X-B": regex_subst(wire_auth, "=+$", ""),
-                "X-C": "Basic " + make_base64_string(binary("José:päss-wörd9")),
-                "X-Z": "Basic " + ctl(make_base64_string(binary("José:other-pw-77"))),
+                "X-A": regex_subst(wire_auth, "^Basic", "Other"),
+                "X-B": regex_subst(regex_subst(wire_auth, "^Basic", "Other"), "=+$", ""),
+                # the text of a login is redacted whatever its credentials are
+                "X-Login": "Basic " + make_base64_string(binary("José:other-pw-77")),
+                "X-C": "Other " + make_base64_string(binary("José:päss-wörd9")),
+                "X-Z": "Other " + ctl(make_base64_string(binary("José:other-pw-77"))),
             },
         });
         checkHeaders(rc_basic_iso, {
             "X-A": "<redacted>",
             "X-B": "<redacted>",
+            "X-Login": "<redacted>",
             "X-C": "<redacted>",
-            "X-Z": "Basic " + ctl(make_base64_string(binary("José:other-pw-77"))),
+            "X-Z": "Other " + ctl(make_base64_string(binary("José:other-pw-77"))),
         }, "Basic of ISO-8859-1 credentials", True);
 
         # UTF-8 username and password options: Basic of their ISO-8859-1 and UTF-16 bytes
@@ -1538,10 +1544,10 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "username": "josé x",
             "password": "päss-wörd9",
             "headers": {
-                "X-A": "Basic " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "ISO-8859-1"))),
-                "X-B": "Basic " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "UTF-16LE"))),
-                "X-C": "Basic " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "UTF-16BE"))),
-                "X-Z": "Basic "
+                "X-A": "Other " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "ISO-8859-1"))),
+                "X-B": "Other " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "UTF-16LE"))),
+                "X-C": "Other " + make_base64_string(binary(convert_encoding("josé x:päss-wörd9", "UTF-16BE"))),
+                "X-Z": "Other "
                     + ctl(make_base64_string(binary(convert_encoding("josé y:other-pw-77", "ISO-8859-1")))),
             },
         });
@@ -1549,7 +1555,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "X-A": "<redacted>",
             "X-B": "<redacted>",
             "X-C": "<redacted>",
-            "X-Z": "Basic " + ctl(make_base64_string(binary(convert_encoding("josé y:other-pw-77",
+            "X-Z": "Other " + ctl(make_base64_string(binary(convert_encoding("josé y:other-pw-77",
                 "ISO-8859-1")))),
         }, "Basic of UTF-8 credentials");
 
@@ -1558,15 +1564,15 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         RestConnection rc_basic_url("canon-basic-url", "test",
             sprintf("rest://al%%69ce:Pw%%23%%C3%%A4!1%%20x@127.0.0.1:%d", port), {}, {
             "headers": {
-                "X-A": "Basic " + make_base64_string(binary(convert_encoding("alice:Pw#ä!1 x", "ISO-8859-1"))),
-                "X-B": "Basic " + make_base64_string(binary("al%69ce:Pw#ä!1 x")),
-                "X-Z": "Basic " + b64u(binary(convert_encoding("alice:other-pw-77", "ISO-8859-1"))),
+                "X-A": "Other " + make_base64_string(binary(convert_encoding("alice:Pw#ä!1 x", "ISO-8859-1"))),
+                "X-B": "Other " + make_base64_string(binary("al%69ce:Pw#ä!1 x")),
+                "X-Z": "Other " + b64u(binary(convert_encoding("alice:other-pw-77", "ISO-8859-1"))),
             },
         });
         checkHeaders(rc_basic_url, {
             "X-A": "<redacted>",
             "X-B": "<redacted>",
-            "X-Z": "Basic " + b64u(binary(convert_encoding("alice:other-pw-77", "ISO-8859-1"))),
+            "X-Z": "Other " + b64u(binary(convert_encoding("alice:other-pw-77", "ISO-8859-1"))),
         }, "Basic of URL credentials");
 
         # the percent form of a secret whose last escape the value continues ("%25" "41" decodes to 'A'), and a
@@ -1710,7 +1716,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "X-B": 12345678.0,
                 "X-C": 12345678n,
                 "X-D": binary("v=" + encode_url(a, True)),
-                "X-E": binary("Bearer " + make_base64_string(a)),
+                "X-E": binary("Other " + make_base64_string(a)),
                 "X-F": {"k": a},
                 "X-G": {"k": {"l": ("x", "v=" + encode_url(encode_url(a, True), True))}},
                 "X-H": (1, {"k": binary(a)}),
@@ -1796,7 +1802,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
     }
 
     #! the work of the redaction of the header options of one call is bounded, and fails closed
-    /** The work budget of a call (AbstractConnection::MaximumHeaderRedactionWork, private) is 65536 units; the
+    /** The work budget of a call (SensitiveValueForms::MaximumHeaderRedactionWork) is 65536 units; the
         search of a text takes at most 2 steps per byte for each of its 2 passes, so a call takes at most 5 * 65536
         steps whatever its options hold
     */
@@ -2659,8 +2665,8 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "X-D": "v " + b64u(binary("xy" + tok + "zz")) + " end",
                 "X-E": regex_subst(make_hex_string(binary(tok)), "(..)(?!$)", "$1 ", RE_Global),
                 "X-F": regex_subst(make_hex_string(binary(tok)).upr(), "(..)(?!$)", "$1:", RE_Global),
-                "X-G": "Basic " + b64u(binary(cid + ":" + csec)),
-                "X-H": "Basic " + b64u(binary("x" + cid + ":" + csec)),
+                "X-G": "Other " + b64u(binary(cid + ":" + csec)),
+                "X-H": "Other " + b64u(binary("x" + cid + ":" + csec)),
                 "X-Z": b64u(binary("xy" + "other-value-entirely-1")),
             },
         });
@@ -2687,15 +2693,15 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "oauth2_grant_type": "client_credentials",
             "oauth2_token_url": baseRestUrl() + "/token",
             "headers": {
-                "X-A": "Basic " + b64u(binary(short_cid + ":" + short_csec)),
-                "X-B": "Basic " + b64u(binary("client%20ab:" + short_csec)),
-                "X-Z": "Basic " + b64u(binary(short_cid + ":k8p")),
+                "X-A": "Other " + b64u(binary(short_cid + ":" + short_csec)),
+                "X-B": "Other " + b64u(binary("client%20ab:" + short_csec)),
+                "X-Z": "Other " + b64u(binary(short_cid + ":k8p")),
             },
         });
         checkHeaders(rc_short, {
             "X-A": "<redacted>",
             "X-B": "<redacted>",
-            "X-Z": "Basic " + b64u(binary(short_cid + ":k8p")),
+            "X-Z": "Other " + b64u(binary(short_cid + ":k8p")),
         }, "short client secret");
 
         # the forms longer than those of the compiled search are found one by one

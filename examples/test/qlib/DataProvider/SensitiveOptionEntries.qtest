@@ -269,6 +269,12 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
             assertEq(("X-Mine", "X-Ok"), find("headers", h, True, {"sensitive_headers": v}), sprintf("%y", v));
         }
         assertEq(NOTHING, find("headers", h, True, {"sensitive_headers": ""}), "no name");
+        # a text with white space can be the name of one entry as well as several names
+        hash<auto> spaced = {"X Mine Too": Ok, "X-Ok": Ok, "Mine": Ok};
+        foreach auto v in (("X Mine Too", " x mine TOO ", ("X Mine Too",))) {
+            assertEq(("Mine", "X Mine Too"), find("headers", spaced, True, {"sensitive_headers": v}),
+                sprintf("a name with spaces: %y", v));
+        }
         # names that cannot be read: nobody knows which headers they are
         foreach auto v in ((
             {"X-Mine": True},
@@ -609,6 +615,17 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         foreach string text in (("(\"X-Mine\", \"X-Other\")", "X-Mine,X-Other", "X-Mine")) {
             info = nested({"headers": {"X-Mine": Ok, "X-Ok": Ok}, "sensitive_headers": text}, True);
             assertEq({"names": ("headers",), "nested": {"headers": ("X-Mine",)}}, info{"names", "nested"}, text);
+        }
+        # a caller that stores the options has a text, and no entries that it could treat apart: headers are whole in
+        # the strict form, also those that the names do not have
+        foreach string text in (("(\"X-Mine\", \"X-Other\")", "X-Mine,X-Other", "X-Mine")) {
+            info = nested({"headers": {"X-Ok": Ok}, "ping_headers": {"X-Ok": Ok}, "sensitive_headers": text}, False);
+            assertTrue(inlist("headers", info.names), text);
+            assertTrue(inlist("ping_headers", info.names), text);
+            assertEq(NOTHING, info.nested, text);
+            info = nested({"headers": {"X-Ok": Ok}, "sensitive_headers": text}, True);
+            assertEq(NOTHING, info.nested, text);
+            assertFalse(inlist("headers", info.names ?? ()), text);
         }
         foreach bool display in ((True, False)) {
             info = nested({"headers": {"X-Ok": Ok}, "sensitive_headers": "(\"X-Mine\""}, display);

@@ -51,6 +51,7 @@ public hash<auto> sub getRestConstructorOptions(string backend_name) {
             "type": AbstractDataProviderTypeMap."*hash",
             "desc": "Options to the `RestClientIo` constructor; only used if a `RestClientIo` object is created "
                 "for the request",
+            "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
         },
     };
 }

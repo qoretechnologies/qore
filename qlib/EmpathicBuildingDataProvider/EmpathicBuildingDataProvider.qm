@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.64
 %requires(reexport) RestClientIo >= 1.29
 %requires RestClient >= 2.46
 %requires json

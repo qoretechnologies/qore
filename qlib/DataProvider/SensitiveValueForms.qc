@@ -552,6 +552,10 @@ public class SensitiveValueForms {
         same forms are the same (see AbstractConnection::getHeaderRedactionContext()).
 
         @param sensitive the names of the sensitive options of the connection scheme
+        @param opts the options given
+        @param self_opts the options of the connection
+        @param orig_opts the original options of the connection
+        @param urlh the parts of the URL of the connection, as given by parse_url()
 
         @return a hash with \c secrets: the values of the sensitive options other than \c password, \c passwords:
         the values of the \c password option, \c usernames: the values of the \c username option,

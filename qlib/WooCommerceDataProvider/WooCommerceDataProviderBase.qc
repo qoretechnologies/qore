@@ -41,6 +41,7 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 "short_desc": "Options for creating a WooCommerceRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `WooCommerceRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "store_url": <DataProviderOptionInfo>{
                 "display_name": "Store URL",

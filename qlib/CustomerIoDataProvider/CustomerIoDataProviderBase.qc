@@ -41,6 +41,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 "short_desc": "Options for creating a CustomerIoRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `CustomerIoRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "app_api_key": <DataProviderOptionInfo>{
                 "display_name": "App API key",

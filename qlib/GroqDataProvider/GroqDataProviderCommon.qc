@@ -69,6 +69,7 @@ public class GroqDataProviderCommon inherits DataProvider::AbstractDataProvider 
                 }),
                 "desc": "Options to the RestClientIo constructor; only used if a RestClientIo "
                     "object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "api": <DataProviderOptionInfo>{
                 "display_name": "API version",

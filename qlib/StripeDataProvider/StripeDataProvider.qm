@@ -30,7 +30,7 @@
 
 %requires Logger >= 1.12
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.31
+%requires(reexport) DataProvider >= 3.64
 %requires(reexport) RestSchemaActions
 %requires StripeRestClient >= 1.2
 %requires RestClientIo

@@ -41,6 +41,7 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
                 "short_desc": "Options for creating a ShipStationRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ShipStationRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "api_key": <DataProviderOptionInfo>{
                 "display_name": "API key",

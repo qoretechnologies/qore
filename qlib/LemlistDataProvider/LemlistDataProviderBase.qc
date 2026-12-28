@@ -41,6 +41,7 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
                 "short_desc": "Options for creating a LemlistRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `LemlistRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "apikey": <DataProviderOptionInfo>{
                 "display_name": "API key",

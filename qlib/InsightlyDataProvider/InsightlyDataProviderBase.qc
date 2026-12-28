@@ -43,6 +43,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating an InsightlyRestClientIo object if one is not "
                     "provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

@@ -41,6 +41,7 @@ public class WaveDataProviderBase inherits DataProvider::AbstractDataProvider {
                 "short_desc": "Options for creating a WaveRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `WaveRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "API token",

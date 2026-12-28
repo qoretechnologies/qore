@@ -104,6 +104,7 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the DiscordWebSocketClient constructor; only used if a DiscordWebSocketClient "
                     "object is created",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

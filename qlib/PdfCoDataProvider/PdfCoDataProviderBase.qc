@@ -49,6 +49,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `PdfCoRestClientIo` object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

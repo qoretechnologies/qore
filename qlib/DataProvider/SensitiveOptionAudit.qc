@@ -65,6 +65,11 @@ public hashdecl SensitiveOptionFinding {
     - by its type: the name of the type, read as a name as above, holds a credential (\c SSLPrivateKey), or the
       option's \c ui_type is \c "password"
 
+    A hash option whose name has one of @ref HeaderWords as a word (\c headers, \c ping_headers) is reported unless it
+    declares which of its entries are sensitive (\c sensitive_entries, see @ref SensitiveOptionEntries) or is declared
+    sensitive as a whole: any of its entries can be a credential.  An option whose name holds a credential by the rules
+    above (\c cookies, \c auth_headers) must be declared sensitive as a whole.
+
     The options whose values cannot be credentials are not reported: those of the types \c bool, \c boolean,
     \c int, \c integer, \c softint, \c float, \c number, \c date and \c timeout.  Names that look like credentials
     but are not are allowed explicitly, each with its reason: @ref DefaultAllowedOptions and the names that a caller
@@ -182,6 +187,18 @@ public class SensitiveOptionAudit {
             "uri": True,
             "url": True,
             "window": True,
+        };
+
+        #! The words of the names of hash options whose entries can be credentials
+        /** @since %DataProvider 3.65
+        */
+        const HeaderWords = {
+            "cookie": True,
+            "cookies": True,
+            "hdr": True,
+            "hdrs": True,
+            "header": True,
+            "headers": True,
         };
 
         #! The types of options whose values cannot be credentials
@@ -316,6 +333,28 @@ public class SensitiveOptionAudit {
             || SensitiveOptionAudit::isCredentialType(info.type, info.ui_type);
     }
 
+    #! Returns @ref True if an option is a hash of headers or cookies, any of which can be a credential
+    /** @param name the option name
+        @param info the option's declaration (see isCredentialOption())
+
+        @return @ref True if one of the option's types takes a hash (a hash type, \c any or \c auto) and its name has
+        one of @ref HeaderWords as a word
+
+        @since %DataProvider 3.65
+    */
+    static bool isHeaderOption(string name, *hash<auto> info) {
+        list<string> types = SensitiveOptionAudit::getTypeNames(info.type);
+        if (!inlist("hash", types) && !inlist("any", types) && !inlist("auto", types)) {
+            return False;
+        }
+        foreach string word in (SensitiveOptionAudit::getNameWords(name)) {
+            if (HeaderWords{word}) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Checks a hash of option declarations
     /** @param owner what declares the options (a connection scheme or a data provider factory), for the findings
         @param source where the declarations were read, for the findings
@@ -325,7 +364,8 @@ public class SensitiveOptionAudit {
         @ref DefaultAllowedOptions)
 
         @return a finding for each option that looks like it holds a credential, is not declared sensitive and is
-        not allowed, sorted by name
+        not allowed, and for each hash of headers or cookies that does not declare its sensitive entries either, or
+        declares them with another rule than the one for headers, sorted by name
     */
     static list<hash<SensitiveOptionFinding>> checkOptions(string owner, string source, *hash<auto> options,
             *hash<string, string> allowed) {
@@ -341,6 +381,18 @@ public class SensitiveOptionAudit {
                     "source": source,
                     "option": name,
                     "reason": "looks like it holds a credential (by its name or type) and is not declared sensitive",
+                };
+            } else if (info.sensitive_entries.rule != SensitiveOptionEntries::RuleHttpHeaders
+                && SensitiveOptionAudit::isHeaderOption(name, info)) {
+                rv += <SensitiveOptionFinding>{
+                    "owner": owner,
+                    "source": source,
+                    "option": name,
+                    "reason": info.sensitive_entries
+                        ? sprintf("is a hash of headers or cookies and declares its sensitive entries with the rule %y "
+                            "instead of %y", info.sensitive_entries.rule, SensitiveOptionEntries::RuleHttpHeaders)
+                        : "is a hash of headers or cookies and does not declare its sensitive entries "
+                            "(sensitive_entries)",
                 };
             }
         }

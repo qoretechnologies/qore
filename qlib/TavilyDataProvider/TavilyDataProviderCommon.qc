@@ -60,6 +60,7 @@ public class TavilyDataProviderCommon inherits DataProvider::AbstractDataProvide
                     DTT_ClientOnly: True,
                 }),
                 "desc": "Options to the RestClientIo constructor.",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

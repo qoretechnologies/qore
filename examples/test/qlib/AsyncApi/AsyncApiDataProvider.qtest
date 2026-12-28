@@ -252,6 +252,7 @@ public class AsyncApiDataProviderTest inherits QUnit::Test {
 
         # Check operation info
         hash<DataProviderInfo> sendInfo = sendOpProvider.getInfo();
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries, sendInfo.send_message_options.headers.sensitive_entries);
         assertTrue(sendInfo.supports_request);
         assertEq(DataProvider::MSG_Async, sendInfo.supports_messages);
         assertFalse(sendInfo.supports_observable);

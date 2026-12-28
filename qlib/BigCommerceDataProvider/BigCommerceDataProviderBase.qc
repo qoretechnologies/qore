@@ -51,6 +51,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `BigCommerceRestClientIo` object if one is not "
                     "provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

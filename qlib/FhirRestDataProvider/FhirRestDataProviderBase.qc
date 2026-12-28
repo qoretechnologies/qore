@@ -65,6 +65,7 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
                 "type": AbstractDataProviderType::get(AutoHashOrNothingType),
                 "desc": "Additional HTTP request headers to apply when creating a client from `url`.\n\n"
                     "**Example**: `{\"X-Request-ID\": \"qore-fhir-test\"}`",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "client_options": <DataProviderOptionInfo>{
                 "display_name": "Client options",
@@ -72,6 +73,7 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
                 "type": AbstractDataProviderType::get(AutoHashOrNothingType),
                 "desc": "Additional `FhirRestClientIo` constructor options when creating a client from `url`.\n\n"
                     "**Example**: `{\"no_charset\": True}`",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

@@ -36,7 +36,7 @@
 
 %requires Util >= 3.13
 %requires Mime >= 1.7
-%requires DataProvider >= 3.14
+%requires DataProvider >= 3.64
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil >= 1.3
 %requires(reexport) ConnectionProvider >= 3.26
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.46";
+    version = "2.47";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -393,6 +393,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_47 RestClient v2.47
+    - the \c headers and \c ping_headers options declare which of their entries are sensitive, so that a program that
+      shows or stores the options of a connection finds them (see @ref dataprovider_sensitive_entries)
 
     @section restclientv2_46 RestClient v2.46
     - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
@@ -13139,6 +13143,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "type": "hash",
                     "desc": "Sets an optional hash of headers to send with every request, these can also be "
                         "overridden in request method calls",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "oauth2_alt_token_url": <ConnectionOptionInfo>{
                     "display_name": "OAuth2 alternate token URL",
@@ -13386,6 +13391,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "type": "hash",
                     "desc": "Any HTTP headers to send when performing an advanced ping operation; ignored if either "
                         "one of `ping_method` and `ping_path` are not set",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "ping_body": <ConnectionOptionInfo>{
                     "display_name": "Ping body",

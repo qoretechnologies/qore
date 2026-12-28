@@ -61,6 +61,7 @@ public class ServiceNowRestDataProvider inherits ServiceNowRestDataProviderBase 
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options to the `ServiceNowRestClientIo` constructor; only used if a "
                     "`ServiceNowRestClientIo` object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "client_id": <DataProviderOptionInfo>{
                 "display_name": "OAuth2 client ID",

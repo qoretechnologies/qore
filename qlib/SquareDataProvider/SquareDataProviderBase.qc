@@ -51,6 +51,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `SquareRestClientIo` object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

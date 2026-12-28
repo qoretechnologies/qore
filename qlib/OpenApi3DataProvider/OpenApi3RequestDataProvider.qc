@@ -869,6 +869,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
                     "type": AbstractDataProviderTypeMap."hash",
                     "required": False,
                     "desc": "HTTP headers to send in each request",
+                    "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
                 },
                 "path_vars": <DataProviderOptionInfo>{
                     "display_name": "URI path variables",

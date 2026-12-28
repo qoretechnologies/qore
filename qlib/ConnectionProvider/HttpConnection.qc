@@ -347,6 +347,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "short_desc": "Sets HTTP headers to include in each request",
                     "type": "hash",
                     "desc": "Sets HTTP headers to include in each outgoing request",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "ping_method": <ConnectionOptionInfo>{
                     "display_name": "Ping method",
@@ -371,6 +372,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "type": "hash",
                     "desc": "Any HTTP headers to send when performing an advanced ping operation; ignored if either "
                         "one of `ping_method` and `ping_path` are not set",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "ping_body": <ConnectionOptionInfo>{
                     "display_name": "Ping body",

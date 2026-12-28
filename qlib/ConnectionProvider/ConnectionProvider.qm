@@ -30,7 +30,7 @@
 
 %requires(reexport) Util >= 3.13
 %requires Logger >= 1.12
-%requires(reexport) DataProvider >= 3.64
+%requires(reexport) DataProvider >= 3.65
 %requires AsyncSocketIo
 %requires FtpClientIo >= 1.1
 %requires HttpClientIo >= 1.6
@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.33";
+    version = "3.34";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -435,6 +435,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_34 ConnectionProvider 3.34
+    - the \c headers and \c ping_headers options declare which of their entries are sensitive, so that a program that
+      shows or stores the options of a connection finds them; the information of a connection also redacts a header
+      with the text of a login, such as \c "Bearer" and a token, that is no form of a sensitive option of the
+      connection (see @ref dataprovider_sensitive_entries)
 
     @section connectionprovider_3_33 ConnectionProvider 3.33
     - a connection scheme can declare which entries of an option's hash value are sensitive; the information of its

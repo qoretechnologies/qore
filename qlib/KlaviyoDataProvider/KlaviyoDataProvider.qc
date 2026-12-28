@@ -65,6 +65,7 @@ public class KlaviyoDataProvider inherits RestSchemaActions::RestSchemaActionSet
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `KlaviyoRestClientIo` constructor; only used when a client is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "Access token",

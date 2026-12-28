@@ -87,6 +87,7 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
                 "desc": "Options to the `GoogleDocumentAiRestClientIo` constructor, such as the trust options "
                     "`ssl_ca_file`, `ssl_ca_path` or `ssl_trust_store` for a server or token endpoint with a "
                     "certificate of a private CA; only used if a client object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 
