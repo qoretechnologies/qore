@@ -1,0 +1,295 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The conditions that the search actions offer reach the request to the API, as an application gives them: as search
+# options, with a local server that answers for Mews
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires json
+%requires MewsRestClient
+%requires MewsRestDataProvider
+
+%exec-class MewsActionConditionsTest
+
+#! Answers the requests of the three actions in two pages
+class FakeMewsHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+
+        #! The path of the request: the key of the records in the response
+        const Paths = {
+            "api/connector/v1/orderItems/getAll": "OrderItems",
+            "api/connector/v1/payments/getAll": "Payments",
+            "api/connector/v1/customers/getAll": "Customers",
+        };
+
+        #! The cursor of the second page
+        const Cursor = "11111111-2222-4333-8444-555555555555";
+
+        #! The IDs of the records on the first and on the last page
+        const FirstId = "0a1b2c3d-1111-4111-8111-000000000001";
+        const LastId = "0a1b2c3d-1111-4111-8111-000000000002";
+
+        #! The fields that the API description requires in all records together
+        const Record = {
+            "AccountingState": "Open",
+            "ChainId": "0a1b2c3d-2222-4222-8222-000000000001",
+            "Classifications": (),
+            "ActivityState": "Active",
+            "ConsumedUtc": "2026-03-01T10:00:00Z",
+            "CreatedUtc": "2026-03-01T10:00:00Z",
+            "UpdatedUtc": "2026-03-01T10:00:00Z",
+            "CreatorProfileId": "0a1b2c3d-3333-4333-8333-000000000001",
+            "UpdaterProfileId": "0a1b2c3d-3333-4333-8333-000000000001",
+            "EnterpriseId": "0a1b2c3d-4444-4444-8444-000000000001",
+            "ServiceOrderId": "0a1b2c3d-5555-4555-8555-000000000001",
+            "LastName": "Smith",
+            "Options": (),
+        };
+
+        #! The other fields of each kind of record
+        const Fields = {
+            "OrderItems": {"Type": "Deposit"},
+            "Payments": {"State": "Charged", "Type": "CreditCardPayment"},
+            "Customers": {},
+        };
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        *hash<auto> req = parse_json(body.toString());
+        push requests, {"path": hdr.path, "method": hdr.method, "body": req};
+        *string key = Paths{hdr.path};
+        if (!key) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        bool last = req.Limitation.Cursor.val() || req.Limitation.Count == 1;
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({
+                key: (Record + Fields{key} + {"Id": last ? LastId : FirstId},),
+                "Cursor": last ? NOTHING : Cursor,
+            }),
+        };
+    }
+}
+
+class MewsActionConditionsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        FakeMewsHandler handler;
+        MewsRestConnection conn;
+
+        #! A date with an offset, and the same time in the request
+        const Date = 2026-03-01T10:00:00+01:00;
+
+        #! The search window of a range that is given with only one end
+        const Window = 2160h;
+
+        const Id = "851df8c8-90f2-4c4a-8e01-a4fc46b25178";
+        const OtherId = "62f15146-9597-4169-9d05-b0b5011f0b1d";
+
+        #! action: the path of its request, its date ranges, its other conditions with a value and what the request has
+        const Actions = {
+            "get-order-items": {
+                "path": "api/connector/v1/orderItems/getAll",
+                "ranges": ("ClosedUtc", "CreatedUtc", "UpdatedUtc", "ChargedUtc", "ConsumedUtc", "CanceledUtc"),
+                "conditions": {
+                    "EnterpriseId": ((Id,), "EnterpriseIds"),
+                    "OrderItemId": ((Id, OtherId), "OrderItemIds"),
+                    "ServiceOrderId": ((Id,), "ServiceOrderIds"),
+                    "ServiceId": ((Id,), "ServiceIds"),
+                    "BillId": ((Id,), "BillIds"),
+                    "AccountingState": (("Open", "Closed"), "AccountingStates"),
+                    "Type": (("Deposit",), "Types"),
+                    "Currency": ("EUR", "Currency"),
+                },
+            },
+            "get-payments": {
+                "path": "api/connector/v1/payments/getAll",
+                "ranges": ("ClosedUtc", "CreatedUtc", "UpdatedUtc", "ChargedUtc", "SettlementUtc"),
+                "conditions": {
+                    "EnterpriseId": ((Id,), "EnterpriseIds"),
+                    "PaymentId": ((Id, OtherId), "PaymentIds"),
+                    "BillId": ((Id,), "BillIds"),
+                    "AccountingState": (("Closed",), "AccountingStates"),
+                    "State": (("Charged", "Pending"), "States"),
+                    "Currency": ("EUR", "Currency"),
+                    # the API takes one type
+                    "Type": ("CreditCardPayment", "Type"),
+                },
+            },
+            "get-customers": {
+                "path": "api/connector/v1/customers/getAll",
+                "ranges": (),
+                "conditions": {
+                    "CustomerId": ((Id, OtherId), "CustomerIds"),
+                    "ChainId": ((Id,), "ChainIds"),
+                    "Email": (("john@example.com",), "Emails"),
+                    "FirstName": (("John",), "FirstNames"),
+                    "LastName": (("Smith",), "LastNames"),
+                    "LoyaltyCode": (("L1",), "LoyaltyCodes"),
+                    "ActivityState": (("Active",), "ActivityStates"),
+                },
+                "always": {"Extent": {"Customers": True}},
+            },
+        };
+    }
+
+    constructor() : Test("MewsActionConditionsTest", "1.0", \ARGV) {
+        addTestCase("the options of the forms", \formTest());
+        addTestCase("each condition alone", \singleTest());
+        addTestCase("all conditions together, with a limit", \allTest());
+        addTestCase("without a condition, and with one that has no value", \noConditionTest());
+        addTestCase("a condition and a search expression", \expressionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler = new FakeMewsHandler();
+        server.setHandler("mews", "", NOTHING, handler);
+        server.setDefaultHandler("mews", handler);
+        conn = new MewsRestConnection({
+            "name": "mews",
+            "url": "http://127.0.0.1:" + port,
+            "opts": {"client_token": "test-client-token", "access_token": "test-access-token"},
+        });
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! Every option of a form is a search option of the action's table, with the same type
+    formTest() {
+        foreach hash<auto> i in (Actions.pairIterator()) {
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Mews", i.key);
+            hash<string, hash<DataProviderOptionInfo>> search_options = getProvider(i.key).getInfo().search_options;
+            list<string> expected = keys i.value.conditions;
+            map expected += ($1 + "Start", $1 + "End"), i.value.ranges;
+            assertEq(sort(expected), sort(keys (action.options - "limit")), i.key);
+            foreach hash<auto> option in (action.options.pairIterator()) {
+                string label = i.key + ": " + option.key;
+                assertTrue(search_options.hasKey(option.key), label);
+                assertEq(option.value.type.getName(), search_options{option.key}.type[0].getName(), label);
+                assertNothing(option.value.loc, label);
+            }
+        }
+    }
+
+    singleTest() {
+        foreach hash<auto> i in (Actions.pairIterator()) {
+            foreach string range in (i.value.ranges) {
+                check(i.key, {range + "Start": Date}, {range: {"StartUtc": Date, "EndUtc": Date + Window}});
+                # the request asks for one second more
+                check(i.key, {range + "End": Date}, {range: {"StartUtc": Date - Window, "EndUtc": Date + 1s}});
+                hash<auto> expected = {range: {"StartUtc": Date, "EndUtc": Date + 1D + 1s}};
+                check(i.key, {range + "Start": Date, range + "End": Date + 1D}, expected);
+                check(i.key, {range + "End": Date + 1D, range + "Start": Date}, expected);
+            }
+            map check(i.key, {$1.key: $1.value[0]}, {$1.value[1]: $1.value[0]}), i.value.conditions.pairIterator();
+        }
+    }
+
+    allTest() {
+        foreach hash<auto> i in (Actions.pairIterator()) {
+            hash<auto> options = map {$1.key: $1.value[0]}, i.value.conditions.pairIterator();
+            hash<auto> expected = map {$1.value[1]: $1.value[0]}, i.value.conditions.pairIterator();
+            foreach string range in (i.value.ranges) {
+                options += {range + "Start": Date, range + "End": Date + 1D};
+                expected += {range: {"StartUtc": Date, "EndUtc": Date + 1D + 1s}};
+            }
+            check(i.key, options, expected);
+            check(i.key, options + {"limit": 1}, expected, 1);
+        }
+    }
+
+    noConditionTest() {
+        foreach string action in (keys Actions) {
+            check(action, {}, {});
+            list<string> options = keys DataProviderActionCatalog::getAppActionEx("Mews", action).options;
+            check(action, (map {$1: NOTHING}, options), {});
+            assertThrows("SEARCH-OPTION-ERROR", "Unknown", \getProvider(action).searchRecordsWithOptions(),
+                {"Unknown": 1});
+        }
+        # one type as the API takes it, and not a list
+        assertThrows("OPTION-VALUE-ERROR", "Type", \getProvider("get-payments").searchRecordsWithOptions(),
+            {"Type": ("CashPayment", "InvoicePayment")});
+    }
+
+    expressionTest() {
+        check("get-customers", {
+            "FirstName": ("John",),
+            "where_cond": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "LastName"}, "Smith"),
+            },
+        }, {"LastNames": ("Smith",), "FirstNames": ("John",)});
+    }
+
+    private AbstractDataProvider getProvider(string action) {
+        return conn.getDataProvider().getChildProviderPath(
+            DataProviderActionCatalog::getAppActionEx("Mews", action).path);
+    }
+
+    #! Runs an action as an application does, in both ways to read the records, and checks the requests
+    private check(string action, hash<auto> options, hash<auto> expected, *int limit) {
+        AbstractDataProvider prov = getProvider(action);
+        string label = sprintf("%s: %y", action, keys options);
+        expected = MewsActionConditionsTest::plain(expected + Actions{action}.always);
+        list<string> ids = limit == 1 ? (FakeMewsHandler::LastId,)
+            : (FakeMewsHandler::FirstId, FakeMewsHandler::LastId);
+        for (int bulk = 0; bulk < 2; ++bulk) {
+            handler.requests = ();
+            list<auto> found = ();
+            if (bulk) {
+                AbstractDataProviderBulkRecordInterface i = prov.searchRecordsBulkWithOptions(options);
+                while (*hash<string, list<auto>> block = i.getValue()) {
+                    found += block.Id;
+                }
+                # a page with fewer records than were asked for is the last one for this way
+                ids = (ids[0],);
+            } else {
+                found = map $1.Id, prov.searchRecordsWithOptions(options);
+            }
+            assertEq(ids, found, label);
+            assertEq(ids.size(), handler.requests.size(), label);
+            foreach hash<auto> req in (handler.requests) {
+                assertEq(("POST", Actions{action}.path), (req.method, req.path), label);
+                assertEq(("test-client-token", "test-access-token"), (req.body.ClientToken, req.body.AccessToken));
+                assertEq(limit ?? 1000, req.body.Limitation.Count, label);
+                assertEq($# ? FakeMewsHandler::Cursor : NOTHING, req.body.Limitation.Cursor, label);
+                hash<auto> body = req.body - ("ClientToken", "AccessToken", "Client", "Limitation");
+                assertEq(expected, MewsActionConditionsTest::plain(body), label);
+            }
+        }
+    }
+
+    #! Returns the request's own fields in the order of their names, with the dates in UTC
+    private static hash<auto> plain(hash<auto> body) {
+        hash<auto> rv = {};
+        foreach string key in (sort(keys body)) {
+            auto v = body{key};
+            if (key =~ /Utc$/) {
+                v = map {$1: gmtime(date(v{$1}))}, ("StartUtc", "EndUtc");
+            }
+            rv{key} = v;
+        }
+        return rv;
+    }
+}

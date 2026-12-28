@@ -380,16 +380,16 @@
           "message": "Erstellungsdatum Start"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "Das früheste Datum und die früheste Uhrzeit des Aktualisierungsdatums"
+          "source": "The earliest date and time of the created date",
+          "message": "Das früheste Datum und die früheste Uhrzeit des Erstellungsdatums"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "Das früheste Datum und die früheste Uhrzeit des Aktualisierungsdatums; d. h. `CreatedUtc` >= <dieses Datum>"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "Das früheste Datum und die früheste Uhrzeit des Erstellungsdatums; d. h. `CreatedUtc` >= <dieses Datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "Aktualisierungsdatum Ende"
+          "source": "Created date end",
+          "message": "Erstellungsdatum Ende"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -460,16 +460,16 @@
           "message": "Das früheste Datum und die früheste Uhrzeit des Verbrauchsdatums; d. h. `ConsumedUtc` >= <dieses Datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated date end",
-          "message": "Aktualisierungsdatum Ende"
+          "source": "Consumed date end",
+          "message": "Verbrauchsdatum Ende"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
           "source": "The upper limit of the consumed date (and time) range",
           "message": "Die Obergrenze des Verbrauchsdatumsbereichs (und der Uhrzeit)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.desc": {
-          "source": "The upper limit of the consumed date (and time) range; i.e. `UpdatedUtc` < <this date>",
-          "message": "Die Obergrenze des Verbrauchsdatumsbereichs (und der Uhrzeit); d. h. `UpdatedUtc` < <dieses Datum>"
+          "source": "The upper limit of the consumed date (and time) range; i.e. `ConsumedUtc` < <this date>",
+          "message": "Die Obergrenze des Verbrauchsdatumsbereichs (und der Uhrzeit); d. h. `ConsumedUtc` < <dieses Datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
           "source": "Canceled date start",
@@ -644,16 +644,16 @@
           "message": "Erstellungsdatum Start"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "Das früheste Datum und die früheste Uhrzeit des Aktualisierungsdatums"
+          "source": "The earliest date and time of the created date",
+          "message": "Das früheste Datum und die früheste Uhrzeit des Erstellungsdatums"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "Das früheste Datum und die früheste Uhrzeit des Aktualisierungsdatums; d. h. `CreatedUtc` >= <dieses Datum>"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "Das früheste Datum und die früheste Uhrzeit des Erstellungsdatums; d. h. `CreatedUtc` >= <dieses Datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "Aktualisierungsdatum Ende"
+          "source": "Created date end",
+          "message": "Erstellungsdatum Ende"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -812,12 +812,12 @@
           "message": "Zahlungstyp"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
-          "source": "The payment type(s) for the search",
-          "message": "Die Zahlungsarten für die Suche"
+          "source": "The payment type for the search",
+          "message": "Die Zahlungsart für die Suche"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.desc": {
-          "source": "The payment type(s) for the search",
-          "message": "Die Zahlungsarten für die Suche"
+          "source": "The payment type for the search",
+          "message": "Die Zahlungsart für die Suche"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {
           "source": "Record limit",

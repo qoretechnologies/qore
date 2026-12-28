@@ -380,16 +380,16 @@
           "message": "Začátek data vytvoření"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "Nejčasnější datum a čas data aktualizace"
+          "source": "The earliest date and time of the created date",
+          "message": "Nejčasnější datum a čas data vytvoření"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "Nejčasnější datum a čas data aktualizace; tj. `CreatedUtc` >= <toto datum>"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "Nejčasnější datum a čas data vytvoření; tj. `CreatedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "Konec data aktualizace"
+          "source": "Created date end",
+          "message": "Konec data vytvoření"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -460,16 +460,16 @@
           "message": "Nejčasnější datum a čas data spotřeby; tj. `ConsumedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated date end",
-          "message": "Konec data aktualizace"
+          "source": "Consumed date end",
+          "message": "Konec data spotřeby"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
           "source": "The upper limit of the consumed date (and time) range",
           "message": "Horní mez rozsahu data (a času) spotřeby"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.desc": {
-          "source": "The upper limit of the consumed date (and time) range; i.e. `UpdatedUtc` < <this date>",
-          "message": "Horní mez rozsahu data (a času) spotřeby; tj. `UpdatedUtc` < <toto datum>"
+          "source": "The upper limit of the consumed date (and time) range; i.e. `ConsumedUtc` < <this date>",
+          "message": "Horní mez rozsahu data (a času) spotřeby; tj. `ConsumedUtc` < <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
           "source": "Canceled date start",
@@ -644,16 +644,16 @@
           "message": "Začátek data vytvoření"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "Nejčasnější datum a čas data aktualizace"
+          "source": "The earliest date and time of the created date",
+          "message": "Nejčasnější datum a čas data vytvoření"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "Nejčasnější datum a čas data aktualizace; tj. `CreatedUtc` >= <toto datum>"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "Nejčasnější datum a čas data vytvoření; tj. `CreatedUtc` >= <toto datum>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "Konec data aktualizace"
+          "source": "Created date end",
+          "message": "Konec data vytvoření"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -812,12 +812,12 @@
           "message": "Typ platby"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
-          "source": "The payment type(s) for the search",
-          "message": "Typy plateb pro vyhledávání"
+          "source": "The payment type for the search",
+          "message": "Typ platby pro vyhledávání"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.desc": {
-          "source": "The payment type(s) for the search",
-          "message": "Typy plateb pro vyhledávání"
+          "source": "The payment type for the search",
+          "message": "Typ platby pro vyhledávání"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {
           "source": "Record limit",
