@@ -6,12 +6,10 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires RestClientIo
 %requires ./ExampleProcess.qm
 %try-module json
 %define NoJson
-%endtry
-%try-module yaml
-%define NoYaml
 %endtry
 
 %exec-class OpenApiServerExampleTest
@@ -27,6 +25,7 @@ class OpenApiServerExampleTest inherits QUnit::Test {
         addTestCase("the program's own calls", \testCalls());
         addTestCase("a call that fails", \testFailure());
         addTestCase("the server", \testServer());
+        addTestCase("code and schema differ", \testMistakes());
         set_return_value(main());
     }
 
@@ -34,9 +33,6 @@ class OpenApiServerExampleTest inherits QUnit::Test {
     private check() {
 %ifdef NoJson
         testSkip("the json module is not available");
-%endif
-%ifdef NoYaml
-        testSkip("the yaml module is not available");
 %endif
         if (!is_file(example)) {
             testSkip("the example program is not available");
@@ -72,20 +68,23 @@ class OpenApiServerExampleTest inherits QUnit::Test {
             {"old": 'call("the shop has it"', "new": "server.stop();\ncall(\"the shop has it\"", "error": "ERROR"},
             {"old": '{"region": "Mars", "amount": 120});', "new": '{"region": "EU", "amount": 120});',
                 "stop": True, "error": "ERROR"},
-            # a request that the client sends, and a response that does not fit the description
+            # a request that the client sends, and a response that does not fit the schema
             {"old": '{"region": "Mars", "amount": 120});', "new": '{"region": "EU", "amount": 120});',
-                "amount": True, "error": "SCHEMA-VALIDATION-ERROR"},
+                "id": True, "error": "SCHEMA-VALIDATION-ERROR"},
         ) {
             string changed = replaceIn(text, i.old, i.new);
             if (i.stop) {
-                changed = replaceIn(changed, "\ntry {\n", "\nserver.stop();\ntry {\n");
+                changed = replaceIn(changed, "call(\"a region that", "server.stop();\ncall(\"a region that");
             }
-            if (i.amount) {
-                # the server gives the second order an amount that only the client's description refuses
-                changed = replaceIn(changed, "fromString(ShopApi)",
-                    "fromString(replace(ShopApi, 'minimum: 1', 'minimum: 0'))");
-                changed = replaceIn(changed, 'cx.body{"region", "amount"};',
-                    'cx.body{"region", "amount"} + (id == 2 ? {"amount": 0} : {});');
+            if (i.id) {
+                # the server gives the second order an ID that only the client's schema refuses
+                changed = replaceIn(changed, "OpenApi3Loader::fromString(schema)",
+                    "OpenApi3Loader::fromString(make_json(server_api))");
+                changed = replaceIn(changed, "RestHandler handler(", "hash<auto> server_api = make_schema();\n"
+                    "server_api.paths.\"/orders\".post.responses.\"201\".content.\"application/json\".schema =\n"
+                    "    {\"type\": \"object\"};\nRestHandler handler(");
+                changed = replaceIn(changed, "makeResponse(201, orders{id})",
+                    "makeResponse(201, orders{id} + (id == 2 ? {\"id\": \"two\"} : {}))");
             }
             File f();
             f.open2(program_file, O_CREAT | O_WRONLY | O_TRUNC);
@@ -104,7 +103,7 @@ class OpenApiServerExampleTest inherits QUnit::Test {
         string output = l[1];
         assertEq(0, l[0], output);
         list<string> parts = output.split("\n\n");
-        assertEq(5, parts.size(), output);
+        assertEq(6, parts.size(), output);
         assertRegex("^the shop listens on http://127\\.0\\.0\\.1:[1-9][0-9]*$", parts[0]);
 
         # a good order is stored
@@ -112,13 +111,15 @@ class OpenApiServerExampleTest inherits QUnit::Test {
         assertEq(('    POST /orders {"region":"EU","amount":120}', "    201 " + order), parts[1].split("\n")[1..]);
         assertEq(("    GET /orders/1", "    200 " + order), parts[2].split("\n")[1..]);
 
-        # the client does not send what the description does not allow
-        list<string> lines = parts[3].split("\n");
+        assertEq(("    GET /orders", "    200 [" + order + "]"), parts[3].split("\n")[1..]);
+
+        # the client does not send what the schema does not allow
+        list<string> lines = parts[4].split("\n");
         assertEq('    POST /orders {"region":"Mars","amount":120}', lines[1]);
         assertRegex('^    not sent: SCHEMA-VALIDATION-ERROR: Parameter "region" .*\["EU", "US"\]', lines[2]);
 
         # and the server refuses it
-        lines = parts[4].split("\n");
+        lines = parts[5].split("\n");
         assertEq('    POST /orders {"region":"EU","amount":0}', lines[1]);
         assertRegex('^    400 SCHEMA-VALIDATION-ERROR: Parameter "amount" .* too small', lines[2]);
     }
@@ -136,23 +137,109 @@ class OpenApiServerExampleTest inherits QUnit::Test {
         return (h.status_code, h.body);
     }
 
-    testServer() {
-        check();
-        TmpDir dir();
-        # port 0 is any free port
-        ExampleProcess program(get_script_path(), example, "0", dir.path);
-        on_exit program.end();
+    #! Starts a program as a server on a free port and gets its URL
+    private ExampleProcess start(string program_file, string dir) {
+        ExampleProcess program(get_script_path(), program_file, "0", dir);
+        on_error program.end();
         *string line = program.waitFor("^the shop listens on http://127");
         if (!line) {
             fail(program.output);
         }
         url = (line =~ x/(http:\S+)/)[0];
+        return program;
+    }
 
-%ifndef NoYaml
-        auto description = parse_yaml(call("GET", "/openapi.yaml")[1]);
-        assertEq("The shop", description.info.title);
-        assertEq(("/orders", "/orders/{id}"), keys description.paths);
-%endif
+    #! Starts a copy of the example with a change
+    private ExampleProcess startChanged(string dir, string old, string new_text) {
+        string file = dir + "/openapi-server.qr";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replaceIn(File::readTextFile(example), old, new_text));
+        f.close();
+        return start(file, dir);
+    }
+
+    #! What happens when code and schema differ
+    testMistakes() {
+        check();
+        string order = '{"region": "EU", "amount": 120}';
+        {
+            # the code returns a field that the schema does not have
+            TmpDir dir();
+            ExampleProcess program = startChanged(dir.path, "makeResponse(201, orders{id})",
+                "makeResponse(201, orders{id} + {\"currency\": \"EUR\"})");
+            on_exit program.end();
+            list<auto> l = call("POST", "/orders", order);
+            assertEq(500, l[0]);
+            assertRegex('Property \\?"currency\\?" is not valid', l[1]);
+            # the code has run: the order is stored
+            assertEq((200, '{"id":1,"region":"EU","amount":120}'), call("GET", "/orders/1"));
+        }
+
+        # both changes are made at the end of the class for one order
+        string end = "        return RestHandler::makeResponse(200, order);\n    }\n";
+        {
+            # a method that is only in the schema
+            TmpDir dir();
+            ExampleProcess program = startChanged(dir.path, end, end + "
+    /** @REST DELETE /orders/{id}
+        @SCHEMA
+        @summary Deletes an order
+        @params
+        - P id (int): the number of the order
+        @ENDSCHEMA
+    */
+");
+            on_exit program.end();
+            assertEq(201, call("POST", "/orders", order)[0]);
+            list<auto> l = call("DELETE", "/orders/1");
+            assertEq(405, l[0]);
+            assertRegex("OrderClass::del\\(\\)", l[1]);
+        }
+        {
+            # a method that is only in the code
+            TmpDir dir();
+            ExampleProcess program = startChanged(dir.path, end, end + "
+    hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
+        printf(\"called\\n\");
+        return RestHandler::makeResponse(204);
+    }
+");
+            on_exit program.end();
+            assertEq(201, call("POST", "/orders", order)[0]);
+            assertEq(405, call("DELETE", "/orders/1")[0]);
+            # a client with the schema does not send it
+            RestClientIo client({"url": url, "openapi3": url + "/openapi.json", "timeout": 20s});
+            assertThrows("INVALID-METHOD", \client.restDoRequest(), ("DELETE", "/orders/1"));
+            program.end();
+            assertFalse(program.output =~ /called/, program.output);
+        }
+        {
+            # a path that is only in the code
+            TmpDir dir();
+            ExampleProcess program = startChanged(dir.path, "handler.addClass(new OrdersClass());",
+                "handler.addClass(new OrdersClass());\nhandler.addClass(new OrderClass({}));");
+            on_exit program.end();
+            assertEq(400, call("GET", "/order")[0]);
+        }
+    }
+
+    testServer() {
+        check();
+        TmpDir dir();
+        ExampleProcess program = start(example, dir.path);
+        on_exit program.end();
+
+        # the schema is generated from the comments, and has the limits that the program adds
+        hash<auto> schema = parse_json(call("GET", "/openapi.json")[1]);
+        assertEq("The shop", schema.info.title);
+        assertEq(("/orders", "/orders/{id}"), sort(keys schema.paths));
+        assertEq(("get", "post"), sort(keys schema.paths."/orders"));
+        assertEq(("get",), keys schema.paths."/orders/{id}");
+        hash<auto> properties =
+            schema.paths."/orders".post.requestBody.content."application/json".schema.properties;
+        assertEq(("EU", "US"), properties.region."enum");
+        assertEq(1, properties.amount.minimum);
 
         string order = '{"id":1,"region":"US","amount":1}';
         assertEq((404, '"404 Not Found: class \"orders\" has no subclass \"1\" for HTTP method \"GET\""'),
@@ -160,20 +247,24 @@ class OpenApiServerExampleTest inherits QUnit::Test {
         assertEq((201, order), call("POST", "/orders", '{"region": "US", "amount": 1}'));
         assertEq((200, order), call("GET", "/orders/1"));
 
-        # what does not fit the description, and what it is refused for
+        # what does not fit the schema, and what it is refused for
         foreach hash<auto> i in (
             {"body": '{"region": "Mars", "amount": 1}', "error": "enumerated values"},
             {"body": '{"region": "EU", "amount": 0}', "error": "too small"},
             {"body": '{"region": "EU", "amount": "1"}', "error": "invalid type"},
             {"body": '{"region": "EU"}', "error": "missing required properties"},
-            {"body": '{"region": "EU", "amount": 1, "id": 7}', "error": "read-only"},
+            {"body": '{"region": "EU", "amount": 1, "id": 7}', "error": "\"id\""},
             {"body": '{', "error": "DESERIALIZATION-ERROR"},
         ) {
             list<auto> l = call("POST", "/orders", i.body);
             assertEq(400, l[0], i.body);
             assertRegex(i.error, l[1], i.body);
         }
-        assertEq(405, call("GET", "/orders")[0]);
+        assertEq((200, "[" + order + "]"), call("GET", "/orders"));
+        # a method of a path, and a path, that the schema does not have
+        assertEq(405, call("PUT", "/orders", '{"region": "EU", "amount": 1}')[0]);
+        assertEq(405, call("DELETE", "/orders/1")[0]);
+        assertEq(400, call("GET", "/stats")[0]);
         assertEq(404, call("GET", "/orders/2")[0], "a refused order is not stored");
     }
 }
