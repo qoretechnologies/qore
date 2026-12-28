@@ -763,6 +763,7 @@ void Http2PollOperationPriv::endStream(int32_t stream_id, StreamQueueInfo& info,
     pushStreamEnd(stream_id, info, complete, reason, &end_xsink);
     end_xsink.clear();
     if (info.frame_state) {
+        info.frame_state->noteEndPushed();
         // a send that waits for the client ends, also if the client ended the stream without a close frame
         info.frame_state->notifyPeerEnd();
     }
@@ -1368,6 +1369,7 @@ void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, 
             // whose connection ended, are dropped with the registration (endStream())
             if (info.frame_state && info.frame_state->isPaused() && sock->isOpen()
                     && !qore_socket_object_private(sock).isHttp2StreamResetForAsyncPoll(stream_id)) {
+                info.frame_state->noteEndWhileWaiting();
                 continue;
             }
             endStream(stream_id, info, sock->isOpen() ? "the stream was closed" : "the connection was closed");

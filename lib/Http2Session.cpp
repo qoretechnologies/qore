@@ -1564,7 +1564,8 @@ bool HttpStreamWakeDeferral::defer(const std::string& sock_hash) {
         return false;
     }
     // the I/O thread sends the credit of its own socket itself when the deferral ends
-    if (!st.in_callback && (!st.own_hash || sock_hash != *st.own_hash) && std::find(st.hashes.begin(), st.hashes.end(), sock_hash) == st.hashes.end()) {
+    if (!st.in_callback && (!st.own_hash || sock_hash != *st.own_hash)
+            && std::find(st.hashes.begin(), st.hashes.end(), sock_hash) == st.hashes.end()) {
         st.hashes.push_back(sock_hash);
     }
     return true;
