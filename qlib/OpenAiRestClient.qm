@@ -45,7 +45,7 @@
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.11";
+    version = "1.12";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -144,11 +144,23 @@ stream.close();
 
     @section OpenAiRestClientRelnotes Release Notes
 
+    @subsection OpenAiRestClientv1_12 OpenAiRestClient v1.12
+    - OpenAI's servers for Australia, Canada, India, Japan, Singapore, South Korea, the United Arab Emirates, and the
+      United Kingdom are handled like the ones for the United States and Europe:
+      - a saved connection to one of them with a chat model that OpenAI shuts down uses another one from this version
+        on, as described for version 1.11 below; before, it kept the model
+      - OpenAI processes requests in some of these regions only with certain models: for the United Arab Emirates the
+        connection uses \c "gpt-5.6-luna", and for Australia, India, and Japan \c "gpt-6-luna".  A connection without
+        a chat model uses the same one
+      - requests of a model that reasons use the Responses API there, and the \c prompt_cache_key of a request is sent
+      - to keep a model until OpenAI shuts it down, name it in the step or the request
+
     @subsection OpenAiRestClientv1_11 OpenAiRestClient v1.11
     - the default chat model is \c "gpt-6-luna", also of the \c chat-model connection option; OpenAI shuts down the
       former default, \c "gpt-4o-mini", on 14 January 2027:
       - <b>existing connections use the new model from this version on</b>, not only from the day on which OpenAI
-        shuts down theirs: a connection to OpenAI's own servers with the chat model \c "gpt-4o-mini", \c "gpt-4o",
+        shuts down theirs: a connection to \c api.openai.com, \c us.api.openai.com, or \c eu.api.openai.com (the other
+        regions follow in version 1.12) with the chat model \c "gpt-4o-mini", \c "gpt-4o",
         \c "gpt-4.1", or \c "gpt-4.1-mini", or with a dated name of one of them that ends on the same day, uses
         \c "gpt-6-luna" instead.  This is also done if the model was chosen on purpose, as a saved connection does not
         tell this apart from the former default, and the connection cannot be set back to such a model
@@ -318,10 +330,23 @@ public class OpenAiRestClientBase {
             "gpt-4.1-2025-04-14": DefaultChatModel,
             "gpt-4.1-mini": DefaultChatModel,
             "gpt-4.1-mini-2025-04-14": DefaultChatModel,
-            # these have ended on 23 October 2026
+            # these ended on 23 October 2026
             "gpt-4o-2024-05-13": "gpt-5.6-sol",
             "gpt-4.1-nano": "gpt-5.6-luna",
             "gpt-4.1-nano-2025-04-14": "gpt-5.6-luna",
+        };
+
+        #! The chat models of the regions in which OpenAI processes requests only with certain models
+        /** The keys are the first parts of the names of OpenAI's servers for the regions.  From
+            https://developers.openai.com/api/docs/guides/data-residency, read on 2026-12-28
+
+            @since OpenAiRestClient 1.12
+        */
+        const RegionalChatModels = {
+            "ae": "gpt-5.6-luna",
+            "au": "gpt-6-luna",
+            "in": "gpt-6-luna",
+            "jp": "gpt-6-luna",
         };
 
         #! Default embedding model
@@ -333,6 +358,22 @@ public class OpenAiRestClientBase {
             "api": DefaultApiVersion,
             "default_path": "/" + DefaultApiVersion,
         };
+    }
+
+    #! Returns the region of one of OpenAI's own servers
+    /** @param host the name of a server
+
+        @return the first part of the name of a server for a region, such as \c "eu", an empty string for
+        \c api.openai.com, and @ref nothing for a server that is not OpenAI's
+
+        @since OpenAiRestClient 1.12
+    */
+    static *string getServerRegion(*string host) {
+        string name = (host ?? "").lwr();
+        if (name == "api.openai.com") {
+            return "";
+        }
+        return (name =~ x/^([a-z]{2})\.api\.openai\.com$/)[0];
     }
 
     #! returns options for @ref OpenAiRestClient::OpenAiRestClient::constructor()
@@ -471,7 +512,8 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
                         "A connection to OpenAI's own servers with one of these uses `gpt-6-luna` already now, even if "
                         "the model was chosen on purpose. This model reasons before it answers, takes no temperature "
                         "while it does, and has another price. A model that is named in a step is not changed; it "
-                        "works until OpenAI shuts it down.",
+                        "works until OpenAI shuts it down. On the server for the United Arab Emirates "
+                        "(`ae.api.openai.com`), the replacement is `gpt-5.6-luna`.",
                     "type": "string",
                     "default_value": OpenAiRestClientBase::DefaultChatModel,
                 },
@@ -627,7 +669,9 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
 
     #! Checks the options and replaces a chat model that OpenAI shuts down
     /** Connections are saved with the default values of their options, so a saved connection names a model also if
-        nobody chose it.  See @ref OpenAiRestClientBase::EndedChatModels for the models and their replacements.
+        nobody chose it.  See @ref OpenAiRestClientBase::EndedChatModels for the models and their replacements, and
+        @ref OpenAiRestClientBase::RegionalChatModels for the regions that have models of their own; a connection to one
+        of these that names no model uses the same one.
 
         Only connections to OpenAI's own servers are changed, also with a placeholder address that a connection replaces
         by OpenAI's own (see @ref isGeneratedUrl()); another server can have a model with such a name.
@@ -641,9 +685,12 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
     */
     private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
         hash<auto> rv = RestConnection::validateOptions(options, check_required);
-        *string model = OpenAiRestClientBase::EndedChatModels{rv."chat-model" ?? ""};
-        if (model && (isGeneratedUrl(url) || urlh.host =~ /^((us|eu)\.)?api\.openai\.com$/i)) {
-            rv."chat-model" = model;
+        *string region = isGeneratedUrl(url) ? "" : OpenAiRestClientBase::getServerRegion(urlh.host);
+        if (exists region) {
+            *string model = OpenAiRestClientBase::EndedChatModels{rv."chat-model" ?? ""};
+            if (model || !options."chat-model") {
+                rv."chat-model" = OpenAiRestClientBase::RegionalChatModels{region} ?? model ?? rv."chat-model";
+            }
         }
         return rv;
     }
@@ -1469,7 +1516,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
     #! Returns True if this client talks to OpenAI's own API rather than another OpenAI-compatible server
     private bool isNativeOpenAiEndpoint() {
         return getMode() == "http"
-            && config_h.url =~ /^https:\/\/(api|us\.api|eu\.api)\.openai\.com(:443)?(\/|$)/;
+            && config_h.url =~ /^https:\/\/([a-z]{2}\.)?api\.openai\.com(:443)?(\/|$)/i;
     }
 
     hash<QoreLlmUtils::LlmCompletionResult> complete(string system_prompt,

@@ -145,7 +145,8 @@ stream.close();
     - the default chat model of new connections is \c "grok-4.3", also of the \c chat-model connection option; xAI
       retired the former default, \c "grok-3", on 15 May 2026:
       - existing connections are not changed: xAI goes on answering requests for \c "grok-3", with \c "grok-4.3" and
-        without reasoning
+        without reasoning; a connection that was last saved before the option \c chat-model existed names no model and
+        uses the new default
       - a new connection reasons with the effort \c low, and reasoning counts as output: a request with a low output
         limit can turn it off with the reasoning effort \c "none" or a reasoning token budget of zero
 

@@ -159,6 +159,23 @@ class OpenAiResponsesOptionsTest inherits QUnit::Test {
             assertEq(t ? 1 : 0, wire.body.tools.lsize());
         }
 
+        # OpenAI's servers for the regions are its own, too
+        foreach string region in (("us", "eu", "au", "ca", "jp", "in", "sg", "kr", "gb", "ae")) {
+            foreach string url in (sprintf("https://%s.api.openai.com", region),
+                    sprintf("https://%s.API.openai.com:443/v1", region.upr())) {
+                hash<auto> wire = (new ResponsesOptionsProbe("auto", url)).chatRequest(NOTHING, tools);
+                assertTrue(wire.responses, url);
+                assertEq("/v1/responses", wire.target.path, url);
+                assertFalse(wire.body.hasKey("temperature"), url);
+            }
+        }
+        foreach string url in ("https://au.api.openai.com.example.com", "https://my-api.openai.com",
+                "https://example.api.openai.com", "https://au.api.openai.com:8443", "http://au.api.openai.com",
+                "https://example.com/au.api.openai.com") {
+            hash<auto> wire = (new ResponsesOptionsProbe("auto", url)).chatRequest(NOTHING, tools);
+            assertFalse(wire.responses, url);
+        }
+
         # another server: Chat Completions with the fields of the model; a model of its own has the former fields
         ResponsesOptionsProbe other("auto");
         hash<auto> wire = other.chatRequest(NOTHING, tools);

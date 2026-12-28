@@ -121,9 +121,11 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
                 "code": OpenAiRestClient::OpenAiRestClientBase::EndedChatModels,
                 "opts": {"token": "k"},
                 "own": ("openai://api.openai.com", "openai://api.openai.com/v1", "openai://EU.api.openai.com",
-                    "openai://us.api.openai.com:443", "openai://localhost", "openai://x"),
+                    "openai://us.api.openai.com:443", "openai://ca.api.openai.com", "openai://sg.api.openai.com",
+                    "openai://kr.api.openai.com/v1", "openai://gb.api.openai.com", "openai://localhost", "openai://x"),
                 "other": ("openai://gateway.example.com/v1", "openai://localhost:8080",
-                    "openai://api.openai.com.example.com"),
+                    "openai://api.openai.com.example.com", "openai://au.api.openai.com.example.com",
+                    "openai://my-api.openai.com", "openai://example.api.openai.com"),
                 "kept": ("gpt-6.1-terra", "gpt-5.5", "ft:gpt-4o-mini:example::1"),
             },
             "gemini": {
@@ -184,6 +186,8 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
             \endedModelsTest());
         addTestCase("a saved connection moves from an ended model to its replacement",
             \savedModelsTest());
+        addTestCase("a saved OpenAI connection to a region with models of its own gets one of them",
+            \regionalModelsTest());
         addTestCase("a saved Vertex AI connection keeps the location of a model that is replaced",
             \savedLocationsTest());
         addTestCase("explicit configuration always wins over the default",
@@ -305,6 +309,38 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
         string desc = ConnectionProvider::ConnectionSchemeCache::getScheme("openai").options."chat-model".desc;
         string ending = (desc =~ x/OpenAI shuts down (.+) on 14 January 2027/)[0];
         assertEq(("gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"), sort(ending =~ x/`([^`]+)`/g));
+    }
+
+    #! OpenAI processes requests in some regions only with the models that it names for them
+    /** From https://developers.openai.com/api/docs/guides/data-residency, read on 2026-12-28
+    */
+    regionalModelsTest() {
+        code make = AbstractConnection sub (string url, *string model) {
+            hash<auto> opts = {"token": "k"} + (model ? {"chat-model": model} : {});
+            return cast<AbstractConnection>(ConnectionProvider::ConnectionSchemeCache::getSchemeEx("openai").cls
+                .newObject({"name": "test", "desc": "test", "url": url, "opts": opts}));
+        };
+        foreach hash<auto> i in ({
+            "openai://ae.api.openai.com": "gpt-5.6-luna",
+            "openai://AE.api.openai.com/v1": "gpt-5.6-luna",
+            "openai://au.api.openai.com": "gpt-6-luna",
+            "openai://in.api.openai.com:443": "gpt-6-luna",
+            "openai://jp.api.openai.com": "gpt-6-luna",
+        }.pairIterator()) {
+            # also the ones that have another replacement elsewhere, and a connection without a model
+            foreach *string model in ((keys SavedConnections.openai.ended) + (NOTHING,)) {
+                string label = sprintf("%s with %y", i.key, model);
+                AbstractConnection conn = make(i.key, model);
+                assertEq(i.value, conn.opts."chat-model", label + ": used");
+                assertEq(i.value, conn.getRealOptions()."chat-model", label + ": saved");
+                # the saved connection is not changed again
+                assertEq(i.value, make(i.key, conn.getRealOptions()."chat-model").opts."chat-model", label + ": again");
+            }
+            # a model that goes on is kept, also if OpenAI does not name it for the region
+            foreach string model in (SavedConnections.openai.kept + ("gpt-6-luna",)) {
+                assertEq(model, make(i.key, model).opts."chat-model", i.key + " with " + model);
+            }
+        }
     }
 
     #! \c gcp_model_locations names the location in which the requests of a model must be processed
