@@ -124,6 +124,7 @@ public class PipelineFlushTest inherits QUnit::Test {
             addTestCase("error before the last record" + mode, \late(), (sync, 3, 4));
             addTestCase("sent blocks survive an error" + mode, \late(), (sync, 2501, 2600));
             addTestCase("abort with a pending record" + mode, \abortPending(), (sync,));
+            addTestCase("terminal output stops after a sibling error" + mode, \duringFlush(), (sync, False, True));
             addTestCase("a sibling fails during flush" + mode, \duringFlush(), (sync, False));
             addTestCase("a child fails during its parent's flush" + mode, \duringFlush(), (sync, True));
         }
@@ -193,11 +194,17 @@ public class PipelineFlushTest inherits QUnit::Test {
     }
 
     # Fan-out always uses workers. The error log runs after the abort flag has been set.
-    duringFlush(bool sync, bool parent) {
+    duringFlush(bool sync, bool parent, bool terminal = False) {
         Queue started();
         Queue reported();
+        Queue output();
         DataProviderPipeline p(<PipelineOptionInfo>{
             "name": "overlap", "synchronous": sync,
+            "output_callback": sub (auto rec) {
+                if (rec.id == 2) {
+                    output.push(rec.id);
+                }
+            },
             "error_log": sub (string fmt, ...) { reported.push(True); },
         });
         FlushStep held();
@@ -221,7 +228,9 @@ public class PipelineFlushTest inherits QUnit::Test {
             p.append(a, trigger);
         }
         p.append(a, held);
-        p.append(a, later);
+        if (!terminal) {
+            p.append(a, later);
+        }
         int b = p.appendQueue(0);
         if (parent) {
             bad.on_record = sub (auto rec) {
@@ -236,6 +245,16 @@ public class PipelineFlushTest inherits QUnit::Test {
         p.submit({"id": 1});
         failed(p);
         assertEq(1, held.calls);
+        assertEq(0, output.size());
+        if (terminal) {
+            p.reset();
+            remove held.on_flush;
+            remove bad.on_flush;
+            p.submit({"id": 2});
+            p.waitDone();
+            assertEq(2, output.size());
+            return;
+        }
         assertEq(parent ? 2 : 1, later.seen);
         assertEq(0, later.calls);
         assertEq(1, later.discarded);

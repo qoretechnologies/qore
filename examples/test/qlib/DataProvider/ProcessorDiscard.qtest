@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires reflection
+%exec-class ProcessorDiscardTest
+
+public class ProcessorDiscardTest inherits QUnit::Test {
+    constructor() : Test("ProcessorDiscard", "1.0") {
+        hash<auto> opts = {
+            "QoreGroupByProcessor": {"group_by": "name", "aggregates": "n=count(),s=sum(x)"},
+            "QoreCorrelationProcessor": {"fields": "x,y", "window_size": 5},
+            "QoreCrossCorrelationProcessor": {"field_x": "x", "field_y": "y", "window_size": 5},
+            "QoreRecordLimitProcessor": {"limit": 4},
+            "QoreSearchReplaceProcessor": {"field": "name", "search": "old", "replace": "new"},
+            "QoreRemoveFieldsProcessor": {"fields": "y"},
+            "QoreSelectFieldsProcessor": {"fields": "name,x"},
+            "QoreSetFieldsProcessor": {"fields": {"extra": True}},
+            "QoreFilterRecordsProcessor": {"where_cond": <DataProviderExpression>{
+                "exp": "==", "args": (<DataProviderFieldReference>{"field": "name"}, "new"),
+            }},
+        };
+        foreach Class cls in (Namespace::forName("DataProvider").getClasses()) {
+            string name = cls.getName();
+            if (name =~ /^Qore.*Processor$/) {
+                addTestCase(name + " discards the failed run", \compareRuns(),
+                    (cls, opts{name} ?? {"fields": "x", "window_size": 5}));
+            }
+        }
+        set_return_value(main());
+    }
+
+    private list<auto> runRows(AbstractDataProcessor proc, int n) {
+        list<auto> result = ();
+        for (int i = 1; i <= n; ++i) {
+            push result, proc.submitAndCollect({"name": "new", "x": i, "y": i * i});
+        }
+        push result, proc.flushAndCollect();
+        return result;
+    }
+
+    compareRuns(Class cls, hash<auto> opts) {
+        foreach bool prior in ((False, True)) {
+            AbstractDataProcessor clean = cls.newObject(opts);
+            AbstractDataProcessor reused = cls.newObject(opts);
+            if (prior) {
+                assertEq(runRows(clean, 3), runRows(reused, 3));
+            }
+            # Cross a full window and leave a partial window. Neither may affect the next run.
+            for (int i = 1; i <= 8; ++i) {
+                reused.submitAndCollect({"name": "old", "x": i * 100, "y": -i});
+            }
+            reused.discardPending();
+            reused.discardPending();
+            assertEq(runRows(clean, 4), runRows(reused, 4), sprintf("prior flush: %y", prior));
+        }
+    }
+}

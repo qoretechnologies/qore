@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.65";
+    version = "3.68";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2432,6 +2432,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_68 DataProvider v3.68
+    - after a failed or aborted @ref DataProvider::DataProviderPipeline "pipeline" run, the built-in processors
+      discard pending groups and windows and restore running statistics and record limits to their last completed
+      flush. See @ref DataProvider::AbstractDataProcessor::discardPending() "discardPending()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
 
     @section dataprovider_v3_65 DataProvider v3.65
     - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"

@@ -54,6 +54,7 @@ public class QoreRecordLimitProcessor inherits AbstractDataProvider {
 
         #! Current record count
         int count = 0;
+        int flushed_count = 0;
 
         #! Flag indicating if the processor has been configured
         bool configured = False;
@@ -86,6 +87,16 @@ public class QoreRecordLimitProcessor inherits AbstractDataProvider {
     #! Returns data provider static info
     hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
+    }
+
+    #! Only records of completed runs continue to count against the limit
+    private *list<auto> flushRecordsImpl() {
+        flushed_count = count;
+        return NOTHING;
+    }
+
+    private discardPendingImpl() {
+        count = flushed_count;
     }
 
     #! Processes a single record and returns the result

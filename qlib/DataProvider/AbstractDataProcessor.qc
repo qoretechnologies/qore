@@ -1383,7 +1383,10 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     /** The default implementation does nothing; subclasses that buffer output (such as bulk output operations)
         override this method to discard unwritten data.
 
-        The method is called with the lock of the pipeline held, so it must not call methods of the pipeline.
+        Restore running state to the last completed flush, or to the initial state before the first flush.
+        Drop pending records, partial training data, window sums and the shape of buffered output. Keep configuration,
+        thread-local settings and previously fitted models. A completed update to an existing model can stand.
+        The pipeline holds its lock during this call. Do not call the pipeline, emit output or raise an exception.
 
         @since %DataProvider 3.62
     */
