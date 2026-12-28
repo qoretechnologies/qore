@@ -41,6 +41,7 @@ class FtpClientIoTest inherits QUnit::Test {
         addTestCase("FtpClientPollOperation list", \testCompositeList());
         addTestCase("FtpClientPollOperation PASV fallback", \testCompositePasvFallback());
         addTestCase("FtpClientPollOperation FTPS", \testCompositeFtps());
+        addTestCase("FtpClientPollOperation maximum response body size", \testMaxResponseBodySize());
 
         ftpServer = new FtpServer(0, m_options.verbose, "127.0.0.1");
         port = ftpServer.getPort();
@@ -148,6 +149,33 @@ class FtpClientIoTest inherits QUnit::Test {
         op.submitGet(BigFile);
         driveComposite(op);
         assertEq(BigFileSize, op.getTransferResult().data.size(), "a second GET on the same connection");
+    }
+
+    #! the limit applies to files and listings (qore#10296)
+    testMaxResponseBodySize() {
+        assertThrows("FTP-OPTION-ERROR", "-5", sub () {
+            new FtpClientIo::FtpClientPollOperation("127.0.0.1", port, False, False, "user", "pass", NOTHING, NOTHING,
+                NOTHING, -5);
+        });
+        foreach *int size in ((NOTHING, 0, BigFileSize, BigFileSize - 1, 1)) {
+            FtpClientIo::FtpClientPollOperation op("127.0.0.1", port, False, False, "user", "pass", NOTHING, NOTHING,
+                NOTHING, size);
+            driveComposite(op);
+            op.submitGet(BigFile);
+            if (!size || size >= BigFileSize) {
+                driveComposite(op);
+                assertEq(BigFileSize, op.getTransferResult().data.size(), sprintf("limit %y", size));
+            } else {
+                assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", sprintf("size of %d bytes", size), \driveComposite(), op,
+                    sprintf("limit %y", size));
+            }
+        }
+        # a listing has more than 5 bytes
+        FtpClientIo::FtpClientPollOperation op("127.0.0.1", port, False, False, "user", "pass", NOTHING, NOTHING,
+            NOTHING, 5);
+        driveComposite(op);
+        op.submitList(serverDir);
+        assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "5 bytes", \driveComposite(), op);
     }
 
     testCompositeGetEmptyFile() {

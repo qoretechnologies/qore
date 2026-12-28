@@ -35,6 +35,18 @@
           "source": "FTP connection",
           "message": "FTP接続"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.desc": {
+          "source": "The maximum size in bytes of a file or a directory listing that is received into memory; if the server sends more, the transfer fails; `0` or no value means no limit",
+          "message": "メモリに受信するファイルまたはディレクトリ一覧の最大サイズ（バイト単位）。サーバーがこれを超えて送信すると転送は失敗します。`0` または値なしは無制限を意味します"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.display_name": {
+          "source": "Maximum response body size",
+          "message": "レスポンス本文の最大サイズ"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.short_desc": {
+          "source": "Sets the maximum size of a file or a listing received into memory",
+          "message": "メモリに受信するファイルまたは一覧の最大サイズを設定します"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.cGFzc3dvcmQ.desc": {
           "source": "The password for authentication; only used if no username or password is set in the URL and if the `username` option is also used",
           "message": "認証用のパスワード；URLにユーザー名またはパスワードが設定されておらず、かつ `username` オプションも使用されている場合にのみ使用されます"

@@ -36,7 +36,7 @@
 module FtpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.3";
+    version = "2.4";
     desc = "user module providing a data provider API for FTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -147,6 +147,12 @@ module FtpClientDataProvider {
     - @ref FtpClientDataProvider::FtpClientStatResponseDataType "FtpClientStatResponseDataType"
 
     @section ftpclientdataprovider_relnotes Release Notes
+
+    @subsection ftpclientdataprovider_v2_4 FtpClientDataProvider v2.4
+    - the new \c max_response_body_size constructor option, and the limit of a given @ref Qore::FtpClient "FtpClient"
+      (see @ref Qore::FtpClient::setMaxResponseBodySize() "FtpClient::setMaxResponseBodySize()"), limit the size of a
+      file or a directory listing that is received into memory
+      (<a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
 
     @subsection ftpclientdataprovider_v2_3 FtpClientDataProvider v2.3
     - sandboxed code that a data provider was lent to changes the public members of the provider only with data and not

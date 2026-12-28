@@ -73,6 +73,9 @@
       - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
         @ref connectionprovider_3_15 "ConnectionProvider 3.15"; <a
         href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - @ref ConnectionProvider::FtpConnection "FtpConnection" has the \c max_response_body_size option (see
+        @ref connectionprovider_3_33 "ConnectionProvider 3.33";
+        <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
       - @ref ConnectionProvider::FtpConnection "FtpConnection" now enforces \c timeout and drops ignored HTTP-only
         options with a warning on stored connections (see @ref connectionprovider_3_16 "ConnectionProvider 3.16" and
         @ref porting_3_0_ftp_smtp_options "FTP and SMTP Connections Drop Ignored HTTP-Only Options"; <a
@@ -360,6 +363,9 @@
       - see @ref asyncsocketio_3_2 "AsyncSocketIo 3.2", @ref asyncsocketio_3_1 "AsyncSocketIo 3.1" and
         @ref asyncsocketio_3_0 "AsyncSocketIo 3.0" for all changes
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
+      - the \c max_response_body_size option limits the files that \c get-file returns (see
+        @ref ftpclientdataprovider_v2_4 "FtpClientDataProvider v2.4";
+        <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - \c stat and \c delete read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I
@@ -370,6 +376,9 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
       - see @ref ftpclientdataprovider_v2_1 "FtpClientDataProvider v2.1" for all other changes
     - @ref ftppollerintro "FtpPoller" module
+      - the \c max_response_body_size option leaves larger files on the server and logs an error for each (see
+        @ref ftppollerv2_11 "FtpPoller 2.11";
+        <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
       - @ref FtpPoller::FtpPoller::stop() "stop()" and @ref FtpPoller::FtpPoller::waitStop() "waitStop()"
         report a polling thread that the starter discarded without running
       - a host that can hold credentials is masked in the URL of the log messages (see

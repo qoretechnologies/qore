@@ -1,0 +1,238 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - FTP control and passive and active data connections over loopback sockets, FTPS
+# test-timeout: 120
+
+/** The maximum size of a file or a listing that an FtpClient receives into memory (qore#10296)
+*/
+
+%modern
+
+%requires ../../../TestConnectionCount.qm
+%include ../FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+
+%exec-class FtpClientMaxResponseBodySizeTest
+
+class FtpClientMaxResponseBodySizeTest inherits QUnit::Test {
+    private {
+        FtpServer serv;
+        int port;
+        string dir;
+
+        #! the size of the file "data"
+        const DataSize = 100000;
+
+        #! the ways to make the data connection
+        const Modes = ("EPSV", "PASV", "PORT");
+    }
+
+    constructor() : QUnit::Test("FtpClientMaxResponseBodySize", "1.0") {
+        TmpDir tmp();
+        serv = new FtpServer(0, m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setDirect();
+        serv.setMachineListings();
+        port = serv.getPort();
+        dir = tmp.path;
+        writeFile("data", strmul("0123456789", DataSize / 10));
+        writeFile("small", "small");
+        writeFile("empty", "");
+        # a file name that makes listings long enough
+        for (int i = 0; i < 20; ++i) {
+            writeFile(sprintf("list_%s_%02d", strmul("x", 80), i), "x");
+        }
+
+        addTestCase("setter and getter", \setterTest());
+        addTestCase("files", \fileTest());
+        addTestCase("files with FTPS", \secureTest());
+        addTestCase("data without an end", \endlessTest());
+        addTestCase("listings", \listingTest());
+        addTestCase("streams and local files are not limited", \streamTest());
+        addTestCase("FtpDataPollOperation", \dataOperationTest());
+        set_return_value(main());
+    }
+
+    private writeFile(string name, string content) {
+        File f();
+        f.open2(dir + DirSep + name, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(content);
+        f.close();
+    }
+
+    private FtpClient getClient(string mode = "EPSV", string scheme = "ftp") {
+        FtpClient ftp(sprintf("%s://user:pass@127.0.0.1:%d", scheme, port));
+        switch (mode) {
+            case "EPSV": ftp.setModeEPSV(); break;
+            case "PASV": ftp.setModePASV(); break;
+            case "PORT": ftp.setModePORT(); break;
+        }
+        return ftp;
+    }
+
+    setterTest() {
+        FtpClient ftp = getClient();
+        assertEq(0, ftp.getMaxResponseBodySize(), "no limit by default");
+        ftp.setMaxResponseBodySize(10);
+        assertEq(10, ftp.getMaxResponseBodySize());
+        foreach int size in (-1, MININT) {
+            assertThrows("FTP-OPTION-ERROR", string(size), \ftp.setMaxResponseBodySize(), size);
+            assertEq(10, ftp.getMaxResponseBodySize(), "not changed by a refused value");
+        }
+        ftp.setMaxResponseBodySize(MAXINT);
+        assertEq(MAXINT, ftp.getMaxResponseBodySize());
+        ftp.setMaxResponseBodySize(0);
+        assertEq(0, ftp.getMaxResponseBodySize(), "no limit again");
+    }
+
+    #! Reads files with limits just below and above their size
+    private checkFiles(FtpClient ftp, string label) {
+        string path = dir + DirSep + "data";
+        string content = strmul("0123456789", DataSize / 10);
+        foreach int size in (0, DataSize, DataSize + 1, MAXINT) {
+            ftp.setMaxResponseBodySize(size);
+            assertEq(content, ftp.getAsString(path), sprintf("%s: text with limit %d", label, size));
+            assertEq(binary(content), ftp.getAsBinary(path), sprintf("%s: binary with limit %d", label, size));
+        }
+        foreach int size in (1, 99, DataSize / 2, DataSize - 1) {
+            ftp.setMaxResponseBodySize(size);
+            string desc = sprintf("%d bytes .max_response_body_size", size);
+            assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", desc, \ftp.getAsString(), path,
+                sprintf("%s: text with limit %d", label, size));
+            assertFalse(ftp.isConnected(), label + ": the connection is closed");
+            assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", desc, \ftp.getAsBinary(), path,
+                sprintf("%s: binary with limit %d", label, size));
+        }
+        # the client can be used afterwards
+        ftp.setMaxResponseBodySize(5);
+        assertEq("small", ftp.getAsString(dir + DirSep + "small"), label + ": a file of the limit's size");
+        assertEq("", ftp.getAsString(dir + DirSep + "empty"), label + ": an empty file");
+    }
+
+    fileTest() {
+        foreach string mode in (Modes) {
+            serv.setNoEpsv(mode == "PASV");
+            checkFiles(getClient(mode), mode);
+        }
+        serv.setNoEpsv(False);
+    }
+
+    secureTest() {
+        FtpClient ftp = getClient("EPSV", "ftps");
+        ftp.setSslVerifyCert(False);
+        checkFiles(ftp, "FTPS");
+        assertTrue(ftp.isDataSecure());
+    }
+
+    #! A limit that is looked at only when all data are there would never be looked at here
+    endlessTest() {
+        if (!exists hstat("/dev/zero")) {
+            testSkip("no /dev/zero");
+        }
+        foreach string mode in (Modes) {
+            FtpClient ftp = getClient(mode);
+            foreach int size in (1, 1000, 1000000) {
+                ftp.setMaxResponseBodySize(size);
+                assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", string(size), \ftp.getAsBinary(), "/dev/zero",
+                    sprintf("%s: limit %d", mode, size));
+            }
+        }
+    }
+
+    listingTest() {
+        foreach string mode in (("EPSV", "PORT")) {
+            FtpClient ftp = getClient(mode);
+            ftp.cwd(dir);
+            hash<string, code> calls = {
+                "list": auto sub () { return ftp.list(); },
+                "nlst": auto sub () { return ftp.nlst(); },
+                "mlsd": auto sub () { return ftp.mlsd(); },
+            };
+            foreach hash<auto> i in (calls.pairIterator()) {
+                ftp.setMaxResponseBodySize(0);
+                ftp.cwd(dir);
+                auto all = i.value();
+                assertTrue(all.val(), i.key);
+                ftp.setMaxResponseBodySize(100000);
+                assertEq(all, i.value(), i.key + " below the limit");
+                ftp.setMaxResponseBodySize(1000);
+                assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "1000 bytes", i.value, NOTHING, i.key + " over the limit");
+                assertFalse(ftp.isConnected(), i.key + ": the connection is closed");
+            }
+        }
+    }
+
+    streamTest() {
+        FtpClient ftp = getClient();
+        ftp.setMaxResponseBodySize(10);
+        BinaryOutputStream out();
+        ftp.get(dir + DirSep + "data", out);
+        assertEq(DataSize, out.getData().size(), "output stream");
+        TmpDir target();
+        string file = target.path + DirSep + "copy";
+        ftp.get(dir + DirSep + "data", file);
+        assertEq(DataSize, hstat(file).size, "local file");
+        assertTrue(ftp.isConnected());
+        # the limit is still there
+        assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", \ftp.getAsBinary(), dir + DirSep + "data");
+    }
+
+    dataOperationTest() {
+        assertThrows("FTP-OPTION-ERROR", "-1", sub () {
+            new FtpDataPollOperation(host: "127.0.0.1", port: port, max_response_body_size: -1);
+        });
+
+        # a server that sends 100 bytes and keeps the connection open; the limit is applied before its end
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        foreach int size in (99, 100, 0) {
+            FtpDataPollOperation op(host: "127.0.0.1", port: listener.getSocketInfo().port,
+                max_response_body_size: size);
+            Counter sent(1);
+            Counter done(1);
+            Counter ended(1);
+            background sub () {
+                on_exit ended.dec();
+                {
+                    on_exit sent.dec();
+                    Socket s = listener.accept(20s);
+                    s.send(strmul("x", 100));
+                    if (size != 99) {
+                        s.close();
+                    }
+                    on_exit done.waitForZero(20s);
+                }
+            }();
+            {
+                on_exit {
+                    done.dec();
+                    ended.waitForZero();
+                }
+                if (size == 99) {
+                    assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "99 bytes", \drive(), op);
+                } else {
+                    drive(op);
+                    assertEq(100, op.getOutput().size(), sprintf("limit %d", size));
+                }
+            }
+        }
+    }
+
+    #! Drives the operation to its end
+    private static drive(FtpDataPollOperation op) {
+        date end = now_us() + 20s;
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            if (now_us() > end) {
+                throw "TIMEOUT", "no end of the operation in state " + op.getState();
+            }
+            list<hash<SocketPollInfo>> l = (info,);
+            Socket::poll(l, 5s);
+        }
+    }
+}

@@ -35,7 +35,7 @@
 # for creating HttpClientIo options at runtime; HttpClientIo is loaded dynamically, see FileLocationHandlerHttp.qc
 %requires reflection
 # for non-blocking FTP retrieval; FtpClientIo requires nothing from this module, so there is no cycle
-%requires FtpClientIo >= 1.1
+%requires FtpClientIo >= 1.2
 
 module FileLocationHandler {
     version = "3.22";
