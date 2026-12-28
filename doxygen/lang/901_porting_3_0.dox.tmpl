@@ -1617,6 +1617,10 @@
 
     @section porting_3_0_sql Databases and SQL
 
+    @par Describing a Prepared Statement
+    @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" reads metadata without executing prepared SQL
+    and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
+
     @par SQLStatement Executions Start a Server Transaction
     @parblock
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the

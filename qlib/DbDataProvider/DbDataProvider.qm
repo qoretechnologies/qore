@@ -554,6 +554,8 @@ mv.doRequest({"concurrent": True});
     - table and view searches now accept generic DPQL functions that the database does not implement when
       \c allow_client_side_filter is set, and list them with \c supports_pushdown set to \c False
       (<a href="https://github.com/qoretechnologies/qore/issues/10401">issue 10401</a>)
+    - Record type queries for the \c sql search option leave the SQL unexecuted. Drivers that require an
+      executed result raise \c SQLSTATEMENT-DESCRIBE-ERROR until the first read on the record or bulk iterator.
 
     @subsection dbdataprovider_v2_19 DbDataProvider v2.19
     - bulk upserts of record lists with differing field sets now execute all neighbouring same-field-set groups

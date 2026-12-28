@@ -185,7 +185,7 @@ public class StmtImplicitTransactionPgsqlTest inherits QUnit::Test {
         {
             SQLStatement stmt(ds);
             stmt.prepare(sprintf("select id from %s", TableName));
-            # describe() executes the statement without fetching its rows
+            # describe() reads the metadata in the implicit transaction
             hash<auto> desc = stmt.describe();
             assertEq(("id",), keys desc, "the statement is described");
             assertTrue(ds.inTransaction(), "the datasource is in a transaction after the description");
