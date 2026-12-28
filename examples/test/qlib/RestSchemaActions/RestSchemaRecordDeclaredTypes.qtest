@@ -818,7 +818,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
 
     #! returns the names of the records updated
     private string update(list<auto> records, hash<DataProviderExpression> cond) {
-        StoreClient client;
+        StoreClient client();
         RestSchemaTableDataProvider t = table(records, \client);
         int count = t.updateRecords({"name": "new"}, cond);
         list<string> paths = map $1, client.requests, $1.equalPartial("PATCH ");
@@ -890,7 +890,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         foreach string dpql in ('@craeted < 2026-03-01T12:00:00Z', '!(@craeted < 2026-03-01T12:00:00Z)',
                 '@created < coalesce(@chnaged, 2026-03-01T12:00:00Z)') {
             hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(dpql);
-            StoreClient client;
+            StoreClient client();
             RestSchemaTableDataProvider t = table(Good + empty, \client);
             string regex = "field \"(craeted|chnaged)\"";
             assertThrows("INVALID-FIELD", regex, \t.searchRecords(), cond, dpql);

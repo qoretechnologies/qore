@@ -1830,7 +1830,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
 
     #! A list as an operand of a logical operator is refused before any request, by any name and at any depth
     listConditionTest(string kind) {
-        ScriptedRestClient rest;
+        ScriptedRestClient rest();
         RestSchemaTableDataProvider items = table(ItemTable, \rest, getConditionAnswers());
         hash<DataProviderExpression> one = eq("id", "i_1");
         hash<DataProviderExpression> some = op(DP_SEARCH_OP_REGEX, "id", "^i_[12]$");
@@ -1884,7 +1884,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
 
     #! What stays a condition: values other than lists, and lists as operands of comparisons
     valueConditionTest(string kind) {
-        ScriptedRestClient rest;
+        ScriptedRestClient rest();
         RestSchemaTableDataProvider items = table(ItemTable, \rest, getConditionAnswers());
         *string method = {"update": "PATCH", "delete": "DELETE"}{kind};
         foreach string and_name in (DP_OP_AND, "AND") {
@@ -1922,7 +1922,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
 
     #! An "and" without conditions is true for every record; an update or a delete refuses it at any depth
     emptyAndTest(string kind) {
-        ScriptedRestClient rest;
+        ScriptedRestClient rest();
         RestSchemaTableDataProvider items = table(ItemTable, \rest, getConditionAnswers());
         hash<DataProviderExpression> one = eq("id", "i_1");
         foreach hash<auto> names in ((
@@ -1960,7 +1960,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
 
     #! A record without the value that a condition compares is neither found, updated nor deleted
     missingValueWriteTest() {
-        ScriptedRestClient rest;
+        ScriptedRestClient rest();
         RestSchemaTableDataProvider items = table(ItemTable, \rest, auto sub (string method, string path) {
             if (method != "GET") {
                 return {"data": {"id": "i_1", "name": "item 1"}};

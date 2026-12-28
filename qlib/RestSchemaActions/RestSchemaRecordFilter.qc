@@ -118,6 +118,8 @@ public hashdecl RestSchemaRecordFilterSplit {
     - A record without a value in a field fits neither a comparison of the field with a value, also not \c !=, nor its
       negation with \c not, as in a search.  On which side of the comparison the field is makes no difference.  To
       change such records as well, write it in the condition: <tt>\@name != "x" || \@name == null</tt>
+    - A field that the service leaves out of a record counts as missing here too: an update or a delete with \c == and
+      @ref null changes such a record.  A name that the record type does not have is refused before anything is read
     - A comparison of a field with another field or with a calculation is unknown for a record without a value in one of
       them, so that neither it nor its negation with \c not fits.  This is also so in a part of \c or; only operators
       and functions that are meant for a missing value, such as \c coalesce, \c is_blank and \c has-value, have a

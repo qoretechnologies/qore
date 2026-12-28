@@ -1374,7 +1374,7 @@ bool sub dp_text_like(hash<auto> rec, hash<DataProviderExpression> exp, *hash<au
 bool sub dp_text_regex_match(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     string str = dp_eval_arg(rec, exp, 0, tc);
     string pattern = dp_eval_arg(rec, exp, 1, tc);
-    int opts;
+    int opts = 0;
     if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
         opts = foldl $1 | $2, (map RegexOpts{$1}, options);
     }
@@ -1385,7 +1385,7 @@ bool sub dp_text_regex_match(hash<auto> rec, hash<DataProviderExpression> exp, *
 bool sub dp_text_regex_nmatch(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     string str = dp_eval_arg(rec, exp, 0, tc);
     string pattern = dp_eval_arg(rec, exp, 1, tc);
-    int opts;
+    int opts = 0;
     if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
         opts = foldl $1 | $2, (map RegexOpts{$1}, options);
     }

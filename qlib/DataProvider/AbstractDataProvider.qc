@@ -7400,7 +7400,11 @@ if (provider.supportsRequestObservation()) {
 
     #! Evaluates a condition on a record; the result is unknown where a missing value decides, as in SQL
     /** @param rec the record hash to evaluate against
-        @param cond the condition: an expression, a field reference, a template reference or a value
+        @param cond the condition: an expression, a field reference, a template reference or a value.  Its
+        levels are not counted, as this method is called for each record:
+        an expression that code makes itself, or reads from a saved form, must be prepared
+        (@ref prepareExpression()) or verified (@ref verifyGenericExpression()) before, which checks them (see
+        @ref dpql_levels)
         @param template_context optional context hash passed through to template callbacks
 
         @return @ref True or @ref False, or @ref nothing "NOTHING" if the result is unknown; only @ref True means that
@@ -7458,7 +7462,11 @@ if (provider.supportsRequestObservation()) {
         records as other types.
 
         @param rec the record hash to evaluate against
-        @param val the operand: a field reference, a template reference, an expression or a value
+        @param val the operand: a field reference, a template reference, an expression or a value.  Its
+        levels are not counted, as this method is called for each record:
+        an expression that code makes itself, or reads from a saved form, must be prepared
+        (@ref prepareExpression()) or verified (@ref verifyGenericExpression()) before, which checks them (see
+        @ref dpql_levels)
         @param template_context optional context hash passed through to template callbacks
 
         @return the value; @ref nothing "NOTHING" or @ref null is a missing value.  A field that the record does not

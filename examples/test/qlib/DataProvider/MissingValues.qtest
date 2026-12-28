@@ -1038,7 +1038,7 @@ public class MissingValuesTest inherits QUnit::Test {
         assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::evalGenericCondition(),
             (Rec, DataProvider::parseDpqlExpression("(any @id == 1, @five)")));
         # a needed argument is evaluated once, and data that looks like an expression is data
-        int calls_made;
+        int calls_made = 0;
         DataProvider::setTemplateCallbacks(auto sub (string tmpl_context, string value, *hash<auto> tc) {
             ++calls_made;
             return {"a": {"b": {"c": 5}}};
