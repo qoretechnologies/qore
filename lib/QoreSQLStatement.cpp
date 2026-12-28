@@ -160,10 +160,12 @@ public:
         }
         assert(ds == action_ds);
 
-        // the action acquired the datasource, but it failed before a transaction was started, ex: the begin failed: the
-        // thread has nothing to commit or to roll back, so the datasource is released.  In autocommit mode there is no
-        // transaction to start, and the statement keeps the datasource until it is closed with its owner
-        const bool not_started = nt && cmd == DAH_ACQUIRE && *xsink && !ds->getAutoCommit() && !ds->isInTransaction();
+        // A failed action that acquired the connection can give it back if it started no transaction.
+        // In autocommit mode even a failed execution can own results or pending work. Release only if
+        // the action failed before preparing a driver statement or starting an autocommit statement.
+        const bool not_started = nt && cmd == DAH_ACQUIRE && *xsink && !ds->isInTransaction()
+            && (!ds->getAutoCommit() || (stmt.status == STMT_IDLE && !stmt.priv->data
+                && !qore_ds_private::get(*ds)->autocommit_statement));
 
         // the statements of a connection that was lost are closed with it
         if ((close || not_started) && ds->isOpen()) {
@@ -203,7 +205,7 @@ public:
         }
 
         // call end action with the command
-        Datasource* end_ds = stmt.dsh->helperEndAction(cmd, nt, xsink);
+        Datasource* end_ds = stmt.dsh->helperEndAction(cmd, nt, xsink, not_started);
 
         // the statement keeps the connection unless it was released
         assert((cmd == DAH_RELEASE) ? !end_ds : (end_ds == ds));

@@ -40,7 +40,7 @@
 %requires SqlUtil >= 3.18
 
 module TableMapper {
-    version = "1.9";
+    version = "1.10";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
@@ -222,12 +222,14 @@ on_error table1.rollback();
 /** @page tablemapperrelnotes Release Notes
 
 
+    @section tablemapperv1_10 TableMapper v1.10
+    - When a driver requires an executed result for metadata, the table mapper executes its generated select
+      and the raw SQL mapper skips input field validation without executing the supplied SQL.
+
     @section tablemapperv1_9 TableMapper v1.9
     - values of an input field with the name of the column are checked and converted like all others also if the
       mapping gives the name: they were copied; see @ref mapperv1_13 "Mapper v1.13", which the module requires
       (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
-    - When a driver requires an executed result for metadata, the table mapper executes its generated select
-      and the raw SQL mapper skips input field validation without executing the supplied SQL.
 
     @section tablemapperv1_8 TableMapper v1.8
     - percent signs in the names of fields and in values are given as they are in the texts of exceptions
@@ -2382,7 +2384,7 @@ InboundTableMapperIterator i(input, mapper);
         static *hash<string, AbstractDataField> getStaticInputRecord(AbstractTable table, *hash<auto> select_hash, *reference<string> sql, *hash<auto> input) {
             # Release only a transaction opened here.
             bool trans = table.getDatasource().currentThreadInTransaction();
-            on_exit if (!trans) table.rollback();
+            on_exit if (!trans && table.getDatasource().currentThreadInTransaction()) table.rollback();
 
             AbstractSQLStatement stmt = table.getStatementNoExec(select_hash, \sql);
             return AbstractSqlStatementOutboundMapper::getInputRecordFromStmt(stmt, input, True);
@@ -2532,7 +2534,7 @@ printf("%Y\n", m.getDataRows());
             }
             # Release only a transaction acquired here for metadata.
             bool trans = ds.currentThreadInTransaction();
-            on_exit if (!trans) ds.rollback();
+            on_exit if (!trans && ds.currentThreadInTransaction()) ds.rollback();
 
             AbstractSQLStatement stmt = ds.getSQLStatement();
             stmt.prepare(sql);

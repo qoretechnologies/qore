@@ -21,6 +21,8 @@ class ResultOnlyTest inherits QUnit::Test {
         addTestCase("dbitest unavailable", sub () { testSkip("requires dbitest"); });
 %else
         addTestCase("provider", \providerTest());
+        addTestCase("provider with autocommit", \providerTest(), (True,));
+        addTestCase("raw mapper with autocommit", \rawAutocommitTest());
         addTestCase("record iterator", \iteratorTest());
         addTestCase("bulk iterator", \bulkTest());
         addTestCase("raw mapper", \rawTest());
@@ -47,8 +49,9 @@ class ResultOnlyTest inherits QUnit::Test {
         assertEq(0, ds.getOption("bulk-load-stats").stmt_execs);
     }
 
-    private providerTest() {
+    private providerTest(bool autocommit = False) {
         Datasource ds = database();
+        ds.setAutoCommit(autocommit);
         DbDataProvider provider(new PgsqlSqlUtilBase::PgsqlDatabase(ds));
         refused(ds, sub () { provider.getRecordType(Options); });
         assertFalse(ds.currentThreadInTransaction());
@@ -75,6 +78,16 @@ class ResultOnlyTest inherits QUnit::Test {
     private rawTest() {
         Datasource ds = database();
         refused(ds, sub () { RawSqlStatementOutboundMapper::getStaticInputRecord(ds, Options.sql); }, False);
+        assertFalse(ds.currentThreadInTransaction());
+    }
+
+    private rawAutocommitTest() {
+        Datasource ds = database();
+        ds.setAutoCommit(True);
+        refused(ds, sub () { RawSqlStatementOutboundMapper::getStaticInputRecord(ds, Options.sql); }, False);
+        assertFalse(ds.currentThreadInTransaction());
+        RawSqlStatementOutboundMapper mapper(ds, Options.sql, NOTHING, {"seq": "id"});
+        assertEq(0, executions(ds));
         assertFalse(ds.currentThreadInTransaction());
     }
 

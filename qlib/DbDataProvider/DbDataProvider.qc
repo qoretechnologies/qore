@@ -270,7 +270,7 @@ public class DbDataProvider inherits DbDataProviderBase {
         bool in_trans = ds.currentThreadInTransaction();
         # Release an implicit transaction acquired for metadata, keeping the caller's transaction (qore#9862).
         on_exit {
-            if (!in_trans) {
+            if (!in_trans && ds.currentThreadInTransaction()) {
                 ds.rollback();
             }
         }
