@@ -288,8 +288,9 @@ object that a published value reaches must be frozen (shared) or a constant of t
   (`qore_publish_async_io_logger()`) publish with `wait_locks` (`QorePublication::wait_locks`): for code that no
   sandbox governs, the walks then wait for the locks of objects and captured variables, as those of a registration
   do, because a logger's appenders are locked for each line that other threads log.  This cannot deadlock: no Qore
-  code runs with such a lock held, and the setters hold none.  Locks of private data are only tried, as a class can
-  hold one while it runs Qore code (qore#9880)
+  code runs with such a lock held, except that of an iterator whose values a store puts into a list (qore#9672), and
+  the setters hold none.  Locks of private data are only tried, as a class can hold one while it runs Qore code
+  (qore#9880)
 
 A refusal after the marking walk started leaves registered (possibly pending) marks on the publisher's objects: the
 #7882 over-mark. Objects and call references that the publication refuses itself are never marked or followed, also

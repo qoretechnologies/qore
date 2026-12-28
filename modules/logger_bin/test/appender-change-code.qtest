@@ -139,9 +139,9 @@ public class AppenderChangeCodeTest inherits QUnit::Test {
         }));
         assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { logger.info("one"); }));
         assertFalse(appender.isOpen());
-        int lines = appender.lines.size();
+        assertEq((), appender.lines, "the event whose filter closes the appender is dropped");
         assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { logger.info("two"); }));
-        assertEq(lines, appender.lines.size(), "a closed appender logs nothing");
+        assertEq((), appender.lines, "a closed appender logs nothing");
     }
 
     private filterThreadTest() {

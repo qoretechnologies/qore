@@ -39,6 +39,17 @@ public class UpdateScopeBase {
         ++changes;
     }
 
+    #! runs a method that a derived class can have in an update scope for the object
+    scopeDerived() {
+        SandboxManager::updateSharedObject(self, sub () {
+            changeDerived();
+        });
+    }
+
+    #! changes nothing here
+    changeDerived() {
+    }
+
     #! changes another object of the class
     changeOther(UpdateScopeBase other) {
         ++other.changes;

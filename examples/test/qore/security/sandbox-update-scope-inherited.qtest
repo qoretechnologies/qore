@@ -56,6 +56,12 @@ class DerivedScope inherits UpdateScopeBase {
         });
     }
 
+    #! the module's class calls it in its own update scope
+    changeDerived() {
+        run_tenant_code();
+        ++changes;
+    }
+
     scopeInherited() {
         inScope(sub () { change(); });
     }
@@ -312,6 +318,17 @@ object sub new_scope() { return new TenantScope(); }
             call_object_method(obj, method);
         }
         assertEq(9, obj.changes);
+
+        # the other direction: the module's code opens the scope and calls the host's derived class in it
+        assertEq(SharedError, p.callFunction("call", obj, "changeDerived"));
+        assertEq("OK", p.callFunction("call", obj, "scopeDerived"));
+        assertEq(10, obj.changes);
+        on_exit tenant_code = NOTHING;
+        tenant_code = p.callFunction("get_call", obj, "changeDerived");
+        delete tenant_result;
+        assertEq("OK", p.callFunction("call", obj, "scopeDerived"));
+        assertEq(SharedError, tenant_result);
+        assertEq(11, obj.changes);
     }
 
     private tenantClassTest() {

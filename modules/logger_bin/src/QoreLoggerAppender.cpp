@@ -552,6 +552,11 @@ bool QoreLoggerAppender::pushQueueLocked(ExceptionSink* xsink, int64 type, const
                     break;
                 }
             }
+            // the code of a filter can have closed the appender, which then drops the event
+            QoreAutoRWReadLocker arl(lock);
+            if (!active) {
+                return false;
+            }
         }
     }
     ValueHolder v(xsink);
