@@ -251,6 +251,11 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_33 Version 1.33
+    - @ref RestClientIo::RestClientIo::buildConnectionManager() "RestClientIo::buildConnectionManager()" takes the proof
+      of the manager's creator, which binds restricted code that uses the manager (see @ref sandbox_lent_connections;
+      <a href="https://github.com/qoretechnologies/qore/issues/10332">issue 10332</a>)
+
     @subsection restclientio_v1_29 Version 1.29
     - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
       again when the target of the redirect refuses the authentication (see @ref restclient_refused_redirects;
@@ -9098,14 +9103,50 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Builds a HttpClientConnectionManager from RestClientIo client options
         /** Extracts connection-manager-relevant options from the client options hash
-            and creates a new manager.  Used internally by @ref RestClientIoPool to
-            create a shared manager automatically.
+            and creates a new manager, which several clients can share.
+
+            Without a proof, the manager is not bound to a target.  With the proof of its creator, restricted code that
+            uses the manager reaches only the origin (or UNIX domain socket) of the proof, through the proxy of the
+            proof and with its CA certificate locations, as with the manager that a client creates for itself; code
+            that is not restricted is not bound (see @ref sandbox_lent_connections).  A manager that code creates with a
+            proof because it could not create one itself is bound for every caller.
+
+            The manager belongs to the Program that took the proof, not to the one that calls this method or that makes
+            a request: code of another Program that a sandbox restricts (see
+            @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") is bound, also if the sandbox
+            allows it to use the network.  If a sandbox restricts the Program that took the proof, an I/O thread does
+            not act for it: a request to another origin that an I/O thread continues, such as one of
+            @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()" or one that follows a
+            redirect, can be refused, also after it was sent.
+
+            @par Example
+            A manager for clients that are lent to restricted code:
+            @code{.py}
+hash<auto> opts = {"url": "https://api.example.com", "proxy": "http://proxy.example.com:3128"};
+HttpClientIo::HttpClientCreatorProof proof = HttpClientIo::HttpClientCreatorProof::get(opts.url, opts);
+HttpClientIo::HttpClientConnectionManager mgr = RestClientIo::buildConnectionManager(opts, proof);
+RestClientIo client(opts, mgr);
+            @endcode
 
             @param opts the same options hash accepted by the constructor
+            @param proof the proof of the code that creates the manager, taken with
+            @ref HttpClientIo::HttpClientCreatorProof::get() "HttpClientCreatorProof::get()" for the URL and the options
+            of the manager's clients; the manager does not take them from \a opts.  The proof and \a opts must name the
+            same proxy and the same CA certificate locations: the origin is checked for every request, but the proxy and
+            the CA certificate locations only when a connection is created, so restricted code can use a connection that
+            other code opened with the manager before
+
             @return a new HttpClientConnectionManager configured from the options
+
+            @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and gives no
+            proof, or it cannot create a manager with the CA certificate locations in \a opts and the proof does not
+            allow them
+
+            @since %RestClientIo 1.33 the \a proof argument
         */
-        static HttpClientIo::HttpClientConnectionManager buildConnectionManager(hash<auto> opts) {
-            return buildManager(opts, NOTHING);
+        static HttpClientIo::HttpClientConnectionManager buildConnectionManager(hash<auto> opts,
+                *HttpClientIo::HttpClientCreatorProof proof) {
+            return buildManager(opts, NOTHING, proof);
         }
 
         private:internal static HttpClientIo::HttpClientConnectionManager buildManager(hash<auto> opts,
