@@ -341,10 +341,12 @@ public hashdecl DataTypeInfo {
     #! @ref True if this description is shortened: it does not say what the type is made of; not set otherwise
     /** The answer of @ref DataProvider::DpqlActionSession "DpqlActionSession" to \c dpql-set-context describes the type
         of a field in this way if the type needs too many type descriptions; see
-        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()".  The description
-        gives the type's name, texts, base type, requiredness, accepted and returned types, and path, if it has one.
-        It gives no fields, element type, alternatives of a union, type of other fields, allowed values, options,
-        default value, tags or constraints, so a type without \c fields here can have fields.
+        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()".  So does
+        @ref DataProvider::DataProvider::getInfoAsData() "DataProvider::getInfoAsData()" with type information for the
+        types of options, expressions, events and messages.  The description gives the type's name, texts, base type,
+        requiredness, accepted and returned types, tags, and path, if it has one.  It gives no fields, element type,
+        alternatives of a union, type of other fields, allowed values, options, default value or constraints, so a
+        type without \c fields here can have fields.
 
         The complete type cannot be made from such a description, unless it has the path of a type that is registered
         in the process:
@@ -3294,12 +3296,47 @@ hash<DataTypeInfo> sub get_shortened_info(AbstractDataProviderType type) {
         "types_returned": keys type.getReturnTypeHash(),
         "unique_key": get_object_unique_hash(type),
         "recursive": False,
+        # what a type is used for, such as an option that is not offered to every client
+        "tags": type.getTags(),
         "shortened": True,
     };
     if (*string path = type.getPath()) {
         rv.path = path;
     }
     return rv;
+}
+
+#! The greatest number of type descriptions made for the types of one answer that describes several types
+/** Half of them, as many as getInfo() makes for one description, can be used for the first type, and half of those
+    that are left for each type after it
+*/
+const MaxAnswerTypes = 2 * MaxTypeParts;
+
+#! Returns the description of one of several types of an answer, shortened if it needs too many type descriptions
+/** Any other error is raised as it is
+
+    @param type the type
+    @param left the number of type descriptions that can still be made for the answer; those made for the type are
+    taken off, also if its description is shortened.  The type can have half of them, so that a large type leaves some
+    for the types after it, and always one, so that a type that refers to no other type is described completely
+*/
+hash<DataTypeInfo> sub get_answer_type_info(AbstractDataProviderType type, reference<int> left) {
+    int allowed = max(left / 2, 1);
+    *int outer = ileft;
+    ileft = allowed;
+    on_exit {
+        # negative if a description was refused
+        left -= allowed - max(ileft, 0);
+        ileft = outer;
+    }
+    try {
+        return type.getInfo();
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != TypeInfoLimitError) {
+            rethrow;
+        }
+    }
+    return get_shortened_info(type);
 }
 
 #! Returns the description of an error with a text added to it
