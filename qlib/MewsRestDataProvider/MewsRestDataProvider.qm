@@ -80,7 +80,9 @@ module MewsRestDataProvider {
             "action": "get-order-items",
             "display_name": "Retrieve order items",
             "short_desc": "Retrieve order item information from Mews",
-            "desc": "Retrieve order item information from Mews",
+            "desc": "Retrieve order item information from Mews. Mews requires the ID of an order item, a service "
+                "order, a service, or a bill, or a range of the created, updated, or closed date. A date range can "
+                "have three months at most.",
             "action_code": DPAT_FIND,
             "options": MewsRestOrderItemsTableDataProvider::ConditionOptions + {
                 "limit": <ActionOptionInfo>{
@@ -210,7 +212,8 @@ module MewsRestDataProvider {
       information" offer are search options of the \c orderitems, \c payments, and \c customers tables, so that the
       actions work with them; before, they failed with a \c SEARCH-OPTION-ERROR
     - "Retrieve payment information" takes one payment type, as the Mews API does
-    - "Retrieve order items" and the \c orderitems table have no charged date any more, as order items of Mews have none
+    - "Retrieve order items" and the \c orderitems table have no charged date any more, as order items of Mews have
+      none; the description of the action says which conditions Mews requires
     - the request for the end of a date range has the given time and one second more
 
     @subsection mewsrestdataprovider_v1_5 MewsRestDataProvider v1.5

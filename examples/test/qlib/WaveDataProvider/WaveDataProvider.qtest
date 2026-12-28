@@ -1484,6 +1484,12 @@ public class WaveDataProviderTest inherits QUnit::Test {
             assertEq(req{"anchor", "lineItems"}, input{"anchor", "lineItems"}, i.key);
             assertEq("2025-01-15", input.date, i.key);
             assertEq(sort(keys (req - "type")), sort(keys input), i.key);
+            # the day is the one in the time zone of the given date
+            foreach date day in ((2025-01-15T00:00:00+02:00, 2025-01-15T23:30:00-08:00)) {
+                handler.requests = ();
+                prov.doRequest(req + {"date": day});
+                assertEq("2025-01-15", handler.requests[0].body.variables.input.date, sprintf("%s: %y", i.key, day));
+            }
             # the request is refused without an anchor
             assertThrows("INVALID-REQUEST", "anchor", \prov.doRequest(), (req - "anchor",), i.key);
         }

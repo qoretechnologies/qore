@@ -133,8 +133,10 @@ module A2aClient {
     @section A2aClient_relnotes A2aClient Release Notes
 
     @subsection A2aClient_1_10 A2aClient v1.10
-    - if an agent does not know the method of a call, and its agent card has no JSON-RPC interface with the address of
-      the client, the error says which version of the protocol was used and which interfaces the card has
+    - if an agent does not know the method of a call or answers it with the HTTP status 404, 405, or 501, and its agent
+      card has no JSON-RPC interface with the address of the client, the error says which version of the protocol was
+      used and which interfaces the card has
+    - the argument of the \c A2A-HTTP-ERROR exceptions of calls has \c status_code with the HTTP status
 
     @subsection A2aClient_1_9 A2aClient v1.9
     - connections return the A2A data provider, so that the actions of the A2A application can be used with them

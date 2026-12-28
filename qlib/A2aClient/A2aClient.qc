@@ -1011,8 +1011,10 @@ public class A2aClient {
                 rethrow;
             }
             if (!reason) {
-                # an agent that does not know the method of the call can have another version at another address
-                if (ex.arg.code !== JsonRpcMethodNotFound) {
+                # an agent that does not know the method of the call, or that has nothing at the address of the client,
+                # can have another version at another address
+                if (ex.arg.code !== JsonRpcMethodNotFound
+                    && !(ex.err == "A2A-HTTP-ERROR" && inlist(ex.arg.status_code, NoCardStatus))) {
                     rethrow;
                 }
                 rethrow ex.err, sprintf("%s (version %s of the protocol was used, as the agent card has no JSON-RPC "
@@ -1502,7 +1504,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
 
             if (resp.status_code < 200 || resp.status_code >= 300) {
                 throw "A2A-HTTP-ERROR", sprintf("HTTP %d calling %y",
-                    resp.status_code, method);
+                    resp.status_code, method), {"status_code": resp.status_code};
             }
 
             hash<auto> result = parse_json(resp.body, json_peer_parse_options());
@@ -1690,7 +1692,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
                 status = reader.waitForResponse(remaining);
             }
             if (exists status && (status < 200 || status >= 300)) {
-                throw "A2A-HTTP-ERROR", sprintf("HTTP %d calling %y", status, method);
+                throw "A2A-HTTP-ERROR", sprintf("HTTP %d calling %y", status, method), {"status_code": status};
             }
             if (exists status) {
                 checkStreamResponse(method, status, stream, reader);

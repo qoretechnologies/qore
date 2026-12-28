@@ -348,8 +348,8 @@
           "message": "Mews에서 주문 항목 정보 검색"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.desc": {
-          "source": "Retrieve order item information from Mews",
-          "message": "Mews에서 주문 항목 정보 검색"
+          "source": "Retrieve order item information from Mews. Mews requires the ID of an order item, a service order, a service, or a bill, or a range of the created, updated, or closed date. A date range can have three months at most.",
+          "message": "Mews에서 주문 항목 정보를 검색합니다. Mews에는 주문 항목, 서비스 주문, 서비스 또는 청구서의 ID, 또는 생성, 업데이트 또는 마감 날짜의 범위가 필요합니다. 날짜 범위는 최대 3개월입니다."
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
           "source": "Closed date start",

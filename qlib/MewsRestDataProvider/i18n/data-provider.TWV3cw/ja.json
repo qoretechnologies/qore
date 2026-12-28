@@ -348,8 +348,8 @@
           "message": "Mews から注文項目情報を取得"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.desc": {
-          "source": "Retrieve order item information from Mews",
-          "message": "Mews から注文項目情報を取得"
+          "source": "Retrieve order item information from Mews. Mews requires the ID of an order item, a service order, a service, or a bill, or a range of the created, updated, or closed date. A date range can have three months at most.",
+          "message": "Mews から注文項目情報を取得します。Mews では、注文項目、サービス注文、サービス、請求書のいずれかの ID、または作成日時、更新日時、クローズ日時のいずれかの範囲が必要です。日時の範囲は最大 3 か月です。"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
           "source": "Closed date start",

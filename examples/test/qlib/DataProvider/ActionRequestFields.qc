@@ -778,20 +778,21 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         }.pairIterator()) {
             assertEq((), findUnknownApps(keys i.value), i.key);
         }
-        assertEq(("NoSuchApp",), findUnknownApps(("Lemlist", "NoSuchApp")));
+        # a word that is no name of an application is unknown, also if a module has it
+        assertEq(("NoSuchApp", "Order"), findUnknownApps(("Lemlist", "Order", "NoSuchApp")));
         # each reason has its errors
         foreach hash<auto> app in (Unchecked.pairIterator()) {
             assertEq((), (select app.value.values(), !ExceptionErrors{$1}), app.key);
         }
     }
 
-    #! Returns the names that no module with actions, also none that is not checked itself, has in its source
+    #! Returns the names that no module with actions, also none that is not checked itself, gives to an application
     private list<string> findUnknownApps(list<string> names) {
         hash<string, bool> mods = (map {$1: True}, modules) + SkipModules;
         hash<string, bool> unknown = map {$1: True}, names;
         foreach hash<auto> i in (sources.pairIterator()) {
             if (mods{(i.key =~ x/^([^\/.]+)/)[0]}) {
-                map remove unknown{$1}, keys unknown, i.value.find("\"" + $1 + "\"") >= 0;
+                map remove unknown{$1}, keys unknown, i.value.find("AppName = \"" + $1 + "\"") >= 0;
             }
         }
         return sort(keys unknown);

@@ -348,8 +348,8 @@
           "message": "Bestellpositionsinformationen aus Mews abrufen"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.desc": {
-          "source": "Retrieve order item information from Mews",
-          "message": "Bestellpositionsinformationen aus Mews abrufen"
+          "source": "Retrieve order item information from Mews. Mews requires the ID of an order item, a service order, a service, or a bill, or a range of the created, updated, or closed date. A date range can have three months at most.",
+          "message": "Bestellpositionsinformationen aus Mews abrufen. Mews verlangt die ID einer Bestellposition, eines Serviceauftrags, einer Dienstleistung oder einer Rechnung oder einen Zeitraum für das Erstellungs-, Aktualisierungs- oder Abschlussdatum. Ein Zeitraum kann höchstens drei Monate umfassen."
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
           "source": "Closed date start",
