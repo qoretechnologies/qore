@@ -6433,7 +6433,7 @@ public class ParameterObject inherits ParameterBase {
         @throw SCHEMA-VALIDATION-ERROR the text does not have the form of the parameter's style or cannot be read as
         the type declared for it
 
-        @since OpenApi3 1.17
+        @since OpenApi3 1.16
     */
     auto convertPathArg(string path, string method, string raw) {
         if (content) {
