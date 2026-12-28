@@ -26,8 +26,8 @@
 %modern
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) VertexAiRestClient >= 1.1
-%requires(reexport) GcpAuth
+%requires(reexport) VertexAiRestClient >= 1.5
+%requires(reexport) GcpAuth >= 1.5
 %requires(reexport) GeminiBodyShape
 %requires RestClientIo
 

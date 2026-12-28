@@ -26,7 +26,7 @@
 
 %requires(reexport) DataProvider >= 3.27
 %requires(reexport) ConnectionProvider
-%requires(reexport) A2aClient >= 1.8
+%requires(reexport) A2aClient >= 1.9
 %requires HttpClientIo
 
 %modern
