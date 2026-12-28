@@ -1,0 +1,192 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires ConnectionProvider
+%try-module json
+%define NoJson
+%endtry
+%ifndef NoJson
+%requires McpClient
+%endif
+
+%exec-class McpClientResponseBodyLimitTest
+
+%ifndef NoJson
+class McpLimitTestHandler inherits AbstractHttpRequestHandler {
+    public {
+        string mode = "json";
+        int pad_len = 0;
+        string proto_version = "2025-06-18";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method != "POST") {
+            return makeResponse(405, "Method Not Allowed");
+        }
+        hash<auto> req = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : string(body));
+        hash<auto> result;
+        if (req.method == "initialize") {
+            result = {
+                "protocolVersion": proto_version,
+                "capabilities": {},
+                "serverInfo": {
+                    "name": "mcp-limit-test",
+                    "version": "1.0",
+                },
+            };
+        } else {
+            result = {
+                "ok": True,
+            };
+        }
+        if (pad_len > 0) {
+            result.padding = strmul("x", pad_len);
+        }
+        hash<auto> resp_obj = {
+            "jsonrpc": "2.0",
+            "id": req.id,
+            "result": result,
+        };
+        string json_body = make_json(resp_obj);
+        if (mode == "sse") {
+            string sse_body = "event: message\ndata: " + json_body + "\n\n";
+            return makeResponse(200, sse_body, {
+                "Content-Type": "text/event-stream",
+            });
+        }
+        return makeResponse(200, json_body, {
+            "Content-Type": "application/json",
+        });
+    }
+}
+%endif
+
+public class McpClientResponseBodyLimitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("McpClientResponseBodyLimitTest", "1.0") {
+        addTestCase("McpConnection and McpClient enforce max_response_body_size on JSON and buffered SSE",
+            \testResponseBodyLimit());
+        addTestCase("max_response_body_size=0 disables limit and negative values are rejected",
+            \testZeroAndNegativeLimit());
+        set_return_value(main());
+    }
+
+    testResponseBodyLimit() {
+%ifdef NoJson
+        testSkip("no json module");
+%else
+        McpLimitTestHandler handler();
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": new Logger("mcp-limit-test", LoggerLevel::getLevelError()),
+        });
+        srv.setDefaultHandler("mcp", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        }).port;
+        on_exit srv.stop();
+
+        string url = sprintf("http://127.0.0.1:%d/mcp", port);
+        string mcp_url = sprintf("mcp://127.0.0.1:%d/mcp", port);
+        int limit = 1024;
+
+        # Test both streamable (legacy 2025-06-18) and modern transports, for both JSON and buffered SSE responses,
+        # via both McpConnection and direct McpClient.
+        foreach hash<auto> cfg in ((
+            {"label": "streamable/McpConnection", "via_conn": True, "prefer_modern": False, "ver": "2025-06-18"},
+            {"label": "streamable/McpClient", "via_conn": False, "prefer_modern": False, "ver": "2025-06-18"},
+            {"label": "modern/McpClient", "via_conn": False, "prefer_modern": True, "ver": "2026-07-28"},
+        )) {
+            handler.proto_version = cfg.ver;
+            foreach string resp_mode in (("json", "sse")) {
+                handler.mode = resp_mode;
+
+                # 1. Under limit (pad_len = 200 -> body ~350 bytes <= 1024) -> succeeds
+                handler.pad_len = 200;
+                McpClient c_ok = cfg.via_conn
+                    ? (new McpConnection("test", "test", mcp_url, {}, {
+                        "max_response_body_size": limit,
+                    })).get(False)
+                    : new McpClient(url, {
+                        "max_response_body_size": limit,
+                        "prefer_modern": cfg.prefer_modern,
+                    });
+                on_exit c_ok.close();
+                hash<auto> init_ok = c_ok.initialize(<McpClientInfo>{"name": "test", "version": "1.0"});
+                assertEq("mcp-limit-test", init_ok.serverInfo.name,
+                    sprintf("%s (%s): under-limit initialize succeeds", cfg.label, resp_mode));
+
+                # 2. Over limit (pad_len = 2048 -> body > 1024) -> raises HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE naming limit
+                handler.pad_len = 2048;
+                McpClient c_over = cfg.via_conn
+                    ? (new McpConnection("test", "test", mcp_url, {}, {
+                        "max_response_body_size": limit,
+                    })).get(False)
+                    : new McpClient(url, {
+                        "max_response_body_size": limit,
+                        "prefer_modern": cfg.prefer_modern,
+                    });
+                on_exit c_over.close();
+                *hash<ExceptionInfo> caught;
+                try {
+                    c_over.initialize(<McpClientInfo>{"name": "test", "version": "1.0"});
+                } catch (hash<ExceptionInfo> ex) {
+                    caught = ex;
+                }
+                assertTrue(exists caught, sprintf("%s (%s): over-limit initialize throws", cfg.label, resp_mode));
+                assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", caught.err,
+                    sprintf("%s (%s): error code is HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE (got %y: %s)",
+                        cfg.label, resp_mode, caught.err, caught.desc));
+                assertTrue(caught.desc.find(string(limit)) >= 0,
+                    sprintf("%s (%s): error message names limit %d: %s", cfg.label, resp_mode, limit, caught.desc));
+            }
+        }
+%endif
+    }
+
+    testZeroAndNegativeLimit() {
+%ifdef NoJson
+        testSkip("no json module");
+%else
+        McpLimitTestHandler handler();
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": new Logger("mcp-limit-zero-test", LoggerLevel::getLevelError()),
+        });
+        srv.setDefaultHandler("mcp", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        }).port;
+        on_exit srv.stop();
+
+        string mcp_url = sprintf("mcp://127.0.0.1:%d/mcp", port);
+        string url = sprintf("http://127.0.0.1:%d/mcp", port);
+
+        # max_response_body_size = 0 disables the limit (4 KiB JSON and SSE both succeed)
+        handler.pad_len = 4096;
+        foreach string resp_mode in (("json", "sse")) {
+            handler.mode = resp_mode;
+            McpConnection conn("zero", "zero", mcp_url, {}, {"max_response_body_size": 0});
+            McpClient c = conn.get(False);
+            on_exit c.close();
+            hash<auto> r = c.initialize(<McpClientInfo>{"name": "test", "version": "1.0"});
+            assertEq("mcp-limit-test", r.serverInfo.name,
+                sprintf("max_response_body_size=0 allows 4 KiB %s response", resp_mode));
+        }
+
+        # Negative max_response_body_size is rejected
+        assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            new McpClient(url, {"max_response_body_size": -1});
+        });
+%endif
+    }
+}

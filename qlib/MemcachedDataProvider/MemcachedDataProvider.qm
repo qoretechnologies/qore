@@ -37,7 +37,7 @@
 module MemcachedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Memcached servers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -299,6 +299,15 @@ module MemcachedDataProvider {
     @endverbatim
 
     @section memcacheddataprovider_relnotes Release Notes
+
+    @subsection memcacheddataprovider_v1_7 MemcachedDataProvider v1.7
+    - added the \c max_response_size option (default 0, no limit) to
+      @ref MemcachedDataProvider::MemcachedClient "MemcachedClient" and
+      @ref MemcachedDataProvider::MemcachedConnection "MemcachedConnection"; response bodies are read in bounded
+      chunks so a stated length never reserves memory before data arrives, and exceeding \c max_response_size (on a
+      single response or cumulative multi-get/stats total) raises \c MEMCACHED-RESPONSE-TOO-LARGE and disconnects the
+      client so the connection is not reused
+      (<a href="https://github.com/qoretechnologies/qore/issues/10297">issue 10297</a>)
 
     @subsection memcacheddataprovider_v1_6 MemcachedDataProvider v1.6
     - sandboxed code that a data provider was lent to changes the public members of the provider only with data and not

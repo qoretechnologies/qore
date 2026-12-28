@@ -2809,7 +2809,8 @@ public class McpClient {
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-ERROR"
                     || ex.err == "SOCKET-CLOSED" || ex.err == "HTTPCLIENT-CONNECT-ERROR"
-                    || ex.err == "HTTPCLIENT-REQUEST-ERROR") {
+                    || ex.err == "HTTPCLIENT-REQUEST-ERROR"
+                    || ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE") {
                 rethrow;
             }
             throw "MCP-STREAMABLE-ERROR", sprintf("Streamable HTTP request failed: %s",

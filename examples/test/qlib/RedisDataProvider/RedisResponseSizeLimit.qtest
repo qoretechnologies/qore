@@ -1,0 +1,341 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires RedisDataProvider
+
+%exec-class RedisResponseSizeLimitTest
+
+public class RedisResponseSizeLimitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RedisResponseSizeLimitTest", "1.0") {
+        addTestCase("stated bulk length checked before allocation and connection not reused",
+            \testBulkStringLimit());
+        addTestCase("streaming line length checked while data arrives",
+            \testLineLimit());
+        addTestCase("array element count and nesting depth limits",
+            \testArrayLimits());
+        addTestCase("RedisConnection options, 0 disables limit, negative rejected",
+            \testConnectionAndOptions());
+        addTestCase("default options do not pre-allocate on stated 1 GiB bulk string or 1B array",
+            \testDefaultOptionsNoPreallocation());
+        addTestCase("process-wide registered client usable from sandboxed code",
+            \testRegisteredClientInSandbox());
+        set_return_value(main());
+    }
+
+    private hash<auto> startMockServer(code handler) {
+        Socket ls();
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        int port = ls.getSocketInfo().port;
+        Counter done(1);
+        background sub () {
+            on_exit {
+                ls.close();
+                done.dec();
+            }
+            try {
+                Socket cs = ls.accept(10s);
+                on_exit cs.close();
+                handler(cs);
+            } catch () {
+            }
+        }();
+        return {"port": port, "done": done};
+    }
+
+    testBulkStringLimit() {
+        # Server states a 1 GiB bulk string ($1073741824\r\n) and sends NO body bytes
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$1073741824\r\n");
+            # keep socket open briefly; client must refuse immediately without waiting for 1 GiB
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        RedisClient c({"host": "127.0.0.1", "port": srv.port, "max_response_size": 64, "timeout": 5s});
+        assertTrue(c.isConnected());
+        *hash<ExceptionInfo> caught;
+        try {
+            c.command("GET", "k");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "stated 1 GiB bulk string raises exception immediately");
+        assertEq("REDIS-RESPONSE-TOO-LARGE", caught.err);
+        assertTrue(caught.desc.find("64") >= 0, "error names max_response_size limit: " + caught.desc);
+        assertFalse(c.isConnected(), "client disconnects after response-too-large refusal");
+        assertThrows("REDIS-NOT-CONNECTED", sub () {
+            c.command("PING");
+        }, NOTHING, "refused connection is not reused");
+
+        # Under-limit bulk string succeeds
+        hash<auto> srv_ok = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$5\r\nhello\r\n");
+        });
+        on_exit srv_ok.done.waitForZero(5s);
+        RedisClient c_ok({"host": "127.0.0.1", "port": srv_ok.port, "max_response_size": 64, "timeout": 5s});
+        assertEq("hello", c_ok.command("GET", "k"));
+        c_ok.disconnect();
+    }
+
+    testLineLimit() {
+        # Server sends a simple string longer than max_response_size (64 bytes)
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("+" + strmul("a", 200) + "\r\n");
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        RedisClient c({"host": "127.0.0.1", "port": srv.port, "max_response_size": 64, "timeout": 5s});
+        *hash<ExceptionInfo> caught;
+        try {
+            c.command("PING");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("REDIS-RESPONSE-TOO-LARGE", caught.err);
+        assertTrue(caught.desc.find("64") >= 0, "line error names limit: " + caught.desc);
+        assertFalse(c.isConnected(), "client disconnects after oversized line");
+        assertThrows("REDIS-NOT-CONNECTED", sub () {
+            c.command("PING");
+        });
+    }
+
+    testArrayLimits() {
+        # 1. Stated array count over max_array_elements (*999999999\r\n) with NO elements sent
+        hash<auto> srv1 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("*999999999\r\n");
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv1.done.waitForZero(5s);
+
+        RedisClient c1({"host": "127.0.0.1", "port": srv1.port, "max_array_elements": 10, "timeout": 5s});
+        *hash<ExceptionInfo> caught1;
+        try {
+            c1.command("LRANGE", "k", 0, -1);
+        } catch (hash<ExceptionInfo> ex) {
+            caught1 = ex;
+        }
+        assertTrue(exists caught1);
+        assertEq("REDIS-RESPONSE-TOO-LARGE", caught1.err);
+        assertTrue(caught1.desc.find("10") >= 0, "array element error names limit: " + caught1.desc);
+        assertFalse(c1.isConnected());
+
+        # 2. Nested array exceeding max_array_depth (depth 4 > limit 3)
+        hash<auto> srv2 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("*1\r\n*1\r\n*1\r\n*1\r\n:1\r\n");
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv2.done.waitForZero(5s);
+
+        RedisClient c2({"host": "127.0.0.1", "port": srv2.port, "max_array_depth": 3, "timeout": 5s});
+        *hash<ExceptionInfo> caught2;
+        try {
+            c2.command("EVAL", "return {{{{1}}}}", 0);
+        } catch (hash<ExceptionInfo> ex) {
+            caught2 = ex;
+        }
+        assertTrue(exists caught2);
+        assertEq("REDIS-RESPONSE-TOO-LARGE", caught2.err);
+        assertTrue(caught2.desc.find("3") >= 0, "array depth error names limit: " + caught2.desc);
+        assertFalse(c2.isConnected());
+
+        # 3. Nested array within depth and element limits succeeds
+        hash<auto> srv3 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("*1\r\n*1\r\n*1\r\n:42\r\n");
+        });
+        on_exit srv3.done.waitForZero(5s);
+
+        RedisClient c3({"host": "127.0.0.1", "port": srv3.port, "max_array_depth": 3, "max_array_elements": 3, "timeout": 5s});
+        assertEq((((42,),),), c3.command("EVAL", "return {{{42}}}", 0));
+        c3.disconnect();
+    }
+
+    testConnectionAndOptions() {
+        # RedisConnection forwards non-zero max_response_size, max_array_depth, max_array_elements and enforces them
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$128\r\n" + strmul("x", 128) + "\r\n");
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        RedisConnection conn("rtest", "rtest", sprintf("redis://127.0.0.1:%d", srv.port), {}, {
+            "max_response_size": 64,
+            "max_array_depth": 7,
+            "max_array_elements": 9,
+        });
+        RedisClient c = conn.get(True);
+        assertEq(64, c.getMaxResponseSize());
+        assertEq(7, c.getMaxArrayDepth());
+        assertEq(9, c.getMaxArrayElements());
+        assertThrows("REDIS-RESPONSE-TOO-LARGE", "64", sub () {
+            c.command("GET", "k");
+        });
+        assertFalse(c.isConnected(), "RedisConnection forwarded limit disconnects on refusal");
+
+        # Negative options rejected on both RedisClient and RedisConnection
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"host": "127.0.0.1", "no_connect": True, "max_response_size": -1});
+        });
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"host": "127.0.0.1", "no_connect": True, "max_array_depth": -1});
+        });
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"host": "127.0.0.1", "no_connect": True, "max_array_elements": -1});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new RedisConnection("bad", "bad", "redis://127.0.0.1:6379", {}, {"max_response_size": -1});
+        });
+    }
+
+    testDefaultOptionsNoPreallocation() {
+        # Default options: max_response_size=0, max_array_elements=0, max_array_depth=0
+        # 1. Server states 1 GiB bulk string and closes without sending body: must not pre-allocate 1 GiB
+        hash<auto> srv1 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$1073741824\r\n");
+        });
+        on_exit srv1.done.waitForZero(5s);
+
+        RedisClient c1({"host": "127.0.0.1", "port": srv1.port, "timeout": 5s});
+        assertEq(0, c1.getMaxResponseSize());
+        assertEq(0, c1.getMaxArrayElements());
+        assertEq(0, c1.getMaxArrayDepth());
+        *hash<ExceptionInfo> ex1;
+        try {
+            c1.command("GET", "k");
+        } catch (hash<ExceptionInfo> ex) {
+            ex1 = ex;
+        }
+        assertTrue(exists ex1, "default options fail cleanly on truncated 1 GiB bulk string");
+        assertFalse(c1.isConnected(), "client disconnects on truncated 1 GiB bulk string");
+        assertThrows("REDIS-NOT-CONNECTED", sub () {
+            c1.command("PING");
+        });
+
+        # 2. Server states 1B-element array and closes without sending elements: must not pre-allocate 1B elements
+        hash<auto> srv2 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("*1000000000\r\n");
+        });
+        on_exit srv2.done.waitForZero(5s);
+
+        RedisClient c2({"host": "127.0.0.1", "port": srv2.port, "timeout": 5s});
+        *hash<ExceptionInfo> ex2;
+        try {
+            c2.command("LRANGE", "k", 0, -1);
+        } catch (hash<ExceptionInfo> ex) {
+            ex2 = ex;
+        }
+        assertTrue(exists ex2, "default options fail cleanly on truncated 1B-element array");
+        assertFalse(c2.isConnected(), "client disconnects on truncated 1B-element array");
+
+        # 3. Nested arrays of depth 65 and 100 decode cleanly with default options (max_array_depth=0)
+        foreach int depth in ((65, 100)) {
+            hash<auto> srv_d = startMockServer(sub (Socket cs) {
+                cs.recv(0, 5s);
+                cs.send(strmul("*1\r\n", depth) + ":7\r\n");
+            });
+            on_exit srv_d.done.waitForZero(5s);
+
+            RedisClient cd({"host": "127.0.0.1", "port": srv_d.port, "timeout": 5s});
+            auto val = cd.command("EVAL", "return nested", 0);
+            int unwrapped = 0;
+            while (val.typeCode() == NT_LIST) {
+                assertEq(1, val.size(), sprintf("depth %d level %d", depth, unwrapped));
+                val = val[0];
+                ++unwrapped;
+            }
+            assertEq(depth, unwrapped, sprintf("default options decode depth %d", depth));
+            assertEq(7, val, sprintf("default options preserve leaf value at depth %d", depth));
+            cd.disconnect();
+        }
+
+        # 4. A depth beyond the call stack raises STACK-LIMIT-EXCEEDED and disconnects
+        hash<auto> srv_stack = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            try {
+                cs.send(strmul("*1\r\n", 10000) + ":1\r\n");
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv_stack.done.waitForZero(5s);
+
+        RedisClient c_stack({"host": "127.0.0.1", "port": srv_stack.port, "timeout": 5s});
+        *hash<ExceptionInfo> ex_stack;
+        try {
+            c_stack.command("EVAL", "return deep", 0);
+        } catch (hash<ExceptionInfo> ex) {
+            ex_stack = ex;
+        }
+        assertTrue(exists ex_stack, "depth beyond call stack throws");
+        assertEq("STACK-LIMIT-EXCEEDED", ex_stack.err, "depth beyond call stack raises STACK-LIMIT-EXCEEDED");
+        assertFalse(c_stack.isConnected(), "client disconnects after STACK-LIMIT-EXCEEDED");
+    }
+
+    testRegisteredClientInSandbox() {
+        # A client registered process-wide by the host may be used by sandboxed code, but not mutated by it;
+        # command() and pipeline() must therefore not write to members of RedisClient while decoding.
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$2\r\nv1\r\n");
+            cs.recv(0, 5s);
+            cs.send("$2\r\nv2\r\n+OK\r\n");
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        RedisClient client({"host": "127.0.0.1", "port": srv.port, "timeout": 5s, "max_response_size": 64});
+        on_exit client.disconnect();
+
+        SandboxManager::checkProcessWideRegistrationOf("test-redis-registered-client", client);
+
+        SandboxManager sm();
+        sm.setIsolationDomain("redis-registered-test");
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p.setSandboxManager(sm);
+        p.parse("
+            auto sub run_cmd(auto c) {
+                return c.command('GET', 'k');
+            }
+            list<auto> sub run_pipe(auto c) {
+                return c.pipeline((('GET', 'k'), ('SET', 'k', 'v')));
+            }
+        ", "redis-sandbox-test");
+
+        assertEq("v1", p.callFunction("run_cmd", client), "registered client command() works in sandbox");
+        assertEq(("v2", "OK"), p.callFunction("run_pipe", client), "registered client pipeline() works in sandbox");
+        assertTrue(client.isConnected(), "registered client remains connected");
+    }
+}

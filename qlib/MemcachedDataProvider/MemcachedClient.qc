@@ -113,6 +113,12 @@ public class MemcachedClient {
 
         #! Default port
         const DEFAULT_PORT = 11211;
+
+        #! Default maximum response size in bytes (0 = no limit)
+        const DefaultMaxResponseSize = 0;
+
+        #! Chunk size used when reading response bodies so a stated length never pre-allocates before data arrives
+        const ReadChunkSize = 65536;
     }
 
     private {
@@ -142,6 +148,9 @@ public class MemcachedClient {
 
         #! Opaque counter for binary protocol
         int opaque = 0;
+
+        #! Maximum response size in bytes (0 = no limit)
+        int max_response_size = DefaultMaxResponseSize;
     }
 
     #! Creates the client with the given options
@@ -162,10 +171,12 @@ public class MemcachedClient {
         - \c ssl_ca_file: (string) a location of a file with CA certificates in PEM format, read when the client is
           created, that the server is verified against instead of the CA certificates of the system; an empty value
           counts as not set; with \c ssl_ca_cert_data, the server is verified against the certificates of both
+        - \c max_response_size: (int) maximum response body size in bytes (default: 0 = no limit; for multi-get and
+          stats, counts the cumulative total across all responses)
 
         @throw MEMCACHED-OPTION-ERROR the \c ssl_verify_cert option is not a boolean, or the \c ssl_ca_file or
         \c ssl_ca_cert_data option is invalid (not a string, or it holds no certificate in PEM format, a private key
-        or a malformed certificate)
+        or a malformed certificate), or \c max_response_size is negative
         @throw FILE-OPEN2-ERROR (or another error of the read) the location of the \c ssl_ca_file option cannot be read
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
@@ -209,6 +220,29 @@ public class MemcachedClient {
         if (ca_trust_store) {
             sock.setSslTrustStore(ca_trust_store);
         }
+        if (exists opts.max_response_size) {
+            max_response_size = checkMaxResponseSize(opts.max_response_size);
+        }
+    }
+
+    #! Validates the max_response_size option
+    private static int checkMaxResponseSize(auto val) {
+        if (val.typeCode() != NT_INT || val < 0) {
+            throw "MEMCACHED-OPTION-ERROR", sprintf("the max_response_size option must be a non-negative integer; "
+                "got %s", val.typeCode() == NT_INT ? sprintf("%d", val) : sprintf("type %y", val.type()));
+        }
+        return val;
+    }
+
+    #! Returns the maximum response size in bytes (0 = no limit)
+    int getMaxResponseSize() {
+        return max_response_size;
+    }
+
+    #! Sets the maximum response size in bytes (0 = no limit)
+    setMaxResponseSize(int max_size) {
+        AutoLock al(m);
+        max_response_size = checkMaxResponseSize(max_size);
     }
 
     #! Returns the verification setting of the server in TLS connections
@@ -377,9 +411,16 @@ public class MemcachedClient {
             sendRequest(OP_GETK, key_list[key_list.size() - 1]);
         }
 
-        # Read all responses
+        # Read all responses, tracking cumulative body bytes and response count
+        int total_bytes = 0;
+        int responses_read = 0;
         while (True) {
-            hash<auto> resp = readResponse();
+            hash<auto> resp = readResponse(\total_bytes);
+            if (++responses_read > key_list.size()) {
+                disconnectLocked();
+                throw "MEMCACHED-PROTOCOL-ERROR", sprintf("received more multi-get responses (%d) than requested "
+                    "keys (%d)", responses_read, key_list.size());
+            }
             if (resp.opcode == OP_GETK || resp.opcode == OP_GETKQ) {
                 if (resp.status == STATUS_OK) {
                     push items, {
@@ -538,8 +579,9 @@ public class MemcachedClient {
 
         hash<auto> result = {};
         *string bad_name;
+        int total_bytes = 0;
         while (True) {
-            hash<auto> resp = readResponse();
+            hash<auto> resp = readResponse(\total_bytes);
             if (resp.status != STATUS_OK) {
                 break;
             }
@@ -789,7 +831,11 @@ public class MemcachedClient {
         }
     }
 
-    private hash<auto> readResponse() {
+    #! Reads a binary protocol response packet
+    /** @throw MEMCACHED-RESPONSE-TOO-LARGE the response body or cumulative multi-get/stats total exceeds
+        \c max_response_size; the client disconnects so the connection is not reused
+    */
+    private hash<auto> readResponse(*reference<int> total_bytes) {
         # Read 24-byte header
         binary header;
         try {
@@ -818,6 +864,18 @@ public class MemcachedClient {
         # int resp_opaque = decodeInt32(header.substr(12, 4));
         int cas = decodeInt64(header.substr(16, 8));
 
+        # Check the stated body length (and cumulative multi-response total) before allocating or reading the body
+        int cumulative = exists total_bytes ? total_bytes + total_body : total_body;
+        if (max_response_size > 0 && (total_body > max_response_size || cumulative > max_response_size)) {
+            disconnectLocked();
+            throw "MEMCACHED-RESPONSE-TOO-LARGE", sprintf("Memcached response body of %d bytes (cumulative %d bytes) "
+                "exceeds maximum response size of %d bytes (max_response_size)", total_body, cumulative,
+                max_response_size);
+        }
+        if (exists total_bytes) {
+            total_bytes = cumulative;
+        }
+
         # Read body if present
         *binary extras;
         *string key;
@@ -829,10 +887,19 @@ public class MemcachedClient {
 
         *binary body;
         if (total_body > 0) {
+            # Read in bounded chunks so a stated 32-bit body length never reserves memory before the bytes arrive,
+            # even when max_response_size is 0 (no limit)
             try {
-                body = sock.recvBinary(total_body, io_timeout);
-                if (body.size() != total_body) {
-                    throw "MEMCACHED-PROTOCOL-ERROR", "Incomplete response body";
+                body = binary();
+                int remaining = total_body;
+                while (remaining > 0) {
+                    int to_read = remaining > ReadChunkSize ? ReadChunkSize : remaining;
+                    binary chunk = sock.recvBinary(to_read, io_timeout);
+                    if (chunk.size() != to_read) {
+                        throw "MEMCACHED-PROTOCOL-ERROR", "Incomplete response body";
+                    }
+                    body += chunk;
+                    remaining -= chunk.size();
                 }
             } catch () {
                 disconnectLocked();
