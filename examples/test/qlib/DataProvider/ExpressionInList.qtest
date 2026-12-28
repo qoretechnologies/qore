@@ -1,0 +1,42 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%exec-class ExpressionInListTest
+
+class ExpressionInListTest inherits QUnit::Test {
+    constructor() : Test("ExpressionInList", "1.0", \ARGV) {
+        addTestCase("in and notIn agree with individual comparisons", \comparisonTest());
+        set_return_value(main());
+    }
+
+    private static bool matches(string op, auto a, auto b) {
+        return AbstractDataProvider::evalGenericExpressionValue({"a": a, "b": b},
+            <DataProviderExpression>{"exp": op, "args": (
+                <DataProviderFieldReference>{"field": "a"}, <DataProviderFieldReference>{"field": "b"})});
+    }
+
+    comparisonTest() {
+        foreach auto a in ("q", "1e5", "1e-999999999", "1e999999999", "1234567890123456", "0.1",
+                0.1, 0.1n, 1234567890123456.0, 9007199254740992.0, @nan@, @inf@, -@inf@) {
+            foreach list<auto> values in ((), (3, 5, 6), (0.0, 1.0, 100000.0), (0n, 100000n, 0.1n),
+                    (7, 0.5, 1234567890123456n), (0.5, 1234567890123460n, 1234567890123456),
+                    (9007199254740993, 9007199254740993n), (0, 1.0, "1e5"), (1, 2n, a), (@nan@, @inf@)) {
+                bool found = False;
+                foreach auto v in (values) {
+                    if (matches(DP_SEARCH_OP_EQ, a, v)) {
+                        found = True;
+                        break;
+                    }
+                }
+                string label = sprintf("%y in %y", a, values);
+                assertEq(found, matches(DP_SEARCH_OP_IN, a, values), label);
+                assertEq(!found, matches(DP_OP_NOT_IN, a, values), label);
+            }
+        }
+    }
+}
