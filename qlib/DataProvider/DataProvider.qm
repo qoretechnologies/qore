@@ -2564,6 +2564,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_71 DataProvider v3.71
+    - added @ref DataProvider::WebhookDelivery::getJsonWithSecret() "WebhookDelivery::getJsonWithSecret()" and
+      @ref DataProvider::WebhookDelivery::isSecret() "WebhookDelivery::isSecret()" for services that do not sign their
+      webhook deliveries but send a shared secret with them, and
+      @ref DataProvider::WebhookDelivery::rethrowRegistrationError() "WebhookDelivery::rethrowRegistrationError()",
+      which leaves the secret out of the error of a registration that failed
     - added the class @ref DataProvider::WebhookDelivery "WebhookDelivery", which checks the signature of a webhook
       delivery over its bytes and then parses it
 

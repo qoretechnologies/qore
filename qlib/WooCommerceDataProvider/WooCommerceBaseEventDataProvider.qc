@@ -123,7 +123,7 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            rethrow;
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
         }
     }
 

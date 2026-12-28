@@ -396,6 +396,20 @@ public class WebhookDelivery {
         return get_random_bytes(32).toHex();
     }
 
+    #! Raises the exception of a registration that failed again, without the request
+    /** The \c arg value of the exception of a REST client has the body of the request, and so the address and the secret
+        of the webhook.
+
+        @param ex the exception of the request that registers the webhook
+
+        @throw ex.err the exception with the same description and with the other information of the \c arg value
+
+        @since %DataProvider 3.71
+    */
+    static rethrowRegistrationError(hash<ExceptionInfo> ex) {
+        throw ex.err, ex.desc, ex.arg.typeCode() == NT_HASH ? ex.arg - "request_body" : ex.arg;
+    }
+
     #! Returns the body of a delivery as it arrived
     /** @param request the argument of the callback of the webhook
 
@@ -484,6 +498,58 @@ public class WebhookDelivery {
                 "at the service, restart the trigger, which registers a new webhook with a new secret", header);
             return;
         }
+        return WebhookDelivery::parseObject(body, \refusal);
+    }
+
+    #! Returns the JSON object of a delivery that has a shared secret in a header
+    /** For services that do not sign, but send a header of the receiver's choice with each delivery.  The body is
+        parsed only if the secret is right.
+
+        @param request the argument of the callback of the webhook
+        @param secret the secret that the service was given, or @ref nothing if the webhook is not registered yet; no
+        delivery is accepted then
+        @param header the name of the header with the secret
+        @param refusal the reason, if the delivery is refused; it has no value of the delivery and not the secret
+
+        @return the object, which has at least one key, or @ref nothing if the delivery is refused
+
+        @since %DataProvider 3.71
+    */
+    static *hash<auto> getJsonWithSecret(hash<auto> request, *string secret, string header,
+            reference<string> refusal) {
+        if (!secret.val()) {
+            refusal = "it was received while the webhook was not registered, so it cannot be verified";
+            return;
+        }
+        if (!WebhookDelivery::isSecret(WebhookDelivery::getHeader(request, header), secret)) {
+            refusal = sprintf("it does not have the secret of the webhook in one %y header; the webhook infrastructure "
+                "must support \"signature_headers\"", header);
+            return;
+        }
+        *data body = WebhookDelivery::getRawBody(request);
+        if (!exists body) {
+            refusal = "its raw body is not available: the webhook infrastructure must support \"signature_headers\"";
+            return;
+        }
+        return WebhookDelivery::parseObject(body, \refusal);
+    }
+
+    #! Returns @ref True if a value of a delivery is the secret of the webhook
+    /** The time that the comparison takes does not depend on where the values differ.
+
+        @param received the value from the delivery, which can have any type
+        @param secret the secret that the service was given
+
+        @return @ref True if both are the same string; @ref False if there is no secret or if it is empty
+
+        @since %DataProvider 3.71
+    */
+    static bool isSecret(auto received, *string secret) {
+        return secret.val() && received.typeCode() == NT_STRING && WebhookSignature::secureCompare(received, secret);
+    }
+
+    #! Parses the body of a delivery that was accepted
+    private static *hash<auto> parseObject(data body, reference<string> refusal) {
         auto parsed;
         try {
             # JSON is always UTF-8; the encoding of a string comes from the content type of the request, if it has one

@@ -104,7 +104,7 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            rethrow;
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
         }
     }
 

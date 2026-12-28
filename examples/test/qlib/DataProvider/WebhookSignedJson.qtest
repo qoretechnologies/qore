@@ -15,6 +15,7 @@ class WebhookSignedJsonTest inherits QUnit::Test {
     constructor() : Test("WebhookSignedJson test", "1.0") {
         addTestCase("getHeader()", \headerTest());
         addTestCase("getSignedJson()", \signedJsonTest());
+        addTestCase("isSecret() and getJsonWithSecret()", \secretTest());
         set_return_value(main());
     }
 
@@ -77,5 +78,48 @@ class WebhookSignedJsonTest inherits QUnit::Test {
         assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal));
         assertRegex("not valid JSON", refusal);
         assertEq(-1, refusal.find(secret));
+    }
+
+    secretTest() {
+        string secret = WebhookDelivery::makeSecret();
+        assertTrue(WebhookDelivery::isSecret(secret, secret));
+        foreach auto value in ((NOTHING, NULL, "", "x", secret + "0", secret.substr(1), secret.upr() + " ", 0, True,
+                binary(secret), (secret,), {"secret": secret}, now())) {
+            assertFalse(WebhookDelivery::isSecret(value, secret), sprintf("%y", value));
+        }
+        # without a secret nothing is right, also not an empty value
+        assertFalse(WebhookDelivery::isSecret("", ""));
+        assertFalse(WebhookDelivery::isSecret(NOTHING, NOTHING));
+        assertFalse(WebhookDelivery::isSecret("", NOTHING));
+
+        string body = "{\"note\": \"Note-4711\"}";
+        hash<auto> request = {"hdr": {"x-secret": secret}, "body": body};
+        string refusal = "";
+        assertEq({"note": "Note-4711"}, WebhookDelivery::getJsonWithSecret(request, secret, "X-Secret", \refusal));
+        assertEq({"note": "Note-4711"}, WebhookDelivery::getJsonWithSecret(request + {"body": binary(body)}, secret,
+            "x-secret", \refusal));
+        assertEq("", refusal);
+        foreach list<auto> row in ((
+            (request, NOTHING, "not registered"),
+            (request, "", "not registered"),
+            (request + {"hdr": {"x-secret": "other-9417"}}, secret, "X-Secret"),
+            (request + {"hdr": {"x-secret": ""}}, secret, "X-Secret"),
+            (request + {"hdr": {"x-secret": (secret, secret)}}, secret, "X-Secret"),
+            (request + {"hdr": {"x-secret": secret, "X-Secret": secret}}, secret, "X-Secret"),
+            (request + {"hdr": {"x-other": secret}}, secret, "X-Secret"),
+            (request + {"hdr": NOTHING}, secret, "signature_headers"),
+            ({"note": "Note-4711"}, secret, "signature_headers"),
+            (request + {"body": {"note": "Note-4711"}}, secret, "raw body is not available"),
+            (request + {"body": "{"}, secret, "not valid JSON"),
+            (request + {"body": "[1]"}, secret, "not a JSON object"),
+            (request + {"body": "{}"}, secret, "empty JSON object"),
+        )) {
+            refusal = "";
+            assertNothing(WebhookDelivery::getJsonWithSecret(row[0], row[1], "X-Secret", \refusal));
+            assertRegex(row[2], refusal);
+            foreach string text in (("4711", "9417", secret)) {
+                assertEq(-1, refusal.find(text));
+            }
+        }
     }
 }

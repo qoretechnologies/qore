@@ -1185,6 +1185,8 @@ The callback then gets `{"hdr": {<the named headers, in lower case>}, "body": <t
 
 - verify the signature before the body is parsed, and drop a delivery that has no signature, no raw body, or a wrong signature: `WebhookDelivery::getSignedJson()` does this for a service that signs the body with a shared secret, and returns the parsed object or the reason for the log; use `WebhookSignature::verify()` directly only for another form (ex: a signature that covers a time too)
 - make a new secret for each webhook with `WebhookDelivery::makeSecret()` if the service takes one
+- if the service does not sign but sends back a secret, compare it with `WebhookDelivery::getJsonWithSecret()` (a header) or `WebhookDelivery::isSecret()` (a field of the body), and keep it out of the event and the log
+- if the service offers neither, say so in the `desc` of the trigger; the address of the webhook, which is random and new at each start, is then the only protection, so take as little as possible from a delivery and read the data from the service (ex: `ShipStationBaseEventDataProvider.qc`)
 - drop a delivery if there is no secret yet; a delivery that cannot be verified is not an event
 - log why a delivery is dropped, without the signature and the body
 - an infrastructure that does not know the key delivers the parsed body as before; the callback finds no raw body and drops it

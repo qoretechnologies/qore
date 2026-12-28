@@ -54,10 +54,17 @@ class FakePaddleClient inherits PaddleRestClient::PaddleRestClientIo {
     }
 }
 
+#! Refuses a request in the form of a REST client, whose exception has the request
+sub refuse(hash<auto> body) {
+    throw "REST-RESPONSE-ERROR", "HTTP 400 response received", {"status_code": 400, "request_body": make_json(body)};
+}
+
 class FakeGitHubClient inherits GitHubRestClient::GitHubRestClientIo {
     public {
         #! the secret that the module gave GitHub
         string secret;
+        #! True if a registration is refused
+        bool fail;
     }
 
     constructor() : GitHubRestClientIo({"token": "fake"}) {
@@ -65,6 +72,9 @@ class FakeGitHubClient inherits GitHubRestClient::GitHubRestClientIo {
 
     hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
         secret = body.config.secret;
+        if (fail) {
+            refuse(body);
+        }
         return answer({"id": 42});
     }
 
@@ -77,6 +87,8 @@ class FakeEasyPostClient inherits RestClientIo::RestClientIo {
     public {
         #! the secret that the module gave EasyPost
         string secret;
+        #! True if a registration is refused
+        bool fail;
     }
 
     constructor() : RestClientIo({"url": "https://api.example.invalid"}) {
@@ -85,6 +97,9 @@ class FakeEasyPostClient inherits RestClientIo::RestClientIo {
     hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
         if (*string sent = (body.webhook ?? body).webhook_secret) {
             secret = sent;
+            if (fail) {
+                refuse(body);
+            }
         }
         return answer({"id": "hook_1"});
     }
@@ -136,9 +151,6 @@ class SignedTrigger {
         #! the headers that the callback must ask for
         list<string> headers;
         string body;
-    }
-
-    private {
         object client;
     }
 
@@ -241,6 +253,9 @@ class SignedWebhooksTest inherits QUnit::Test {
         foreach string app in (("Stripe", "Paddle")) {
             addTestCase(app + ": a delivery of another time is refused, with its time in the log", \timeTest(), (app,));
         }
+        foreach string app in (("GitHub", "EasyPost")) {
+            addTestCase(app + ": the error of a failed registration does not have the secret", \errorTest(), (app,));
+        }
         addTestCase("a digest is the one that GitHub publishes for its example", \publishedTest());
         set_return_value(main());
     }
@@ -254,6 +269,22 @@ class SignedWebhooksTest inherits QUnit::Test {
         }
         hash<string, string> hdr = map {$1.key.lwr(): $1.value}, request_headers.pairIterator(), asked{$1.key.lwr()};
         config.callback({"hdr": hdr, "body": body});
+    }
+
+    errorTest(string app) {
+        SignedTrigger trigger(app);
+        trigger.client.fail = True;
+        *hash<ExceptionInfo> error;
+        try {
+            trigger.provider.observersReady();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertRegex("HTTP 400", error.desc);
+        assertEq(400, error.arg.status_code ?? error.arg.status);
+        assertGt(0, trigger.client.secret.size());
+        assertEq(-1, sprintf("%y", error).find(trigger.client.secret));
+        assertNothing(config);
     }
 
     signedTest(string app) {

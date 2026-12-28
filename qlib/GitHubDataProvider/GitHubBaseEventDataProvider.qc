@@ -236,7 +236,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
             # GitHub refuses the hook; otherwise a URL nobody verifies stays reachable
             DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
             remove webhook_info;
-            rethrow;
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
         }
         log(LoggerLevel::INFO, "%s: webhook %d created on %s/%s at %y for GitHub event %y", self.className(),
             hook_id, owner, repo, DataProviderWebhook::getMaskedUrl(webhook_info.url), getGitHubEvent());
