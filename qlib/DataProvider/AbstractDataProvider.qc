@@ -7191,7 +7191,8 @@ if (provider.supportsRequestObservation()) {
             # a condition that is given as a value stays a condition; what is not one is refused there as well, unless
             # the code that an application has registered for "value" takes it
             if (cond.exp == DP_EXPR_VALUE && cond.args.size() == 1
-                && (!expinfo.custom || cond.args[0] instanceof hash<DataProviderExpression>)) {
+                && (cond.args[0] instanceof hash<DataProviderExpression>
+                    || !get_app_registry("dp-custom-expressions"){DP_EXPR_VALUE})) {
                 return AbstractDataProvider::evalConditionPart(rec, cond.args[0], tc);
             }
         }
