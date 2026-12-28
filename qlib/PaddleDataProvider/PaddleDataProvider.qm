@@ -176,7 +176,11 @@ module PaddleDataProvider {
     @section paddledataproviderv1_4 PaddleDataProvider v1.4
     - the triggers ask for the signature and the body as Paddle sent it, so that they can verify a delivery; before, a
       webhook infrastructure that hands over the parsed body alone had every delivery refused
+    - an automation with one of these triggers that is already deployed starts to run when the server supports this; it
+      does not get the events of the time before
     - the signature of a refused delivery is no longer in the log
+    - the log tells when a delivery was signed whose signature did not verify, as one whose time is more than five minutes
+      from that of the server is refused too
 
     @section paddledataproviderv1_3 PaddleDataProvider v1.3
     - updated the module to the Paddle API description of 2026-10-26; \c create_report also creates subscription

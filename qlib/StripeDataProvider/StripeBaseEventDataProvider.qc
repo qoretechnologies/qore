@@ -280,15 +280,17 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
             return;
         }
 
+        date signed_at = gmtime(timestamp.toInt());
         if (!DataProvider::WebhookSignature::verify(<DataProvider::WebhookSignatureInfo>{
             "secret": webhook_secret,
             # Stripe signs the timestamp and the body joined with a "."
             "payload": timestamp + "." + body.toString(),
             "signatures": signatures,
-            "timestamp": gmtime(timestamp.toInt()),
+            "timestamp": signed_at,
             "tolerance": ReplayTolerance,
         })) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose signature did not verify", self.className());
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose signature did not verify; it was signed at %y, "
+                "which must be within %y of the time of this server", self.className(), signed_at, ReplayTolerance);
             return;
         }
 

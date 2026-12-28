@@ -392,7 +392,12 @@ gh.getChildProviderEx("actions-create-or-update-repo-secret").doRequest(scope + 
     @section githubdataproviderv1_4 GitHubDataProvider v1.4
     - the triggers ask for the signature, the name of the event, and the body as GitHub sent it, so that they can verify
       a delivery; before, a webhook infrastructure that hands over the parsed body alone had every delivery refused
+    - an automation with one of these triggers that is already deployed starts to run when the server supports this; it
+      does not get the events of the time before
+    - the triggers for issues, pull requests, reviews, releases, and commit comments also need a server that takes the
+      field \c action of a message as data (see RestHandler::RestHandler::usesActionArgument())
     - the signature of a refused delivery is no longer in the log
+    - the log has the ID of each delivery, by which it can be found at GitHub
 
     @section githubdataproviderv1_2 GitHubDataProvider v1.2
     - webhook deliveries are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module

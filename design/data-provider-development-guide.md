@@ -1188,7 +1188,9 @@ The callback then gets `{"hdr": {<the named headers, in lower case>}, "body": <t
 - log why a delivery is dropped, without the signature and the body
 - an infrastructure that does not know the key delivers the parsed body as before; the callback finds no raw body and drops it
 
-The infrastructure decides which headers it hands over. Qorus has a fixed list (`LocalQorusService::SignedWebhookHeaders`) and refuses any other header when the webhook is created, so a service with a new header needs an entry there first.
+The infrastructure decides which headers it hands over: it can have a fixed list of names and refuse any other one when the webhook is created. A service with a new header may need an entry there first.
+
+A field `action` in the message of a service is the service's own data. An infrastructure that serves webhooks with a `RestHandler` must return `False` in `RestHandler::usesActionArgument()`; the handler takes the field as the name of a REST method otherwise.
 
 **Reference implementation:** `GitHubBaseEventDataProvider.qc`; the test `examples/test/qlib/DataProvider/SignedWebhooks.qtest` covers all modules with such a trigger.
 

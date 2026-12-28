@@ -163,7 +163,7 @@ class SignedTrigger {
             case "GitHub":
                 client = new FakeGitHubClient();
                 provider = new GitHubDataProvider::GitHubNewIssueDataProvider(client, {"owner": "o", "repo": "r"});
-                headers = ("x-github-event", "x-hub-signature-256");
+                headers = ("x-github-delivery", "x-github-event", "x-hub-signature-256");
                 body = "{ \"action\": \"opened\",\n  \"issue\": {\"number\": 7, \"title\": \"x\"} }";
                 break;
             case "EasyPost":
@@ -181,8 +181,11 @@ class SignedTrigger {
     }
 
     #! Returns the headers of a delivery, written as the service writes them
-    hash<string, string> sign(string signed_body) {
-        int now = clock_getmillis() / 1000;
+    /** @param signed_body the body
+        @param offset the seconds between the time of the server and that of the service
+    */
+    hash<string, string> sign(string signed_body, int offset = 0) {
+        int now = clock_getmillis() / 1000 + offset;
         switch (app) {
             case "Stripe":
                 return {
@@ -197,11 +200,12 @@ class SignedTrigger {
             case "GitHub":
                 return {
                     "X-GitHub-Event": "issues",
-                    "X-Hub-Signature-256": "sha256=" + WebhookSignature::sign(client.secret, signed_body),
+                    "X-GitHub-Delivery": "72d3162e-cc78-11e3-81ab-4c9367dc0958",
+                    "X-Hub-Signature-256": "sha256=" + WebhookSignature::sign(client.secret ?? "", signed_body),
                 };
         }
         return {
-            "X-Hmac-Signature": "hmac-sha256-hex=" + WebhookSignature::sign(client.secret, signed_body),
+            "X-Hmac-Signature": "hmac-sha256-hex=" + WebhookSignature::sign(client.secret ?? "", signed_body),
         };
     }
 }
@@ -213,11 +217,17 @@ class SignedWebhooksTest inherits QUnit::Test {
 
         #! What the module asked the infrastructure for
         *hash<auto> config;
+
+        #! Called when a webhook exists and the module has not registered it with the service yet
+        *code created;
     }
 
     constructor() : Test("SignedWebhooks test", "1.0") {
         DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
             config = asked;
+            if (created) {
+                created();
+            }
             return {"url": "https://hooks.example.invalid/1", "ctx": 1};
         }, sub (hash<auto> info) {
             remove config;
@@ -226,7 +236,12 @@ class SignedWebhooksTest inherits QUnit::Test {
             addTestCase(app + ": a signed delivery is an event", \signedTest(), (app,));
             addTestCase(app + ": a delivery that is not signed by the service is refused", \refusedTest(), (app,));
             addTestCase(app + ": the parsed body alone is refused", \parsedTest(), (app,));
+            addTestCase(app + ": a delivery before the webhook is registered is refused", \earlyTest(), (app,));
         }
+        foreach string app in (("Stripe", "Paddle")) {
+            addTestCase(app + ": a delivery of another time is refused, with its time in the log", \timeTest(), (app,));
+        }
+        addTestCase("a digest is the one that GitHub publishes for its example", \publishedTest());
         set_return_value(main());
     }
 
@@ -259,6 +274,9 @@ class SignedWebhooksTest inherits QUnit::Test {
         deliver(binary(trigger.body), hdr);
         assertEq(2, trigger.observer.events.size(), "bytes; " + trigger.log.text);
         assertEq(trigger.observer.events[0], trigger.observer.events[1]);
+        if (app == "GitHub") {
+            assertRegex("72d3162e-cc78-11e3-81ab-4c9367dc0958", trigger.log.text, "the ID of the delivery");
+        }
     }
 
     refusedTest(string app) {
@@ -299,5 +317,55 @@ class SignedWebhooksTest inherits QUnit::Test {
         deliver(trigger.body, trigger.sign(trigger.body), False);
         assertEq((), trigger.observer.events);
         assertRegex("raw body is not available", trigger.log.text);
+    }
+    #! Nobody has a secret yet, so nothing can be verified
+    earlyTest(string app) {
+        SignedTrigger trigger(app);
+        int deliveries = 0;
+        created = sub () {
+            deliver(trigger.body, trigger.sign(trigger.body));
+            deliver(trigger.body, {});
+            deliver(trigger.body, {}, False);
+            deliveries += 3;
+        };
+        {
+            on_exit remove created;
+            trigger.provider.observersReady();
+        }
+        on_exit trigger.provider.stopEvents();
+        assertEq(3, deliveries);
+        assertEq((), trigger.observer.events);
+        assertEq(3, (trigger.log.text =~ x/(cannot be verified)/g).size(), trigger.log.text);
+
+        # afterwards it can be
+        deliver(trigger.body, trigger.sign(trigger.body));
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    #! A server whose clock is wrong refuses every delivery, which only the time in the log explains
+    timeTest(string app) {
+        SignedTrigger trigger(app);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        foreach int offset in ((-3600, 3600)) {
+            code hour = string sub () {
+                return gmtime(clock_getmillis() / 1000 + offset).format("YYYY-MM-DD HH:");
+            };
+            string before = hour();
+            deliver(trigger.body, trigger.sign(trigger.body, offset));
+            assertEq((), trigger.observer.events);
+            assertRegex(sprintf("signature did not verify; it was signed at (%s|%s)", before, hour()), trigger.log.text);
+            trigger.log.text = "";
+        }
+        # four minutes are within the limit
+        deliver(trigger.body, trigger.sign(trigger.body, -240));
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    #! The example of GitHub's documentation, so that the digests here are not only the module's own word
+    publishedTest() {
+        assertEq("757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+            WebhookSignature::sign("It's a Secret to Everybody", "Hello, World!"));
     }
 }

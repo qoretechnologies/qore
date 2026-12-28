@@ -227,7 +227,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
-            "signature_headers": (SignatureHeader, EventHeader),
+            "signature_headers": (SignatureHeader, EventHeader, DeliveryHeader),
         });
         try {
             registerGitHubHook(webhook_info.url);

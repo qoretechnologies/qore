@@ -2434,9 +2434,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_62 DataProvider v3.62
-    - @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" takes the headers that
-      a callback needs to verify a signed delivery, as \c signature_headers; the callback then gets these headers and the
-      body as it was sent
+    - @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" takes the headers
+      that a callback needs to verify a signed delivery, as \c signature_headers; the callback then gets these headers and
+      the body as it was sent
 
     @section dataprovider_v3_61 DataProvider v3.61
     - the threads of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" belong to the code that created

@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.18";
+    version = "1.19";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -162,6 +162,10 @@ module RestHandler {
 
     It is recommended to avoid requiring an \c "action" parameter, because this approach is generally not compatible
     with REST schema solutions such as Swagger/OAS or RAML.
+
+    A handler that gets messages in a format that others define, in which \c "action" can be a field like any other,
+    reimplements @ref RestHandler::RestHandler::usesActionArgument() "RestHandler::usesActionArgument()" to return
+    @ref False "False".  The HTTP method and the URI path alone then give the method that is called.
 
     In all cases, the signature for these methods looks like:
     @code{.py}
@@ -487,6 +491,12 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_19 RestHandler v1.19
+    - added @ref RestHandler::RestHandler::usesActionArgument() "RestHandler::usesActionArgument()": a handler whose
+      messages have their own meaning of the field \c action, such as the messages of a webhook, reimplements it to
+      return @ref False "False", and gets the field as any other argument.  Before, a message was refused if the field
+      had the name of no REST method, or if it was no text
 
     @section rh_1_18 RestHandler v1.18
     - @ref RestHandler::RestStreamRequest::constructor() now checks the return values of \c setSendTimeout() and
@@ -1382,7 +1392,7 @@ public namespace RestHandler {
                 if (!cls) {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
-                    if (!cl && !args.action) {
+                    if (!cl && (!args.action || !rh.usesActionArgument())) {
                         string mname = (mn == "options" ? mn : sprintf("%s%s%s", mn, cname[0].upr(), cname[1..]));
                         if (self.hasCallableMethod(mname)) {
                             return cast<hash<HttpHandlerResponseInfo>>(dispatch(rh, mname, args, cx));
@@ -2120,12 +2130,13 @@ public namespace RestHandler {
 
             # make method name
             string mn;
+            bool action_arg = usesActionArgument();
 
             {
                 auto action;
-                if (args.action) {
+                if (action_arg && args.action) {
                     action = remove args.action;
-                } else if (body.action) {
+                } else if (action_arg && body.action) {
                     action = body.action;
                 }
 
@@ -2180,7 +2191,7 @@ public namespace RestHandler {
                 if (!c) {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
-                    if (!cl && !args.action) {
+                    if (!cl && (!args.action || !action_arg)) {
                         string mname = sprintf("%s%s%s", mn, cls[0].upr(), cls[1..]);
                         if (self.hasCallableMethod(mname)) {
                             c = self;
@@ -2330,14 +2341,15 @@ public namespace RestHandler {
                     hdr.method, RestHandler::pathWithoutQuery(path));
             }
 
-            if (hdr.method == "OPTIONS") {
+            bool action_arg = usesActionArgument();
+            if (action_arg && hdr.method == "OPTIONS") {
                 remove args.action;
                 remove body.action;
             }
 
             # make method name
             string mn;
-            if (args.action) {
+            if (action_arg && args.action) {
                 if (args.action.typeCode() != NT_STRING)
                     return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
                         "key is not assigned to a string; got %y instead", RestHandler::pathWithoutQuery(path),
@@ -2349,7 +2361,7 @@ public namespace RestHandler {
                 splice mn, 0, 1, mn[0].upr();
                 cx.rest_method = mn;
                 mn = Methods.(hdr.method) + mn;
-            } else if (body.action) {
+            } else if (action_arg && body.action) {
                 if (body.action.typeCode() != NT_STRING)
                     return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
                         "key is not assigned to a string; got %y instead", RestHandler::pathWithoutQuery(path),
@@ -2740,7 +2752,7 @@ public namespace RestHandler {
                 if (!c) {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
-                    if (!class_list && !args.action) {
+                    if (!class_list && (!args.action || !usesActionArgument())) {
                         string mname = sprintf("%s%s%s", method_name, cls[0].upr(), cls[1..]);
                         if (self.hasCallableMethod(mname)) {
                             rcls = self;
@@ -2798,6 +2810,22 @@ public namespace RestHandler {
 
         #! default implementation is empty
         removeRootPath(reference<string> path) {
+        }
+
+        #! Returns @ref True "True" if the argument \c action of a request names the REST method to call
+        /** The argument is taken from the URI query or from the message body; see @ref restimplementation.
+
+            Reimplement this method to return @ref False "False" in a handler whose messages can have a field of this
+            name with another meaning, for example in a handler for the webhooks of a service: the field then stays in
+            the arguments and in \c cx.body, whatever its type, and the sender does not choose the method.  This holds
+            for the REST classes of the handler as well.
+
+            @return @ref True "True": this base class method always uses the argument
+
+            @since RestHandler 1.19
+        */
+        bool usesActionArgument() {
+            return True;
         }
 
         #! Deserializes and validates a request body that was read after the request was dispatched
