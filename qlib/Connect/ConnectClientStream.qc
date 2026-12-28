@@ -176,6 +176,8 @@ public class ConnectClientStream {
           stream; without this call, @ref cancel() ends the stream
         - the body of an answer with an HTTP status other than 200 is read only in the time left of the read that got
           the status: a Connect error that arrives later is not used, and the error of the status is raised instead
+        - after the timeout, only items already available are taken while reading an error body, including
+          items without data
         - an empty message (a message without a value, such as \c null) is not returned: the next message is read
           instead
     */
@@ -256,9 +258,9 @@ public class ConnectClientStream {
             if (!m_status_checked) {
                 # the response hash of the stream has the status, whichever item it was returned with
                 *hash<auto> response = m_stream.getResponse();
-                # only now: if the call above raises an exception, the next read looks at the status
-                m_status_checked = True;
                 *int status = response.status_code;
+                # An earlier data item can precede the status item.
+                m_status_checked = exists status;
                 if (exists status && status != 200) {
                     m_reads_done = True;
                     throwHttpError(status, response.headers, start, timeout_ms, data, False);
@@ -438,8 +440,8 @@ public class ConnectClientStream {
     #! Throws the error of a call that was answered with an HTTP status other than 200 and cancels its stream
     /** The server answers a request that it rejects before the stream starts (for example, an unknown method, or a
         request body over its size limit) with an HTTP error status and a JSON Connect error body instead of a
-        streaming response.  Only a body with the media type \c application/json is read: any other body, such as the
-        messages of a stream, cannot be a Connect error.
+        streaming response. Only a body with the media type \c application/json is read. Otherwise the
+        error is inferred from the HTTP status.
 
         @param status the HTTP status code of the response
         @param headers the headers of the response

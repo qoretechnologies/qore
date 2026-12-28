@@ -336,7 +336,7 @@ message: "Hello, Hello, World!!"
     @section datastreamutil_v1_11 DataStreamUtil v1.11
     - added @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" and the optional
       \a require_end_record parameter to @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" so Connect
-      responses with a success status that end without a \c CONNECT_FLAG_END_STREAM frame (except HTTP 204) report an
+      responses with a success status that end without a \c CONNECT_FLAG_END_STREAM frame report an
       error
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
     - added the optional \a err_check parameter to
@@ -1789,7 +1789,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @throw CONNECT-MESSAGE-SIZE-ERROR if a frame payload or a decompressed payload exceeds its maximum; the messages
         before it are given to \a recv_cb first, and messages that arrive together are not added up
         @throw DATASTREAM-RECORD-SIZE-ERROR if a message is larger than \a max_record_size
-        @throw CONNECT-HTTP-ERROR the server answered with an HTTP error status and a body in another content type; the
+        @throw CONNECT-HTTP-ERROR the server answered a Connect stream with a status other than 200; the
         argument is a hash with the \c status_code and the \c content_type
 
         @since DataStreamUtil 1.3
@@ -1804,8 +1804,6 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         int pos = 0;
         # header parsed flag
         bool hp;
-        # response status code (from first header delivery)
-        int resp_status = 200;
         # the end of the stream has been reported
         bool done;
         # decode content encoding
@@ -1821,13 +1819,13 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 if (hp) {
                     # Second header delivery = trailer (end of data); a stream that ends within a message is not
                     # complete (qore#10016); a complete message is left only if an exception ended the reading;
-                    # a Connect response without an end-of-stream record (except HTTP 204) is also an error
+                    # a Connect response without an end-of-stream record is also an error
                     # (qore#10139); with an HTTP error status, the server's own error is reported instead
                     *string end_err;
                     if (buf) {
                         end_err = connect_next_frame_size(buf.substr(pos)) < 0
                             ? ConnectTruncatedError : ConnectUnreadError;
-                    } else if (require_end_record && resp_status < 300 && resp_status != 204) {
+                    } else if (require_end_record) {
                         end_err = ConnectMissingEndRecordError;
                     }
                     eod_cb(end_err);
@@ -1835,18 +1833,13 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                     return;
                 }
                 hp = True;
-                # Check for non-Connect error responses: if the server returns an error
-                # status with a non-Connect content type (e.g. text/plain from a generic
-                # HTTP error handler), throw immediately rather than trying to parse the
-                # body as Connect frames — plain text would be misinterpreted as frame
-                # headers, causing spurious CONNECT-MESSAGE-SIZE-ERROR
+                # Only a 200 response carries Connect frames, including a possible error end record.
                 hash<auto> fields = h.hdr.headers ?? h.hdr;
-                resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
-                *string ct = fields."content-type";
-                if (resp_status >= 400 && ct.val() && ct !~ /^application\/connect\+/i) {
-                    throw "CONNECT-HTTP-ERROR",
-                        sprintf("server returned HTTP %d with non-Connect content type %y",
-                            resp_status, ct), {"status_code": resp_status, "content_type": ct};
+                int resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
+                if (resp_status != 200) {
+                    done = True;
+                    throw "CONNECT-HTTP-ERROR", sprintf("HTTP status code %d received for Connect request", resp_status),
+                        {"status_code": resp_status, "content_type": fields."content-type"};
                 }
                 # Parse content encoding for compressed frames
                 # list fields: the values of several field lines are joined

@@ -83,6 +83,20 @@ class DataFirstStream inherits HttpClientIo::Http1ClientStreamHandle {
     }
 }
 
+class LateStatusStream inherits DataFirstStream {
+    private {
+        list<auto> deliveries = (<00>, {"status_code": 203}, {"end_stream": True});
+    }
+
+    auto readData(*timeout timeout_ms) {
+        return shift deliveries;
+    }
+
+    *hash<auto> getResponse() {
+        return NOTHING;
+    }
+}
+
 class ConnectRefusedCallTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -208,6 +222,7 @@ class ConnectRefusedCallTest inherits QUnit::Test {
 
     #! the status is taken from the response of the stream if the first item is data
     dataFirstTest() {
+        checkUnknown(new ConnectClientStream(new LateStatusStream(), new JsonConnectCodec(), True));
         checkUnknown(new ConnectClientStream(new DataFirstStream(), new JsonConnectCodec(), True));
     }
 

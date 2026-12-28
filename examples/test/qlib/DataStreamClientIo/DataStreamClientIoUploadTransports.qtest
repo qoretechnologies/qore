@@ -140,6 +140,11 @@ class EarlyHandler inherits AbstractHttpRequestHandler {
             }
             events.push({"connection": connection, "calls": (exists part ? "error" : RegularEnd,)});
         }();
+        # An empty body would make HttpServer send 204, an error for a Connect stream.
+        if (hdr."content-type" == ConnectStreamMimeTypeYaml) {
+            return makeResponse(200, connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM),
+                {"Content-Type": ConnectStreamMimeTypeYaml});
+        }
         return makeResponse(200, NOTHING, {"Content-Type": hdr."content-type"});
     }
 }

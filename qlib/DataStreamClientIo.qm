@@ -178,7 +178,7 @@ ds.recvDataStream(
       and cancel the stream (closing an HTTP/1.1 connection so it is not reused); \c eod_callback is not called on
       timeout; a timeout mid-body after an HTTP error status raises the HTTP error with the bytes received so far
       (<a href="https://github.com/qoretechnologies/qore/issues/10138">issue 10138</a>)
-    - Connect responses that end without a \c CONNECT_FLAG_END_STREAM end-of-stream record (except HTTP 204) now
+    - Connect responses that end without a \c CONNECT_FLAG_END_STREAM end-of-stream record now
       report @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" instead of looking
       complete
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
@@ -1889,34 +1889,36 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     hdr.status_message = resp.status_message;
                 }
             }
-            headers_delivered = True;
             response_status = hdr.":status" ?? hdr.status_code;
+            if (!exists response_status) {
+                return;
+            }
+            headers_delivered = True;
             response_status_message = hdr.status_message;
             *string content_type = hdr."content-type";
             answer.status_code = response_status;
             answer.connect = content_type =~ /^application\/connect\+/i;
-            # list fields: the values of several field lines are joined
+            if (response_status != 200) {
+                # Never consume a non-200 response as a sequence of successful frames.
+                if (answer.connect) {
+                    throwConnectHttpErrorResponse(response_status, response_status_message, binary());
+                }
+                error_body = binary();
+                return;
+            }
+            if (!content_type.val()) {
+                missing_content_type = True;
+            } else if (!answer.connect) {
+                throw "CONNECT-PROTOCOL-ERROR",
+                    sprintf("server returned HTTP %d with non-Connect content type %y; use the "
+                        "\"protocol\": \"datastream\" option or setProtocol(DataStreamProtocol::DataStream) "
+                        "to select the DataStream protocol", response_status, content_type),
+                    {"status_code": response_status, "content_type": content_type};
+            }
             *string ce = http_get_list_field(hdr, ConnectContentEncodingHdr)
                 ?? http_get_list_field(hdr, "content-encoding");
             if (ce) {
                 dce = ds_get_content_decode(ce, getMaxDecodedSize());
-            }
-            if (response_status < 300) {
-                if (content_type.val()) {
-                    if (content_type !~ /^application\/connect\+/i) {
-                        throw "CONNECT-PROTOCOL-ERROR",
-                            sprintf("server returned HTTP %d with non-Connect content type %y; use the "
-                                "\"protocol\": \"datastream\" option or setProtocol(DataStreamProtocol::DataStream) "
-                                "to select the DataStream protocol",
-                                response_status, content_type),
-                            {"status_code": response_status, "content_type": content_type};
-                    }
-                } else {
-                    missing_content_type = True;
-                }
-            }
-            if (response_status >= 300 && (!content_type || content_type !~ /^application\/connect\+/i)) {
-                error_body = binary();
             }
         };
 
@@ -1974,14 +1976,14 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 if (send_ex) {
                     # an HTTP error status tells more than the error of the send, whatever its content type, also
                     # without the whole body
-                    if (exists error_body || response_status >= 300) {
-                        throwConnectHttpErrorResponse(response_status, response_status_message, error_body ?? buf);
+                    if (exists error_body) {
+                        throwConnectHttpErrorResponse(response_status, response_status_message, error_body);
                     }
                     throw send_ex.err, send_ex.desc, send_ex.arg;
                 }
                 # Inactivity timeout: on_error at top of readConnectStream() cancels the stream
-                if (exists error_body || response_status >= 300) {
-                    throwConnectHttpErrorResponse(response_status, response_status_message, error_body ?? buf);
+                if (exists error_body) {
+                    throwConnectHttpErrorResponse(response_status, response_status_message, error_body);
                 }
                 throwReadTimeout(stream, wait_start, timeout_ms);
             }
@@ -1989,19 +1991,12 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 if (rd.end_stream) {
                     # the header of a response without a body can arrive with the end of the stream (qore#9738)
                     deliver_headers();
-                    # a response with an error status that does not end with its own end record is no answer to the
-                    # call, whatever its content type
-                    if (exists error_body || response_status >= 300) {
+                    # The error body, if any, is complete.
+                    if (exists error_body) {
                         throwConnectHttpErrorResponse(response_status,
-                            response_status_message, error_body ?? buf);
+                            response_status_message, error_body);
                     }
                     if (!incomplete && !end_record_received) {
-                        # HTTP 204 has no body by definition; any other Connect response ending without an
-                        # end-of-stream record is incomplete (qore#10016, qore#10139)
-                        if (response_status == 204 && !buf) {
-                            eod_callback(NOTHING);
-                            return False;
-                        }
                         eod_callback(buf ? ConnectTruncatedError : ConnectMissingEndRecordError);
                         return True;
                     }
@@ -2019,9 +2014,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     continue;
                 }
                 if (rd.error) {
-                    if (exists error_body || response_status >= 300) {
+                    if (exists error_body) {
                         throwConnectHttpErrorResponse(response_status,
-                            response_status_message, error_body ?? buf);
+                            response_status_message, error_body);
                     }
                     throw "CONNECT-STREAM-ERROR", sprintf("stream error: %y", rd.error);
                 }

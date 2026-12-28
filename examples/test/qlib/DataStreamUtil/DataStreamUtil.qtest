@@ -1126,16 +1126,11 @@ class DataStreamUtilTest inherits QUnit::Test {
             });
         });
 
-        # HTTP 400 with Connect content type should NOT throw
+        # A Connect content type cannot make a non-200 stream successful.
         callback = connect_get_recv(recv_cb, eod_cb);
-        callback({
-            "hdr": {
-                "content-type": ConnectStreamMimeTypeYaml,
-                "status_code": 400,
-            },
-            "obj": sock,
+        assertThrows("CONNECT-HTTP-ERROR", sub () {
+            callback({"hdr": {"content-type": ConnectStreamMimeTypeYaml, "status_code": 400}, "obj": sock});
         });
-        # Should not throw — Connect framing handles errors via EndStreamResponse
 
         # HTTP 200 with text/plain should NOT throw (not an error status)
         callback = connect_get_recv(recv_cb, eod_cb);
