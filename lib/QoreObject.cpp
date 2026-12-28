@@ -7471,6 +7471,10 @@ bool qore_object_private::refusesCallLocked() const {
     return st == OS_DELETED || (in_destructor.load(std::memory_order_relaxed) && st != getDestroyingStatus());
 }
 
+bool qore_object_refuses_call(const QoreObject& obj) {
+    return qore_object_private::get(const_cast<QoreObject&>(obj))->refusesCall();
+}
+
 int qore_object_private::checkFastCallEntrySlow(int st) {
     if (st == OS_DELETED) {
         return -1;

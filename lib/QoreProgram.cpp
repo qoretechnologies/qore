@@ -6550,7 +6550,10 @@ void qore_program_private::giveAotWarning(ExceptionSink* xsink) {
         "may give no entry/exit events, and some of its functions cannot be stepped", label.c_str());
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(autoTypeInfo), nullptr);
     info->setKeyValue("label", new QoreStringNode(label), nullptr);
-    p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink, dpgm_ad);
+    if (!p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink, dpgm_ad)) {
+        // the debugger was already being deleted: the next debugger gets the warning
+        aot_warning_given.store(false, std::memory_order_release);
+    }
 }
 
 void qore_program_private::onAttach(DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
