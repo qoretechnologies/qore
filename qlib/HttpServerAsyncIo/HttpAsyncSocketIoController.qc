@@ -2759,6 +2759,9 @@ public class HttpAsyncSocketIoController {
 
         @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the poll operation, which refuses the
         callback (see @ref sandbox_registered_objects)
+        @throw PERMISSION-DENIED the poll operation refuses the code that \a watch gives it, as code that may not
+        control threads created it (see @ref sandbox_thread_callables); \a callback itself may be the code of any
+        %Program, as a thread of the handler pool calls it with the restrictions of its %Program
     */
     private watchMultiplexedResponseSend(HttpAsyncTarget target, code<nothing(bool)> callback,
             code<bool(code<nothing(bool)>)> watch) {
@@ -2770,7 +2773,7 @@ public class HttpAsyncSocketIoController {
                 dispatchResponseSendResult(target, after_send, sent);
             });
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR" || ex.err == "PERMISSION-DENIED") {
                 # not a result of the transmission: the code that gave the callback has to know that it is not called
                 # (qore#9746)
                 rethrow;
@@ -3915,6 +3918,9 @@ public class HttpAsyncSocketIoController {
         @param max_request_body_size maximum request body size in bytes (0 = unlimited)
         @param http_listener optional HttpListenerInterface for handler dispatch and logging;
         when provided, this is passed to callbacks instead of the raw socket
+
+        @throw PERMISSION-DENIED the class of \a target was authored by code restricted from the \c THREAD_CONTROL domain
+        (see @ref Qore::check_thread_callable() "check_thread_callable()"); nothing is registered then
     */
     addListener(Socket listener, HttpAsyncTarget target, bool ssl = False,
             *union<SSLCertificate, string, binary> cert = NOTHING,
@@ -3927,6 +3933,8 @@ public class HttpAsyncSocketIoController {
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
+        # the target's methods are called on other threads: checked before the listener is registered
+        check_thread_callable(target, "HttpAsyncSocketIoController::addListener()");
         # as for an HTTP/3 listener: the server requests a certificate only with this flag
         if (ssl && get_remote_certs) {
             ssl_verify_flags |= SSL_VERIFY_PEER;
@@ -4096,6 +4104,9 @@ public class HttpAsyncSocketIoController {
 
         @note QUIC uses UDP and handles TLS 1.3 as part of the QUIC handshake.
         The socket must already be bound to a UDP port before calling this method.
+
+        @throw PERMISSION-DENIED the class of \a target was authored by code restricted from the \c THREAD_CONTROL domain
+        (see @ref Qore::check_thread_callable() "check_thread_callable()"); nothing is registered then
     */
     addQuicListener(Socket listener, HttpAsyncTarget target, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
@@ -4107,6 +4118,8 @@ public class HttpAsyncSocketIoController {
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(cert && key, "QUIC requires certificate and key for TLS 1.3");
+        # as in addListener()
+        check_thread_callable(target, "HttpAsyncSocketIoController::addQuicListener()");
         string lhash = get_object_unique_hash(listener);
 
         # Set up SSL certificate and key BEFORE registering the listener,

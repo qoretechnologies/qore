@@ -68,9 +68,17 @@ public class HttpConnectionPollOperationBase inherits AbstractPollOperation<auto
             handler-pool dispatch the subclass performs (e.g. WebSocket frame
             processing); may be @ref nothing for poll operations that never
             dispatch user code
+
+        @throw PERMISSION-DENIED the controller or the target is an object of a class of code that may not control
+        threads, as their methods are called on other threads (see @ref sandbox_thread_callables); nothing is set
     */
     setCompletionContext(HttpAsyncSocketIoController controller, string uh, string state,
             *HttpAsyncTarget target) {
+        # the methods of both are called on the controller's threads
+        check_thread_callable(controller, "HttpConnectionPollOperationBase::setCompletionContext()");
+        if (target) {
+            check_thread_callable(target, "HttpConnectionPollOperationBase::setCompletionContext()");
+        }
         # The controller owns this operation for as long as the connection is registered, and
         # removes it on close, so this back-reference can never hold a collectable cycle: while
         # the controller is reachable, everything it registers is reachable with it.  A scan

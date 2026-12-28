@@ -1825,6 +1825,9 @@ nothing Http3ServerPollOperation::reloadCertificate(SSLCertificate[QoreSSLCertif
     accept-level completion gives the controller none; a caller's test of the target cannot exclude its deletion by
     another thread before this call, which raised an exception (qore#8067)
     @param owner the owner identifier
+
+    @throw PERMISSION-DENIED the controller or the target is an object of a class of code that may not control threads,
+    as their methods are called on other threads (see @ref sandbox_thread_callables); nothing is stored
 */
 nothing Http3ServerPollOperation::setCompletionContext(object controller, object listener,
         *object target, string owner) [flags=NAMED_ARGS] {
@@ -1835,6 +1838,13 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
     QoreValue ctrl_arg = args->retrieveEntry(0);
     QoreValue lsnr_arg = args->retrieveEntry(1);
     QoreValue tgt_arg = args->retrieveEntry(2);
+    // the methods of both are called on the controller's threads
+    if (qore_check_thread_callable(ctrl_arg, QDOM_THREAD_CONTROL, "Http3ServerPollOperation::setCompletionContext()",
+            xsink)
+            || qore_check_thread_callable(tgt_arg, QDOM_THREAD_CONTROL,
+                "Http3ServerPollOperation::setCompletionContext()", xsink)) {
+        return QoreValue();
+    }
     if (ctrl_arg.getType() == NT_OBJECT) {
         set_completion_controller(self, ctrl_arg, xsink);
         if (*xsink) {
@@ -1868,11 +1878,19 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
 /** @param controller the controller
     @param connection_unique_hash the connection unique hash
     @param state the connection state
+
+    @throw PERMISSION-DENIED the controller is an object of a class of code that may not control threads, as its
+    methods are called on other threads (see @ref sandbox_thread_callables); nothing is stored
 */
 nothing Http3ServerPollOperation::setConnectionCompletionContext(object controller,
         string connection_unique_hash, string state) [flags=NAMED_ARGS] {
     (void)controller;  // the controller is read from the argument list (ctrl_arg)
     QoreValue ctrl_arg = args->retrieveEntry(0);
+    // its methods are called on the controller's threads
+    if (qore_check_thread_callable(ctrl_arg, QDOM_THREAD_CONTROL,
+            "Http3ServerPollOperation::setConnectionCompletionContext()", xsink)) {
+        return QoreValue();
+    }
     if (ctrl_arg.getType() == NT_OBJECT) {
         set_completion_controller(self, ctrl_arg, xsink);
         if (*xsink) {
@@ -2018,15 +2036,23 @@ nothing Http3ServerPollOperation::registerStreamQueue(int session_id, int stream
 /** @param session_id the QUIC session ID
     @param stream_id the QUIC stream ID
     @param listener object with notifyIo() method
+
+    @throw PERMISSION-DENIED \a listener is an object of a class of code that may not control threads, as its
+    \c notifyIo() method is called on other threads (see @ref sandbox_thread_callables); it is not registered
 */
 nothing Http3ServerPollOperation::registerStreamListener(int session_id, int stream_id,
         object listener) [flags=NAMED_ARGS] {
     (void)listener;  // the listener is read from the argument list (listener_arg)
+    QoreValue listener_arg = args->retrieveEntry(2);
+    // notifyIo() is called on a controller worker
+    if (qore_check_thread_callable(listener_arg, QDOM_THREAD_CONTROL,
+            "Http3ServerPollOperation::registerStreamListener()", xsink)) {
+        return QoreValue();
+    }
     std::string skey = std::to_string((int64_t)session_id) + ":" + std::to_string((int64_t)stream_id);
     QoreObject* listener_obj = nullptr;
 
     // Store in internal_members
-    QoreValue listener_arg = args->retrieveEntry(2);
     // the old hash can have the last reference to an object that is replaced: it is released after the lock, as a
     // destructor can run any code (qore#9678)
     ValueHolder existing(xsink);
