@@ -91,11 +91,14 @@ sub store() {
         p.callFunction("store");
         assertEq(expected, p.callFunction("probe"), "the Program exists");
         foreach string place in (Places) {
+            # live-provider-optin: a variable of the test itself
             assertEq(NOTHING, getenv("DELETED_PROGRAM_BODY_" + place), place + ": the destructor has not run");
         }
         delete p;
         foreach string place in (Places) {
+            # live-provider-optin: a variable of the test itself
             assertEq(expected, getenv("DELETED_PROGRAM_BODY_" + place), place + ": the body of the destructor");
+            # live-provider-optin: a variable of the test itself
             assertEq(expected, getenv("DELETED_PROGRAM_DEFAULT_" + place), place + ": a default value of a method");
             unsetenv("DELETED_PROGRAM_BODY_" + place);
             unsetenv("DELETED_PROGRAM_DEFAULT_" + place);

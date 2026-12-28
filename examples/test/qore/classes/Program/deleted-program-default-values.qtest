@@ -116,6 +116,7 @@ code sub get_static_reference() {
 
     #! the default value that sets \a variable ran, in the Program \a p of the class
     private checkEvaluated(Program p, string variable, string label) {
+        # live-provider-optin: a variable of the test itself
         assertEq("1", getenv(variable), label + ": the default value has run");
         unsetenv(variable);
         assertTrue(p.callFunction("marked"), label + ": in the Program of the class");
@@ -123,6 +124,7 @@ code sub get_static_reference() {
 
     #! the default value that sets \a variable did not run, in whichever Program
     private checkNotEvaluated(string variable, string label) {
+        # live-provider-optin: a variable of the test itself
         assertEq(NOTHING, getenv(variable), label + ": no default value has run");
         unsetenv(variable);
     }
