@@ -9433,14 +9433,14 @@ public class AbstractHttpRequestHandler {
                             return makeResponse(413, "request body too large");
                         }
                     }
-                } else {
+                } else if (*code<Queue(*int)> open_body_queue = cx."header-info".open_body_queue) {
                     # HTTP/2: obtain the server-owned Queue via open_body_queue; the
                     # I/O thread pushes binary DATA chunks and a NOTHING sentinel
                     # at END_STREAM, or a hash with "err" and "desc" keys instead
                     # of the sentinel if the body exceeds the maximum size
                     # (HTTP-BODY-TOO-LARGE) or ends before END_STREAM
                     # (HTTP-BODY-INCOMPLETE).
-                    Queue body_queue = cx."header-info".open_body_queue();
+                    Queue body_queue = open_body_queue();
                     while (True) {
                         auto chunk;
                         try {

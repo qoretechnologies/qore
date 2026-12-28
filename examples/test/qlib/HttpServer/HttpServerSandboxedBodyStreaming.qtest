@@ -26,6 +26,8 @@ class Shared {
         static Queue<bool> host_watch_results();
         static Queue<string> sandbox_reg_errors();
         static Queue<hash<auto>> saved_closures();
+        static Queue<Queue> saved_unread_queues();
+        static Queue<code<Queue(*int)>> saved_unopened_openers();
         static Queue<string> stream_cancel_errors();
     }
 }
@@ -98,6 +100,28 @@ class BodyStreamingTestHandler inherits AbstractHttpRequestHandler {
                 # HTTP/3 body streaming from sandboxed tenant via Socket::readQuicStreamDataBlock()
                 string res = Shared::tenant.callFunction("read_h3_body", cx."header-info");
                 return makeResponse(200, res, ct);
+            }
+            case "/sandbox-open-slow": {
+                # S1: 8 MB body with slow sandboxed reader verifying the 64-chunk bound holds and all 8 MB arrive
+                string res = Shared::tenant.callFunction("read_slow_via_open_body_queue", cx."header-info");
+                return makeResponse(200, res, ct);
+            }
+            case "/unread-return": {
+                # M1: open server_body_queue and return 200 without draining it; cleanup_stream must end the queue
+                Queue q = cx."header-info".open_body_queue();
+                Shared::saved_unread_queues.push(q);
+                return makeResponse(200, "returned-unread", ct);
+            }
+            case "/unread-throw": {
+                # M1: open server_body_queue and throw without draining it; cleanup_stream must end the queue
+                Queue q = cx."header-info".open_body_queue();
+                Shared::saved_unread_queues.push(q);
+                throw "TEST-HANDLER-ERROR", "handler failed before reading body";
+            }
+            case "/unopened-post-end": {
+                # N3: save open_body_queue without calling it during the request
+                Shared::saved_unopened_openers.push(cx."header-info".open_body_queue);
+                return makeResponse(200, "unopened", ct);
             }
         }
         return makeResponse(404, "not found", ct);
@@ -197,6 +221,41 @@ class DirectSandboxTarget inherits HttpAsyncTarget {
     }
 }
 
+#! AsyncSocketIoController subclass that fails selected HttpServerResumeNotifierOp submissions
+#! to test failing first arming and failing re-arming recovery (hoppy M1)
+class FailingResumeSubmitController inherits AsyncSocketIoController {
+    private {
+        Mutex fm();
+        int resume_submit_count = 0;
+        hash<string, bool> fail_on;
+    }
+
+    constructor(list<int> fail_ordinals) : AsyncSocketIoController() {
+        foreach int n in (fail_ordinals) {
+            fail_on{string(n)} = True;
+        }
+    }
+
+    int getResumeSubmitCount() {
+        AutoLock al(fm);
+        return resume_submit_count;
+    }
+
+    *Queue<hash<SocketPollResultInfo>> submit(hash<SocketPollOperationInfo> info, *bool replace) {
+        if (info.owner && info.owner =~ /^http-server-resume:/) {
+            int n;
+            {
+                AutoLock al(fm);
+                n = ++resume_submit_count;
+            }
+            if (fail_on{string(n)}) {
+                throw "TEST-RESUME-ARM-FAIL", sprintf("injected resume notifier arm failure #%d", n);
+            }
+        }
+        return AsyncSocketIoController::submit(info, replace);
+    }
+}
+
 #! Verifies qore#9767:
 #! - Http2PollOperationBase::registerStreamQueue() and registerStreamFrameState() enforce QoreRegisteredStore
 #! - Sandboxed handlers of a registered HttpServer stream request bodies via server-owned bounded open_body_queue()
@@ -215,6 +274,8 @@ class HttpServerSandboxedBodyStreamingTest inherits QUnit::Test {
             \testRegisteredHttpServerH3SandboxedBodyStreaming());
         addTestCase("direct HttpAsyncTarget sandboxed first-resume preserves host provenance on registered controller",
             \testDirectTargetSandboxedResumePreservesProvenance());
+        addTestCase("server resume notifier recovers from failing first and second arming",
+            \testServerResumeNotifierRecovery());
         set_return_value(main());
     }
 
@@ -250,6 +311,31 @@ string sub read_via_open_body_queue(hash<auto> header_info) {
         total += chunk.size();
     }
     return sprintf('sandbox:%d:max=%d:same=%y:%s', total, q_max, same_q, errs.join(','));
+}
+
+string sub read_slow_via_open_body_queue(hash<auto> header_info) {
+    Queue q = header_info.open_body_queue();
+    # Wait until the bounded 64-chunk queue fills (8 MB is ~512 16 KB HTTP/2 DATA frames)
+    date deadline = now_us() + 10s;
+    Mutex wm();
+    Condition wc();
+    int peak = q.size();
+    while (peak < 64 && now_us() < deadline) {
+        {
+            AutoLock al(wm);
+            wc.wait(wm, 5ms);
+        }
+        peak = q.size();
+    }
+    int total = 0;
+    while (True) {
+        auto chunk = q.get(30s);
+        if (!(chunk instanceof binary)) {
+            break;
+        }
+        total += chunk.size();
+    }
+    return sprintf('slow:%d:peak=%d:max=%d', total, peak, q.max());
 }
 
 string sub try_register_own_queue(hash<auto> header_info) {
@@ -510,6 +596,45 @@ string sub call_reg_frame(auto op) {
         assertEq(200, r7.status_code, sprintf("sandboxed AbstractStreamRequest interactive read returned 200 (body=%y)", r7.body));
         assertEq(sprintf("interactive:%d", payload4.size()), r7.body,
             "sandboxed AbstractStreamRequest interactive path read full 16 KB body");
+
+        # 9. S1: 8 MB body fills the 64-chunk queue with a slow sandboxed reader, then all 8 MB arrive
+        binary big_payload = binary(strmul("b", 8 * 1024 * 1024));
+        hash<auto> r_big = mgr.request(url, "POST", "/sandbox-open-slow",
+            {"Content-Type": "application/octet-stream"}, big_payload);
+        assertEq(200, r_big.status_code, sprintf("8 MB slow sandboxed read returned 200 (body=%y)", r_big.body));
+        assertEq(sprintf("slow:%d:peak=64:max=64", big_payload.size()), r_big.body,
+            "8 MB body filled the 64-chunk bounded queue and delivered all 8 MB");
+
+        # 10. M1a: handler opens open_body_queue() and returns without draining an 8 MB body:
+        #     cleanup_stream must end server_body_queue with HTTP2-REQUEST-ENDED (not leave buffered data alive)
+        hash<auto> r8 = mgr.request(url, "POST", "/unread-return",
+            {"Content-Type": "application/octet-stream"}, big_payload);
+        assertEq(200, r8.status_code, "unread-return 8 MB handler returned 200");
+        Queue unread_q1 = Shared::saved_unread_queues.get(HangGuard);
+        assertThrows("HTTP2-REQUEST-ENDED", sub () {
+            unread_q1.get(HangGuard);
+        }, NOTHING, "unread server_body_queue ended with HTTP2-REQUEST-ENDED after normal handler return (M1)");
+
+        # 11. M1b: handler opens open_body_queue() and throws an exception without draining the body:
+        #     cleanup_stream must still end server_body_queue with HTTP2-REQUEST-ENDED
+        binary large_unread = binary(strmul("u", 256 * 1024));
+        hash<auto> r9 = mgr.request(url, "POST", "/unread-throw",
+            {"Content-Type": "application/octet-stream"}, large_unread);
+        assertEq(500, r9.status_code, "unread-throw handler returned 500");
+        Queue unread_q2 = Shared::saved_unread_queues.get(HangGuard);
+        assertThrows("HTTP2-REQUEST-ENDED", sub () {
+            unread_q2.get(HangGuard);
+        }, NOTHING, "unread server_body_queue ended with HTTP2-REQUEST-ENDED after handler exception (M1)");
+
+        # 12. N3: FIRST call to open_body_queue() after the request has already ended returns an ended Queue
+        hash<auto> r10 = mgr.request(url, "POST", "/unopened-post-end",
+            {"Content-Type": "application/octet-stream"}, binary("unused-body"));
+        assertEq(200, r10.status_code, "unopened-post-end handler returned 200");
+        code<Queue(*int)> unopened_open = Shared::saved_unopened_openers.get(HangGuard);
+        Queue post_end_q = unopened_open();
+        assertThrows("HTTP2-REQUEST-ENDED", sub () {
+            post_end_q.get(HangGuard);
+        }, NOTHING, "first open_body_queue() call after request end yields ended Queue (N3)");
     }
 
     testRegisteredHttpServerH3SandboxedBodyStreaming() {
@@ -604,5 +729,71 @@ string sub call_reg_frame(auto op) {
         assertEq("host-ok", r2.body, "direct target host watch response body matches");
         assertTrue(Shared::host_watch_results.get(HangGuard),
             "direct target host watch_response_send ran after sandboxed first-resume");
+    }
+
+    testServerResumeNotifierRecovery() {
+        Shared::tenant = makeTenantProgram();
+
+        # Fail #1 (initial ensureServerResumeNotifier on request 1) AND #3 (re-arm in drainServerResumes after
+        # request 2); #2 (request 2 initial arm) and #4 (request 3 recovery arm) succeed
+        FailingResumeSubmitController io_ctrl((1, 3));
+        HttpAsyncSocketIoController ctrl(io_ctrl);
+        on_exit ctrl.stop();
+        on_exit io_ctrl.stopClear();
+
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        DirectSandboxTarget target();
+        ctrl.addListener(listener, target, True, TestCertificates::CertPem, TestCertificates::KeyPem,
+            HttpVersionMode::Auto);
+        SandboxManager::checkProcessWideRegistrationOf("test-ctrl-recovery-9767", ctrl);
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        binary payload = binary(strmul("r", 32 * 1024));
+
+        # Request 1: host-handled /host-watch with body — arm #1 fails, must NOT fail request 1 or wedge notifier
+        {
+            HttpClientIo::HttpClientConnectionManager mgr1(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr1.closeAll();
+            hash<auto> r1 = mgr1.request(url, "POST", "/host-watch",
+                {"Content-Type": "application/octet-stream"}, payload);
+            assertEq(200, r1.status_code, "request 1 succeeded despite failing first notifier arming");
+            assertTrue(Shared::host_watch_results.get(HangGuard), "request 1 host watch callback ran");
+        }
+
+        # Request 2: sandboxed /sandbox-resume — arm #2 succeeds, drain runs, re-arm #3 fails and clears notifier
+        {
+            HttpClientIo::HttpClientConnectionManager mgr2(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr2.closeAll();
+            hash<auto> r2 = mgr2.request(url, "POST", "/sandbox-resume",
+                {"Content-Type": "application/octet-stream"}, payload);
+            assertEq(200, r2.status_code, sprintf("request 2 sandboxed resume succeeded (body=%y)", r2.body));
+            assertTrue(r2.body =~ /^sandbox:32768:max=64:same=True:/, "request 2 received full 32 KB body");
+        }
+
+        # Request 3 on a fresh connection: notifier was cleared on failed re-arm #3, so arm #4 succeeds and serves
+        {
+            HttpClientIo::HttpClientConnectionManager mgr3(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr3.closeAll();
+            hash<auto> r3 = mgr3.request(url, "POST", "/sandbox-resume",
+                {"Content-Type": "application/octet-stream"}, payload);
+            assertEq(200, r3.status_code, sprintf("request 3 recovered after failing re-arm (body=%y)", r3.body));
+            assertTrue(r3.body =~ /^sandbox:32768:max=64:same=True:/, "request 3 received full 32 KB body");
+        }
+        assertTrue(io_ctrl.getResumeSubmitCount() >= 4,
+            sprintf("notifier attempted at least 4 submissions including both failures (actual=%d)",
+                io_ctrl.getResumeSubmitCount()));
     }
 }

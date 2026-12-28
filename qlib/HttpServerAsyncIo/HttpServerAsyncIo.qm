@@ -256,11 +256,11 @@ module HttpServerAsyncIo {
     @section httpserverasyncio_relnotes Release Notes
 
     @subsection httpserverasyncio_v1_18 Version 1.18
-    - added \c open_body_queue and \c cancel_body_queue to HTTP/2 \c header_info (with server-controlled queue bound
+    - added \c open_body_queue and \c cancel_body_queue to HTTP/2 \c header_info (with controller option
       \c max_body_queue_size, default 64) so handlers (including sandboxed handlers of a registered server) can obtain
-      and cancel a server-owned bounded @ref Qore::Thread::Queue "Queue" for streaming request bodies, and ensured
-      resuming multiplexed reading runs with the server's own authority so a sandboxed handler does not resubmit the
-      connection operation under its own sandbox
+      and cancel a server-owned bounded @ref Qore::Thread::Queue "Queue" for streaming request bodies, ended with
+      \c HTTP2-REQUEST-ENDED when the request ends, and ensured resuming multiplexed reading runs with the server's own
+      authority so a sandboxed handler does not resubmit the connection operation under its own sandbox
       (<a href="https://github.com/qoretechnologies/qore/issues/9767">issue 9767</a>)
 
     @subsection httpserverasyncio_v1_17 Version 1.17
@@ -558,14 +558,18 @@ public namespace HttpServerAsyncIo {
         - \c open_body_queue: only present in \c body_streaming mode — a closure \c code<Queue(*int)> that returns a
           server-owned @ref Qore::Thread::Queue "Queue" registered on the stream and resumes reading with the server's
           own authority (works for sandboxed handlers of a registered server; qore#9767).  For sandboxed callers,
-          \c max_size is ignored and the server's pre-created bounded Queue (\c max_body_queue_size, default 64 chunks)
-          is returned so HTTP/2 stream flow-control backpressure bounds memory without blocking the I/O thread even
-          when \c max_request_body_size is 0; trusted callers may pass a custom \c max_size.  Repeated calls for the
-          same request return the same Queue
+          \c max_size is ignored and the controller's pre-created bounded Queue (\c max_body_queue_size, default 64
+          chunks) is returned so HTTP/2 stream flow-control backpressure bounds memory without blocking the I/O thread
+          even when \c max_request_body_size is 0; repeated calls for the same request return the same Queue.  Trusted
+          callers using the default bound likewise receive the same server-owned Queue on repeated calls, while passing
+          a custom \c max_size different from \c max_body_queue_size creates and registers a new Queue on each call.
+          The server-owned Queue is ended with \c HTTP2-REQUEST-ENDED when the request ends, so callers must not
+          continue reading it after the handler returns
         - \c cancel_body_queue: only present in \c body_streaming mode — a closure \c code<nothing(string, string)>
           that ends this request's server-owned body Queue with the given error and description using the server's own
           authority, allowing sandboxed handlers to cancel an in-flight body read without calling \c Queue::setError()
-          directly on a registered Queue (qore#9767)
+          directly on a registered Queue (qore#9767); it has no effect on a Queue registered directly via
+          \c register_body_queue
         - \c register_body_queue: only present in \c body_streaming mode — a closure that takes an
           unlimited @ref Qore::Thread::Queue "Queue" and connects it to the I/O thread's stream reader; the
           I/O thread pushes one binary value per inbound DATA chunk, and ends the body with either
