@@ -35,6 +35,8 @@
 #include "qore_logger.h"
 #include "QoreLoggerEvent.h"
 
+#include <atomic>
+
 class QoreLoggerStoreMark;
 class QoreLoggerAppenderQueue;
 
