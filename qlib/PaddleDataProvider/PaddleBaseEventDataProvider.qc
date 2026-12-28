@@ -134,6 +134,7 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
+            "signature_headers": (SignatureHeader,),
         });
         # if Paddle will not accept the destination, give the local URL back rather than leaving one
         # allocated that nothing will ever post to
@@ -301,8 +302,8 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
         *string timestamp = parts{SignatureTimestampKey}[0];
         *list<string> signatures = parts{SignatureSchemeKey};
         if (!timestamp.val() || !signatures) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no %y and %y values: %y",
-                self.className(), SignatureHeader, SignatureTimestampKey, SignatureSchemeKey, sig_header);
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no %y and %y values",
+                self.className(), SignatureHeader, SignatureTimestampKey, SignatureSchemeKey);
             return;
         }
 

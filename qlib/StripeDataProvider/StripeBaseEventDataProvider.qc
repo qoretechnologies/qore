@@ -117,6 +117,7 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
+            "signature_headers": (SignatureHeader,),
         });
         registerStripeEndpoint(webhook_info.url);
         log(LoggerLevel::INFO, "%s: webhook endpoint created at %y for Stripe event %y", self.className(),
@@ -274,8 +275,8 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
         *string timestamp = parts{SignatureTimestampKey}[0];
         *list<string> signatures = parts{SignatureSchemeKey};
         if (!timestamp.val() || !signatures) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no %y and %y values: %y",
-                self.className(), SignatureHeader, SignatureTimestampKey, SignatureSchemeKey, sig_header);
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no %y and %y values",
+                self.className(), SignatureHeader, SignatureTimestampKey, SignatureSchemeKey);
             return;
         }
 

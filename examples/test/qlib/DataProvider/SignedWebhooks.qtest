@@ -1,0 +1,303 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires StripeRestClient
+%requires PaddleRestClient
+%requires GitHubRestClient
+%requires StripeDataProvider
+%requires PaddleDataProvider
+%requires GitHubDataProvider
+%requires EasyPostDataProvider
+%requires Logger
+%requires json
+
+%exec-class SignedWebhooksTest
+
+#! The secret that each service returns for its webhook, where the service makes it
+const Secret = "test-signing-secret";
+
+#! The answer of a service to a request
+hash<RestClient::RestResponseInfo> sub answer(hash<auto> body) {
+    return <RestClient::RestResponseInfo>{"body": body};
+}
+
+class FakeStripeClient inherits StripeRestClient::StripeRestClientIo {
+    constructor() : StripeRestClientIo({"api_key": "sk_test_fake"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        return answer({"id": "we_1", "secret": Secret});
+    }
+
+    hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+        return answer({"id": "we_1"});
+    }
+}
+
+class FakePaddleClient inherits PaddleRestClient::PaddleRestClientIo {
+    constructor() : PaddleRestClientIo({"api_key": "pdl_sdbx_fake"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        return answer({"data": {"id": "ntfset_1", "endpoint_secret_key": Secret}});
+    }
+
+    hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+        return answer({});
+    }
+}
+
+class FakeGitHubClient inherits GitHubRestClient::GitHubRestClientIo {
+    public {
+        #! the secret that the module gave GitHub
+        string secret;
+    }
+
+    constructor() : GitHubRestClientIo({"token": "fake"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        secret = body.config.secret;
+        return answer({"id": 42});
+    }
+
+    hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+        return answer({});
+    }
+}
+
+class FakeEasyPostClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the secret that the module gave EasyPost
+        string secret;
+    }
+
+    constructor() : RestClientIo({"url": "https://api.example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (*string sent = (body.webhook ?? body).webhook_secret) {
+            secret = sent;
+        }
+        return answer({"id": "hook_1"});
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        return restDoRequest("POST", path, body, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+        return restDoRequest("DELETE", path, body, hdr);
+    }
+}
+
+#! Counts the events of a trigger
+class EventCounter inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string id, hash<auto> data_) {
+        events += data_;
+    }
+}
+
+#! Keeps all that is logged
+class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("memory", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            text += params.toString();
+        }
+    }
+}
+
+#! One trigger with a signed webhook, and what its service sends
+class SignedTrigger {
+    public {
+        string app;
+        AbstractDataProvider provider;
+        EventCounter observer();
+        MemoryAppender log();
+        #! the headers that the callback must ask for
+        list<string> headers;
+        string body;
+    }
+
+    private {
+        object client;
+    }
+
+    constructor(string app) {
+        self.app = app;
+        switch (app) {
+            case "Stripe":
+                client = new FakeStripeClient();
+                provider = new StripeDataProvider::StripeChargeSucceededEventDataProvider(client);
+                headers = ("stripe-signature",);
+                # the bytes of the service are not those that make_json() writes
+                body = "{ \"id\": \"evt_1\",\n  \"type\": \"charge.succeeded\", "
+                    "\"data\": {\"object\": {\"id\": \"ch_\\u00e4\"}} }";
+                break;
+            case "Paddle":
+                client = new FakePaddleClient();
+                provider = new PaddleDataProvider::PaddleTransactionCompletedEventDataProvider(client);
+                headers = ("paddle-signature",);
+                body = "{ \"event_id\": \"evt_1\",\n  \"event_type\": \"transaction.completed\", "
+                    "\"data\": {\"id\": \"txn_1\"} }";
+                break;
+            case "GitHub":
+                client = new FakeGitHubClient();
+                provider = new GitHubDataProvider::GitHubNewIssueDataProvider(client, {"owner": "o", "repo": "r"});
+                headers = ("x-github-event", "x-hub-signature-256");
+                body = "{ \"action\": \"opened\",\n  \"issue\": {\"number\": 7, \"title\": \"x\"} }";
+                break;
+            case "EasyPost":
+                client = new FakeEasyPostClient();
+                provider = new EasyPostDataProvider::EasyPostWatchTrackerCreatedEventDataProvider(client);
+                headers = ("x-hmac-signature",);
+                body = "{ \"id\": \"evt_1\",\n  \"description\": \"tracker.created\", "
+                    "\"result\": {\"id\": \"trk_1\"} }";
+                break;
+        }
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(log);
+        provider.setLogger(logger);
+        provider.registerObserver(observer);
+    }
+
+    #! Returns the headers of a delivery, written as the service writes them
+    hash<string, string> sign(string signed_body) {
+        int now = clock_getmillis() / 1000;
+        switch (app) {
+            case "Stripe":
+                return {
+                    "Stripe-Signature": sprintf("t=%d,v1=%s", now,
+                        WebhookSignature::sign(Secret, sprintf("%d.%s", now, signed_body))),
+                };
+            case "Paddle":
+                return {
+                    "Paddle-Signature": sprintf("ts=%d;h1=%s", now,
+                        WebhookSignature::sign(Secret, sprintf("%d:%s", now, signed_body))),
+                };
+            case "GitHub":
+                return {
+                    "X-GitHub-Event": "issues",
+                    "X-Hub-Signature-256": "sha256=" + WebhookSignature::sign(client.secret, signed_body),
+                };
+        }
+        return {
+            "X-Hmac-Signature": "hmac-sha256-hex=" + WebhookSignature::sign(client.secret, signed_body),
+        };
+    }
+}
+
+#! Triggers whose service signs its deliveries get what they need to verify them
+class SignedWebhooksTest inherits QUnit::Test {
+    private {
+        const Apps = ("Stripe", "Paddle", "GitHub", "EasyPost");
+
+        #! What the module asked the infrastructure for
+        *hash<auto> config;
+    }
+
+    constructor() : Test("SignedWebhooks test", "1.0") {
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            config = asked;
+            return {"url": "https://hooks.example.invalid/1", "ctx": 1};
+        }, sub (hash<auto> info) {
+            remove config;
+        });
+        foreach string app in (Apps) {
+            addTestCase(app + ": a signed delivery is an event", \signedTest(), (app,));
+            addTestCase(app + ": a delivery that is not signed by the service is refused", \refusedTest(), (app,));
+            addTestCase(app + ": the parsed body alone is refused", \parsedTest(), (app,));
+        }
+        set_return_value(main());
+    }
+
+    #! Delivers a request as an infrastructure does that knows the key, or as one that does not
+    private deliver(data body, hash<string, string> request_headers, bool knows_key = True) {
+        *hash<string, bool> asked = map {$1.lwr(): True}, config.signature_headers;
+        if (!knows_key || !asked) {
+            config.callback(parse_json(body.toString()));
+            return;
+        }
+        hash<string, string> hdr = map {$1.key.lwr(): $1.value}, request_headers.pairIterator(), asked{$1.key.lwr()};
+        config.callback({"hdr": hdr, "body": body});
+    }
+
+    signedTest(string app) {
+        SignedTrigger trigger(app);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        assertEq(trigger.headers, sort(map $1.lwr(), config.signature_headers));
+        # nothing that logs somebody in is asked for
+        assertNothing(config.auth);
+
+        hash<string, string> hdr = trigger.sign(trigger.body) + {
+            "Authorization": "Bearer other-secret",
+            "Content-Type": "application/json",
+        };
+        deliver(trigger.body, hdr);
+        assertEq(1, trigger.observer.events.size(), "a text; " + trigger.log.text);
+        deliver(binary(trigger.body), hdr);
+        assertEq(2, trigger.observer.events.size(), "bytes; " + trigger.log.text);
+        assertEq(trigger.observer.events[0], trigger.observer.events[1]);
+    }
+
+    refusedTest(string app) {
+        SignedTrigger trigger(app);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        hash<string, string> hdr = trigger.sign(trigger.body);
+        string name = (keys hdr).last();
+        # the same content in other bytes
+        deliver(make_json(parse_json(trigger.body)), hdr);
+        # no signature, and one that is none
+        deliver(trigger.body, hdr - name);
+        deliver(trigger.body, hdr + {name: "no-signature-9417"});
+        deliver(trigger.body, hdr + {name: hdr{name} + "0"});
+        # one of another body
+        deliver(trigger.body, trigger.sign(trigger.body + " "));
+        assertEq((), trigger.observer.events);
+
+        # each refusal is in the log, without the signature
+        assertEq(5, (trigger.log.text =~ x/(dropping a delivery|missing HMAC|signature mismatch)/g).size(),
+            trigger.log.text);
+        string digest = hdr{name} =~ x/([0-9a-f]{64})/[0];
+        assertEq(-1, trigger.log.text.find(digest));
+        assertEq(-1, trigger.log.text.find("no-signature-9417"));
+        assertEq(-1, trigger.log.text.find("evt_1"));
+
+        # the right one is taken after that
+        deliver(trigger.body, hdr);
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    parsedTest(string app) {
+        SignedTrigger trigger(app);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        deliver(trigger.body, trigger.sign(trigger.body), False);
+        assertEq((), trigger.observer.events);
+        assertRegex("raw body is not available", trigger.log.text);
+    }
+}

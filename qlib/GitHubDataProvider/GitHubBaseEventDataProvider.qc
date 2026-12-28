@@ -227,6 +227,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
+            "signature_headers": (SignatureHeader, EventHeader),
         });
         try {
             registerGitHubHook(webhook_info.url);
@@ -373,8 +374,8 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
             return;
         }
         if (sig.find(SignaturePrefix) != 0) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header is not an %s digest: %y",
-                self.className(), SignatureHeader, SignaturePrefix, sig);
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header is not an %s digest",
+                self.className(), SignatureHeader, SignaturePrefix);
             return;
         }
 
