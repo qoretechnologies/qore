@@ -649,6 +649,7 @@ printf("Sent: %s\n", result.id);
       a provider that its sandbox created
     - a trigger that stops removes only its own address from the webhook of the domain; the addresses of other triggers
       and systems for the same event were removed too
+    - the debugging messages of requests give the names of the values in the body, and not the values
 
     @subsection mailgundataproviderv1_6 MailgunDataProvider v1.6
     - a provider created from the \c mailgunrestclient or \c mailgunrestclient_options option takes the API key and the

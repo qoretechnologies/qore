@@ -228,6 +228,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         addTestCase("a running trigger and a changed connection", \changedConnectionTests());
         addTestCase("a trigger stops after a change of the connection", \stopAfterChangeTests());
         addTestCase("webhook signing keys from code", \signingKeyFromCodeTests());
+        addTestCase("debugging messages of requests", \debugMessageTests());
 
         # Integration tests (require MAILGUN_API_KEY environment variable or -k option)
         addTestCase("integration tests", \integrationTests());
@@ -1049,6 +1050,62 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         cast<DelayedObservable>(source).stopEvents();
         assertRegex("error deleting Mailgun webhook", join("\n", appender.messages));
         assertNRegex("hooks\\.example\\.invalid(/|%2F)", join("\n", appender.messages));
+    }
+
+    #! The debugging messages of a request give the names of the values in its body, and not the values
+    debugMessageTests() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+        MailgunDataProvider::MailgunDataProvider provider(new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "url": "http://127.0.0.1:" + port,
+        }));
+        CapturingAppender appender();
+        Logger debug_logger("test", LoggerLevel::getLevelDebug());
+        debug_logger.addAppender(appender);
+        # the messages are only there if the code runs with debugging
+        bool debugging = False;
+        @debug(debugging = True);
+
+        # a trigger registers its address
+        {
+            webhooks = ();
+            DataProviderDataContextHelper dch({"api_domain": "mg.example.com"});
+            AbstractDataProvider source = provider.getChildProviderPath(getTriggers()[0].path);
+            source.setLogger(debug_logger);
+            cast<Observable>(source).registerObserver(new TestObserver());
+            cast<DelayedObservable>(source).observersReady();
+            cast<DelayedObservable>(source).stopEvents();
+        }
+        string messages = join("\n", appender.messages);
+        assertRegex("url=https", handler.requests[0].body);
+        assertEq(debugging, messages =~ /doPostFormEncoded: POST/, messages);
+        # the address is only there in its masked form
+        assertNRegex("hooks\\.example\\.invalid(/(?!<masked>)|%2F)", messages);
+
+        # each kind of request with a body
+        provider.setLogger(debug_logger);
+        hash<auto> body = {"subject": "made up subject", "url": "https://hooks.example.invalid/made-up"};
+        hash<string, code> requests = {
+            "doPost": hash<auto> sub () { return provider.doPost("v3/test", body); },
+            "doPostFormEncoded": hash<auto> sub () { return provider.doPostFormEncoded("v3/test", body); },
+            "doPostMultipart": hash<auto> sub () { return provider.doPostMultipart("v3/test", body); },
+            "doPut": hash<auto> sub () { return provider.doPut("v3/test", body); },
+        };
+        foreach hash<auto> i in (requests.pairIterator()) {
+            appender.messages = ();
+            int before = handler.requests.size();
+            call_function(i.value);
+            assertEq(before + 1, handler.requests.size(), i.key);
+            messages = join("\n", appender.messages);
+            assertEq(debugging, messages.contains(i.key + ": P") && messages =~ /with values: .*"subject".*"url"/,
+                i.key + ": " + messages);
+            assertNRegex("made.up|hooks", messages, i.key);
+        }
     }
 
     #! Returns a connection to the server of the tests
