@@ -40,7 +40,7 @@ module GoogleDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Google Drive";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -674,6 +674,13 @@ module GoogleDriveDataProvider {
     the caller: \c upload-file, \c create-text-file, and \c replace-file choose the transfer method from the
     size of the content.
 
+    Since version 1.6, after HTTP 429, a 5xx response or a lost reply, the upload waits and asks Drive how many
+    bytes it has before sending more data.  The first two waits without progress are two and four transport retry
+    units (seconds by default).  A \c Retry-After delay in seconds or an HTTP date takes precedence.  If that wait
+    exceeds five minutes, the upload fails with \c GOOGLE-DRIVE-ERROR instead of retrying early.
+    The third failure without progress ends the upload.  A stream can resume
+    within the buffered chunk.  If the session has expired or Drive needs earlier bytes, restart the upload.
+
     @section googledrivedataprovider_filelocations Native File Locations
 
     A Drive connection transfers files natively for \c "conn://" file locations, through
@@ -688,6 +695,9 @@ module GoogleDriveDataProvider {
     its own and needs the \c export_mime_type option to be read at all.
 
     @section googledrivedataprovider_relnotes Release Notes
+
+    @subsection googledrivedataprovider_v1_6 GoogleDriveDataProvider v1.6
+    - @ref googledrivedataprovider_upload "resumable uploads" recover after a temporary error or a lost reply
 
     @subsection googledrivedataprovider_v1_5 GoogleDriveDataProvider v1.5
     - a file of more than one chunk is uploaded with a resumable upload: a \c 308 answer to a chunk is not taken for a
