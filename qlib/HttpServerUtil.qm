@@ -8330,6 +8330,120 @@ hashdecl HttpAuthenticatorTrustInfo {
     int epoch;
 }
 
+#! The record of whose code serves the request of a handler, for the thread of a persistent session
+/** Not public: only AbstractHttpRequestHandler::runRecorded() makes one, for the time of one call, and gives it to
+    nobody.  The owners are named by marks: the ID of the restricted %Program of an object, or \c "host" for all code
+    that is not restricted; the owner of the handler itself has no mark.
+
+    An opening request notes the owners of the objects that serve it; a request on the thread of a session notes
+    nothing, as its objects must be those of the session's key.
+*/
+class HttpSessionCodeRecord {
+    private:internal {
+        #! the handler whose request this is
+        AbstractHttpRequestHandler handler;
+        #! the owners of the session on whose thread the request runs; no value for a request without a session
+        *hash<string, bool> owners;
+        #! True for a request on the thread of a session
+        bool in_session;
+        #! the owners of the objects that serve the opening request
+        hash<string, bool> noted = {};
+        #! True once a method of an object was about to be called: the objects of the request are chosen then
+        bool method_called = False;
+        #! True if it cannot be decided whose code opened the session
+        bool undecided = False;
+    }
+
+    constructor(AbstractHttpRequestHandler handler, *string key) {
+        self.handler = handler;
+        in_session = exists key;
+        if (key.val()) {
+            owners = map {$1: True}, key.split(",");
+        }
+    }
+
+    #! returns @ref True if the objects can serve the request; see AbstractHttpRequestHandler::allowSessionCode()
+    bool allow(object handler, list<auto> objects, bool method) {
+        if (handler !== self.handler) {
+            return True;
+        }
+        hash<string, bool> marks;
+        try {
+            marks = HttpSessionCodeRecord::getMarks(handler, objects);
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed: the request is refused, or gets no persistence
+            undecided = True;
+            return !in_session;
+        }
+        if (in_session) {
+            foreach string mark in (keys marks) {
+                if (!owners{mark}) {
+                    return False;
+                }
+            }
+            # a method is called for the owners of the session only, never for a part of them
+            return !method || marks.size() == owners.size();
+        }
+        foreach string mark in (keys marks) {
+            if (!noted{mark}) {
+                # code that a method calls does not make its owner an owner of the session
+                if (method_called) {
+                    undecided = True;
+                }
+                noted{mark} = True;
+            }
+        }
+        if (method) {
+            method_called = True;
+        }
+        return True;
+    }
+
+    #! returns the key of the owners that opened the session; nothing if it cannot be decided, or in a session
+    *string getKey() {
+        if (!in_session && !undecided) {
+            return HttpSessionCodeRecord::makeKey(noted);
+        }
+    }
+
+    #! returns the marks of the owners of the objects other than the owner of the handler
+    /** @throw HTTP-SERVER-ERROR the %Program of an object or of the handler is not known
+    */
+    static hash<string, bool> getMarks(object handler, list<auto> objects) {
+        hash<string, bool> rv = {};
+        string own = HttpSessionCodeRecord::getOwner(handler);
+        foreach auto obj in (objects) {
+            string mark = HttpSessionCodeRecord::getOwner(obj);
+            if (mark != own) {
+                rv{mark} = True;
+            }
+        }
+        return rv;
+    }
+
+    #! returns the key for the marks: equal keys have the same owners
+    static string makeKey(hash<string, bool> marks) {
+        return (foldl $1 + "," + $2, sort(keys marks)) ?? "";
+    }
+
+    #! returns the mark of the owner of an object
+    private:internal static string getOwner(object obj) {
+        if (!SandboxManager::isFromRestrictedProgram(obj)) {
+            return "host";
+        }
+        *int id = SandboxManager::getSandboxedProgramId(obj);
+        if (!exists id) {
+            throw "HTTP-SERVER-ERROR", sprintf("the restricted Program of the object of class %y is not known",
+                get_class_name(obj));
+        }
+        return id.toString();
+    }
+}
+
+#! The record of the request that is served on the thread (see AbstractHttpRequestHandler::runRecorded())
+/** Not public: only runRecorded() sets it, and removes it on every exit */
+thread_local *HttpSessionCodeRecord http_session_code_record;
+
 #! The authenticators that the requests being served on the thread started with, the innermost last
 /** Not public: only HttpRequestAuthScope changes it; see there */
 thread_local *list<hash<auto>> http_request_auths;
@@ -9574,28 +9688,102 @@ public class AbstractHttpRequestHandler {
         return False;
     }
 
-    #! Returns a key for the restricted code of other objects that serves a request, for the thread of a session
+    #! Returns @ref True if a request is served by the code of the owners that a persistent session belongs to
     /** A handler that runs the code of other objects (see setHostsCode()) can serve the requests of one connection with
         the code of different owners.  The thread of a persistent session, with its thread resources (such as an open
-        transaction) and its thread-local data, is that of the code that opened the session, so the server compares the
-        key of each request that is routed to the session's handler with the key of the request that opened it: a
-        request with another key is served on a thread of its own, as a request for another handler is (see
-        setPersistent()).
+        transaction) and its thread-local data, is that of the code that opened the session.  The server records whose
+        code serves the request that opens a session (see runRecorded()), and asks this method:
+        - before each later request that is routed to the session's handler: if the owners are not the same, the
+          request is served on a thread of its own, as a request for another handler is (see setPersistent())
+        - after a request that sets persistence: if the record and the path of the request do not name the same owners,
+          the persistence is not granted
 
-        The key names the restricted Programs (see
+        The owners are the restricted Programs (see
         @ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()") of the objects
-        that serve the request; other code has no part in it.  The method must run no code of these objects.  This
-        method returns an empty string: the handler serves every request with its own code.
+        that serve the request, other than that of the handler itself.  This method returns @ref True: the handler
+        serves every request with its own code.  @ref RestHandler::RestHandler "RestHandler" decides it from the REST
+        classes registered on the path of the request, without running any code of these classes.
 
-        @param cx the context of the request, with its \c raw_path and \c root_path
+        The path is that of the request as the client sent it: a request that a preprocessRequest() method sends to the
+        code of another owner by changing the path in the context is refused on the thread of a session, and its
+        persistence is not granted.
 
-        @return the key; an empty string if no restricted code of another object serves the request
+        @param cx the context of the request, with its \c raw_path and \c root_path; without the credentials of the
+        request if the code of the handler is restricted (see handlerCodeIsRestricted())
+        @param key the key of the owners of the session
 
-        @throw any exception means that it cannot be decided whose code serves the request, which is then not run on
-        the thread of the session
+        @return @ref True if the owners of the code that serves the request are exactly those of the key
+
+        @throw any exception means that it cannot be decided whose code serves the request: it is then not run on the
+        thread of the session, and persistence that it sets is not granted (see setPersistent())
+
+        @since HttpServerUtil 1.22
     */
-    string getSessionCodeKey(hash<auto> cx) {
-        return "";
+    bool isSessionCode(hash<auto> cx, string key) {
+        return True;
+    }
+
+    #! Internal: calls the handler for a request with a record of whose code serves it
+    /** @internal
+        For the dispatch of the HTTP server: the record exists only during this call, on this thread, and no code gets
+        it (see allowSessionCode()).  If a request with a record is served on the thread already, the call is a part of
+        that request: it gets no record of its own, and there is no key.
+
+        @param handler the handler of the request
+        @param key the key of the owners of the session on whose thread the request runs; no value for a request
+        without a session
+        @param listener the listener object for the handler
+        @param s the socket for the handler
+        @param cx the context of the request
+        @param hdr the header of the request
+        @param body the message body, if any
+
+        @return a hash with \c response: the return value of the handler's handleRequest() method, and \c key: the
+        key of the owners of the code that served the request, if it could be decided; no value for a request of a session
+
+        @since HttpServerUtil 1.22
+    */
+    static hash<auto> runRecorded(AbstractHttpRequestHandler handler, *string key, HttpListenerInterface listener,
+            Socket s, hash<auto> cx, hash<auto> hdr, *data body) {
+        if (http_session_code_record) {
+            return {"response": handler.handleRequest(listener, s, cx, hdr, body)};
+        }
+        HttpSessionCodeRecord record(handler, key);
+        http_session_code_record = record;
+        on_exit http_session_code_record = NOTHING;
+        auto response = handler.handleRequest(listener, s, cx, hdr, body);
+        return {
+            "response": response,
+            "key": record.getKey(),
+        };
+    }
+
+    #! Internal: returns @ref True if objects can serve the request of a handler on this thread
+    /** @internal
+        For the code of a handler that hands its requests to other objects: called before any code of an object runs,
+        and again before a method of the last one is called.  On the thread of a persistent session, only the objects of
+        the owners of the session can serve a request; the owners of the objects that serve a request without a session
+        are recorded for the session that it can open.  A caller can only add owners, and with that lose the
+        persistence of the request that is being served.
+
+        @param handler the handler of the request
+        @param objects the objects chosen for the request until now
+        @param method @ref True if a method of the last object is called next
+
+        @return @ref False if the request must be refused; @ref True also if there is no record of a request of the
+        handler on this thread
+
+        @since HttpServerUtil 1.22
+    */
+    static bool allowSessionCode(object handler, list<auto> objects, bool method = False) {
+        return http_session_code_record ? http_session_code_record.allow(handler, objects, method) : True;
+    }
+
+    #! Returns @ref True if the owners of the objects, other than that of the handler, are exactly those of the key
+    /** @throw HTTP-SERVER-ERROR the %Program of an object or of the handler is not known
+    */
+    private static bool sessionCodeMatches(object handler, list<auto> objects, string key) {
+        return HttpSessionCodeRecord::makeKey(HttpSessionCodeRecord::getMarks(handler, objects)) == key;
     }
 
     #! Sets or clears persistent mode for the current connection
@@ -9623,17 +9811,23 @@ public class AbstractHttpRequestHandler {
         @par Requests for the Code of Other Owners
         A handler that runs the code of other objects, such as a @ref RestHandler::RestHandler "RestHandler" with the
         REST classes of several services, serves a request with restricted code of another owner than that of the
-        request that opened the session on a thread of its own, too (see getSessionCodeKey()); the session continues.
+        request that opened the session on a thread of its own, too (see isSessionCode()); the session continues.
         The persistence that is set in such a request is not granted, also when the handler keeps the connection
         dedicated and no request has persistence: the call raises no exception, and the close notification runs once the
         response has been sent.
+
+        If a class of another owner is about to serve a request on the session's thread after all, because the class was
+        replaced or removed while the request was being dispatched, the handler answers the request with a \c 503
+        response before any code of the class runs: the request was not executed, and can be sent again on another
+        connection; the session continues.
 
         @par Persistence That Is Not Granted
         Only the handler for which the session was made can have the session of its connection, also between its
         persistent requests when it keeps the connection dedicated (see keepPersistentConnectionDedicated()).  The
         persistence that another handler sets in a request on the connection is not granted, nor is persistence set
         in a request that the handler's main call does not answer (such as an error response of
-        authenticateRequest() or preprocessRequest()): the server ends it in the request's thread once the response
+        authenticateRequest() or preprocessRequest()), or in a request for which it cannot be decided whose code
+        serves it (see isSessionCode()): the server ends it in the request's thread once the response
         has been sent, and calls the close notification of the handler (see notifyClosed()).  When the resources of
         a thread on which a handler is persistent are released, the handler's close notification for the thread is
         called as well.
@@ -10314,6 +10508,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         (@ref HttpServer::HttpServer "HttpServer"), which makes the raw request current for the stream request; a call
         of this method by other code for a stream request raises \c HTTP-SERVER-ERROR (see
         @ref httpserverutil_request_credentials)
+
+        @note Any code that has the handler can have this method called by the trusted code of this module, so the
+        %Program of the caller (@ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()")
+        does not tell who sent the request
     */
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {

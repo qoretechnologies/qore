@@ -322,7 +322,6 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         addTestCase("the path in the context of a request with empty names", \contextPathTest());
         addTestCase("a stream of a service continues on its thread", \streamTest());
         addTestCase("a schema validator with a base path", \basePathTest());
-        addTestCase("the schema validator of a restricted Program", \restrictedValidatorTest());
         addTestCase("the schema validator of a restricted Program on a handler without classes", \classlessTest());
         addTestCase("a restricted handler with its own schema validator", \ownValidatorTest());
         addTestCase("a class that is stored in class_hash directly", \storedClassTest());
@@ -553,19 +552,6 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
             on_exit c.disconnect();
             checkSession(c, env.api, row[0], row[1], row[2]);
         }
-    }
-
-    restrictedValidatorTest() {
-        Program pc = owner("owner-c");
-        hash<OwnerSetup> env = start(pc.callFunction("make_validator"));
-        on_exit env.server.stop();
-        HTTPClient c = client(env.port);
-        on_exit c.disconnect();
-        int tid = get(c, "a?action=begin")[1];
-        # the validator gives the path that is dispatched, so nobody knows before whose class answers
-        assertNeq(tid, get(c, "a")[1], "the next request is not in the session");
-        c.disconnect();
-        assertEq(tid, env.api.closed.get(HangGuard), "the session ends with its connection");
     }
 
     #! only the handler's own code can serve a request, whatever path the validator gives

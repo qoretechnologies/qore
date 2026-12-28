@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.19
+%requires(reexport) HttpServerUtil >= 1.22
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo
@@ -9262,6 +9262,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # a request without a body
         *hash<auto> received_hdr = requestHasBody(s, cx, hdr) ? hdr : NOTHING;
 
+        # the target as received, which decides whose code serves the request (see isSessionCode())
+        *string received_path = cx.raw_path;
+        *string received_root_path = cx.root_path;
+
         # allow the handler to remove any authentication information in thread-local data, for example; the
         # authenticator that the handler had when the request started (request_scope) authenticates the
         # request and is the one that is told
@@ -9443,6 +9447,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         hash<auto!> hrv;
         # the context that a handler of restricted code got, for its upgradeAbandoned() (qore#9111)
         *hash<auto> handler_rcx;
+        # whose code serves the request is recorded for a request that can open a persistent session, and compared for
+        # one on the thread of a session; a multiplexed request has no session after its response
+        bool recorded = exists phi.code_key || (!is_multiplexed && !phi.no_session);
+        *string code_key;
         # not for a request on a session's connection that is not in the session, which cannot get one: its record
         # would replace that of the session, and keep its handler until the server ends
         if (!is_multiplexed && !thread_contexts && !restricted_handler && !phi.no_session) {
@@ -9476,7 +9484,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(cx, hdr,
                     platform_changes);
                 handler_rcx = filtered.cx;
-                hrv = handler.handleRequest(hview, hsock, filtered.cx, filtered.hdr, body);
+                if (recorded) {
+                    hash<auto> result = AbstractHttpRequestHandler::runRecorded(handler, phi.code_key, hview, hsock,
+                        filtered.cx, filtered.hdr, body);
+                    code_key = result.key;
+                    hrv = result.response;
+                } else {
+                    hrv = handler.handleRequest(hview, hsock, filtered.cx, filtered.hdr, body);
+                }
+            } else if (recorded) {
+                hash<auto> result = AbstractHttpRequestHandler::runRecorded(handler, phi.code_key, hview, hsock, cx,
+                    hdr, body);
+                code_key = result.key;
+                hrv = result.response;
             } else {
                 hrv = handler.handleRequest(hview, hsock, cx, hdr, body);
             }
@@ -9546,7 +9566,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         } else if (!phi.handler) {
             if (handler.isPersistent()) {
                 phi.assign(dhh, handler);
-                phi.code_key = getSessionCodeKey(handler, cx);
+                # set once: the thread stays that of the code that opened the first session on the connection
+                if (recorded && !exists phi.code_key) {
+                    phi.code_key = getOpeningCodeKey(handler, code_key,
+                        cx + {"raw_path": received_path, "root_path": received_root_path}, hdr, platform_changes);
+                }
                 if (!cx.persistent && !rv.close) {
                     cx.persistent = True;
                 }
@@ -9559,17 +9583,37 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return rv;
     }
 
-    #! Returns the key of the restricted code of other objects that serves a request; nothing if it cannot be decided
-    /** See @ref HttpServer::AbstractHttpRequestHandler::getSessionCodeKey()
-        "AbstractHttpRequestHandler::getSessionCodeKey()"
+    #! Returns the key of the owners of the code that opened a persistent session; nothing if it is not granted
+    /** The record of the request says whose code served it, and the path of the request must name the same owners:
+        code that was only called by the code that served the request, and noted an owner, cannot make the session that
+        of the owner, and later requests on the path are in the session.  See
+        @ref HttpServer::AbstractHttpRequestHandler::isSessionCode() "AbstractHttpRequestHandler::isSessionCode()"
+
+        @param handler the handler of the request
+        @param key the key that was recorded, if it could be decided
+        @param cx the context of the request with the target as received
+        @param hdr the header of the request
+        @param platform_changes the changes of the context by the platform's authentication, if any
     */
-    private:internal *string getSessionCodeKey(HttpServer::AbstractHttpRequestHandler handler, hash<auto> cx) {
+    private:internal *string getOpeningCodeKey(HttpServer::AbstractHttpRequestHandler handler, *string key,
+            hash<auto> cx, hash<auto> hdr, *hash<auto> platform_changes) {
+        string reason = "the code that served the request is not that of its path";
         try {
-            return handler.getSessionCodeKey(cx);
+            if (exists key) {
+                # the code of a restricted handler gets the request without its credentials, as its other methods do
+                hash<auto> look_cx = handler.handlerCodeIsRestricted()
+                    ? handler.withholdCredentialsForDispatch(cx, hdr, platform_changes).cx
+                        + {"root_path": cx.root_path}
+                    : cx;
+                if (handler.isSessionCode(look_cx, key)) {
+                    return key;
+                }
+            }
         } catch (hash<ExceptionInfo> ex) {
-            logIntern("cid %d: cannot decide whose code of handler %y serves the request; it is not in a persistent "
-                "session: %s", cx.id, get_class_name(handler), log_get_masked_exception_summary(ex));
+            reason = log_get_masked_exception_summary(ex);
         }
+        logIntern("cid %d: the persistence of handler %y is not granted and ends after the response: %s", cx.id,
+            get_class_name(handler), reason);
     }
 
     #! Finalizes post-handler body/stream/reply_sent state for handleRequest(); returns True if already handled
@@ -12064,9 +12108,9 @@ class HttpPersistentHandlerInfo {
             clear(), so that no other handler takes the session while its handler has no persistence (qore#7011)
         */
         *HttpServer::AbstractHttpRequestHandler owner;
-        #! the key of the code that opened the session (see AbstractHttpRequestHandler::getSessionCodeKey())
-        /** Not cleared by clear(), as \a owner; no value if it could not be decided: then the session's thread serves
-            no further request
+        #! the key of the owners of the code that opened the session (see AbstractHttpRequestHandler::runRecorded())
+        /** Not cleared by clear(), as \a owner; no value if it could not be decided: then the persistence ends once the
+            response has been sent
         */
         *string code_key;
         #! True for a request on the connection of a session that is not in the session: no persistence is granted to it
@@ -15231,23 +15275,25 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         code<nothing(string)> deregister_fn = sub (string key) {
             header_info.deregister_persistent_queue(key, pq);
         };
-        if (phi.attempt) {
-            if (!getSessionController().registerPersistentAttemptQueue(phi.attempt, sock_key, pq, phi.handler)) {
-                # The close arrived before registration. Release on this thread before the next dispatch.
-                on_exit remove_thread_data("svc_listener");
-                # not with removeUserThreadContext(): the handler can delete the listener here (qore#10149)
-                on_exit remove_thread_data("uctx");
-                phi.clear();
-                if (!self || !serv) {
-                    return <HttpServerAsyncIo::HttpRequestResultInfo>{};
-                }
-                return <HttpServerAsyncIo::HttpRequestResultInfo>{
-                    "return_to_idle": s.isOpen(),
-                    "ttl": serv.getTtl(),
-                    "request_hold": serv,
-                };
+        # no later request could be in a session when it is not known whose code opened it: the persistence is not
+        # granted
+        if (!exists phi.code_key || (phi.attempt
+                && !getSessionController().registerPersistentAttemptQueue(phi.attempt, sock_key, pq, phi.handler))) {
+            # or the close arrived before registration. Release on this thread before the next dispatch.
+            on_exit remove_thread_data("svc_listener");
+            # not with removeUserThreadContext(): the handler can delete the listener here (qore#10149)
+            on_exit remove_thread_data("uctx");
+            phi.clear();
+            if (!self || !serv) {
+                return <HttpServerAsyncIo::HttpRequestResultInfo>{};
             }
-        } else {
+            return <HttpServerAsyncIo::HttpRequestResultInfo>{
+                "return_to_idle": s.isOpen(),
+                "ttl": serv.getTtl(),
+                "request_hold": serv,
+            };
+        }
+        if (!phi.attempt) {
             register_fn(sock_key, pq, NOTHING, phi.handler);
         }
         on_exit deregister_fn(sock_key);
@@ -16072,19 +16118,27 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     #! Returns @ref True "True" if a request that is routed to the session's handler is served by the session's code
     /** A handler that runs the code of other objects can serve the request with the code of another owner than that of
         the request that opened the session, which never runs on the session's thread (see
-        @ref HttpServer::AbstractHttpRequestHandler::getSessionCodeKey()
-        "AbstractHttpRequestHandler::getSessionCodeKey()").
+        @ref HttpServer::AbstractHttpRequestHandler::isSessionCode()
+        "AbstractHttpRequestHandler::isSessionCode()").
 
         Also @ref False "False" if it cannot be decided whose code serves the request.
 
         @param cx the context of the request
+        @param hdr the header of the request
         @param route the route of the request (see routeQueuedRequest()), which is to the session's handler
         @param phi the persistent handler info of the session
     */
-    private:internal bool isSessionCode(hash<auto> cx, hash<auto> route, HttpPersistentHandlerInfo phi) {
+    private:internal bool isSessionCode(hash<auto> cx, hash<auto> hdr, hash<auto> route,
+            HttpPersistentHandlerInfo phi) {
+        if (!exists phi.code_key) {
+            return False;
+        }
         try {
-            return exists phi.code_key
-                && phi.owner.getSessionCodeKey(cx + {"root_path": route.root_path}) == phi.code_key;
+            # the code of a restricted handler gets the request without its credentials, as its other methods do
+            hash<auto> look_cx = (phi.owner.handlerCodeIsRestricted()
+                ? phi.owner.withholdCredentialsForDispatch(cx + {"root_path": route.root_path}, hdr).cx
+                : cx) + {"root_path": route.root_path};
+            return phi.owner.isSessionCode(look_cx, phi.code_key);
         } catch (hash<ExceptionInfo> ex) {
             logIntern("cid %d: cannot decide whose code of the persistent session's handler serves the request; it is "
                 "run on a thread of its own: %s", cx.id, log_get_masked_exception_summary(ex));
@@ -16736,7 +16790,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         # the request's own handler can serve it with the code of another owner than the session's, which does not run
         # on the session's thread either
-        if (own && isSessionCode(cx, route, phi)) {
+        if (own && isSessionCode(cx, req_hdr, route, phi)) {
             # the thread context of the session's handler is the thread's again after the request
             on_exit thread_contexts.restore(phi.handler);
             runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts, route);
@@ -16881,7 +16935,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
                 # a request for another handler than the session's runs on a thread of its own (qore#7011)
                 *hash<auto> route = routeQueuedRequest(server_hold, req_hdr);
-                if (HttpListener::routeIsTo(route, phi.owner) && isSessionCode(cx, route, phi)) {
+                if (HttpListener::routeIsTo(route, phi.owner) && isSessionCode(cx, req_hdr, route, phi)) {
                     # the thread context of the session's handler is the thread's again after the request
                     on_exit thread_contexts.restore(phi.handler);
                     runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts, route);
