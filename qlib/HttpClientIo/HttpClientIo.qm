@@ -338,6 +338,11 @@ if (state == HttpClientConnectionState::Draining) {
     @section httpclientio_relnotes Release Notes
 
     @subsection httpclientio_v1_42 Version 1.42
+    - sandboxed code whose request finds \c max_connections_per_host reached by a connection that is still being made
+      for code under another sandbox waits until the address of the connection is known, and its sandbox decides then;
+      before, the request was refused with \c NETWORK-ACCESS-DENIED at once, as it still is with a \c connect_timeout of
+      0 (see \c max_connections_per_host in @ref HttpClientIo::HttpClientConnectionManagerOptions)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10221">issue 10221</a>)
     - a request whose connection ends right after it was submitted counts as sent: it is sent again only if its method
       is idempotent, so the server cannot receive a \c POST twice; the abstract submit methods of
       @ref HttpClientIo::HttpClientConnection "HttpClientConnection" have a new last parameter, \c sent, for this
@@ -1178,10 +1183,15 @@ public namespace HttpClientIo {
             its waits together.  When the last creation in progress ends without a connection while requests still
             wait, the requests that it gives no place to are woken all at once and keep no place in the order: each
             looks at the pool again, and one that finds the places taken by creations that started meanwhile queues
-            again, behind the requests that wait then.  0 means no limit.  The connections of the targets of redirects
-            to another origin, which verify the server whatever the opt-out of the manager, are in a pool of their own,
-            with a limit of their own (qore#9124); so are the connections for \c http and for \c https URLs with the
-            same host and port
+            again, behind the requests that wait then.  If no pooled connection can take a request of sandboxed code,
+            and some are still being made for code under another sandbox, so that its sandbox cannot decide on their
+            addresses yet, the request waits until one of these is made or has failed and looks at the pool again; the
+            connect timeout with its grace period and the request's timeout bound these waits together, and with a
+            \c connect_timeout of zero there is no wait, and the connections that its sandbox cannot decide on are
+            refused as those that it does not allow.  A place that becomes free in another way does not end such a wait.
+            0 means no limit.  The connections of the targets of redirects to another origin, which verify the server
+            whatever the opt-out of the manager, are in a pool of their own, with a limit of their own (qore#9124); so
+            are the connections for \c http and for \c https URLs with the same host and port
         */
         int max_connections_per_host = DefaultMaxConnectionsPerHost;
 
@@ -1236,7 +1246,9 @@ public namespace HttpClientIo {
             A request that needs an HTTP/1.1 connection does not wait for other requests that create HTTP/1.1
             connections, as such a connection takes only the request of its creator; it waits only for a place of
             \c max_connections_per_host held by their creations in progress, bounded in the same way for each wait
-            (with zero it does not wait).
+            (with zero it does not wait).  The wait of sandboxed code for connections that are still being made for code
+            under another sandbox (see \c max_connections_per_host) is bounded in the same way, for all such waits of a
+            request together (with zero it does not wait).
 
             It is not a stale-connection detector.  Dead connections where the server sent FIN/RST are detected
             instantly by the async I/O thread (epoll/kqueue + recv(MSG_PEEK)) and evicted before reuse.  A reused

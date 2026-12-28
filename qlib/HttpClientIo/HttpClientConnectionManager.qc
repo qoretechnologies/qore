@@ -165,6 +165,51 @@ class HttpClientSlotWaiter {
     }
 }
 
+#! The wait of a request at the limit of connections for connections that its sandbox cannot decide on; module-private
+/** The connections are still being made for code under another sandbox, so their addresses are not known yet (see
+    HttpClientConnectionManager::reserveAtLimitLocked(); qore#10221).  The notifier is signaled when one of them is made
+    or has failed; the request then scans the pool again.  The request uses the connections for nothing else, so they
+    are given to nobody.
+*/
+class HttpClientUndecidedWait {
+    public {
+        #! Signaled when the wait ends
+        EventNotifier notifier();
+    }
+
+    private:internal {
+        list<HttpClientConnection> conns;
+    }
+
+    #! Registers the notifier with each of the connections, of which there is at least one
+    constructor(list<HttpClientConnection> conns) {
+        @assert(conns);
+        self.conns = conns;
+        foreach HttpClientConnection conn in (conns) {
+            if (!conn.registerReadyNotifier(notifier)) {
+                # settled meanwhile
+                notifier.notify();
+                break;
+            }
+        }
+    }
+
+    #! Returns True while all of the connections are still being made
+    bool isPending() {
+        foreach HttpClientConnection conn in (conns) {
+            if (conn.getConnectionState() != HttpClientConnectionState::Connecting) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns the protocol of the first connection
+    string getProtocol() {
+        return conns[0].getProtocol();
+    }
+}
+
 #! The masking logger of a connection manager (see HttpClientConnectionManager::addLogMask())
 /** The manager changes its logger and masks when its own caller checks allow it: a registration ID copies or removes a
     mask with no caller check (HttpClientConnectionManager::copyLogMask(), HttpClientConnectionManager::removeLogMask()),
@@ -933,7 +978,10 @@ auto mgr_h3 = new HttpClientConnectionManager({"protocol": "h3"});
     hands an open connection to later requests only if the network sandbox of the code making the request allows
     where the connection leads, checked as a new connection would be, with the sandbox as it is configured then;
     otherwise the request makes its own connection, which its sandbox decides on, and if no further connection can
-    be opened (see \c max_connections_per_host), the request fails with the sandbox's \c NETWORK-ACCESS-DENIED.
+    be opened (see \c max_connections_per_host), the request fails with the sandbox's \c NETWORK-ACCESS-DENIED.  Where a
+    connection leads that is still being made for code under another sandbox is not known yet: a request that can open
+    no further connection waits until one such connection is made or has failed, and is decided then (see
+    \c max_connections_per_host).
     The connection of a persistent session is checked the same way, and the request fails with
     \c NETWORK-ACCESS-DENIED if the sandbox does not allow it.  A connection through an HTTP proxy leads to the
     proxy and to the destination that the proxy connects to; a sandbox must allow both.  The destination of a proxy
@@ -2511,11 +2559,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         unaffected.
         @param timeout_ms the most time to wait for a connection: for the happy-eyeballs race of the \c "auto"
         protocol and for a connection that another request is creating; if it runs out, \c HTTPCLIENT-TIMEOUT is
-        raised.  Each connection's own connect phase is bounded by the \c connect_timeout option, also when the wait
-        for it ends first: a happy-eyeballs race that the timeout cuts off goes on in the background, and its winner
-        is pooled for later requests.  Without a value,
-        or with a value of 0 or less, the waits are bounded by the \c connect_timeout option only.  A connection that
-        is still connecting can be returned: the stream's request waits for it with its own timeout (see
+        raised; also for the wait of sandboxed code for connections made for code under another sandbox (see
+        \c max_connections_per_host).  Each connection's own connect phase is bounded by the \c connect_timeout option,
+        also when the wait for it ends first: a happy-eyeballs race that the timeout cuts off goes on in the background,
+        and its winner is pooled for later requests.  Without a value, or with a value of 0 or less, the waits are
+        bounded by the \c connect_timeout option only.  A connection that is still connecting can be returned: the
+        stream's request waits for it with its own timeout (see
         @ref HttpClientStreamHandle::request() "request()").
 
         @note The requests of the connection manager (@ref request(), @ref submitRequestAsync(),
@@ -2531,8 +2580,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()") when a connection
         would have to be waited for: the happy-eyeballs race of a new connection of the \c "auto" protocol, a new
         \c "auto" HTTP/2 connection without HTTP/3 (for example through an HTTP proxy or with \c enable_http3 disabled,
-        which waits for the TLS/ALPN handshake to fall back to HTTP/1.1), or a connection that another request is
-        creating; acquire a connection with @ref acquireConnectionAsync() and call it again
+        which waits for the TLS/ALPN handshake to fall back to HTTP/1.1), a connection that another request is
+        creating, or connections that the sandbox of the caller cannot decide on yet; acquire a connection with @ref
+        acquireConnectionAsync() and call it again
     */
     HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
             *reference<bool> expired_before_wait) {
@@ -2721,7 +2771,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @param url the target URL (only scheme, host, and port are used)
 
         @return an EventNotifier to poll for readiness, or NOTHING if the connection is
-        already ready
+        already ready; for sandboxed code, it can also be signaled for a connection of other code that the caller may
+        not use (see @ref acquireConnectionAsync())
 
         @throw HTTPCLIENT-CAPACITY-ERROR as acquireConnectionAsync() (qore#8964)
     */
@@ -2731,7 +2782,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # (and shares its per-key race state).  Never blocks the caller.
         # the connection is not given to the caller, so the check of acquireConnectionAsync() does not apply
         *HttpClientConnection conn_out;
-        return acquireConnectionAsyncIntern(url, \conn_out);
+        *HttpClientUndecidedWait undecided_out;
+        return acquireConnectionAsyncIntern(url, \conn_out, \undecided_out);
     }
 
     #! Acquires a stream and starts streaming with automatic retry on stale connections
@@ -6266,13 +6318,14 @@ printf("%d connection(s) migrated\n", migrated);
         variables of the request (see there)
 
         @return a connection that the request takes from the pool (\a from_pool is set), or @ref nothing if it
-        creates one (with \a protocol), goes back for the claim (\a need_claim) or waits for a place of the limit
-        (\a slot_waiter)
+        creates one (with \a protocol), goes back for the claim (\a need_claim), waits for a place of the limit
+        (\a slot_waiter) or waits for connections that its sandbox cannot decide on yet (\a undecided)
     */
     private:internal *HttpClientConnection checkoutForCreationIntern(hash<auto> url_info, string key, *int claim,
             bool slot_wait_expired, reference<bool> slot, reference<string> protocol,
             reference<list<HttpClientConnection>> checkout_evictions, reference<bool> need_claim,
-            reference<*HttpClientSlotWaiter> slot_waiter, reference<bool> from_pool) {
+            reference<*HttpClientSlotWaiter> slot_waiter, reference<*list<HttpClientConnection>> undecided,
+            reference<bool> from_pool) {
         # the connections that the checkout scan takes out of the pool belong to nobody from then on: they are
         # recorded and closed when this method is left, on every path (also when the scan returns a reusable
         # connection or the connection reserved at the limit, or with an error), after the pool's lock is
@@ -6358,11 +6411,12 @@ printf("%d connection(s) migrated\n", migrated);
                     } else {
                         single_waiters{key} = (slot_waiter,);
                     }
-                } else if (*HttpClientConnection best = reserveAtLimitLocked(key, single_creations{key} ?? 0)) {
+                } else if (*HttpClientConnection best = reserveAtLimitLocked(key, \undecided,
+                        single_creations{key} ?? 0)) {
                     from_pool = True;
                     handed_out = best;
                     return best;
-                } else {
+                } else if (!undecided) {
                     # a connection closed after it was counted: its place is free
                     single_creations{key} = (single_creations{key} ?? 0) + 1;
                     slot = True;
@@ -6372,7 +6426,7 @@ printf("%d connection(s) migrated\n", migrated);
             # Check capacity (but don't create connection under lock)
             # Skip cap when max_connections_per_host == 0 (unlimited); the limit counts the open connections
             # that can take requests, as every check of it does (see atConnectionLimitLocked(); qore#8960)
-            if (*HttpClientConnection best = reserveAtLimitLocked(key)) {
+            if (*HttpClientConnection best = reserveAtLimitLocked(key, \undecided)) {
                 from_pool = True;
                 handed_out = best;
                 return best;
@@ -6539,7 +6593,17 @@ printf("%d connection(s) migrated\n", migrated);
         on_exit if (slot) {
             releaseSingleSlot(key);
         }
+        # the connections of a full pool that are still being made for code under another sandbox, and the end of the
+        # wait for such connections on the monotonic clock in microseconds, set when the first wait starts (qore#10221)
+        *list<HttpClientConnection> undecided;
+        *int undecided_until;
         while (True) {
+            # made here, and not where the connection was found, as the claim of that iteration is released by now
+            if (undecided) {
+                waitForUndecidedConnections(key, remove undecided, \undecided_until, deadline, waited,
+                    \expired_before_wait);
+                waited = True;
+            }
             # the first scan of the pool was made by getConnection(); each further iteration scans it again
             if (scan) {
                 *HttpClientConnection live_conn = scanPool(url_info, key, \single);
@@ -6679,12 +6743,12 @@ printf("%d connection(s) migrated\n", migrated);
             {
                 *HttpClientConnection checked_out = checkoutForCreationIntern(url_info, key, claim,
                     slot_wait_expired, \slot, \protocol, \checkout_evictions, \need_claim, \slot_waiter,
-                    \from_pool);
+                    \undecided, \from_pool);
                 if (checked_out) {
                     return checked_out;
                 }
             }
-            if (need_claim) {
+            if (need_claim || undecided) {
                 continue;
             }
             if (slot_waiter) {
@@ -8272,6 +8336,61 @@ printf("%d connection(s) migrated\n", migrated);
         return state == HttpClientSlotWaiter::Granted;
     }
 
+    #! Internal: waits until one of the connections that are made for code under another sandbox is made or has failed
+    /** The pool of the key is full, and the sandbox of the calling code can only decide on the connections when their
+        addresses are known (see reserveAtLimitLocked()); the caller then scans the pool again, where a connection that
+        failed leaves a place for a new one (qore#10221).  The waits of a request for such connections are bounded
+        together by the connect timeout, with the grace that the wait for the connection of another request has, and by
+        the deadline of the request.
+
+        @param key the pool key
+        @param conns the connections
+        @param until the end of the waits on the monotonic clock in microseconds, set by the first one; not set with a
+        negative connect timeout, which has no limit
+        @param deadline the deadline of the request, if any, on the monotonic clock in microseconds
+        @param waited whether this acquisition has already waited (see getAcquireWaitMs())
+        @param expired_before_wait see getAcquireWaitMs()
+
+        @throw HTTPCLIENT-TIMEOUT the deadline of the request passed, or the bound of the connect timeout had passed and
+        the pool, scanned again after it, still gives the caller nothing but such connections
+        @throw HTTPCLIENT-NOT-READY the calling thread runs a poll operation, where no wait can be made
+    */
+    private waitForUndecidedConnections(string key, list<HttpClientConnection> conns, reference<*int> until,
+            *int deadline, bool waited, *reference<bool> expired_before_wait) {
+        int wait_ms = -1;
+        int now = clock_get_monotonic_us();
+        if (until) {
+            if (now >= until) {
+                throw "HTTPCLIENT-TIMEOUT", sprintf("no connection to %s was acquired: the limit of connections per "
+                    "host is reached, and the connections that are being made for code under another sandbox were not "
+                    "made within the connect timeout", http_client_msg_key(key));
+            }
+        } else if (opts.connect_timeout > 0) {
+            until = now + (min(opts.connect_timeout, MAXINT / 2000 - AsyncQueueSafetyGraceMs)
+                + AsyncQueueSafetyGraceMs) * 1000;
+        }
+        if (until) {
+            wait_ms = ceilMs(until - now);
+        }
+        if (deadline) {
+            int remaining = getAcquireWaitMs(deadline, key, waited, \expired_before_wait);
+            if (wait_ms < 0 || remaining < wait_ms) {
+                wait_ms = remaining;
+            }
+        }
+        checkWaitAllowed(key, "a connection that is still being made for code under another sandbox");
+        log(LoggerLevel::DEBUG, "waiting for %d connection(s) to %s still being made for code under another sandbox "
+            "(at connection limit)", conns.size(), http_client_msg_key(key));
+        HttpClientUndecidedWait w(conns);
+        # ends the wait's operation on the controller when the wait is left early, by a cancellation for example
+        on_error w.notifier.notify();
+        if (!controller.waitForNotifier(w.notifier, wait_ms, wait_ms > 0 ? wait_ms + AsyncQueueSafetyGraceMs : NOTHING)
+                && deadline && clock_get_monotonic_us() >= deadline) {
+            throwAcquireTimeout(key, "the limit of connections per host is reached, and its connections are still "
+                "being made for code under another sandbox");
+        }
+    }
+
     #! Internal: leaves the queue of the requests that wait for a place of the limit, at the end of a wait with an error
     /** A place that the request was given meanwhile is given back; a request that is no longer in the queue (it left
         it when its time ran out, or it was woken) leaves nothing.  It runs with the cancellation of the thread
@@ -8353,7 +8472,11 @@ printf("%d connection(s) migrated\n", migrated);
         @param url the target URL (only scheme, host, and port are used)
         @param conn_out the connection that the caller tracks, if any (a candidate of a race that failed raises the
         race's error); set to the connection the caller should track for failure detection (the H3 candidate while a
-        race is in progress, or the resolved/pooled connection)
+        race is in progress, or the resolved/pooled connection); not set, although a notifier is returned, if the
+        caller waits for connections that its sandbox cannot decide on yet, as they are still being made for code under
+        another sandbox and \c max_connections_per_host allows no other one (qore#10221).  The notifier is then signaled
+        when one of them is made or has failed; the caller calls again only then, as each call registers another
+        notifier
 
         @return an @ref Qore::EventNotifier to poll for readiness, or
         @ref NOTHING if a usable connection is already available (caller should
@@ -8388,7 +8511,8 @@ printf("%d connection(s) migrated\n", migrated);
     */
     *EventNotifier acquireConnectionAsync(string url, reference<*HttpClientConnection> conn_out) {
         checkAcquireCaller();
-        return acquireConnectionAsyncIntern(url, \conn_out);
+        *HttpClientUndecidedWait undecided_out;
+        return acquireConnectionAsyncIntern(url, \conn_out, \undecided_out);
     }
 
     #! Advances the acquisition of a connection like acquireConnectionAsync(), and gives its state, not the connection
@@ -8404,7 +8528,8 @@ printf("%d connection(s) migrated\n", migrated);
         @param status_out the state of the connection that the caller tracks, if any (the state of a candidate of a
         race that failed raises the race's error and is cleared, as \a conn_out of acquireConnectionAsync()); set to
         the state of the connection that the caller should track for failure detection (see acquireConnectionAsync()
-        for \a conn_out)
+        for \a conn_out), or that of the wait for connections that the caller's sandbox cannot decide on yet (see
+        @ref HttpClientConnectionStatus)
 
         @return as acquireConnectionAsync()
 
@@ -8454,8 +8579,9 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
         *HttpClientConnection conn;
-        *EventNotifier rv = acquireConnectionAsyncIntern(url, \conn, verify_tls);
-        status_out = conn ? HttpClientIoSocketAccess::newStatus(conn) : NOTHING;
+        *HttpClientUndecidedWait undecided;
+        *EventNotifier rv = acquireConnectionAsyncIntern(url, \conn, \undecided, verify_tls);
+        status_out = conn || undecided ? HttpClientIoSocketAccess::newStatus(conn, undecided) : NOTHING;
         return rv;
     }
 
@@ -8468,6 +8594,8 @@ printf("%d connection(s) migrated\n", migrated);
         @param access the token of the module
         @param url the target URL (only scheme, host, and port are used)
         @param conn_out set as by acquireConnectionAsync()
+        @param undecided_out set to the wait if the caller waits for connections that its sandbox cannot decide on yet;
+        the caller acquires a connection again only when it is no longer pending
 
         @param verify_tls whether to require verification for the redirect target
         @param alpn_h1_fallback the request has already seen HTTP/2 refused via ALPN in auto mode
@@ -8479,14 +8607,16 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     final *EventNotifier acquireConnectionAsyncFor(object access, string url,
-            reference<*HttpClientConnection> conn_out, *bool verify_tls, bool alpn_h1_fallback = False) {
+            reference<*HttpClientConnection> conn_out, reference<*HttpClientUndecidedWait> undecided_out,
+            *bool verify_tls, bool alpn_h1_fallback = False) {
         HttpClientIoSocketAccess::check(access);
-        return acquireConnectionAsyncIntern(url, \conn_out, verify_tls, alpn_h1_fallback);
+        return acquireConnectionAsyncIntern(url, \conn_out, \undecided_out, verify_tls, alpn_h1_fallback);
     }
 
     #! The body of acquireConnectionAsync(), for the callers that were checked
     private:internal *EventNotifier acquireConnectionAsyncIntern(string url,
-            reference<*HttpClientConnection> conn_out, *bool verify_tls, bool alpn_h1_fallback = False) {
+            reference<*HttpClientConnection> conn_out, reference<*HttpClientUndecidedWait> undecided_out,
+            *bool verify_tls, bool alpn_h1_fallback = False) {
         # a caller that calls again with the connection that it tracked, a candidate of a race that failed, gets the
         # race's error, whichever caller started the race; the connection is cleared, so a caller that tries again
         # starts a new race (qore#8913)
@@ -8568,6 +8698,7 @@ printf("%d connection(s) migrated\n", migrated);
 
             string protocol;
             *HttpClientConnection found;
+            *list<HttpClientConnection> undecided;
             {
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -8591,8 +8722,13 @@ printf("%d connection(s) migrated\n", migrated);
                 if (protocol == "happy-eyeballs") {
                     # a dead connection that the fast path did not see is left to the next scan
                     list<HttpClientConnection> dead_conns = ();
-                    found = findAsyncReusableLocked(key, pinned, \dead_conns) ?? takeAtLimitForAsyncLocked(key);
+                    found = findAsyncReusableLocked(key, pinned, \dead_conns)
+                        ?? takeAtLimitForAsyncLocked(key, \undecided);
                 }
+            }
+            if (undecided) {
+                remove conn_out;
+                return getUndecidedNotifier(key, undecided, \undecided_out);
             }
             if (found) {
                 conn_out = found;
@@ -8601,9 +8737,9 @@ printf("%d connection(s) migrated\n", migrated);
 
             if (protocol != "happy-eyeballs") {
                 # Cached / forced protocol — single non-blocking connection
-                return startSingleConnectionAsync(url_info, key, protocol, pinned, \conn_out);
+                return startSingleConnectionAsync(url_info, key, protocol, pinned, \conn_out, \undecided_out);
             }
-            rv = startAsyncHE(url_info, key, pinned, \conn_out, \driven_race);
+            rv = startAsyncHE(url_info, key, pinned, \conn_out, \undecided_out, \driven_race);
         }
         if (driven_race) {
             # the watch is armed without the lock, which its completion takes (it never raises an error: a race that
@@ -8841,6 +8977,8 @@ printf("%d connection(s) migrated\n", migrated);
         @ref findAsyncReusableLocked())
         @param conn_out set to the connection that the caller tracks: the new connection, or the pooled connection
         that the caller is given when the pool is full
+        @param undecided_out set to the wait for the connections of a full pool that the sandbox of the calling code
+        cannot decide on yet, if any (see @ref getUndecidedNotifier())
 
         @return the caller's notifier, or @ref nothing if the connection is ready
 
@@ -8853,7 +8991,8 @@ printf("%d connection(s) migrated\n", migrated);
         @note Caller holds async_race_lock.
     */
     private *EventNotifier startSingleConnectionAsync(hash<auto> url_info, string key,
-            string protocol, *HttpClientConnection pinned, reference<*HttpClientConnection> conn_out) {
+            string protocol, *HttpClientConnection pinned, reference<*HttpClientConnection> conn_out,
+            reference<*HttpClientUndecidedWait> undecided_out) {
         # the claim is released when the call ends, with the cancellation of the thread deferred (see
         # releaseCreation()); the release is set up before the claim is taken, so that no cancellation point lies
         # between them (as in getConnection())
@@ -8875,6 +9014,7 @@ printf("%d connection(s) migrated\n", migrated);
         # connection or its error, as in getConnection(), so that no connection is created then (qore#8964)
         {
             *HttpClientConnection found;
+            *list<HttpClientConnection> undecided;
             {
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -8883,7 +9023,12 @@ printf("%d connection(s) migrated\n", migrated);
                 }
                 # a dead connection that the fast path did not see is left to the next scan
                 list<HttpClientConnection> dead_conns = ();
-                found = findAsyncReusableLocked(key, pinned, \dead_conns) ?? takeAtLimitForAsyncLocked(key);
+                found = findAsyncReusableLocked(key, pinned, \dead_conns)
+                    ?? takeAtLimitForAsyncLocked(key, \undecided);
+            }
+            if (undecided) {
+                remove conn_out;
+                return getUndecidedNotifier(key, undecided, \undecided_out);
             }
             if (found) {
                 conn_out = found;
@@ -8904,6 +9049,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
         callAsyncRaceStepHook(key, "single");
         *HttpClientConnection pooled_conn;
+        *list<HttpClientConnection> undecided_conns;
         {
             RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
             on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -8917,8 +9063,8 @@ printf("%d connection(s) migrated\n", migrated);
             # is not pooled from here on
             unpooled_reason = sprintf("the pool of %s was full when it was created for an async caller "
                 "(max_connections_per_host %d)", http_client_msg_key(key), opts.max_connections_per_host);
-            pooled_conn = takeAtLimitForAsyncLocked(key);
-            if (!pooled_conn) {
+            pooled_conn = takeAtLimitForAsyncLocked(key, \undecided_conns);
+            if (!pooled_conn && !undecided_conns) {
                 # the reason of the close of a connection that could not be pooled and submitted (see
                 # poolConnectionLocked()); if this fails, the connection is not in the pool, and is closed above
                 unpooled_reason = "its I/O operation could not be submitted to the I/O controller";
@@ -8932,8 +9078,12 @@ printf("%d connection(s) migrated\n", migrated);
                 }
             }
         }
-        if (pooled_conn) {
+        if (pooled_conn || undecided_conns) {
             closeOutsidePool(new_conn, unpooled_reason);
+        }
+        if (undecided_conns) {
+            remove conn_out;
+            return getUndecidedNotifier(key, undecided_conns, \undecided_out);
         }
         HttpClientConnection conn = pooled_conn ?? new_conn;
         conn_out = conn;
@@ -8973,10 +9123,14 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: gives an async caller a pooled connection of a full pool (qore#8964)
     /** @param key the pool key
+        @param undecided set to the connections that the sandbox of the calling code cannot decide on yet (see
+        @ref reserveAtLimitLocked()): the caller is given a notifier for them (see @ref getUndecidedNotifier()), and
+        never one of the connections
 
         @return @ref nothing if the pool of the key holds fewer than \c max_connections_per_host open connections that
-        can take requests (see @ref atConnectionLimitLocked()), otherwise the pooled connection that can take a request
-        (see @ref reserveAtLimitLocked()); its stream is not kept reserved, as the async caller holds no StreamHandle
+        can take requests (see @ref atConnectionLimitLocked()) or \a undecided is set, otherwise the pooled connection
+        that can take a request (see @ref reserveAtLimitLocked()); its stream is not kept reserved, as the async caller
+        holds no StreamHandle
 
         @throw HTTPCLIENT-CAPACITY-ERROR the pool is full and no pooled connection can take a request
         @throw NETWORK-ACCESS-DENIED the pool is full, and the sandbox of the calling code allows the use of none of
@@ -8984,11 +9138,12 @@ printf("%d connection(s) migrated\n", migrated);
 
         @note Caller holds pool_lock for writing.
     */
-    private *HttpClientConnection takeAtLimitForAsyncLocked(string key) {
+    private *HttpClientConnection takeAtLimitForAsyncLocked(string key,
+            reference<*list<HttpClientConnection>> undecided) {
         if (!atConnectionLimitLocked(key)) {
             return;
         }
-        *HttpClientConnection conn = reserveAtLimitLocked(key);
+        *HttpClientConnection conn = reserveAtLimitLocked(key, \undecided);
         if (conn) {
             conn.releaseStreamReservation();
         }
@@ -9010,6 +9165,26 @@ printf("%d connection(s) migrated\n", migrated);
         return n;
     }
 
+    #! Internal: returns the notifier with which an async caller waits for connections that its sandbox cannot decide on
+    /** The connections are still being made for code under another sandbox (see @ref reserveAtLimitLocked()); the
+        caller acquires a connection again when the notifier is signaled (qore#10221)
+
+        @param key the pool key
+        @param conns the connections
+        @param undecided_out set to the wait, which tells the caller whether it is still pending: it does not acquire a
+        connection again before that, as each acquisition registers a notifier with the connections
+
+        @return the notifier, which is signaled already if one of the connections settled meanwhile
+    */
+    private EventNotifier getUndecidedNotifier(string key, list<HttpClientConnection> conns,
+            reference<*HttpClientUndecidedWait> undecided_out) {
+        log(LoggerLevel::DEBUG, "an async caller waits for %d connection(s) to %s still being made for code under "
+            "another sandbox (at connection limit)", conns.size(), http_client_msg_key(key));
+        HttpClientUndecidedWait w(conns);
+        undecided_out = w;
+        return w.notifier;
+    }
+
     #! Internal: starts a non-blocking H3/H2 happy-eyeballs race for a new key
     /** Creates and submits the H3 candidate, registers the race, arms the
         stagger timer, then takes the race's first step (@ref heAdvanceAsyncRace(), so an instantly-settled H3
@@ -9022,6 +9197,7 @@ printf("%d connection(s) migrated\n", migrated);
         @param pinned the pinned connection of a persistent session, if any, for the single connection that replaces a
         race whose HTTP/3 candidate cannot be created (see @ref startSingleConnectionAsync())
         @param conn_out set to the connection that the caller tracks (see @ref acquireConnectionAsync())
+        @param undecided_out see @ref startSingleConnectionAsync()
         @param driven_race set to the race if the manager drives it from now on
 
         @return the caller's notifier, or @ref nothing if the race's winner is pooled already
@@ -9029,7 +9205,8 @@ printf("%d connection(s) migrated\n", migrated);
         @note Caller holds async_race_lock.
     */
     private *EventNotifier startAsyncHE(hash<auto> url_info, string key, *HttpClientConnection pinned,
-            reference<*HttpClientConnection> conn_out, reference<*AsyncRace> driven_race) {
+            reference<*HttpClientConnection> conn_out, reference<*HttpClientUndecidedWait> undecided_out,
+            reference<*AsyncRace> driven_race) {
         log(LoggerLevel::DEBUG, "happy eyeballs (async): starting H3 + H2 race for %s", http_client_msg_key(key));
         hash<auto> h3_url_info = prepareH3Probe(url_info, key);
 
@@ -9050,7 +9227,7 @@ printf("%d connection(s) migrated\n", migrated);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h2");
             }
-            return startSingleConnectionAsync(url_info, key, "h2", pinned, \conn_out);
+            return startSingleConnectionAsync(url_info, key, "h2", pinned, \conn_out, \undecided_out);
         }
 
         # the race belongs to the manager, which goes on driving it if the caller is interrupted (qore#9806)
@@ -9966,12 +10143,20 @@ printf("%d connection(s) migrated\n", migrated);
         sandbox allows it; of the others, one with the fewest active streams is picked.  The synchronous requests
         (@ref getConnection()) and the async callers (@ref takeAtLimitForAsyncLocked()) share it (qore#8964).
 
+        The sandbox of the calling code cannot decide on a connection that is still being made for code under another
+        sandbox, as its address is not known yet: if no other connection can take the request, the caller is given all
+        such connections in \a undecided, waits until one of them is made or has failed, and scans the pool again
+        (qore#10221).  An established connection that the sandbox does not allow stays refused, and with a connect
+        timeout of 0, which makes no wait, one that is still being made is refused as well.
+
         @param key the pool key
+        @param undecided set to the connections to wait for, if any; no stream of them is reserved, and the caller uses
+        them for nothing but the wait
         @param creating the number of connections being created that take places of the limit
 
-        @return the connection, with a stream reserved for the caller, or @ref nothing if a connection closed since the
-        caller found the limit reached, so that there is a place for a new one: the I/O thread closes a connection
-        without the pool's lock
+        @return the connection, with a stream reserved for the caller, or @ref nothing if \a undecided is set, or if a
+        connection closed since the caller found the limit reached, so that there is a place for a new one: the I/O
+        thread closes a connection without the pool's lock
 
         @throw HTTPCLIENT-CAPACITY-ERROR no pooled connection can take a request
         @throw NETWORK-ACCESS-DENIED no pooled connection can take a request, and the sandbox of the calling code
@@ -9979,16 +10164,24 @@ printf("%d connection(s) migrated\n", migrated);
 
         @note Caller holds pool_lock for writing.
     */
-    private *HttpClientConnection reserveAtLimitLocked(string key, int creating = 0) {
+    private *HttpClientConnection reserveAtLimitLocked(string key, reference<*list<HttpClientConnection>> undecided,
+            int creating = 0) {
         list<HttpClientConnection> candidates;
         *HttpClientConnection sandbox_refused;
+        list<HttpClientConnection> being_made = ();
         int min_streams = MAXINT;
         foreach HttpClientConnection conn in (pool{key}) {
             if (conn.isClosed() || conn.isDraining() || conn.isLeased()) {
                 continue;
             }
+            # read before the sandbox decides: the address is recorded before the connection reports that it is ready,
+            # so the refusal of a connection that was ready is final
+            bool settled = conn.isReady();
             if (!conn.sandboxAllowsUse()) {
-                if (!sandbox_refused) {
+                # with a connect timeout of 0, the request does not wait
+                if (!settled && opts.connect_timeout) {
+                    push being_made, conn;
+                } else if (!sandbox_refused) {
                     sandbox_refused = conn;
                 }
                 continue;
@@ -10010,7 +10203,12 @@ printf("%d connection(s) migrated\n", migrated);
                     best.getProtocol(), best.getConnectionId(), min_streams, http_client_msg_key(key));
                 return best;
             }
-        } else if (sandbox_refused) {
+        }
+        if (being_made) {
+            undecided = being_made;
+            return;
+        }
+        if (!candidates && sandbox_refused) {
             # no further connection can be opened, and the sandbox does not allow the open ones: raise its denial
             sandbox_refused.checkSandboxUse();
         }
