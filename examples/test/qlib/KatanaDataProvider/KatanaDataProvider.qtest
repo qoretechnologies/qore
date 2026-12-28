@@ -251,6 +251,7 @@ public class KatanaDataProviderTest inherits QUnit::Test {
         addTestCase("child map structure", \testChildMapStructure());
         addTestCase("events container", \testEventsContainer());
         addTestCase("example event data", \testExampleEventData());
+        addTestCase("dates are sent in UTC", \testUtcDates());
         addTestCase("watch deleted and received tests", \testWatchDeletedAndReceived());
 
         # Integration tests (require -c <connection> or -k <apikey>)
@@ -525,6 +526,24 @@ public class KatanaDataProviderTest inherits QUnit::Test {
         }
         assertGt(0, checked, "checked at least one event example");
         assertTrue(server.received());
+    }
+
+    #! A date is converted before it is marked as UTC
+    testUtcDates() {
+        # the same time written in three time zones
+        foreach date d in ((2026-07-01T10:30:15Z, 2026-07-01T12:30:15+02:00, 2026-06-30T23:30:15-11:00)) {
+            assertEq("2026-07-01T10:30:15Z", KatanaDataProvider::KatanaDataProviderBase::formatUtcIso8601(d),
+                d.format("Z"));
+        }
+        # in a request body and in search options
+        assertEq({"rows": ({"delivery_date": "2026-07-01T10:30:15Z"},)},
+            KatanaDataProvider::KatanaDataProviderBase::serializeDates({
+                "rows": ({"delivery_date": 2026-07-01T12:30:15+02:00},),
+            }));
+        assertEq({"updated_at_min": "2026-07-01T10:30:15Z"},
+            KatanaDataProvider::KatanaDataProviderBase::buildListParams({
+                "updated_at_min": 2026-07-01T12:30:15+02:00,
+            }));
     }
 
     #! Events whose list also has the records that changed for another reason

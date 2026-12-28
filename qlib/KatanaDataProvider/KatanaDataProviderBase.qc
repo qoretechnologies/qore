@@ -295,7 +295,7 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Formats a date value as an ISO 8601 UTC string
     static string formatUtcIso8601(date d) {
-        return d.format("YYYY-MM-DDTHH:mm:SS") + "Z";
+        return gmtime(d).format("YYYY-MM-DDTHH:mm:SS") + "Z";
     }
 
     #! Recursively converts every NT_DATE value in a request body to ISO 8601 UTC strings

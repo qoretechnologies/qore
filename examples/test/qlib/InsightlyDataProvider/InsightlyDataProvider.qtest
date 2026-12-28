@@ -97,6 +97,7 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         addTestCase("data type tests", \dataTypeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("watch tests", \watchTests());
+        addTestCase("dates are sent in UTC", \utcDateTests());
 
         # Integration tests (require Insightly credentials)
         addTestCase("connection ping test", \connectionPingTest());
@@ -750,6 +751,15 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         }
 
         assertTrue(True, "cleanup completed");
+    }
+
+    #! A date is converted before it is marked as UTC
+    utcDateTests() {
+        # the same time written in three time zones
+        foreach date d in ((2026-07-01T10:30:15Z, 2026-07-01T12:30:15+02:00, 2026-06-30T23:30:15-11:00)) {
+            assertEq("2026-07-01T10:30:15Z", InsightlyDataProvider::InsightlyDataProviderBase::formatUtcIso8601(d),
+                d.format("Z"));
+        }
     }
 
     #! New records are found by DATE_CREATED_UTC, which has no time zone
