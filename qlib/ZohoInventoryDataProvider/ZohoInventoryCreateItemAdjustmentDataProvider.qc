@@ -57,7 +57,7 @@ public class ZohoInventoryCreateItemAdjustmentDataProvider inherits ZohoInventor
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryItemAdjustmentCreateDataType();
+        return new ZohoInventoryCreateItemAdjustmentRequestDataType();
     }
 
     #! Returns the response type

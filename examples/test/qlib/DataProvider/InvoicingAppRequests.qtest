@@ -119,6 +119,151 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         #! What the form says at an option that is a part of the request, or a list of them
         const PartText = "Other fields of the API can be given here, too; they are sent without a check.";
 
+        #! The options that the forms of these actions had in version 1.5, those that are required first
+        /** Saved actions have values for them, so each one is still there, and no other one is required; the key
+            \c types has the types of those that were no texts
+        */
+        const FormerInventoryOptions = {
+            "create-contact": {
+                "required": (
+                    "contact_name",
+                ),
+                "optional": (
+                    "company_name", "contact_type", "payment_terms", "currency_id", "website", "notes",
+                ),
+                "types": {"payment_terms": "int"},
+            },
+            "create-contact-person": {
+                "required": (
+                    "contact_id", "first_name",
+                ),
+                "optional": (
+                    "last_name", "email", "phone", "designation",
+                ),
+            },
+            "create-item-adjustment": {
+                "required": (
+                    "date", "reason", "adjustment_type", "line_items",
+                ),
+                "optional": (
+                    "description", "reference_number",
+                ),
+                "types": {"line_items": "list"},
+            },
+            "create-item-group": {
+                "required": (
+                    "group_name", "unit",
+                ),
+                "optional": (
+                    "description", "manufacturer", "brand", "items",
+                ),
+                "types": {"items": "list"},
+            },
+            "create-purchase-order": {
+                "required": (
+                    "vendor_id", "line_items",
+                ),
+                "optional": (
+                    "purchaseorder_number", "date", "delivery_date", "reference_number", "notes",
+                ),
+                "types": {"line_items": "list"},
+            },
+            "create-sales-order": {
+                "required": (
+                    "customer_id", "line_items",
+                ),
+                "optional": (
+                    "salesorder_number", "date", "shipment_date", "reference_number", "notes", "terms",
+                ),
+                "types": {"line_items": "list"},
+            },
+            "update-contact": {
+                "required": (
+                    "contact_id",
+                ),
+                "optional": (
+                    "contact_name", "company_name", "contact_type", "payment_terms", "website", "notes",
+                ),
+                "types": {"payment_terms": "int"},
+            },
+            "update-invoice": {
+                "required": (
+                    "invoice_id",
+                ),
+                "optional": (
+                    "customer_id", "line_items", "date", "due_date", "payment_terms", "discount", "notes", "terms",
+                    "reference_number",
+                ),
+                "types": {"line_items": "list", "payment_terms": "int", "discount": "float"},
+            },
+            "update-item": {
+                "required": (
+                    "item_id",
+                ),
+                "optional": (
+                    "name", "rate", "description", "sku", "unit", "purchase_rate",
+                ),
+                "types": {"rate": "float", "purchase_rate": "float"},
+            },
+            "update-item-group": {
+                "required": (
+                    "group_id",
+                ),
+                "optional": (
+                    "group_name", "unit", "description", "manufacturer", "brand", "items",
+                ),
+                "types": {"items": "list"},
+            },
+            "update-purchase-order": {
+                "required": (
+                    "purchaseorder_id",
+                ),
+                "optional": (
+                    "vendor_id", "line_items", "date", "delivery_date", "reference_number", "notes",
+                ),
+                "types": {"line_items": "list"},
+            },
+            "update-sales-order": {
+                "required": (
+                    "salesorder_id",
+                ),
+                "optional": (
+                    "customer_id", "line_items", "date", "shipment_date", "reference_number", "notes", "terms",
+                ),
+                "types": {"line_items": "list"},
+            },
+        };
+
+        #! The names of the records in the answers to these actions, and the name of the ID of each record
+        const FormerInventoryAnswers = {
+            "create-contact": ("contact", "contact_id"),
+            "create-contact-person": ("contact_person", "contact_person_id"),
+            "create-item-adjustment": ("inventory_adjustment", "inventory_adjustment_id"),
+            "create-item-group": ("item_group", "group_id"),
+            "create-purchase-order": ("purchaseorder", "purchaseorder_id"),
+            "create-sales-order": ("salesorder", "salesorder_id"),
+            "update-contact": ("contact", "contact_id"),
+            "update-invoice": ("invoice", "invoice_id"),
+            "update-item": ("item", "item_id"),
+            "update-item-group": ("item_group", "group_id"),
+            "update-purchase-order": ("purchaseorder", "purchaseorder_id"),
+            "update-sales-order": ("salesorder", "salesorder_id"),
+        };
+
+        #! The fields that the request types of these actions take, and that their forms do not have
+        const FormerInventoryRequestFields = {
+            "create-contact": {"email": "ada@example.com", "phone": "+49 30 1234"},
+            "create-purchase-order": {"expected_delivery_date": "2027-01-15"},
+            "update-contact": {"email": "ada@example.com", "phone": "+49 30 1234"},
+        };
+
+        #! The dates among the former options of the updates: an empty one is sent, as before
+        const EmptiedDates = {
+            "update-invoice": ("date", "due_date"),
+            "update-purchase-order": ("date", "delivery_date"),
+            "update-sales-order": ("date", "shipment_date"),
+        };
+
         #! The actions of Zoho Invoice that list records, with the address of the request
         const ListActions = {
             "list-contacts": "invoice/v3/contacts",
@@ -566,6 +711,41 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 }, "PUT", "books/v3/salesorders/si9", "salesorder_id"),
             },
             "ZohoInventory": {
+                "create-contact": ({
+                    "contact_name": "Contact name A",
+                    "company_name": "Company name A",
+                    "contact_type": "customer",
+                    "payment_terms": 3,
+                    "currency_id": "ci7",
+                    "website": "https://example.com/",
+                    "notes": "Notes A",
+                    "contact_persons": (
+                        {
+                            "salutation": "Salutation A", "first_name": "First name A", "last_name": "Last name A",
+                            "email": "ada@example.com", "phone": "Phone A", "mobile": "Mobile A",
+                            "is_primary_contact": True,
+                        },
+                    ),
+                    "billing_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State or province A", "zip": "ZIP A", "country": "Country A",
+                    },
+                    "shipping_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State or province A", "zip": "ZIP A", "country": "Country A",
+                    },
+                }, "POST", "inventory/v1/contacts"),
+                "create-contact-person": ({
+                    "contact_id": "ci7",
+                    "first_name": "First name A",
+                    "last_name": "Last name A",
+                    "salutation": "Salutation A",
+                    "email": "ada@example.com",
+                    "phone": "Phone A",
+                    "mobile": "Mobile A",
+                    "designation": "Designation A",
+                    "department": "Department A",
+                }, "POST", "inventory/v1/contacts/contactpersons"),
                 "create-invoice": ({
                     "customer_id": "ci7",
                     "line_items": (
@@ -599,6 +779,35 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     "reorder_level": 12.5,
                     "vendor_id": "vi7",
                 }, "POST", "inventory/v1/items"),
+                "create-item-adjustment": ({
+                    "date": "2026-12-26",
+                    "reason": "Reason A",
+                    "adjustment_type": "quantity",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A",
+                            "quantity_adjusted": 12.5, "item_total": 12.5, "unit": "Unit A",
+                            "adjustment_account_id": "aai7",
+                        },
+                    ),
+                    "description": "Description A",
+                    "reference_number": "Reference number A",
+                }, "POST", "inventory/v1/inventoryadjustments"),
+                "create-item-group": ({
+                    "group_name": "Group name A",
+                    "unit": "Unit A",
+                    "description": "Description A",
+                    "manufacturer": "Manufacturer A",
+                    "brand": "Brand A",
+                    "attribute_name1": "Attribute A",
+                    "items": (
+                        {
+                            "name": "Name A", "rate": 12.5, "purchase_rate": 12.5, "sku": "SKU A",
+                            "attribute_option_name1": "Attribute option A", "reorder_level": 12.5,
+                            "initial_stock": 12.5, "initial_stock_rate": 12.5,
+                        },
+                    ),
+                }, "POST", "inventory/v1/itemgroups"),
                 "create-package": ({
                     "salesorder_id": "si7",
                     "date": "2026-12-26",
@@ -606,6 +815,38 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     "notes": "Notes A",
                     "package_number": "Package number A",
                 }, "POST", "inventory/v1/packages", "salesorder_id", "salesorder_id=si7"),
+                "create-purchase-order": ({
+                    "vendor_id": "vi7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "account_id": "ai7",
+                            "quantity": 12.5, "rate": 12.5, "unit": "Unit A", "tax_id": "ti7",
+                        },
+                    ),
+                    "purchaseorder_number": "Purchase order number A",
+                    "date": "2026-12-26",
+                    "delivery_date": "2027-01-02",
+                    "reference_number": "Reference number A",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                }, "POST", "inventory/v1/purchaseorders", NOTHING, "ignore_auto_number_generation=true"),
+                "create-sales-order": ({
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "tax_id": "ti7",
+                        },
+                    ),
+                    "salesorder_number": "Sales order number A",
+                    "date": "2026-12-26",
+                    "shipment_date": "2027-01-02",
+                    "reference_number": "Reference number A",
+                    "discount": "10%",
+                    "shipping_charge": 12.5,
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                }, "POST", "inventory/v1/salesorders", NOTHING, "ignore_auto_number_generation=true"),
                 "create-shipment-order": ({
                     "shipment_number": "Shipment number A",
                     "date": "2026-12-26",
@@ -617,6 +858,24 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     "notes": "Notes A",
                 }, "POST", "inventory/v1/shipmentorders",
                     ("package_ids", "salesorder_id"), "package_ids=pi7,pi8&salesorder_id=si7"),
+                "update-contact": ({
+                    "contact_id": "ci9",
+                    "contact_name": "Contact name A",
+                    "company_name": "Company name A",
+                    "contact_type": "customer",
+                    "payment_terms": 3,
+                    "currency_id": "ci7",
+                    "website": "https://example.com/",
+                    "notes": "Notes A",
+                    "billing_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State or province A", "zip": "ZIP A", "country": "Country A",
+                    },
+                    "shipping_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State or province A", "zip": "ZIP A", "country": "Country A",
+                    },
+                }, "PUT", "inventory/v1/contacts/ci9", "contact_id"),
                 "update-contact-person": ({
                     "contact_person_id": "cpi9",
                     "contact_id": "ci7",
@@ -629,6 +888,51 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     "designation": "Designation A",
                     "department": "Department A",
                 }, "PUT", "inventory/v1/contacts/contactpersons/cpi9", "contact_person_id"),
+                "update-invoice": ({
+                    "invoice_id": "ii9",
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "line_item_id": "lii7", "item_id": "ii7", "name": "Name A",
+                            "description": "Description A", "quantity": 12.5, "rate": 12.5, "unit": "Unit A",
+                            "discount": "10%", "tax_id": "ti7",
+                        },
+                    ),
+                    "date": "2026-12-26",
+                    "due_date": "2027-01-25",
+                    "payment_terms": 3,
+                    "discount": "10%",
+                    "shipping_charge": 12.5,
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "reference_number": "Reference number A",
+                }, "PUT", "inventory/v1/invoices/ii9", "invoice_id"),
+                "update-item": ({
+                    "item_id": "ii9",
+                    "name": "Name A",
+                    "rate": 12.5,
+                    "description": "Description A",
+                    "sku": "SKU A",
+                    "unit": "Unit A",
+                    "purchase_rate": 12.5,
+                    "purchase_description": "Purchase description A",
+                    "reorder_level": 12.5,
+                    "vendor_id": "vi7",
+                }, "PUT", "inventory/v1/items/ii9", "item_id"),
+                "update-item-group": ({
+                    "group_id": "gi9",
+                    "group_name": "Group name A",
+                    "unit": "Unit A",
+                    "description": "Description A",
+                    "manufacturer": "Manufacturer A",
+                    "brand": "Brand A",
+                    "attribute_name1": "Attribute A",
+                    "items": (
+                        {
+                            "name": "Name A", "rate": 12.5, "purchase_rate": 12.5, "sku": "SKU A",
+                        },
+                    ),
+                }, "PUT", "inventory/v1/itemgroups/gi9", "group_id"),
                 "update-package": ({
                     "package_id": "pi9",
                     "date": "2026-12-26",
@@ -636,6 +940,44 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     "notes": "Notes A",
                     "package_number": "Package number A",
                 }, "PUT", "inventory/v1/packages/pi9", "package_id"),
+                "update-purchase-order": ({
+                    "purchaseorder_id": "pi9",
+                    "vendor_id": "vi7",
+                    "line_items": (
+                        {
+                            "line_item_id": "lii7", "item_id": "ii7", "name": "Name A",
+                            "description": "Description A", "account_id": "ai7", "quantity": 12.5, "rate": 12.5,
+                            "unit": "Unit A", "tax_id": "ti7",
+                        },
+                    ),
+                    "purchaseorder_number": "Purchase order number A",
+                    "date": "2026-12-26",
+                    "delivery_date": "2027-01-02",
+                    "expected_delivery_date": "2027-01-03",
+                    "reference_number": "Reference number A",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                }, "PUT", "inventory/v1/purchaseorders/pi9", "purchaseorder_id",
+                    "ignore_auto_number_generation=true"),
+                "update-sales-order": ({
+                    "salesorder_id": "si9",
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "line_item_id": "lii7", "item_id": "ii7", "name": "Name A",
+                            "description": "Description A", "quantity": 12.5, "rate": 12.5, "unit": "Unit A",
+                            "tax_id": "ti7",
+                        },
+                    ),
+                    "salesorder_number": "Sales order number A",
+                    "date": "2026-12-26",
+                    "shipment_date": "2027-01-02",
+                    "reference_number": "Reference number A",
+                    "discount": "10%",
+                    "shipping_charge": 12.5,
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                }, "PUT", "inventory/v1/salesorders/si9", "salesorder_id", "ignore_auto_number_generation=true"),
                 "update-shipment-order": ({
                     "shipment_id": "si9",
                     "shipment_number": "Shipment number A",
@@ -1000,10 +1342,15 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 }
                 addTestCase(sprintf("%s %s: an ID is URL-encoded", app.key, name), \idTest(),
                     (app.key, name));
-                addTestCase(sprintf("%s %s: requires an account", app.key, name), \accountTest(), (app.key, name));
+                addTestCase(sprintf(isFormerAction(app.key, name)
+                        ? "%s %s: sends the account that it has"
+                        : "%s %s: requires an account", app.key, name),
+                    \accountTest(), (app.key, name));
                 if (WriteActions{app.key}{name}) {
-                    addTestCase(sprintf("%s %s: a value that is empty is not sent", app.key, name), \emptyTest(),
-                        (app.key, name));
+                    addTestCase(sprintf(isFormerUpdate(app.key, name)
+                            ? "%s %s: sends an empty text, date, and list, and no other empty value"
+                            : "%s %s: a value that is empty is not sent", app.key, name),
+                        \emptyTest(), (app.key, name));
                     addTestCase(sprintf("%s %s: sends dates, numbers, and lists as the API takes them", app.key, name),
                         \valuesTest(), (app.key, name));
                     addTestCase(sprintf("%s %s: sends a value of 0", app.key, name), \zeroTest(), (app.key, name));
@@ -1018,8 +1365,22 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         }
         addTestCase("ZohoInvoice refund-payment: sends the date that is given", \refundDateTest());
         addTestCase("ZohoInventory: returns the record of each documented answer", \inventoryAnswerTest());
-        addTestCase("ZohoInventory update-shipment-order: sends the ID with one field and nothing else",
-            \shipmentOneFieldTest());
+        addTestCase("ZohoInventory: returns the item group of the documented answer", \itemGroupAnswerTest());
+        addTestCase("ZohoInventory: returns the packages of the documented answer", \packageListTest());
+        addTestCase("ZohoInventory get-package: returns what the answer has", \packageAnswerTest());
+        addTestCase("ZohoInventory create-item-adjustment: sends an adjustment of each type", \adjustmentTest());
+        addTestCase("ZohoInventory update-item-group: sends all that an item of a saved action has",
+            \updateItemGroupItemTest());
+        foreach string name in (("update-contact", "update-invoice", "update-item", "update-item-group",
+                "update-purchase-order", "update-sales-order", "update-shipment-order")) {
+            addTestCase(sprintf("ZohoInventory %s: sends the ID with one field and nothing else", name),
+                \oneFieldTest(), name);
+        }
+        foreach string name in (keys FormerInventoryOptions) {
+            addTestCase(sprintf("ZohoInventory %s: keeps its former options and requires no others", name),
+                \formerOptionsTest(), name);
+            addTestCase(sprintf("ZohoInventory %s: a saved action goes on as before", name), \savedActionTest(), name);
+        }
         addTestCase("ZohoInventory update-shipment-order: sends the documented fields if all are given",
             \shipmentDocumentedFieldsTest());
         foreach string name in (keys ListActions) {
@@ -1098,6 +1459,47 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             rv += search;
         }
         return rv;
+    }
+
+    #! Returns @ref True for an action of Zoho Inventory that could send its request in version 1.5, too
+    private static bool isFormerAction(string app, string name) {
+        return app == "ZohoInventory" && exists FormerInventoryOptions{name};
+    }
+
+    #! Returns @ref True for such an action that updates a record: it sends an empty text, date, and list
+    private static bool isFormerUpdate(string app, string name) {
+        return isFormerAction(app, name) && name =~ /^update-/;
+    }
+
+    #! Returns what an action sends for a value that is empty
+    /** @param app the application
+        @param name the action
+        @param field the field with the value
+        @param value the value
+
+        @return a hash with the key \c sent, or @ref nothing if the field is left out of the request
+    */
+    private static *hash<auto> getSentEmptyValue(string app, string name, AbstractDataField field, auto value) {
+        if (!isFormerUpdate(app, name)) {
+            return;
+        }
+        int code = field.getType().getBaseTypeCode();
+        switch (value.typeCode()) {
+            case NT_STRING:
+                if (code != NT_STRING || field.getAllowedValues() || field.getName() == "discount") {
+                    return;
+                }
+                # an ID and a date have no whitespace
+                return {"sent": field.getName() =~ /_id$|(^|_)date$/ ? "" : value};
+            case NT_LIST:
+                return code == NT_LIST && !value ? {"sent": ()} : NOTHING;
+            case NT_HASH:
+                if (code != NT_HASH) {
+                    return;
+                }
+                *hash<auto> given = map {$1.key: $1.value}, value.pairIterator(), exists $1.value;
+                return given || !value ? {"sent": given ?? {}} : NOTHING;
+        }
     }
 
     #! Makes a request with the given option values as an application does
@@ -1323,18 +1725,19 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
     #! Checks the one request received
     /** @param app the application
         @param expected the options, the method, the address, and the body of the request
-        @param organization the organization of the request; only for the Zoho applications
+        @param organization the organization of the request, an empty string for none; only for the Zoho applications
     */
-    private checkRequest(string app, list<auto> expected, string organization = "o2") {
+    private checkRequest(string app, list<auto> expected, *string organization = "o2") {
         assertEq(1, handler.requests.size(), "one request");
         hash<auto> request = handler.requests[0];
         assertEq(expected[1], request.method, "method");
         (string path, *string query) = request.path.split("?");
         assertEq(expected[2], path, "address");
-        assertEq(app == "FreshBooks"
+        assertEq(app == "FreshBooks" || !(expected[4] || organization)
             ? NOTHING
-            : (expected[4] ? expected[4] + "&" : "") + "organization_id=" + encode_url(organization, True), query,
-            "account");
+            : (expected[4] ?? "") + (expected[4] && organization ? "&" : "")
+                + (organization ? "organization_id=" + encode_url(organization, True) : ""),
+            query, "account");
         # Zoho Invoice has the organization of the request as a header, too
         assertEq(app == "ZohoInvoice" ? organization : NOTHING, request.organization, "account in the headers");
         assertEq(expected[3], request.body, "body");
@@ -1387,7 +1790,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         hash<auto> options = getOptions(app, action, expected[0]);
         hash<string, bool> optional = map {$1.key: True}, action.options.pairIterator(), !$1.value.required;
         foreach AbstractDataProvider prov in (getActionProviders(app, name)) {
-            checkIds(app, prov, options, expected, optional);
+            checkIds(app, name, prov, options, expected, optional);
             if (options.package_ids) {
                 checkPackageIds(app, prov, options, expected, optional);
             }
@@ -1421,7 +1824,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
     }
 
     #! Checks the IDs in the requests of a data provider
-    private checkIds(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected,
+    private checkIds(string app, string name, AbstractDataProvider prov, hash<auto> options, list<auto> expected,
             hash<string, bool> optional) {
         foreach string option in (keys options) {
             string what = option + ": ";
@@ -1465,6 +1868,10 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 replaceId(expected, id, encode_url(SpecialId, True)), what + SpecialId,
                 option == "organization_id" ? SpecialId : "o2");
             foreach string value in ((".", "..", " .. ", "/", "?")) {
+                if (option == "organization_id" && isFormerAction(app, name)) {
+                    sent(app, prov, options + {option: value}, expected, sprintf("%s%y", what, value), trim(value));
+                    continue;
+                }
                 refused(prov, options + {option: value}, sprintf("%s%y", what, value), option);
             }
             if (option != "organization_id") {
@@ -1483,6 +1890,9 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
     #! The account is the one of the request; without it nothing is sent
     /** The Zoho applications use the organization of the REST client if the request has none; the actions of FreshBooks
         delete a record, so they do not use the account of the REST client instead of an empty one
+
+        The actions of Zoho Inventory that could send their requests in version 1.5 send them without an organization,
+        too, if neither the request nor the REST client has one
     */
     private accountTest(string app, string name) {
         list<auto> expected = getExpected(app, name);
@@ -1493,6 +1903,12 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
 
         foreach AbstractDataProvider prov in (getActionProviders(app, name, False)) {
             sent(app, prov, options, expected, "the account of the request, none in the client");
+            if (isFormerAction(app, name)) {
+                sent(app, prov, options - option, expected, "no account", "");
+                map sent(app, prov, options + {option: $1}, expected, sprintf("no account, %y", $1), ""),
+                    (NOTHING, NULL, "", " ", "\t\r\n");
+                continue;
+            }
             refused(prov, options - option, "no account", option);
             foreach auto value in ((NOTHING, "", " ", "\t\r\n")) {
                 refused(prov, options + {option: value}, sprintf("no account, %y", value), option);
@@ -1515,15 +1931,19 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
     }
 
     #! An option without a value is left out of the request, also if it has an empty value; a required one is refused
+    /** The updates that could send their requests in version 1.5 send an empty text, date, and list as before; see
+        @ref getSentEmptyValue()
+    */
     private emptyTest(string app, string name) {
         list<auto> expected = getExpected(app, name);
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
         hash<auto> options = getOptions(app, action, expected[0]);
         AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
+        *hash<string, AbstractDataField> request_fields = prov.getRequestType().getFields();
         foreach string option in (keys expected[3]) {
             list<auto> without = expected;
             remove without[3]{option};
-            if (option == "invoice_number" || option == "estimate_number") {
+            if (option =~ /^(estimate|invoice|purchaseorder|salesorder)_number$/) {
                 remove without[4];
             }
             int code = action.options{option}.type.getBaseTypeCode();
@@ -1533,6 +1953,13 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 string what = sprintf("%s: %y", option, value);
                 if (action.options{option}.required) {
                     refused(prov, options + {option: value}, what, option);
+                } else if (*hash<auto> empty = getSentEmptyValue(app, name, request_fields{option}, value)) {
+                    list<auto> with_empty = without;
+                    with_empty[3]{option} = empty.sent;
+                    if (option =~ /_number$/ && empty.sent.val() && expected[4]) {
+                        with_empty[4] = expected[4];
+                    }
+                    sent(app, prov, options + {option: value}, with_empty, what);
                 } else {
                     sent(app, prov, options + {option: value}, without, what);
                 }
@@ -1592,7 +2019,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             } else if (*list<auto> allowed = action.options{option}.allowed_values) {
                 map checkSent(app, prov, options, expected, option, {$1.value: $1.value}), allowed;
             } else if (action.options{option}.type.getBaseTypeCode() == NT_LIST) {
-                checkElements(app, prov, options, expected, option);
+                checkElements(app, name, prov, options, expected, option);
             }
         }
     }
@@ -1649,6 +2076,8 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             case NT_FLOAT:
             case NT_NUMBER:
                 return map ("value": $1, "sent": 0), (0, 0.0, "0", "0.0");
+            case NT_BOOLEAN:
+                return ({"value": False, "sent": False},);
             case NT_STRING:
                 return field.getName() =~ /(^|_)date$/ || field.getAllowedValues()
                     ? ()
@@ -1761,8 +2190,8 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
     }
 
     #! The elements of a list have their own required fields, and can have other fields of the API
-    private checkElements(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected,
-            string option) {
+    private checkElements(string app, string name, AbstractDataProvider prov, hash<auto> options,
+            list<auto> expected, string option) {
         hash<auto> element = expected[3]{option}[0];
         expected[3]{option} = (element + {"other_field": "a"},);
         sent(app, prov, options + {option: expected[3]{option}}, expected, option + ": another field");
@@ -1779,7 +2208,8 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     refused(prov, options + {option: (element + {field: value},)}, what, field);
                 } else {
                     list<auto> without = expected;
-                    without[3]{option} = (other,);
+                    *hash<auto> empty = getSentEmptyValue(app, name, fields{field}, value);
+                    without[3]{option} = (other + (empty ? {field: empty.sent} : NOTHING),);
                     sent(app, prov, options + {option: (expected[3]{option}[0] + {field: value},)}, without, what);
                 }
             }
@@ -1813,7 +2243,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             assertGt(0, part.size(), option + ": has fields");
 
             # other fields are sent as they are
-            foreach auto value in (("a", 1, True, {"a": ({"b": 1},)}, ("a", "b"))) {
+            foreach auto value in (("a", 1, True, 0, False, {"a": ({"b": 1},)}, ("a", "b"))) {
                 hash<auto> other = part + {"other_field": value};
                 auto sent_value = in_list ? (other,) : other;
                 list<auto> with_other = expected;
@@ -1836,7 +2266,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
 
     #! Zoho Inventory answers with a record or with a list that has the record as its only element
     /** The documentation of a shipment order has the key "shipment_order" for a new one, and "shipmentorder" for an
-        update
+        update.  The other actions return what the answer has, as before; see @ref savedActionTest()
     */
     private inventoryAnswerTest() {
         on_exit remove handler.answer;
@@ -1863,37 +2293,285 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         }
     }
 
-    #! The update of a shipment order needs only its ID; each other field can be given alone
-    private shipmentOneFieldTest() {
+    #! The documentation has the fields of an item group beside the code and the message of the answer
+    private itemGroupAnswerTest() {
+        on_exit remove handler.answer;
+        hash<auto> group = {"group_id": "g7", "group_name": "Bags", "items": ({"item_id": "i7", "name": "Small"},)};
+        foreach string name in (("create-item-group", "update-item-group", "get-item-group")) {
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory", name);
+            hash<auto> options = getOptions("ZohoInventory", action, getExpected("ZohoInventory", name)[0]);
+            AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx(name);
+            handler.answer = {"code": 0, "message": "done"} + group;
+            assertEq(group, request(prov, options), name + ": the item group");
+            handler.answer = {"code": 0, "message": "done", "item_group": group};
+            assertEq(group, request(prov, options), name + ": the item group under a name");
+            handler.answer = {"code": 0, "message": "done", "item_group": (group,)};
+            assertEq((group,), request(prov, options), name + ": a list with the item group");
+            handler.answer = {"code": 0, "message": "done"};
+            assertNothing(request(prov, options), name + ": no item group");
+        }
+    }
+
+    #! The next step reads the answer of a saved action with the same path as before: a list is returned as a list
+    private packageAnswerTest() {
+        on_exit remove handler.answer;
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory",
-            "update-shipment-order");
-        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx("update-shipment-order");
+            "get-package");
+        hash<auto> options = getOptions("ZohoInventory", action, getExpected("ZohoInventory", "get-package")[0]);
+        hash<auto> record = {"package_id": "k7", "package_number": "P-7"};
+        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx("get-package");
+        foreach auto value in ((record, (record,))) {
+            handler.answer = {"code": 0, "message": "done", "package": value};
+            assertEq(value, request(prov, options), sprintf("%y", value));
+        }
+        handler.answer = {"code": 0, "message": "done"};
+        assertNothing(request(prov, options), "no package");
+    }
+
+    #! The documentation has the packages of a search under the name "package"
+    private packageListTest() {
+        on_exit remove handler.answer;
+        list<auto> packages = ({"package_id": "k7", "package_number": "P-7"}, {"package_id": "k8"});
+        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx("packages");
+        foreach string name in (("package", "packages")) {
+            handler.requests = ();
+            handler.answer = {"code": 0, "message": "done", name: packages};
+            assertEq(packages, map $1, prov.searchRecords(NOTHING, {"organization_id": "o2"}), name + ": the packages");
+            assertEq(1, handler.requests.size(), name + ": one request");
+            assertEq("inventory/v1/packages?organization_id=o2", handler.requests[0].path, name + ": the address");
+            handler.answer = {"code": 0, "message": "done", name: ()};
+            assertEq((), map $1, prov.searchRecords(NOTHING, {"organization_id": "o2"}), name + ": no packages");
+        }
+        handler.answer = {"code": 0, "message": "done"};
+        assertEq((), map $1, prov.searchRecords(NOTHING, {"organization_id": "o2"}), "an answer without packages");
+    }
+
+    #! The form has the fields that the documentation of the API names for an item; a saved action can have others
+    private updateItemGroupItemTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory",
+            "update-item-group");
+        assertEq(("name", "purchase_rate", "rate", "sku"),
+            sort(keys action.options.items.type.getElementType().getFields()), "the fields of an item");
+
+        list<auto> expected = getExpected("ZohoInventory", "update-item-group");
+        list<auto> items = (
+            {"item_id": "ii7", "name": "Name A", "attribute_option_name1": "Small", "reorder_level": 2},
+            {"item_id": "ii8", "sku": "SKU B", "initial_stock": 0, "initial_stock_rate": 1.5},
+        );
+        expected[3].items = items;
+        sent("ZohoInventory", providers.ZohoInventory.getChildProviderEx("update-item-group"),
+            getOptions("ZohoInventory", action, expected[0] + {"items": items}), expected, "items with other fields");
+    }
+
+    #! An inventory adjustment of each type is sent with all its fields, also one that lowers a quantity or a value
+    /** The documentation of the API has \c quantity_adjusted only for the type \c quantity, and it does not say how a
+        line item gives the new value for the type \c value
+    */
+    private adjustmentTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory",
+            "create-item-adjustment");
+        assertEq(("adjustment_account_id", "description", "item_id", "item_total", "name", "quantity_adjusted", "unit"),
+            sort(keys action.options.line_items.type.getElementType().getFields()), "the fields of a line item");
+
+        hash<auto> item = {"item_id": "ii7", "name": "Name A", "description": "Description A", "unit": "Unit A",
+            "adjustment_account_id": "aai7"};
+        foreach auto value in ((12.5, -12.5, -3, "-12.5")) {
+            adjustmentTestIntern(action, "quantity", item + {"quantity_adjusted": value}, "quantity_adjusted");
+            adjustmentTestIntern(action, "quantity", item + {"quantity_adjusted": -1.5, "item_total": value},
+                "item_total");
+            adjustmentTestIntern(action, "value", item + {"item_total": value}, "item_total");
+            # a field that the form does not have is sent as it is, so that a saved action that has it goes on
+            adjustmentTestIntern(action, "value", item + {"value_adjusted": value});
+        }
+    }
+
+    #! Checks the whole request of an inventory adjustment with one line item
+    /** @param action the action
+        @param type the type of the adjustment
+        @param item the line item
+        @param number the name of the field whose value is sent as a number, also if it is given as a text
+    */
+    private adjustmentTestIntern(hash<DataProviderActionInfo> action, string type, hash<auto> item, *string number) {
+        list<auto> expected = getExpected("ZohoInventory", "create-item-adjustment");
+        hash<auto> options = getOptions("ZohoInventory", action,
+            expected[0] + {"adjustment_type": type, "line_items": (item,)});
+        hash<auto> sent_item = item + (number && item{number}.typeCode() == NT_STRING
+            ? {number: item{number}.toFloat()}
+            : NOTHING);
+        expected[3] += {"adjustment_type": type, "line_items": (sent_item,)};
+        sent("ZohoInventory", providers.ZohoInventory.getChildProviderEx("create-item-adjustment"), options, expected,
+            sprintf("%s: %y", type, item));
+    }
+
+    #! An update of Zoho Inventory needs only the ID of the record; each other field can be given alone
+    private oneFieldTest(string name) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory", name);
+        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx(name);
         hash<string, AbstractDataField> fields = prov.getRequestType().getFields();
-        assertEq(("organization_id", "shipment_id"),
+        list<auto> all = getExpected("ZohoInventory", name);
+        # the shipment order has other options in the address, too
+        string id_name = WriteActions.ZohoInventory{name}[3].typeCode() == NT_LIST
+            ? WriteActions.ZohoInventory{name}[3][0]
+            : WriteActions.ZohoInventory{name}[3];
+        assertEq(sort(("organization_id", id_name)),
             sort(map $1.key, action.options.pairIterator(), $1.value.required), "the form");
-        assertEq(("shipment_id",), (map $1.key, fields.pairIterator(), $1.value.isMandatory()
+        assertEq((id_name,), (map $1.key, fields.pairIterator(), $1.value.isMandatory()
             && $1.key != "organization_id"), "the request type");
 
-        list<auto> all = getExpected("ZohoInventory", "update-shipment-order");
-        hash<auto> id = all[0]{"shipment_id",};
+        hash<auto> id = all[0]{id_name,};
         # the ID alone, and with values that are empty
-        foreach hash<auto> none in (({}, {"package_ids": ()}, {"salesorder_id": ""}, {"date": ""},
-                {"shipment_number": NOTHING})) {
-            sent("ZohoInventory", prov, getOptions("ZohoInventory", action, id) + none, (id, all[1], all[2], {}, ""),
-                sprintf("ID and %y", none));
+        foreach hash<auto> none in (({}, map {$1: ""}, keys (all[0] - id_name))) {
+            *hash<auto> empty = map {$1.key: ""}, none.pairIterator(),
+                getSentEmptyValue("ZohoInventory", name, fields{$1.key}, $1.value);
+            assertEq(isFormerUpdate("ZohoInventory", name) && none, empty.val(), "an empty text is sent");
+            sent("ZohoInventory", prov, getOptions("ZohoInventory", action, id) + none, (id, all[1], all[2],
+                empty ?? {}, ""), sprintf("ID and %y", none));
         }
         hash<string, string> args = {
             "package_ids": "package_ids=pi7,pi8",
             "salesorder_id": "salesorder_id=si7",
         };
         int count = 0;
-        foreach hash<auto> i in ((all[0] - "shipment_id").pairIterator()) {
+        foreach hash<auto> i in ((all[0] - id_name).pairIterator()) {
             hash<auto> values = id + {i.key: i.value};
+            *string arg = name == "update-shipment-order" ? args{i.key} : NOTHING;
             sent("ZohoInventory", prov, getOptions("ZohoInventory", action, values), (values, all[1], all[2],
-                args{i.key} ? {} : {i.key: i.value}, args{i.key} ?? ""), "ID and " + i.key);
+                arg ? {} : {i.key: i.value},
+                arg ?? (i.key =~ /^(salesorder|purchaseorder)_number$/ ? "ignore_auto_number_generation=true" : "")),
+                "ID and " + i.key);
             ++count;
         }
-        assertEq(8, count, "each field was given alone");
+        assertEq(action.options.size() - 2, count, "each field was given alone");
+    }
+
+    #! A saved action sends what it sent before: its options are all there, and no other one is required
+    private formerOptionsTest(string name) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory", name);
+        hash<auto> former = FormerInventoryOptions{name};
+        assertEq((), (select former.required + former.optional, !action.options{$1}), "the options are in the form");
+        assertEq(sort(former.required), sort(map $1.key, action.options.pairIterator(),
+            $1.value.required && $1.key != "organization_id"), "the required options");
+
+        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx(name);
+        list<auto> expected = getExpected("ZohoInventory", name);
+        *string id = WriteActions.ZohoInventory{name}[3];
+        foreach list<string> names in ((former.required, former.required + former.optional)) {
+            hash<auto> values = expected[0]{names};
+            if (values.discount) {
+                # the option was a number
+                values.discount = 5.5;
+            }
+            hash<auto> body = id ? values - id : values;
+            sent("ZohoInventory", prov, getOptions("ZohoInventory", action, values), (values, expected[1],
+                expected[2], body, values.salesorder_number || values.purchaseorder_number ? expected[4] : NOTHING),
+                sprintf("%d options", names.size()));
+        }
+    }
+
+    #! An action that was saved with version 1.5 sends what it sent, and returns what it returned
+    /** Each check here has the same result with that version
+    */
+    private savedActionTest(string name) {
+        on_exit remove handler.answer;
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory", name);
+        hash<auto> former = FormerInventoryOptions{name};
+        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx(name);
+        list<auto> all = getExpected("ZohoInventory", name);
+        *string id = WriteActions.ZohoInventory{name}[3];
+
+        # the values that are saved are values of the option, which an editor checks
+        foreach string option in (former.required + former.optional) {
+            foreach auto value in ({
+                "int": (0, 30),
+                "float": (0, 5, 0.0, 5.5),
+                "list": (({"item_id": "ii7", "rate": 5.5, "quantity": 2},),),
+            }{former.types{option} ?? ""} ?? ("a", "7")) {
+                if (action.options{option}.allowed_values || option =~ /(^|_)date$/) {
+                    value = all[0]{option};
+                }
+                try {
+                    action.options{option}.type.acceptsValue(value);
+                } catch (hash<ExceptionInfo> ex) {
+                    fail(sprintf("%s: %y: %s: %s", option, value, ex.err, ex.desc));
+                }
+            }
+        }
+
+        # all options; the argument for a number in the address is new
+        hash<auto> values = all[0]{former.required + former.optional};
+        remove values.purchaseorder_number;
+        remove values.salesorder_number;
+        if (exists values.discount) {
+            values.discount = 5.5;
+        }
+        hash<auto> body = id ? values - id : values;
+        list<auto> expected = (values, all[1], all[2], body, NOTHING);
+        hash<auto> options = getOptions("ZohoInventory", action, values);
+        sent("ZohoInventory", prov, options, expected, "all options");
+
+        # no organization in the action and none in the REST client
+        sent("ZohoInventory", no_account_providers.ZohoInventory.getChildProviderEx(name), values, expected,
+            "no organization", "");
+        sent("ZohoInventory", no_account_providers.ZohoInventory.getChildProviderEx(name),
+            values + {"organization_id": ""}, expected, "an empty organization", "");
+
+        # fields that a request can have and that the form does not have
+        if (*hash<auto> more = FormerInventoryRequestFields{name}) {
+            assertEq((), (select keys more, action.options{$1}), "the form does not have them");
+            expected[3] = body + more;
+            sent("ZohoInventory", prov, options + more, expected, sprintf("%y", keys more));
+        }
+
+        if (name =~ /^update-/) {
+            # each option that is emptied, and all of them
+            hash<auto> emptied = map {$1: former.types{$1} == "list" ? () : ""}, former.optional,
+                (!former.types{$1} || former.types{$1} == "list") && !action.options{$1}.allowed_values;
+            emptied += map {$1: ""}, keys FormerInventoryRequestFields{name};
+            assertGt(3, emptied.size(), "options that can be emptied");
+            # a date that is emptied can clear the date of the record
+            assertEq(EmptiedDates{name} ?? (), sort(map $1, keys emptied, $1 =~ /(^|_)date$/), "dates");
+            foreach hash<auto> i in (emptied.pairIterator()) {
+                expected[3] = body + {i.key: i.value};
+                sent("ZohoInventory", prov, options + {i.key: i.value}, expected, sprintf("%s: %y", i.key, i.value));
+                expected[3] = {i.key: i.value};
+                sent("ZohoInventory", prov, getOptions("ZohoInventory", action, values{id,} + {i.key: i.value}),
+                    expected, sprintf("only %s: %y", i.key, i.value));
+            }
+            expected[3] = emptied;
+            sent("ZohoInventory", prov, getOptions("ZohoInventory", action, values{id,} + emptied), expected,
+                "all of them");
+            # a text in a line
+            if (*string list_name = (select keys former.types, former.types{$1} == "list")[0]) {
+                hash<auto> line = {"line_item_id": "l7", "name": "", "description": "", "tax_id": ""};
+                if (list_name == "items") {
+                    line = {"item_id": "ii7", "name": "", "sku": ""};
+                }
+                expected[3] = {list_name: (line,)};
+                sent("ZohoInventory", prov, getOptions("ZohoInventory", action, values{id,}
+                    + {list_name: (line,)}), expected, "empty texts in a line");
+            }
+        }
+        if (name == "update-contact") {
+            foreach string address in (("billing_address", "shipping_address")) {
+                foreach hash<auto> value in (({}, {"city": "", "zip": ""}, {"city": "Rome", "street2": ""})) {
+                    expected[3] = {address: value};
+                    sent("ZohoInventory", prov, getOptions("ZohoInventory", action, values{id,} + {address: value}),
+                        expected, sprintf("%s: %y", address, value));
+                }
+            }
+        }
+
+        # the next step reads the answer with the same path, for a list, too
+        (string record_name, string id_name) = FormerInventoryAnswers{name};
+        hash<auto> record = {id_name: "r7", "name": "Ada"};
+        handler.answer = {"code": 0, "message": "done", record_name: record};
+        assertEq(record, request(prov, options), "a record");
+        handler.answer{record_name} = (record,);
+        auto rv = request(prov, options);
+        assertEq((record,), rv, "a list with the record");
+        assertEq("r7", rv[0]{id_name}, "the ID in the list");
+        remove handler.answer{record_name};
+        assertNothing(request(prov, options), "no record");
     }
 
     #! What the documentation requires is sent as documented if it is given
@@ -1961,7 +2639,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
 
     #! Checks that a request is sent as expected
     private sent(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected, string what,
-            string organization = "o2") {
+            *string organization = "o2") {
         handler.requests = ();
         try {
             request(prov, options);

@@ -57,7 +57,7 @@ public class ZohoInventoryCreateSalesOrderDataProvider inherits ZohoInventoryDat
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventorySalesOrderCreateDataType();
+        return new ZohoInventoryCreateSalesOrderRequestDataType();
     }
 
     #! Returns the response type
@@ -68,7 +68,12 @@ public class ZohoInventoryCreateSalesOrderDataProvider inherits ZohoInventoryDat
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         *string org_id = getOrganizationIdFromReq(\req);
-        hash<auto> response = doPost("/salesorders", req, org_id);
+        # the argument switches the automatic numbering of the API off, so that it takes the number that is given
+        string path = "/salesorders";
+        if (req.salesorder_number.val()) {
+            path += "?ignore_auto_number_generation=true";
+        }
+        hash<auto> response = doPost(path, req, org_id);
         return response.salesorder;
     }
 
