@@ -56,6 +56,9 @@ class FakeMailgunHandler inherits AbstractHttpRequestHandler {
     public {
         #! the requests received
         list<hash<auto>> requests = ();
+
+        #! values for the answers in addition to those below
+        hash<auto> more = {};
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -86,7 +89,7 @@ class FakeMailgunHandler inherits AbstractHttpRequestHandler {
         return <HttpResponseInfo>{
             "code": code,
             "hdr": {"Content-Type": MimeTypeJson},
-            "body": make_json(rv),
+            "body": make_json(rv + more),
         };
     }
 }
@@ -1132,6 +1135,52 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             assertEq(debugging, messages.contains(i.key + ": P") && messages =~ /with values: .*"subject".*"url"/,
                 i.key + ": " + messages);
             assertNRegex("made.up|hooks", messages, i.key);
+        }
+
+        # the steps with a body; the service sends some of its values back
+        handler.more = {
+            "member": {"address": "made-up@example.com", "name": "made up name"},
+            "route": {"id": "route_1", "description": "made up route"},
+        };
+        MailgunDataProvider::MailgunDataProvider steps(provider.getRestClient(), "mg.example.com");
+        foreach hash<auto> i in ((
+            {
+                "path": "send-email",
+                "req": {
+                    "from": "made-up@example.com",
+                    "to": "made-up-2@example.com",
+                    "subject": "made up subject",
+                    "text": "made up text",
+                },
+                "message": "sending email via domain mg.example.com",
+            }, {
+                "path": "add-mailing-list-member",
+                "req": {
+                    "list_address": "list@mg.example.com",
+                    "address": "made-up@example.com",
+                    "name": "made up name",
+                },
+                "message": "adding member to list list@mg.example.com",
+            }, {
+                "path": "create-route",
+                "req": {
+                    "expression": "match_recipient(\"made-up@example.com\")",
+                    "action": "forward(\"https://hooks.example.invalid/made-up\")",
+                    "description": "made up route",
+                },
+                "message": "creating route",
+            },
+        )) {
+            appender.messages = ();
+            AbstractDataProvider step = steps.getChildProvider(i.path);
+            step.setLogger(debug_logger);
+            step.doRequest(i.req);
+            string sent = handler.requests.last().body;
+            assertRegex("made", sent, i.path);
+            messages = join("\n", appender.messages);
+            assertEq(debugging, messages.contains(sprintf("%s with %d fields", i.message, sent.split("&").size())),
+                i.path + ": " + messages);
+            assertNRegex("made.up|hooks", messages, i.path);
         }
     }
 

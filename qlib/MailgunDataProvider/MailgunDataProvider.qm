@@ -651,7 +651,7 @@ printf("Sent: %s\n", result.id);
       and systems for the same event were removed too; Mailgun takes up to three addresses for an event of a domain, so
       an address that is left there, such as after a crash, has to be removed in Mailgun under "Webhooks", and the error
       of a trigger that cannot register its address says so
-    - the debugging messages of requests give the names of the values in the body, and not the values
+    - the debugging messages of requests give the names or the number of the values in the body, and not the values
 
     @subsection mailgundataproviderv1_6 MailgunDataProvider v1.6
     - a provider created from the \c mailgunrestclient or \c mailgunrestclient_options option takes the API key and the
