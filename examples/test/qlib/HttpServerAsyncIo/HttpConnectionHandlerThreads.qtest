@@ -253,6 +253,8 @@ class GateTarget inherits HttpAsyncTarget {
         Queue registered();
         #! gets an entry for each request whose collected body was discarded
         Queue aborted();
+        #! gets an entry when the body of a request for /late/collect is going to be collected before its dispatch
+        Queue collected();
         #! the socket and the session of the last request
         *Socket conn_sock;
         int conn_session = 0;
@@ -311,7 +313,11 @@ class GateTarget inherits HttpAsyncTarget {
 
     bool canDeferRequestBody(hash<HttpConnectionInfo> info) {
         # the handler of an upload runs while the body arrives
-        return info.hdr.path !~ /^\/late\/upload/ && d.canDeferRequestBody(info);
+        bool rv = info.hdr.path !~ /^\/late\/upload/ && d.canDeferRequestBody(info);
+        if (rv && info.hdr.path == "/late/collect") {
+            collected.push(True);
+        }
+        return rv;
     }
 
     requestBodyAborted(hash<HttpConnectionInfo> info, hash<auto> error) {
@@ -1918,20 +1924,24 @@ sub start(object producer, *code at_end) {
         for (int i = 0; i < 5; ++i) {
             HttpClientIo::HttpClientStreamHandle s = start("POST", "/late/collect", NOTHING, NOTHING, True);
             s.sendData(strmul("x", 1000));
+            # a stream that is reset before this is given to a handler, which finds that out itself
+            gate.collected.get(HangGuard);
             checkServed();
             s.cancel();
             # the end of the stream is reported here; the dispatch callback runs after that in the canceled thread
             assertEq("/late/collect", gate.aborted.get(HangGuard));
         }
-        checkPlaces(0, 0);
         # run() checks that no body counts, after the stop
         checkNoRecords();
+        checkPlaces(0, 0);
     }
 
     #! A waiting request with a complete body leaves also if the report of its end leaves the thread canceled
     private canceledLeaveTest() {
         gate.at_return = \cancelThis();
         HttpClientIo::HttpClientStreamHandle s = start("POST", "/late/collect", NOTHING, NOTHING, True);
+        # a body that is complete before this stays with its stream, and its end is not reported
+        gate.collected.get(HangGuard);
         hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
         s.sendData(strmul("x", 1000), True);
         expect("wait");

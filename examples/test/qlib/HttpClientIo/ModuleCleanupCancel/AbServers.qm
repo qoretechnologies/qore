@@ -153,9 +153,11 @@ class SseCreatingOperation inherits AbstractPollOperation<auto> {
 code<nothing()> sub make_counted_task(Counter tasks, code<nothing()> body) {
     return sub () {
         on_exit tasks.dec();
-        # released before the task counts as ended
-        code<nothing()> call = remove body;
-        call();
+        # a block of its own: the code is released before the task counts as ended
+        {
+            code<nothing()> call = remove body;
+            call();
+        }
     };
 }
 
