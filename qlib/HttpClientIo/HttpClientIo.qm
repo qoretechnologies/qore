@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.40";
+    version = "1.43";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,16 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_43 Version 1.43
+    - connections for \c http and \c https URLs with the same host and port are kept in pools of their own: the pool key
+      of an \c https URL has the suffix \c "|tls" (see
+      @ref HttpClientIo::HttpClientConnectionManager::getPoolKey() "getPoolKey()"), also in the \c per_host statistics;
+      in addition, the manager does not send a request on a connection that does not match the scheme of its URL
+      (\c HTTPCLIENT-TLS-MISMATCH)
+    - \c max_connections_per_host applies to each of these pools, and
+      @ref HttpClientIo::HttpClientConnectionManager::getConnectionInfo() "getConnectionInfo()" with a URL returns only
+      the connections for the scheme of the URL
 
     @subsection httpclientio_v1_40 Version 1.40
     - @ref HttpClientIo::HttpClientStreamHandle::readData() "HttpClientStreamHandle::readData()" returns the status and
@@ -1164,7 +1174,8 @@ public namespace HttpClientIo {
             looks at the pool again, and one that finds the places taken by creations that started meanwhile queues
             again, behind the requests that wait then.  0 means no limit.  The connections of the targets of redirects
             to another origin, which verify the server whatever the opt-out of the manager, are in a pool of their own,
-            with a limit of their own (qore#9124)
+            with a limit of their own (qore#9124); so are the connections for \c http and for \c https URLs with the
+            same host and port
         */
         int max_connections_per_host = DefaultMaxConnectionsPerHost;
 
@@ -3276,7 +3287,8 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     }
 
     #! Returns an endpoint key of a connection manager (\c "host:port", with an optional \c "|..." suffix) for a log
-    #! message or an exception, with its host as http_client_msg_host() gives it
+    #! message or an exception, with its host as http_client_msg_host() gives it and without the \c "|tls" of the key
+    #! of an \c https URL, which only separates the pools
     /** The key itself is not changed: it identifies the pool and the endpoint (qore#8827); a key whose end is not a
         port (no such key is made) is masked whole if it can hold credentials.
 
@@ -3295,8 +3307,11 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             if (colon < 0 || port !~ /^[0-9]+\z/) {
                 return get_masked_host(key) ?? "";
             }
-            return sprintf("%s:%s%s", get_masked_host(key.substr(0, colon)) ?? "", port,
-                bar >= 0 ? tail.substr(bar) : "");
+            string suffix = bar >= 0 ? tail.substr(bar) : "";
+            if (suffix == "|tls" || suffix.find("|tls|") == 0) {
+                suffix = suffix.substr(4);
+            }
+            return sprintf("%s:%s%s", get_masked_host(key.substr(0, colon)) ?? "", port, suffix);
         } catch () {
             return "<masked>";
         }

@@ -238,7 +238,7 @@ class CacheProbeManager inherits HttpClientConnectionManager {
     *string getCachedProtocol(string url) {
         hash<UrlInfo> info = parse_url(url);
         AutoReadLock al(pool_lock);
-        return protocol_cache{sprintf("%s:%d", info.host, info.port)};
+        return protocol_cache{getPoolKey(info)};
     }
 }
 

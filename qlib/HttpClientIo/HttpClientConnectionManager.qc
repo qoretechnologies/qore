@@ -63,7 +63,7 @@ class AsyncRace {
         #! Parsed URL info used to build the H2 candidate
         hash<auto> url_info;
 
-        #! host:port pool key
+        #! The endpoint key of the pool (see getEndpointKey())
         string key;
 
         #! Set by the stagger-timer callback when the head-start elapsed
@@ -1063,7 +1063,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! Options for this manager
         hash<HttpClientConnectionManagerOptions> opts;
 
-        #! Connection pool: "host:port" -> list of connections
+        #! Connection pool: pool key (see getPoolKey()) -> list of connections
         hash<string, list<HttpClientConnection>> pool;
 
         #! Lock for thread-safe access to pool
@@ -1186,7 +1186,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         */
         hash<string, hash<auto>> bg_races;
 
-        #! Protocol cache: "host:port" -> "h1", "h2", or "h3"
+        #! Protocol cache: pool key -> "h1", "h2", or "h3"
         /** \c "h3" is set only by a ready, winning H3 candidate;
             \c "h2" after an H3 fallback or a winning H2 candidate; \c "h1" only
             when the endpoint gave a definitive negative for HTTP/2 over TLS
@@ -1198,7 +1198,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         */
         hash<string, string> protocol_cache;
 
-        #! Alt-Svc alt port map: origin "host:port" -> alt_port
+        #! Alt-Svc alt port map: pool key of the origin -> alt_port
         /** Populated by checkAltSvc() when the server advertises an h3
             alternative on a port different from the origin TCP port.
             prepareH3Probe() rewrites Http3ClientConnection's url_info.port
@@ -1208,10 +1208,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         */
         hash<string, int> alt_svc_port_map;
 
-        #! Last H3 probe times: "host:port" -> time on the monotonic clock in microseconds
+        #! Last H3 probe times: endpoint key -> time on the monotonic clock in microseconds
         hash<string, int> h3_probe_times;
 
-        #! Address families that HTTP/3 connections failed to reach: "host:port" -> family -> expiry time
+        #! Address families that HTTP/3 connections failed to reach: endpoint key -> family -> expiry time
         /** A host name can resolve to addresses of both families while the server only receives QUIC datagrams on
             one of them; each HTTP/3 connection races its attempts in both families (RFC 8305), and a family in which
             a connection failed without reaching a server is tried last by new HTTP/3 connections to the origin until
@@ -1220,7 +1220,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         */
         hash<string, hash<string, int>> h3_failed_families;
 
-        #! Last HTTP/1.1 fallback times: "host:port" -> time on the monotonic clock in microseconds
+        #! Last HTTP/1.1 fallback times: endpoint key -> time on the monotonic clock in microseconds
         /** Written by @ref cacheProtocol() whenever \c "h1" is cached; read by
             @ref resolveProtocol() to re-run the happy-eyeballs race after
             @ref H1_REPROBE_INTERVAL.
@@ -1242,7 +1242,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         */
         *CookieJar cookie_jar;
 
-        #! In-flight async happy-eyeballs races: host:port pool key -> AsyncRace
+        #! In-flight async happy-eyeballs races: endpoint key -> AsyncRace
         /** Populated by @ref acquireConnectionAsync() / @ref startAsyncHE() for
             non-blocking callers (the request poll operations, the connection-monitor ping op).  At most one
             race per key.  The manager drives each race to its end (see @ref heStepAsyncRace()), whether or not a
@@ -1269,7 +1269,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         #! Persistent-session connection pin (session-scoped): the leased connection, or NOTHING
         /** While set (via @ref pinConnection()), @ref getConnection() returns this connection for
-            every request/stream to the SAME host:port, bypassing the pool scan — so a
+            every request/stream to the SAME pool key (scheme, host and port), bypassing the pool scan — so a
             connection-scoped persistent transaction (HTTP/1.1) stays on the one leased socket
             instead of scattering across pooled connections.  It is set for the lifetime of the
             session (not per request), so it works regardless of which thread issues a request —
@@ -2113,6 +2113,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return the leased connection
 
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL (an internal error)
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7570):
         the session of a lease is pinned (see pinConnection()), which such code cannot do
 
@@ -2145,6 +2146,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 }
             });
         }
+        conn.checkTls(url_info.protocol == "https");
         # Exclude the connection from the pool reuse rotation for the session's lifetime.  The
         # stream reservation held by getConnection() blocks concurrent reuse until leased is set
         # (an HTTP/1.1 connection has exactly one stream slot), so there is no reuse window.
@@ -2213,7 +2215,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
     #! Pins a leased connection for the lifetime of a persistent session
     /** While pinned, @ref getConnection() returns this connection for every request/stream to the
-        same host:port, so the requests ride the leased socket instead of pooled ones.  Set once
+        same scheme, host and port, so the requests ride the leased socket instead of pooled ones.  Set once
         when the session opens and cleared with @ref unpinConnection() when it closes; it is
         session-scoped (not per request) so it works no matter which thread issues a request.  This
         manager is per remote connection, so the pin only affects that connection's own traffic.
@@ -2640,6 +2642,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         if (!unreserved) {
             HttpClientIoSocketAccess::markReservationHeld(stream);
         }
+        # checked again before a request is submitted, whatever connection was found
+        HttpClientIoSocketAccess::setTlsRequired(stream, url_info.protocol == "https");
         conn.setAllowGetBody(opts.allow_get_body);
         stream.setMaxResponseBodySize(opts.max_response_body_size);
         stream.setAssumedEncoding(opts.assume_encoding);
@@ -2817,6 +2821,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         instead (qore#9143)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
     */
     HttpClientStreamHandle acquireAndStartStreaming(string url, string method, string path,
             *hash<auto> headers, bool body_streaming = False, *data body, *int deadline_us,
@@ -3168,6 +3174,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         instead (qore#9143)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
     */
     hash<auto> submitRequestAsync(string url, string method, string path,
             *hash<auto> headers, *data body, bool decode_text = True) {
@@ -3468,6 +3476,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL if a redirect location has a scheme other than \c http or \c https
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
         @throw HTTPCLIENT-NOT-READY called in the continuePoll() of a poll operation (see
         @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()") when its
         connection would have to be waited for (see the note below)
@@ -4439,10 +4449,11 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         - \c total_connections (int): total number of pooled connections across all hosts
         - \c total_usable_connections (int): total number of pooled connections that can accept new streams
         - \c total_active_streams (int): total number of active streams across all connections
-        - \c hosts (int): number of distinct host:port entries in the pool
-        - \c per_host (hash<string, hash<auto>>): per-host breakdown keyed by the pool key ("host:port", or
-          "host:port|verified" for the connections of the targets of redirects to another origin, which verify the
-          server whatever the opt-out of the manager, see getPoolKey()), where
+        - \c hosts (int): number of distinct pool keys (scheme, host and port) in the pool
+        - \c per_host (hash<string, hash<auto>>): per-host breakdown keyed by the pool key (\c "host:port" for \c http
+          URLs, \c "host:port|tls" for \c https URLs, and \c "host:port|tls|verified" for the connections of the
+          targets of redirects to another origin, which verify the server whatever the opt-out of the manager, see
+          getPoolKey()), where
           each value is a hash with:
           - \c connections (int): number of connections to that host
           - \c usable_connections (int): number of connections to that host that can accept new streams
@@ -4524,8 +4535,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         (\c "h1", \c "h2", or \c "h3") for that specific connection along with its
         host, port, state, active-stream count, and TLS flag.
 
-        @param url if provided, only connections to this URL's \c host:port are
-        returned; the scheme defaults to \c "https" and the port to the scheme
+        @param url if provided, only connections for this URL's scheme, host and
+        port are returned; the scheme defaults to \c "https" and the port to the scheme
         default (443/80) when absent, matching connection routing.  If omitted,
         connections to every pooled host are returned.
 
@@ -5777,8 +5788,8 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Refuses a request target that a manager bound to its client's target does not allow (qore#7262)
-    /** Checked for every request, also one that a pooled connection serves (the pool is keyed by host and port), and
-        again when a connection is created
+    /** Checked for every request, also one that a pooled connection serves (the pool key has the host, the port and
+        TLS), and again when a connection is created
     */
     private:internal checkBoundOrigin(hash<auto> url_info, *HttpClientCreatorProof binding) {
         if (binding && !binding.allowsOrigin(url_info.protocol == "https", url_info.host ?? "", url_info.port ?? 0)) {
@@ -5792,14 +5803,19 @@ printf("%d connection(s) migrated\n", migrated);
 
 
     #! Returns the connection pool key for a URL parsed by @ref parseRequestUrl()
-    /** The connections of a target whose server is verified whatever the opt-out of the manager (the target of a
-        redirect to another origin, see @ref verifiesRedirectTarget()) have a key of their own, with the suffix
+    /** The connections with TLS have the suffix \c "|tls": a request with an \c https URL never uses a connection that
+        was made for an \c http URL with the same host and port, nor the other way round.
+
+        The connections of a target whose server is verified whatever the opt-out of the manager (the target of a
+        redirect to another origin, see @ref verifiesRedirectTarget()) have a key of their own, with the further suffix
         \c "|verified", so that they are never shared with the connections that the opt-out applies to (qore#9124)
 
-        @param url_info the parsed URL
+        @param url_info the parsed URL; the protocol and the port must be set in it: a URL without a scheme gives the
+        key of a connection without TLS
 
-        @return the pool key: \c host:port, or \c path:0 for a UNIX domain socket, with the suffix \c "|verified"
-        for a target whose server is verified whatever the opt-out of the manager
+        @return the pool key: \c host:port, or \c path:0 for a UNIX domain socket, with the suffix \c "|tls" for an
+        \c https URL, followed by \c "|verified" for a target whose server is verified whatever the opt-out of the
+        manager
     */
     static string getPoolKey(hash<auto> url_info) {
         return HttpClientConnectionManager::getEndpointKey(url_info)
@@ -5816,8 +5832,10 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Returns the key of the endpoint of a parsed URL: \c host:port, or \c path:0 for a UNIX domain socket
+    /** With the suffix \c "|tls" for an \c https URL
+    */
     private:internal static string getEndpointKey(hash<auto> url_info) {
-        return sprintf("%s:%d", url_info.host, url_info.port);
+        return sprintf("%s:%d%s", url_info.host, url_info.port, url_info.protocol == "https" ? "|tls" : "");
     }
 
     #! Returns @ref True if the connections of a parsed URL verify the server whatever the opt-out of the manager
@@ -5976,7 +5994,7 @@ printf("%d connection(s) migrated\n", migrated);
         A UNIX domain socket target always uses HTTP/1.1.
 
         @param url_info parsed URL info
-        @param key the pool key "host:port"
+        @param key the pool key
         @param quiet @ref True not to log the re-probes, for a check of the protocol that is resolved again before a
         connection is created (see createsSingleStreamConnectionLocked())
 
@@ -6093,7 +6111,7 @@ printf("%d connection(s) migrated\n", migrated);
         does when the server refuses the client certificate after the handshake; the error makes it acquire a
         connection again with @ref acquireConnectionAsync(), as when a connection refuses a request.
 
-        @param key the host:port pool key
+        @param key the endpoint key of the pool
         @param what the wait that is not made, for the description
 
         @throw HTTPCLIENT-NOT-READY the calling thread runs the continuePoll() of a poll operation
@@ -6160,7 +6178,7 @@ printf("%d connection(s) migrated\n", migrated);
         string key = getPoolKey(url_info);
 
         # Persistent-session pin: if a leased connection is pinned for this manager's remote, use it
-        # for every request/stream to that host:port (bypassing the pool scan) so a connection-scoped
+        # for every request/stream to that origin (bypassing the pool scan) so a connection-scoped
         # transaction stays on the one leased socket; see pinConnection() / leaseConnection().
         *HttpClientConnection pinned = getPinnedConnection();
         if (pinned && pinned.getPoolKey() == key) {
@@ -6741,7 +6759,7 @@ printf("%d connection(s) migrated\n", migrated);
     #! Internal: records an H3 probe and applies the advertised UDP port
     /** The origin URL remains unchanged for the H2 candidate and pool key.
         @param url_info parsed origin URL
-        @param key the origin host:port pool key
+        @param key the endpoint key of the origin
         @return the URL info for the H3 candidate
     */
     private hash<auto> prepareH3Probe(hash<auto> url_info, string key) {
@@ -7016,7 +7034,7 @@ printf("%d connection(s) migrated\n", migrated);
         @param h3conn the HTTP/3 candidate from the race
         @param h2conn the HTTP/2 candidate (\c NOTHING during the H3-only stagger)
         @param h1conn the HTTP/1.1 candidate (\c NOTHING unless HTTP/2 was refused via ALPN)
-        @param key the host:port pool key
+        @param key the endpoint key of the pool
 
         @note Shared by the synchronous race and the async race coordinator so
         the winner/cache/close semantics are byte-identical between paths.
@@ -7250,7 +7268,7 @@ printf("%d connection(s) migrated\n", migrated);
         its readiness notifier.
 
         @param url_info parsed URL info of the target
-        @param key the host:port pool key
+        @param key the endpoint key of the pool
 
         @return the new HTTP/1.1 candidate, connecting
     */
@@ -7294,7 +7312,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @param h3_err the H3/QUIC poll-op error (may be @ref NOTHING)
         @param h2_err the H2/TCP poll-op error (may be @ref NOTHING)
-        @param key the \c host:port pool key
+        @param key the endpoint key of the pool
         @param h1_err the H1/TCP poll-op error (may be @ref NOTHING)
 
         @return a user-friendly @code could not connect to <key>[: <reasons>] @endcode
@@ -7372,7 +7390,7 @@ printf("%d connection(s) migrated\n", migrated);
         @param h3conn the HTTP/3 candidate (closed here)
         @param h2conn the HTTP/2 candidate (closed here)
         @param h1conn the HTTP/1.1 candidate, if HTTP/2 was refused via ALPN (closed here)
-        @param key the host:port pool key
+        @param key the endpoint key of the pool
 
         @throw NETWORK-ACCESS-DENIED the sandbox denied a protocol's connection; the argument is the connection's
         error
@@ -7454,7 +7472,7 @@ printf("%d connection(s) migrated\n", migrated);
         also when the race ends with an exception.
 
         @param url_info parsed URL info
-        @param key the host:port pool key
+        @param key the endpoint key of the pool
         @param deadline the time by which the race must end for the caller, if any, on the monotonic clock in
         microseconds (#6429); when it passes first, the race goes on in the background, bounded by the candidates'
         connect timeouts, and its winner is pooled for later requests (see @ref heHandOverRace()), and
@@ -7609,7 +7627,7 @@ printf("%d connection(s) migrated\n", migrated);
         too).  The timings are in the argument of the timeout that the race may end with.
 
         @param stages the timings of the waits of the race
-        @param key the host:port pool key
+        @param key the endpoint key of the pool
         @param stage the name of the wait
         @param asked_ms the time the wait was asked to take in milliseconds
         @param wait_start_us the start of the wait on the monotonic clock in microseconds
@@ -7635,7 +7653,7 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: runs a synchronous happy-eyeballs race until a candidate wins, all of them settle, or a bound passes
     /** @param url_info parsed URL info
-        @param key the host:port pool key
+        @param key the endpoint key of the pool
         @param h3conn the HTTP/3 candidate
         @param h2conn the HTTP/2 candidate
         @param h1conn the HTTP/1.1 candidate, started here when the server refuses HTTP/2 via ALPN
@@ -10157,7 +10175,7 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: submits a connection poll operation to the controller
-    /** @param key the pool key "host:port"
+    /** @param key the endpoint key of the pool
         @param conn the connection to submit
         @param initial if True, log the initial submission (suppressed on re-submit to reduce noise)
     */
@@ -10911,13 +10929,13 @@ printf("%d connection(s) migrated\n", migrated);
                     http_client_msg_host(alt_host), alt_port, http_client_msg_host(origin_host));
                 continue;
             }
-            # Cache key MUST be the origin (host:origin_port), not the Alt-Svc
+            # Cache key MUST be the origin (host and origin_port), not the Alt-Svc
             # alternative port.  getConnection() / getProtocol() look up by
             # (url_info.host, url_info.port) = origin port; a cache keyed by
             # alt_port would never match a subsequent request to the origin.
             # When alt_port != origin_port we also record alt_port separately
             # so both happy-eyeballs paths can rewrite the H3 target.
-            string key = sprintf("%s:%d", origin_host, url_info.port);
+            string key = getEndpointKey(url_info);
             log(LoggerLevel::DEBUG,
                 "Alt-Svc: H3 advertised for origin %s via alt-port %d",
                 http_client_msg_key(key), alt_port);
@@ -11141,7 +11159,7 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: returns the time left until the deadline of a connection acquisition, in milliseconds
     /** @param deadline the deadline on the monotonic clock in microseconds
-        @param key the host:port pool key, for the error message
+        @param key the endpoint key of the pool, for the error message
         @param waited whether this acquisition has already waited for a concurrent creator (qore#8309)
         @param expired_before_wait if given, set to @ref True when the deadline expired before any wait started
 
@@ -11169,7 +11187,7 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: raises the error of a connection acquisition whose deadline passed (#6429)
-    /** @param key the host:port pool key
+    /** @param key the endpoint key of the pool
         @param reason what the acquisition was waiting for
         @param arg the argument of the exception, if any
         @param leg_error the error of a TCP connection of the protocol race that goes on, if any; see
@@ -11292,7 +11310,7 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: evicts specific connections from the pool and closes them
-    /** @param key the host:port pool key
+    /** @param key the endpoint key of the pool
         @param conns list of connections to evict
         @param keep_reserved True to keep a connection that is open and has a reserved or active stream: reservations
         are taken under the read lock, which this write lock excludes, so a connection that a scan found idle and
@@ -11389,7 +11407,7 @@ printf("%d connection(s) migrated\n", migrated);
         closeEvictedConnections(to_close, "it was evicted as dead (closed or failed)", True);
     }
 
-    #! Internal: caches the protocol for a host:port key, evicting oldest entries if full
+    #! Internal: caches the protocol for an endpoint key, evicting oldest entries if full
     /** @note Called under pool_lock write lock
     */
     private cacheProtocol(string key, string protocol) {

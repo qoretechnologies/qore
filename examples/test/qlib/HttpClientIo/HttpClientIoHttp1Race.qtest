@@ -335,7 +335,7 @@ class RaceRecordingManager inherits HttpClientIo::HttpClientConnectionManager {
     *string getCachedProtocol(string url) {
         hash<UrlInfo> info = parse_url(url);
         AutoReadLock al(pool_lock);
-        return protocol_cache{sprintf("%s:%d", info.host, info.port)};
+        return protocol_cache{getPoolKey(info)};
     }
 
     #! Returns the number of async races in flight
