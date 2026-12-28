@@ -27,13 +27,13 @@
 %requires json
 %requires Util >= 3.13
 %requires Logger
-%requires HttpClientIo
+%requires HttpClientIo >= 1.8
 %requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 
 module JsonRpcClientIo {
-    version = "1.5";
+    version = "1.6";
     desc = "Pure-Qore JSON-RPC client module with async I/O via HttpClientIo";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -110,6 +110,10 @@ client.close();
     @endcode
 
     @section jsonrpcclientio_relnotes Release History
+
+    @subsection jsonrpcclientio_v1_6 JsonRpcClientIo v1.6
+    - @ref JsonRpcClientIo::JsonRpcClientIo::close() "JsonRpcClientIo::close()" leaves the client as it is if the
+      calling code may not close its connections or may not make new ones
 
     @subsection jsonrpcclientio_v1_5 JsonRpcClientIo v1.5
     - responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module returns;

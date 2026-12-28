@@ -153,8 +153,15 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
             # that still log through it (which would throw OBJECT-ALREADY-DELETED on a background
             # thread).  The ws -> self observer reference is released when the ws object's own
             # destructor tears down its observer map, so there is no reference cycle or leak.
-            ws.disconnect();
-            remove ws;
+            on_exit remove ws;
+            try {
+                ws.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+                # the client of other code, which this code may not disconnect: it stays connected for its owner
+                if (ex.err != "PERMISSION-DENIED") {
+                    rethrow;
+                }
+            }
         }
     }
 

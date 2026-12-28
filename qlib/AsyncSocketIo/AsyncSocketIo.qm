@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.8";
+    version = "3.9";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,11 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_9 AsyncSocketIo 3.9
+    - added the \a started argument to
+      @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "AsyncSocketIoController::waitForNotifier()", with
+      which another thread can end the wait
 
     @subsection asyncsocketio_3_8 AsyncSocketIo 3.8
     - added @ref AsyncSocketIo::AbstractStreamContext::isIdle() "AbstractStreamContext::isIdle()", which tells an idle

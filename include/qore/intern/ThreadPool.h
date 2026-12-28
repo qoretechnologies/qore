@@ -344,6 +344,9 @@ public:
     //! The worker whose task runs in the current thread, or nullptr
     DLLLOCAL static thread_local constinit ThreadPoolThread* current;
 
+    //! Returns true if the current thread runs or releases a task of an async I/O controller's pool
+    DLLLOCAL static bool onIoTaskWorker();
+
     //! Starts the worker thread
     /** @param charge_sbx the sandbox manager whose OS thread limit the thread counts against until it is joined, or
         nullptr (the manager of the task that the worker starts for, or of the pool's creator for an idle worker)
@@ -666,7 +669,19 @@ public:
         return true;
     }
 
+    //! Marks the pool as the one that an async I/O controller runs tasks in; called before the first task is submitted
+    DLLLOCAL void setIoTaskPool() {
+        io_task_pool = true;
+    }
+
+    //! Returns true for the task pool of an async I/O controller
+    DLLLOCAL bool isIoTaskPool() const {
+        return io_task_pool;
+    }
+
 protected:
+    //! see setIoTaskPool(); not changed once the pool has a task
+    bool io_task_pool = false;
 
     int max,        // maximum number of threads in pool (if <= 0 then unlimited)
         minidle,     // minimum number of idle threads
