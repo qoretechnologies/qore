@@ -1596,7 +1596,8 @@ public:
 
     //! the switch cases of the pending code whose values the commit has computed and a rollback must release
     /** Set while \ref commit_initializing is set; cleared when the code is committed.  A rollback releases the values
-        (releasePendingCaseValues()) before it deletes the code
+        (releasePendingCaseValues()) before it deletes the code.  The values that commitDeferredSwitches() computes are
+        not here: they are computed once the code is committed, and are in \ref case_values if they can hold an object
     */
     std::vector<CaseNode*> pending_case_values;
 

@@ -3774,7 +3774,12 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
         std::lock_guard<std::mutex> lg(dset_lock);
         // fork() waits for the change (see recordLock())
         std::lock_guard<std::mutex> rl(threadContainerLock());
-        deferred_switches.erase(deferred_switches.lower_bound({commit_serial, 0}), deferred_switches.end());
+        deferred_switch_map_t::iterator i = deferred_switches.lower_bound({commit_serial, 0});
+        while (i != deferred_switches.end()) {
+            // the statement can exist longer than the Program
+            i->second->forgetCommit();
+            i = deferred_switches.erase(i);
+        }
     }
 
     // no code is pending any more (qore#9230)
@@ -4023,7 +4028,8 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         }
 
         // an object that a switch case and a variable held is held only by the case now: it is deleted while its
-        // destructor can still read the constants
+        // destructor can still read the constants, and before clearConstants() deletes the initializers that are kept
+        // for compiled code, which can contain such a switch statement in a closure
         if (!ns_const && hasCaseValues()) {
             while (deleteConstantOnlyObjects(xsink)) {
             }

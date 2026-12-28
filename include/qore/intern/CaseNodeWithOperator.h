@@ -133,7 +133,8 @@ public:
     DLLLOCAL void setValue(QoreValue v, ExceptionSink* xsink);
 
     //! Takes the value when the Program releases it; the case has no value then
-    /** Called by the thread that deletes the Program's data, the only one that can run its code then
+    /** Called by the thread that deletes the Program's data, the only one that can run its code then: no other thread
+        is in the Program, and its background compiles, which read the value too, have ended
     */
     DLLLOCAL QoreValue takeValue() const;
 
