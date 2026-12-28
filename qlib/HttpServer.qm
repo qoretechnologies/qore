@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.35";
+    version = "1.36";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,12 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_36 HttpServer 1.36
+    - fixed an HTTP/1.x connection that was closed after a response that keeps it open, if the handler made the
+      connection persistent for the request and persistence ended while the response was sent (ex: a streamed response
+      of a handler that ends its session at the end of the stream)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10389">issue 10389</a>)
 
     @section http1_35 HttpServer 1.35
     - @ref HttpServer::HttpServer::getErrorResponseContextHeaders() "HttpServer::getErrorResponseContextHeaders()": a
@@ -15511,15 +15517,23 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (!self) {
             return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
         }
-        if (!persistent) {
-            rlog.log("cid %d: persistence released during initial response, "
-                "skipping queued persistent mode", cx.id);
-            return <HttpServerAsyncIo::HttpRequestResultInfo>{};
-        }
-        if (cx.close || !s.isOpen()) {
+        if (cx.close || async_response.close || !s.isOpen()) {
             # the response was sent, and the connection closes after it
             return s.isOpen()
                 ? <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True}
+                : <HttpServerAsyncIo::HttpRequestResultInfo>{};
+        }
+        if (!persistent) {
+            rlog.log("cid %d: persistence released during initial response, "
+                "skipping queued persistent mode", cx.id);
+            # the response was sent by this thread and leaves the connection open: the controller reads its next
+            # request, as after any other response (qore#10389)
+            return serv
+                ? <HttpServerAsyncIo::HttpRequestResultInfo>{
+                    "return_to_idle": True,
+                    "ttl": serv.getTtl(),
+                    "request_hold": serv,
+                }
                 : <HttpServerAsyncIo::HttpRequestResultInfo>{};
         }
 
