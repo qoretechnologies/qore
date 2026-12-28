@@ -1073,10 +1073,12 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         @param rec the record, in the table's shape
     */
     private:internal bool hasIdentity(hash<auto> id, hash<auto> rec) {
-        foreach hash<auto> i in (RestSchemaTableDataProvider::getIdParts(table).pairIterator()) {
+        hash<string, string> parts = RestSchemaTableDataProvider::getIdParts(table);
+        foreach hash<auto> i in (parts.pairIterator()) {
             auto value = RestSchemaRecordPageIterator::followPath(rec, split(".", i.value));
-            if (table.record_is_map && (!exists value || value === NULL)) {
-                # the record was found by the key of the map, which is the identity
+            if (table.record_is_map && i.key == parts.firstKey() && (!exists value || value === NULL)) {
+                # the record was found by the key of the map, which is the first part of the identity; the key says
+                # nothing about any other part
                 continue;
             }
             if (!RestSchemaTableDataProvider::isSameIdentity(id{i.key}, value)) {
@@ -1127,7 +1129,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
     #! Reads the answer of the service for one record
     /** @return the value at @ref RestSchemaRecordTableInfo::record_path "record_path", and for a map keyed by identity
-        the record in it; @ref nothing if the service does not have the record
+        the record under the first part of the identity; @ref nothing if the service does not have the record
     */
     private:internal auto readResponse(hash<auto> id, *hash<auto> search_options) {
         auto resp;

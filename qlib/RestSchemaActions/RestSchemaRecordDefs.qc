@@ -484,6 +484,8 @@ public hashdecl RestSchemaRecordTableInfo inherits RestSchemaRecordListingInfo {
     *hash<RestSchemaRecordListingInfo> query_listing;
 
     #! Whether the single-record response at record_path is a map keyed by identity
+    /** If @ref id_parts is set, the key is the value of the first part.
+    */
     bool record_is_map = False;
 
     #! Identity option overrides keyed by action ID, for APIs spelling fetch/delete as ids and update as id

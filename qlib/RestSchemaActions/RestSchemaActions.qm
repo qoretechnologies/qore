@@ -406,8 +406,8 @@ module RestSchemaActions {
     |the record with the identity; the number 5 and the text \c "5" are the same|written if it fits the options
     |another record, or a record without a value in the identity field|refused
     |a list|the element with the identity is used; refused if there is none or more than one
-    |a map keyed by identity|the record under the key is used, also if it has no identity field; refused if the field \
-        has another identity
+    |a map keyed by identity, or by the first part of a composite one|the record under the key is used, also if it has \
+        no value for this part; refused if it has another one, or if any other part is missing or different
     |status 404, or an empty answer|there is no such record: nothing is written, and no error is raised
 
     If the service answers with another form or another letter case of the identity, such as the ID of a project for its

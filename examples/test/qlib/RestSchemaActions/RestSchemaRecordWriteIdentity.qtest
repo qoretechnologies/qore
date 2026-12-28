@@ -99,6 +99,20 @@ public class RestSchemaRecordWriteIdentityTest inherits QUnit::Test {
             "list": ("a",),
         };
 
+        #! the answers of a table with a composite identity and a map: label, map, and if the record is written
+        const CompositeMapRows = (
+            ("both parts", {"s": {"space": {"key": "s"}, "note_id": "n"}}, True),
+            ("no second part", {"s": {"space": {"key": "s"}}}, False),
+            ("NULL as the second part", {"s": {"space": {"key": "s"}, "note_id": NULL}}, False),
+            ("another second part", {"s": {"space": {"key": "s"}, "note_id": "x"}}, False),
+            ("no first part", {"s": {"note_id": "n"}}, True),
+            ("NULL as the first part", {"s": {"space": {"key": NULL}, "note_id": "n"}}, True),
+            ("another first part", {"s": {"space": {"key": "x"}, "note_id": "n"}}, False),
+            ("neither part", {"s": {"status": "open"}}, False),
+            # the key is the first part of the declaration, not of the condition
+            ("the second part as a key", {"n": {"note_id": "x"}, "s": {"note_id": "n"}}, True),
+        );
+
         RestSchemaActionSet aset;
         hash<string, AbstractDataField> record_type;
         hash<string, AbstractDataField> note_type;
@@ -111,6 +125,10 @@ public class RestSchemaRecordWriteIdentityTest inherits QUnit::Test {
         addTestCase("numbers and text", \numberTest());
         addTestCase("another form of the identity", \otherFormTest());
         addTestCase("a map keyed by identity", \mapTest());
+        foreach list<auto> row in (CompositeMapRows) {
+            addTestCase("a map and a composite identity, update: " + row[0], \compositeMapTest(), (row, True));
+            addTestCase("a map and a composite identity, delete: " + row[0], \compositeMapTest(), (row, False));
+        }
         addTestCase("template references", \templateTest());
         addTestCase("searches", \searchTest());
         set_return_value(main());
@@ -129,6 +147,7 @@ public class RestSchemaRecordWriteIdentityTest inherits QUnit::Test {
         space.addField(new QoreDataField("key", "the key", AbstractDataProviderType::get("*string")));
         note_type = RestSchemaTableDataProvider::makeRecordType((
             {"name": "note_id", "desc": "the ID", "type": "*string"},
+            {"name": "title", "desc": "the title", "type": "*string"},
             {"name": "status", "desc": "the status", "type": "*string"},
         ));
         note_type.space = new QoreDataField("space", "an object", space.getOrNothingType());
@@ -239,8 +258,9 @@ public class RestSchemaRecordWriteIdentityTest inherits QUnit::Test {
         assertNothing(desc =~ x/(other-)/);
     }
 
-    compositeTest() {
-        hash<auto> info = {
+    #! returns the declaration of a table with a composite identity
+    private hash<auto> getNoteInfo() {
+        return {
             "list_action": "list-notes",
             "get_action": "get-note",
             "update_action": "update-note",
@@ -250,6 +270,10 @@ public class RestSchemaRecordWriteIdentityTest inherits QUnit::Test {
             "filters": NOTHING,
             "search_options": NOTHING,
         };
+    }
+
+    compositeTest() {
+        hash<auto> info = getNoteInfo();
         hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(
             '@space.key == "s" && @note_id == "n"');
         foreach list<auto> row in ((
@@ -334,6 +358,29 @@ public class RestSchemaRecordWriteIdentityTest inherits QUnit::Test {
         check(refused(), {"a": {"id": "b", "status": "open"}}, {"id": "a"}, "another identity in the field", info);
         check(NOTHING, {"b": {"id": "b", "status": "open"}}, {"id": "a"}, "no such key", info);
         check(NOTHING, {"a": {}}, {"id": "a"}, "an empty hash under the key", info);
+    }
+
+    #! a map is keyed by the first part of a composite identity: the record must have each of the other parts
+    compositeMapTest(list<auto> row, bool update) {
+        foreach string str in (('@space.key == "s" && @note_id == "n"', '@note_id == "n" && @space.key == "s"')) {
+            AnswerClient client({"data": row[1]});
+            RestSchemaTableDataProvider t = table(client,
+                getNoteInfo() + {"check_write_identity": True, "record_is_map": True});
+            hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(str);
+            code act = int sub () {
+                return update ? t.updateRecords({"title": "new"}, cond) : t.deleteRecords(cond);
+            };
+            if (row[2]) {
+                assertEq(1, act(), str);
+                assertEq(((update ? "PATCH" : "DELETE") + " /api/spaces/s/notes/n",), client.getWrites(), str);
+            } else {
+                assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR",
+                    "nothing was written.*in place of the one with \"space.key\" \"s\" and \"note_id\" \"n\"$", act,
+                    NOTHING, str);
+                assertEq((), client.getWrites(), str);
+            }
+            assertEq(1, client.requests.size() - client.getWrites().size(), str + ": one read");
+        }
     }
 
     templateTest() {
