@@ -521,6 +521,12 @@ class MyHandler inherits AbstractHttpRequestHandler {
     @section httputil1_26 HttpServerUtil 1.26
     - the internal cleanup that takes a lock also completes in a thread that is canceled
       (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
+    - internal support for the memory limit of the request bodies that HttpServerAsyncIo 1.22 reads
+    - the maximum request body size limits the whole body that an
+      @ref HttpServer::AbstractStreamRequest "AbstractStreamRequest" reads over HTTP/2 and HTTP/3, as over HTTP/1.1; an
+      interactive stream has no limit for its whole data (see
+      @ref HttpServer::HttpListenerOptionInfo::max_request_body_size "max_request_body_size")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10147">issue 10147</a>)
 
     @section httputil1_25 HttpServerUtil 1.25
     - @ref HttpServer::StreamResponseProducer::start() "StreamResponseProducer::start()" takes an optional call at the
@@ -1945,7 +1951,13 @@ public hashdecl HttpListenerOptionInfo {
         which is @ref HttpServer::DefaultMaxRequestBodySize "DefaultMaxRequestBodySize" for the bodies that the
         server reads into memory if none is set.
 
-        A handler that reads the request body as a stream (see
+        A body read as a stream by a stream request (@ref HttpServer::AbstractStreamRequest "AbstractStreamRequest",
+        such as the stream handlers of REST methods and DataStream handlers) has the same limit for the whole body with
+        every protocol version, but not an interactive HTTP/2 or HTTP/3 stream (see
+        @ref HttpServer::AbstractStreamRequest::wantsInteractiveStreaming() "wantsInteractiveStreaming()"), of which
+        only the data that the server buffers is limited.
+
+        Another handler that reads the request body as a stream (see
         @ref HttpServer::AbstractHttpRequestHandler::wantsBodyStreaming() "wantsBodyStreaming()") enforces the limit on
         the total body size itself using \c cx."header-info".max_request_body_size, which holds the effective limit of
         the listener for every request; for such a handler, the server applies this value only to the data that it
@@ -6664,6 +6676,10 @@ public class AbstractStreamRequest {
         On HTTP/1.x (half-duplex) this method has no effect; the legacy recv-all-then-send model is
         always used.
 
+        The maximum request body size (\c max_request_body_size) limits the whole body in the recv-all-then-send
+        model; an interactive stream can receive operations for as long as it is open, so only its data that the
+        server buffers ahead of the handler is limited.
+
         @return @ref True "True" to drive an interactive bidirectional stream on HTTP/2 or HTTP/3,
         @ref False "False" (the default) to use the legacy recv-all-then-send model
 
@@ -6750,6 +6766,15 @@ public class AbstractStreamRequest {
             # response in progress must cancel the stream in both directions instead (see
             # handleInteractiveStream()).
             int sid = raw_cx."header-info".stream_id;
+            # the maximum size of the whole body, as for HTTP/1.x: the I/O layer limits only the data that it buffers
+            # ahead of this thread (qore#10147)
+            int max_body = raw_cx."header-info".max_request_body_size ?? 0;
+            # the size of the parts received; a body whose size is known to exceed the maximum is refused before any of
+            # it is given to the handler
+            int body_size = 0;
+            int content_length = max_body > 0
+                ? (http_parse_content_length(http_get_field(raw_hdr, "content-length")) ?? 0)
+                : 0;
             if (raw_cx."header-info".http3) {
                 int session_id = raw_cx."header-info".session_id;
                 # Locally-captured abort flag flipped by the body_cancel closure
@@ -6772,6 +6797,7 @@ public class AbstractStreamRequest {
                 });
                 on_exit setBodyCancel(NOTHING);
                 try {
+                    AbstractStreamRequest::checkStreamedBodySize(content_length, max_body, "3");
                     while (True) {
                         *binary chunk;
                         try {
@@ -6794,6 +6820,8 @@ public class AbstractStreamRequest {
                             }
                             break;
                         }
+                        body_size += chunk.size();
+                        AbstractStreamRequest::checkStreamedBodySize(body_size, max_body, "3");
                         recv({"data": chunk});
                         if (hasRecvError()) {
                             # Reset this stream — remaining DATA frames must be discarded
@@ -6816,6 +6844,7 @@ public class AbstractStreamRequest {
                 # HTTP/2: drive inbound DATA frames through register_body_queue.
                 # The I/O thread drains frames into the Queue (NOTHING sentinel
                 # = END_STREAM); the handler thread never touches the H2 session.
+                AbstractStreamRequest::checkStreamedBodySize(content_length, max_body, "2");
                 *code<nothing(Queue)> register_body_queue
                     = raw_cx."header-info".register_body_queue;
                 if (!register_body_queue) {
@@ -6865,6 +6894,8 @@ public class AbstractStreamRequest {
                         # NOTHING sentinel → END_STREAM
                         break;
                     }
+                    body_size += chunk.size();
+                    AbstractStreamRequest::checkStreamedBodySize(body_size, max_body, "2");
                     recv({"data": chunk});
                     if (hasRecvError()) {
                         break;
@@ -6943,6 +6974,20 @@ public class AbstractStreamRequest {
             resp.hdr.Connection = "close";
         }
         return resp;
+    }
+
+    #! Checks the size of a body that an HTTP/2 or HTTP/3 request sends as a stream (qore#10147)
+    /** @param size the size of the body received so far, or as the request declares it
+        @param max_body the maximum size of the body; \c 0 for no limit
+        @param version the HTTP version, for the error
+
+        @throw HTTP-BODY-TOO-LARGE the body exceeds the maximum size; the server answers this error with HTTP 413
+    */
+    private:internal static checkStreamedBodySize(int size, int max_body, string version) {
+        if (max_body > 0 && size > max_body) {
+            throw "HTTP-BODY-TOO-LARGE", sprintf("HTTP/%s request body size %d exceeds maximum allowed body size %d",
+                version, size, max_body);
+        }
     }
 
     #! called to create the response hash with optional chunked streaming setup
@@ -7697,6 +7742,171 @@ public class RequestBodyBound {
 
 #! The most bytes of a request body that are collected before a thread handles the request
 public const DeferredRequestBodySize = 1024 * 1024;
+
+#! The memory of the HTTP/1.x request bodies that are collected without a thread
+/** A body counts with its whole size from its first part until a thread has its request, unless it is complete with its
+    first part: then it is not counted, as it takes no other memory than any request that waits for a thread
+*/
+public class PendingRequestBodies {
+    public {
+        #! the most bytes of all bodies together
+        const MaxSize = 64 * 1024 * 1024;
+
+        #! True if there was no room for a body, until the room of another one is released
+        bool full = False;
+    }
+
+    private:internal {
+        Mutex lck();
+        Condition none();
+        int size = 0;
+    }
+
+    #! Reserves the room for a body; returns @ref False if there is none
+    bool reserve(int bytes) {
+        AutoLock al(lck);
+        if (size + bytes > MaxSize) {
+            full = True;
+            return False;
+        }
+        size += bytes;
+        return True;
+    }
+
+    #! Releases the room of a body
+    release(int bytes) {
+        AutoLock al(lck);
+        size -= bytes;
+        full = False;
+        if (!size) {
+            none.broadcast();
+        }
+    }
+
+    #! Waits until no room is reserved, for the given time at most; returns the bytes that are still reserved
+    int wait(timeout max_wait) {
+        int end = clock_get_monotonic_us() / 1000 + max_wait;
+        AutoLock al(lck);
+        while (size) {
+            int rest = end - clock_get_monotonic_us() / 1000;
+            if (rest <= 0) {
+                break;
+            }
+            none.wait(lck, rest);
+        }
+        return size;
+    }
+}
+
+#! An HTTP/1.x request body that is collected without a thread
+/** Only a body that is not complete with its first part has one.  The parts are appended in place, so that a body that
+    arrives in many small parts is not copied for each of them.  Only one thread uses it at a time: the I/O callbacks of
+    the connection, then the thread that has the request.
+*/
+public class PendingRequestBody {
+    private:internal {
+        #! the part of the body that has arrived
+        binary body = binary();
+        #! the size of the whole body
+        int size;
+        #! the time in which the body must arrive
+        RequestBodyBound bound;
+        #! where the room of the body is reserved, until it is released
+        *PendingRequestBodies room;
+    }
+
+    #! Creates the object
+    /** @param size the size of the whole body
+        @param listener the listener of the request
+        @param start the start of the read on the monotonic clock in milliseconds
+    */
+    constructor(int size, *HttpListenerInterface listener, int start) {
+        self.size = size;
+        bound = new RequestBodyBound(PendingRequestBody::getLimits(listener).limits,
+            get_duration_milliseconds(ReadTimeout), start);
+    }
+
+    #! Releases the room of a body whose request no thread got
+    destructor() {
+        release();
+    }
+
+    #! Returns the limits for a body and the time to wait for its first part
+    static hash<auto> getLimits(*HttpListenerInterface listener) {
+        return listener
+            ? listener.getAsyncRequestBodyLimits()
+            : RequestBodyBound::getAsyncLimitInfo();
+    }
+
+    #! Reserves the room for the whole body; returns @ref False if there is none
+    bool reserve(PendingRequestBodies room) {
+        @assert(!self.room);
+        if (!room.reserve(size)) {
+            return False;
+        }
+        self.room = room;
+        return True;
+    }
+
+    #! Releases the room of the body, if it has any
+    /** Runs with the cancellation of the thread deferred: the lock is a cancellation point, and room that is not given
+        back is lost for the life of the controller
+    */
+    release() {
+        if (*PendingRequestBodies r = remove room) {
+            int bytes = size;
+            defer_thread_cancel(sub () { r.release(bytes); });
+        }
+    }
+
+    #! Returns the time to wait for the next part in milliseconds
+    int getWait() {
+        return bound.getWait();
+    }
+
+    #! Adds a part and returns the number of bytes that are missing
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body arrives too slowly
+        @throw SOCKET-RECV-ERROR the memory for the body could not be allocated
+    */
+    int add(binary part) {
+        int old = body.size();
+        if (old) {
+            body += part;
+        } else {
+            # the first part is taken as it is, without a copy
+            body = part;
+        }
+        if (body.size() != old + part.size()) {
+            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be allocated",
+                old + part.size());
+        }
+        bound.add(part.size());
+        return size - body.size();
+    }
+
+    #! Returns the part of the body that has arrived, which this object then no longer holds
+    binary take() {
+        binary rv = body;
+        body = binary();
+        return rv;
+    }
+
+    #! Called when the request is dispatched: the clock of the body stands until getBound()
+    dispatch() {
+        bound.pause();
+    }
+
+    #! Returns the time limits for the rest of the body, whose clock goes on now
+    /** The client is not charged for the time that the request waited for a thread and for its login
+
+        @param limits the limits of the request, whose login is known now
+    */
+    RequestBodyBound getBound(hash<auto> limits) {
+        bound.resume();
+        bound.setTotal(limits.total);
+        return bound;
+    }
+}
 
 #! The body of an HTTP/2 or HTTP/3 request that is collected before a thread handles the request
 /** The request is dispatched once, by the call that returns True: when the body is complete or has ended with an error,
@@ -9396,9 +9606,11 @@ public class AbstractHttpRequestHandler {
           (the listener's \c max_request_body_size, or the server's if the listener sets none); \c 0 means no
           limit, also when none is set (the default limit,
           @ref HttpServer::DefaultMaxRequestBodySize "DefaultMaxRequestBodySize", applies only to the bodies that
-          the server reads into memory).  The server does not limit the total size of a body read as a stream; the
-          handler must stop reading and reject the request (for example with HTTP 413 Content Too Large) when the
-          total exceeds this value.  The key is also set for requests with a buffered body
+          the server reads into memory).  The server does not limit the total size of a body that the handler itself
+          reads as a stream (a body that an @ref HttpServer::AbstractStreamRequest "AbstractStreamRequest" reads is
+          limited, except for an interactive stream); the handler must stop reading and reject the request (for
+          example with HTTP 413 Content Too Large) when the total exceeds this value.  The key is also set for
+          requests with a buffered body
 
         @par Complete Streaming Handler Example
         @code{.py}

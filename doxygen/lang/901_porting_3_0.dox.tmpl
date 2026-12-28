@@ -1346,6 +1346,11 @@
     limit is set (a body that a handler reads as a stream is not limited); set the
     @ref HttpServer::HttpServerOptionInfo::max_request_body_size "max_request_body_size" option to \c 0 for no limit.
 
+    @par HttpServer Limits the Requests That Wait for a Handler Thread
+    If the number of handler threads has a maximum, @ref HttpServer::HttpServer "HttpServer" answers a request with
+    HTTP 503 and \c Retry-After when too many others wait for a thread; see the
+    @ref HttpServer::HttpServerOptionInfo::max_waiting_requests "max_waiting_requests" option (\c 0 for no limit).
+
     @par HttpServer Reads a Request Body After the Authentication and Within a Time Limit
     @ref HttpServer::HttpServer "HttpServer" authenticates a request before it gives the body to the handler (a signature
     over the body must be checked there), over HTTP/2 and HTTP/3 once 1 MiB of a slow body is there, and refuses a slow
