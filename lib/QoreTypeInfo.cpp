@@ -18213,6 +18213,8 @@ bool qore_arith_may_give_nothing(const QoreValue& left, const QoreTypeInfo* lti,
     const bool left_hidden = qore_operator_may_give_nothing(left);
     const bool right_hidden = qore_operator_may_give_nothing(right);
     return (left_hidden || right_hidden)
-        && (left_hidden || QoreTypeInfo::parseReturns(lti, NT_NOTHING) != QTI_NOT_EQUAL)
-        && (right_hidden || QoreTypeInfo::parseReturns(rti, NT_NOTHING) != QTI_NOT_EQUAL);
+        && (left_hidden || QoreTypeInfo::parseReturns(lti, NT_NOTHING) != QTI_NOT_EQUAL
+            || qore_parse_hash_literal_value_may_be_nothing(left))
+        && (right_hidden || QoreTypeInfo::parseReturns(rti, NT_NOTHING) != QTI_NOT_EQUAL
+            || qore_parse_hash_literal_value_may_be_nothing(right));
 }
