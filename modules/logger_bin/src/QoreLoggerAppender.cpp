@@ -124,7 +124,7 @@ void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
     while (true) {
         {
             QoreAutoRWReadLocker arl(lock);
-            if (active) {
+            if (active || change != Change::NONE) {
                 xsink->raiseException("LOGGER-ERROR", "Appender is opened");
                 return;
             }
@@ -143,7 +143,8 @@ void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
 
 void QoreLoggerAppender::setQueueLocked(ExceptionSink* xsink, const QoreObject* queue,
         ReferenceHolder<QoreLoggerAppenderQueue>& holder, ReferenceHolder<QoreObject>& displaced) {
-    if (active) {
+    // also while close() runs: the appender still uses its queue
+    if (active || change != Change::NONE) {
         xsink->raiseException("LOGGER-ERROR", "Appender is opened");
         return;
     }
@@ -176,25 +177,57 @@ QoreObject* QoreLoggerAppender::getQueue() {
     return queue ? queue->objectRefSelf() : nullptr;
 }
 
+bool QoreLoggerAppender::startChange(Change c) {
+    AutoLocker al(change_m);
+    while (change != Change::NONE) {
+        // the thread that makes the change cannot wait for itself, and a second close() has nothing to do: it does not
+        // wait, as the first one can wait for the code that calls it
+        if (change_tid == q_gettid() || (c == Change::CLOSE && change == Change::CLOSE)) {
+            return false;
+        }
+        change_cond.wait(change_m);
+    }
+    QoreAutoRWWriteLocker awl(lock);
+    if (active == (c == Change::OPEN)) {
+        return false;
+    }
+    change = c;
+    change_tid = q_gettid();
+    if (c == Change::CLOSE) {
+        active = false;
+    }
+    return true;
+}
+
+void QoreLoggerAppender::endChange() {
+    AutoLocker al(change_m);
+    change = Change::NONE;
+    change_tid = 0;
+    change_cond.broadcast();
+}
+
 //! Opens logging resources
 /**
     The appender must be opened to accept any logging events
 */
 void QoreLoggerAppender::open(ExceptionSink* xsink) {
-    QoreAutoRWWriteLocker awl(lock);
-    if (!active) {
-        pushEventLocked(xsink, EVENT_OPEN);
-        active = true;
+    if (!startChange(Change::OPEN)) {
+        return;
     }
+    ON_BLOCK_EXIT_OBJ(*this, &QoreLoggerAppender::endChange);
+    QoreAutoRWWriteLocker awl(lock);
+    pushEventLocked(xsink, EVENT_OPEN);
+    active = true;
 }
 
 //! Releases any resources allocated by the appender and closes it
 void QoreLoggerAppender::close(ExceptionSink* xsink) {
-    QoreAutoRWWriteLocker awl(lock);
-    if (active) {
-        pushEventLocked(xsink, EVENT_CLOSE);
-        active = false;
+    if (!startChange(Change::CLOSE)) {
+        return;
     }
+    ON_BLOCK_EXIT_OBJ(*this, &QoreLoggerAppender::endChange);
+    // without the lock, which a thread that logs to the appender needs: the close event can wait for such a thread
+    pushEvent(xsink, EVENT_CLOSE);
 }
 
 //! Returns @ref True if the appender is open and therefore active

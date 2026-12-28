@@ -2415,6 +2415,8 @@
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
       uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)
+    - @ref Qore::Logger::LoggerAppender::close() "LoggerAppender::close()" no longer blocks the threads that log to the
+      appender: a close that waited for such a thread did not end, or ended only with its time limit
     - a @ref csvutilintro "CsvUtil" numeric field with no value raises \c FIELD-VALUE-ERROR, which names the field and
       the line, instead of \c RUNTIME-OVERLOAD-ERROR (see @ref csvutil_v1_13 "CsvUtil 1.13")
       (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
