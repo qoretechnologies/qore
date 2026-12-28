@@ -904,6 +904,12 @@ class RestSessionCall {
         *AbstractRestSchemaValidator validator;
         #! the classes chosen for the request until now
         list<AbstractRestClass> classes = ();
+        #! the names that led to them (see rest_get_session_name())
+        string path = "";
+        #! True if the first one of these names is that of a class registered with the handler
+        bool registered = False;
+        #! True once a stream handler was returned for the request
+        bool has_stream = False;
     }
 
     constructor(RestHandler handler, *AbstractRestSchemaValidator validator) {
@@ -913,6 +919,14 @@ class RestSessionCall {
 }
 
 thread_local *RestSessionCall rest_session_call;
+
+#! Returns a name in the path of a request as it is compared for persistent sessions
+/** Not public: with a \c "/" before it, so that an empty name counts, and in hexadecimal, so that a name can have any
+    character or byte
+*/
+string sub rest_get_session_name(string name) {
+    return "/" + name.toHex();
+}
 
 string sub rest_get_masked_args_log_string(RestHandler rh, *hash<auto> cx, *hash<auto> args) {
     if (rest_masked_args_cache) {
@@ -1782,26 +1796,59 @@ public namespace RestHandler {
         chooses the path, so it counts as the classes do as soon as a class is chosen.
 
         @param cls the class that was chosen, before any code of it runs; no value before a method is called
+        @param name the name in the path that the class was chosen for
+        @param registered @ref True "True" if a class is registered under this name
     */
-    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_code(*AbstractRestClass cls) {
+    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_code(*AbstractRestClass cls, string name = "",
+            bool registered = False) {
         if (rest_request_depth != 1 || !rest_session_call) {
             return;
         }
         if (cls) {
+            if (!rest_session_call.classes) {
+                rest_session_call.registered = registered;
+            }
             rest_session_call.classes += (cls,);
+            rest_session_call.path += rest_get_session_name(name);
         }
         list<auto> objects = rest_session_call.classes && rest_session_call.validator
             ? rest_session_call.classes + (rest_session_call.validator,)
             : rest_session_call.classes;
-        if (HttpServer::AbstractHttpRequestHandler::allowSessionCode(rest_session_call.handler, objects, !cls)) {
+        if (HttpServer::AbstractHttpRequestHandler::allowSessionCode(rest_session_call.handler, objects, !cls,
+                rest_session_call.path, rest_session_call.registered)) {
             return;
         }
         rest_session_call.handler.logInfo("the request is refused: the code that would serve it is not that of the "
             "persistent session of the connection");
+        return rest_make_session_refusal("the request was not executed; send it again on another connection");
+    }
+
+    #! Returns the response that refuses the outermost request on the thread if a stream cannot serve it, if so
+    /** The method that returned the stream handler has run, so the client is not told to send the request again (see
+        AbstractHttpRequestHandler::allowSessionStream())
+
+        @param stream the stream handler, before any method of it is called
+    */
+    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_stream(AbstractRestStreamRequestHandler stream) {
+        if (rest_request_depth != 1 || !rest_session_call) {
+            return;
+        }
+        rest_session_call.has_stream = True;
+        if (HttpServer::AbstractHttpRequestHandler::allowSessionStream(rest_session_call.handler, stream,
+                rest_session_call.path)) {
+            return;
+        }
+        rest_session_call.handler.logInfo("the request is refused: the stream handler that would serve it is not of an "
+            "owner of the persistent session of the connection");
+        return rest_make_session_refusal("the request was refused after a part of it was executed");
+    }
+
+    #! Returns the response to a request that the thread of a persistent session does not serve
+    hash<HttpServer::HttpHandlerResponseInfo> sub rest_make_session_refusal(string text) {
         return <HttpServer::HttpHandlerResponseInfo>{
             "code": 503,
             "hdr": {"Content-Type": MimeTypeText},
-            "body": "the request was not executed; send it again on another connection",
+            "body": text,
             "raw_response": True,
         };
     }
@@ -2092,10 +2139,13 @@ public namespace RestHandler {
               "AbstractHttpRequestHandler::isSessionCode()"): if this method returns a class of another owner in its
               place, or for a name that no class is registered under, the persistence that the request sets is not
               granted, and on the thread of a session the request is answered with \c 503
-            - a class that an overridden handleRequest() hands the request to, and a stream handler that a class
-              returns, count as the code of the class that does it.  Code that gives out the classes or stream handlers
-              of different owners in this way lets their requests on one connection share the thread of a session, and
-              it is responsible for keeping them apart
+            - a class that an overridden handleRequest() hands the request to counts as the code of the class that does
+              it.  Code that gives out the classes of different owners in this way lets their requests on one connection
+              share the thread of a session, and it is responsible for keeping them apart
+            - a stream handler of another owner that a class returns is an owner of the session that it opens, which
+              has only the requests for the path of the class and the paths below it (see
+              @ref HttpServer::AbstractHttpRequestHandler::setPersistent()
+              "AbstractHttpRequestHandler::setPersistent()")
          */
         *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
             # NOTE: the comparison of getServedClass(), written out as this runs for each segment of a request's path: a
@@ -2132,7 +2182,8 @@ public namespace RestHandler {
         #! this method is called by the RestHandler class to match the right object with incoming requests
         /** @note a class that overrides this method and hands a request to another class than the one registered under
             the name in the path is responsible for keeping the classes of different owners apart: the thread of a
-            persistent session belongs to the registered class (see the note of subClass())
+            persistent session belongs to the registered class (see the note of subClass()).  A stream handler that a
+            method of the other class returns is compared as any other.
         */
         hash<HttpServer::HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh,
                 Socket s, *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
@@ -2176,7 +2227,8 @@ public namespace RestHandler {
                 }
 
                 # decided before any code of the class runs
-                if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code(cls)) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code(cls, cname,
+                        exists getServedClass(cname))) {
                     return refused;
                 }
 
@@ -2430,6 +2482,10 @@ public namespace RestHandler {
                     rh.logDebug("REST DBG: class %y: stream method %y: %s", name(), sn, rh.maskData(desc));
                 }
                 rethrow;
+            }
+            # decided before any method of the stream handler is called, also streamError() below
+            if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_stream(rsh)) {
+                return refused;
             }
             try {
                 # For HTTP/2/3 with Connect protocol streaming (content-type
@@ -3047,7 +3103,11 @@ public namespace RestHandler {
                     AbstractHttpRequestHandler::objectIsRestricted(validator) ? validator : NOTHING);
             }
             on_exit if (outermost) {
-                remove rest_session_call;
+                on_exit remove rest_session_call;
+                # said on every exit: the session that the request opened is not that of a stream
+                if (!rest_session_call.has_stream) {
+                    AbstractHttpRequestHandler::allowSessionStream(self);
+                }
             }
 
             auto body = b;
@@ -3572,7 +3632,8 @@ public namespace RestHandler {
                 } else {
                     rcls = c;
                     # decided before any code of the class runs
-                    if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code(c)) {
+                    if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code(c, cls,
+                            exists getServedClass(cls))) {
                         return refused;
                     }
                 }
@@ -3769,16 +3830,18 @@ public namespace RestHandler {
             @param cx the context of the request, with its \c raw_path and \c root_path
             @param key the key of the owners of the session
 
-            @return @ref True if the owners of the classes on the path are exactly those of the key; for a handler
-            without registered classes, if the key names no other owner
+            @return @ref True if the owners of the classes on the path are exactly those of the key and the path is one
+            of the session, if a stream opened it; for a handler without registered classes, if the key names no other
+            owner of a class
 
             @throw REST-ERROR it cannot be decided which classes serve the request
             @throw HTTP-SERVER-ERROR the %Program of a class or of the handler is not known
         */
         final bool isSessionCode(hash<auto> cx, string key) {
-            # only the handler's own code can serve the request, whatever path a schema validator gives
-            if (!class_hash) {
-                return !key;
+            # only the handler's own code can serve the request, whatever path a schema validator gives; the path
+            # matters only for the session of a stream that a class returned which is not registered
+            if (!class_hash && AbstractHttpRequestHandler::sessionCodeMatches(self, (), key, "")) {
+                return True;
             }
             string path = getRequestPath(cx);
             # a validator of restricted code can give the dispatch any path; the handler's own code decides about it
@@ -3815,7 +3878,9 @@ public namespace RestHandler {
                 cls = next;
                 classes += (cls,);
             }
-            return AbstractHttpRequestHandler::sessionCodeMatches(self, classes, key);
+            string class_path = (foldl $1 + $2, (map rest_get_session_name($1), names)) ?? "";
+            return AbstractHttpRequestHandler::sessionCodeMatches(self, classes, key, class_path,
+                classes.size() > 0);
         }
 
         #! Returns the path of the request relative to the root path of the handler, with any query arguments

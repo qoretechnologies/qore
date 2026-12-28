@@ -8626,6 +8626,18 @@ hashdecl HttpAuthenticatorTrustInfo {
     int epoch;
 }
 
+#! The parts of the key of a persistent session (see HttpSessionCodeRecord::parseKey())
+/** Not public
+*/
+hashdecl HttpSessionKeyInfo {
+    #! the key of the owners of the objects that serve the requests
+    string owners;
+    #! the mark of the owner of the stream that opened the session, if it is none of the others
+    *string stream_owner;
+    #! the path that such a session belongs to; empty if the handler itself returned the stream
+    string stream_path = "";
+}
+
 #! The record of whose code serves the request of a handler, for the thread of a persistent session
 /** Not public: only AbstractHttpRequestHandler::runRecorded() makes one, for the time of one call, and gives it to
     nobody.  The owners are named by marks: the ID of the restricted %Program of an object, or \c "host" for all code
@@ -8633,6 +8645,10 @@ hashdecl HttpAuthenticatorTrustInfo {
 
     An opening request notes the owners of the objects that serve it; a request on the thread of a session notes
     nothing, as its objects must be those of the session's key.
+
+    An object can have the request served by a stream of another owner.  The key then has a second part after a
+    \c ";": the mark of this owner, \c "@" and the path of the object, to which the session belongs.  A mark has none
+    of these characters.
 */
 class HttpSessionCodeRecord {
     private:internal {
@@ -8640,12 +8656,17 @@ class HttpSessionCodeRecord {
         AbstractHttpRequestHandler handler;
         #! the owners of the session on whose thread the request runs; no value for a request without a session
         *hash<string, bool> owners;
+        #! the parts of the key of this session; no value for a request without a session
+        *hash<HttpSessionKeyInfo> session;
         #! True for a request on the thread of a session
         bool in_session;
         #! the owners of the objects that serve the opening request
         hash<string, bool> noted = {};
         #! True once a method of an object was about to be called: the objects of the request are chosen then
         bool method_called = False;
+        #! the second part of the key as noted for the opening request: empty without such a stream; no value before
+        #! it was noted
+        *string stream_key;
         #! True if it cannot be decided whose code opened the session
         bool undecided = False;
     }
@@ -8653,13 +8674,16 @@ class HttpSessionCodeRecord {
     constructor(AbstractHttpRequestHandler handler, *string key) {
         self.handler = handler;
         in_session = exists key;
-        if (key.val()) {
-            owners = map {$1: True}, key.split(",");
+        if (in_session) {
+            session = HttpSessionCodeRecord::parseKey(key);
+            if (session.owners.val()) {
+                owners = map {$1: True}, session.owners.split(",");
+            }
         }
     }
 
     #! returns @ref True if the objects can serve the request; see AbstractHttpRequestHandler::allowSessionCode()
-    bool allow(object handler, list<auto> objects, bool method) {
+    bool allow(object handler, list<auto> objects, bool method, *string path, bool registered) {
         if (handler !== self.handler) {
             return True;
         }
@@ -8678,7 +8702,8 @@ class HttpSessionCodeRecord {
                 }
             }
             # a method is called for the owners of the session only, never for a part of them
-            return !method || marks.size() == owners.size();
+            return !method || (marks.size() == owners.size()
+                && HttpSessionCodeRecord::isSessionPath(session, path, registered));
         }
         foreach string mark in (keys marks) {
             if (!noted{mark}) {
@@ -8695,11 +8720,73 @@ class HttpSessionCodeRecord {
         return True;
     }
 
+    #! returns @ref True if the stream can serve the request; see AbstractHttpRequestHandler::allowSessionStream()
+    bool allowStream(object handler, *object stream, string path) {
+        if (handler !== self.handler) {
+            return True;
+        }
+        *string mark = NOTHING;
+        if (exists stream) {
+            try {
+                mark = (keys HttpSessionCodeRecord::getMarks(handler, (stream,)))[0];
+            } catch (hash<ExceptionInfo> ex) {
+                # fails closed, as allow() does
+                undecided = True;
+                return !in_session;
+            }
+        }
+        if (in_session) {
+            return !exists mark || (owners{mark} ?? False) || mark === session.stream_owner;
+        }
+        # the stream of an owner whose objects serve the request adds no owner
+        string key = !exists mark || noted{mark} ? "" : mark + "@" + path;
+        # a stream of another owner counts only if nothing else was noted, whatever came first: code that a method
+        # calls can take the persistence from the request, but not choose the owner or the path of the session
+        if (exists stream_key && (key.val() || stream_key.val())) {
+            undecided = True;
+        }
+        stream_key = key;
+        return True;
+    }
+
     #! returns the key of the owners that opened the session; nothing if it cannot be decided, or in a session
     *string getKey() {
         if (!in_session && !undecided) {
-            return HttpSessionCodeRecord::makeKey(noted);
+            return HttpSessionCodeRecord::makeKey(noted) + (stream_key.val() ? ";" + stream_key : "");
         }
+    }
+
+    #! returns the parts of a key
+    static hash<HttpSessionKeyInfo> parseKey(string key) {
+        int i = key.find(";");
+        if (i == -1) {
+            return <HttpSessionKeyInfo>{"owners": key};
+        }
+        string stream = key.substr(i + 1);
+        int j = stream.find("@");
+        return <HttpSessionKeyInfo>{
+            "owners": key.substr(0, i),
+            "stream_owner": stream.substr(0, j),
+            "stream_path": stream.substr(j + 1),
+        };
+    }
+
+    #! returns @ref True if a session can have requests for the path
+    /** @param session the parts of the key of the session
+        @param path the path of the request; no value if it is not known
+        @param registered @ref True if the first name in the path is that of a registered object
+    */
+    static bool isSessionPath(hash<HttpSessionKeyInfo> session, *string path, bool registered) {
+        if (!exists session.stream_owner) {
+            return True;
+        }
+        if (!exists path) {
+            return False;
+        }
+        # whole names are compared; the session of a stream of the handler itself has the requests for the handler
+        return session.stream_path.val()
+            ? (path + "/").startsWith(session.stream_path + "/")
+            : !registered;
     }
 
     #! returns the marks of the owners of the objects other than the owner of the handler
@@ -9995,7 +10082,8 @@ public class AbstractHttpRequestHandler {
 
         The owners are the restricted Programs (see
         @ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()") of the objects
-        that serve the request, other than that of the handler itself.  This method returns @ref True: the handler
+        that serve the request, other than that of the handler itself.  A session that a stream of another owner opened
+        also has a path: only the requests for this path are in the session.  This method returns @ref True: the handler
         serves every request with its own code.  @ref RestHandler::RestHandler "RestHandler" decides it from the REST
         classes registered on the path of the request, without running any code of these classes.
 
@@ -10064,21 +10152,61 @@ public class AbstractHttpRequestHandler {
         @param handler the handler of the request
         @param objects the objects chosen for the request until now
         @param method @ref True if a method of the last object is called next
+        @param path for a method: the names in the path of the request that lead to the last object, each one with a
+        \c "/" before it and encoded so that it has none of the characters <tt>/ ; @ ,</tt>; needed on the thread of a
+        session that a stream opened (see allowSessionStream())
+        @param registered @ref True if the first one of these names is that of a registered object
 
         @return @ref False if the request must be refused; @ref True also if there is no record of a request of the
         handler on this thread
 
         @since HttpServerUtil 1.27
     */
-    static bool allowSessionCode(object handler, list<auto> objects, bool method = False) {
-        return http_session_code_record ? http_session_code_record.allow(handler, objects, method) : True;
+    static bool allowSessionCode(object handler, list<auto> objects, bool method = False, *string path,
+            bool registered = False) {
+        return http_session_code_record
+            ? http_session_code_record.allow(handler, objects, method, path, registered)
+            : True;
     }
 
-    #! Returns @ref True if the owners of the objects, other than that of the handler, are exactly those of the key
-    /** @throw HTTP-SERVER-ERROR the %Program of an object or of the handler is not known
+    #! Internal: returns @ref True if a stream can serve the request of a handler on this thread
+    /** @internal
+        For the code of a handler whose objects can give a stream for the request: called when a method has returned
+        the stream, before any method of the stream is called, and once for a request without a stream.  The session
+        that a stream of another owner opens is that of the owner of the stream, too, and has only the requests for
+        the path of the object that returned it.  On the thread of a session, a stream must be of an owner of the
+        session.  As with allowSessionCode(), a caller can only lose the persistence of the request that is served.
+
+        @param handler the handler of the request
+        @param stream the stream; no value if the request has none
+        @param path the path of the object that returned the stream (see allowSessionCode()); empty for the handler
+
+        @return @ref False if the request must be refused; @ref True also if there is no record of a request of the
+        handler on this thread
+
+        @since HttpServerUtil 1.26
     */
-    private static bool sessionCodeMatches(object handler, list<auto> objects, string key) {
-        return HttpSessionCodeRecord::makeKey(HttpSessionCodeRecord::getMarks(handler, objects)) == key;
+    static bool allowSessionStream(object handler, *object stream, string path = "") {
+        return http_session_code_record ? http_session_code_record.allowStream(handler, stream, path) : True;
+    }
+
+    #! Returns @ref True if a request is one of the session with the key
+    /** The owners of the objects, other than that of the handler, must be exactly those of the key, and the path one of
+        the session
+
+        @param handler the handler of the request
+        @param objects the objects that serve the request
+        @param key the key of the session
+        @param path the names in the path of the request (see allowSessionCode())
+        @param registered @ref True if the first one of these names is that of a registered object
+
+        @throw HTTP-SERVER-ERROR the %Program of an object or of the handler is not known
+    */
+    private static bool sessionCodeMatches(object handler, list<auto> objects, string key, *string path,
+            bool registered = False) {
+        hash<HttpSessionKeyInfo> session = HttpSessionCodeRecord::parseKey(key);
+        return HttpSessionCodeRecord::makeKey(HttpSessionCodeRecord::getMarks(handler, objects)) == session.owners
+            && HttpSessionCodeRecord::isSessionPath(session, path, registered);
     }
 
     #! Sets or clears persistent mode for the current connection
@@ -10115,6 +10243,20 @@ public class AbstractHttpRequestHandler {
         replaced or removed while the request was being dispatched, the handler answers the request with a \c 503
         response before any code of the class runs: the request was not executed, and can be sent again on another
         connection; the session continues.
+
+        @par Sessions That a Stream Opens
+        An object of a handler can return a stream of another owner for a request, as a REST class can (see
+        @ref RestHandler::AbstractRestStreamRequestHandler "AbstractRestStreamRequestHandler").  If the stream makes
+        the connection persistent, the session belongs to the path of the object that returned it: the requests for
+        this path and for the paths below it are in the session, also those that ordinary methods serve, and each other
+        request is served on a thread of its own.  If the handler itself returned the stream, the requests for its
+        registered objects are the other requests.
+
+        Whose stream serves a request is known only when a method has returned it.  On the thread of a session, a stream
+        of an owner that is neither the handler's nor one of the session is refused then: no method of the stream is
+        called, and the client gets a \c 503 response which says that a part of the request was executed, so that the
+        client does not send it again unseen.  The session continues, unless the request has a body that was not read:
+        then the connection is closed after the response.
 
         @par Persistence That Is Not Granted
         Only the handler for which the session was made can have the session of its connection, also between its
