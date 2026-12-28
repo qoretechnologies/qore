@@ -964,6 +964,58 @@ test-macos:
       - build/build.log
     expire_in: 7 days
 
+# Measure one build and two restores after the existing shards, without
+# posting additional statuses or making the trial a merge requirement.
+.macos-trial:
+  extends: .qmod-cache
+  rules:
+    - if: '$CI_COMMIT_BRANCH != "batch/pr-ic-20261228"'
+      when: never
+    - !reference [test-macos, rules]
+  tags:
+    - $QORE_QMOD_CACHE_MACOS_RUNNER_TAG
+  services: []
+  variables: !reference [test-macos, variables]
+  timeout: 150 minutes
+  before_script:
+    - . test/docker_test/tree-tested-skip.sh
+
+build-macos:
+  extends: .macos-trial
+  stage: test
+  allow_failure: true
+  needs:
+    - job: tree-already-tested
+      optional: true
+    - job: test-macos
+      artifacts: false
+  script:
+    - test/docker_test/test-macos.sh --build
+  artifacts:
+    paths:
+      - macos-build.tar.*
+    expire_in: 1 day
+
+test-macos-trial:
+  extends: .macos-trial
+  stage: test
+  parallel: 2
+  allow_failure: true
+  needs:
+    - job: tree-already-tested
+      optional: true
+    - job: build-macos
+      artifacts: true
+  script:
+    # A failed, allowed build counts as successful for needs.
+    - |
+        if [ ! -f macos-build.tar.zst ] && [ ! -f macos-build.tar.gz ]; then
+          echo "No macOS build artifact, skipping trial"
+          exit 0
+        fi
+        test/docker_test/test-macos.sh --test
+
+
 test-perf:
   extends: .not-nightly
   stage: test
