@@ -28,7 +28,7 @@
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) AwsRestClient >= 1.5
 %requires(reexport) BedrockRestClient >= 1.7.0
-%requires RestClientIo >= 1.15
+%requires RestClientIo >= 1.33
 %requires RestSchemaActions
 %requires OpenApi3
 %requires json
@@ -199,6 +199,8 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
       @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
       clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
+    - a request that is made while another one with options of its own is prepared does not get these options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
 
     @subsection bedrockdataprovider_v1_8 BedrockDataProvider v1.8
     - @ref BedrockDataProvider::BedrockEndpointRestClientIo "BedrockEndpointRestClientIo" now forwards active per-call

@@ -35,15 +35,15 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.44
-%requires(reexport) RestClientIo >= 1.28
+%requires(reexport) RestClient >= 2.50
+%requires(reexport) RestClientIo >= 1.33
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AwsEventStream >= 1.1
 %requires Logger >= 1.8
 %requires Util >= 3.13
 
 module AwsRestClient {
-    version = "1.17";
+    version = "1.18";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -158,6 +158,10 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_18 AwsRestClient v1.18
+    - requests with a response size limit are signed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
 
     @subsection awsrestclientv1_17 AwsRestClient v1.17
     - a request header replaces all spellings of the default before the request is signed
