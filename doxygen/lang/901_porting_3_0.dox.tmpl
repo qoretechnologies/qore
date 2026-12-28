@@ -1660,9 +1660,9 @@
 
     @par SqlUtil Stores Dates in datetimeoffset Columns of SQL Server as Instants
     With version 1.6 of the \c freetds module, @ref sqlutilintro "SqlUtil" gives dates to \c datetimeoffset columns with
-    their offset; before, the local time of the connection was stored as if it were in UTC, so existing rows may need to
-    be corrected (see @ref freetdssqlutil_datetimeoffset "Dates and datetimeoffset Columns";
-    <a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>).
+    their offset, no longer as the connection's local time taken as UTC.  Rows stored before keep their values; see
+    @ref freetdssqlutil_datetimeoffset "Dates and datetimeoffset Columns" before correcting them
+    (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>).
 
     @par Oracle Converts Populated Timestamp Columns Online
     On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see

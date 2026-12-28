@@ -4887,9 +4887,11 @@ tc.constraint_name, c1.ordinal_position", schema, name);
         return -1;
     }
 
-    private softbool tryUpdate(string sql, hash<auto> row, Columns cols, list updc) {
+    private softbool tryUpdate(string sql, hash<auto> row, Columns cols, list updc, bool typed = hasTypedBinds()) {
         # no column is in both lists
-        list<auto> args = getRowBindArgs(row{updc} + row{cols.keys()});
+        list<auto> args = typed
+            ? getRowBindArgs(row{updc} + row{cols.keys()})
+            : row{updc}.values() + row{cols.keys()}.values();
         auto x = ds.vexec(sql, args);
         return x.typeCode() == NT_HASH ? x.firstValue() : x;
     }

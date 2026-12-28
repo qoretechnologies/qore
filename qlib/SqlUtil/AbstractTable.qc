@@ -12102,6 +12102,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
     */
     private code<int(hash<auto>)> getUpsertInsertFirst(Columns cols, hash<auto> example_row, *hash<auto> opt) {
         string insert_sql = getUpsertInsertSql(example_row);
+        bool typed = hasTypedBinds();
         list updc = getUpsertUpdateColumns(example_row, cols, opt);
         # a row with only key columns (or with all other columns omitted from the update) has nothing to update
         *string update_sql = updc ? getUpsertUpdateSql(example_row, cols, \updc, opt) : NOTHING;
@@ -12114,41 +12115,42 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
 
             if (key_sql) {
                 # nothing to update: the existing row is unchanged (issue #6692)
-                if (ds.vselectRow(key_sql, getRowBindArgs(row{cols.keys()}))) {
+                if (ds.vselectRow(key_sql, typed ? getRowBindArgs(row{cols.keys()}) : row{cols.keys()}.values())) {
                     return UR_Unchanged;
                 }
-            } else if (tryUpdate(update_sql, row, cols, updc)) {
+            } else if (tryUpdate(update_sql, row, cols, updc, typed)) {
                 return UR_Verified;
             }
 
             # the duplicate was on another unique key: raise it
-            ds.vexec(insert_sql, getRowBindArgs(row));
+            ds.vexec(insert_sql, typed ? getRowBindArgs(row) : row.values());
             return UR_Inserted;
         };
     }
 
     private code<int(hash<auto>)> getUpsertUpdateFirst(Columns cols, hash<auto> example_row, *hash<auto> opt) {
         string insert_sql = getUpsertInsertSql(example_row);
+        bool typed = hasTypedBinds();
         list updc = getUpsertUpdateColumns(example_row, cols, opt);
         if (!updc) {
             # a row with only key columns, or with all other columns omitted from the update, has nothing to update:
             # an existing row is unchanged, and a new row is inserted (issue #6692)
             string key_sql = getUpsertKeySelectSql(cols, example_row);
             return int sub (hash<auto> row) {
-                if (ds.vselectRow(key_sql, getRowBindArgs(row{cols.keys()}))) {
+                if (ds.vselectRow(key_sql, typed ? getRowBindArgs(row{cols.keys()}) : row{cols.keys()}.values())) {
                     return UR_Unchanged;
                 }
-                ds.vexec(insert_sql, getRowBindArgs(row));
+                ds.vexec(insert_sql, typed ? getRowBindArgs(row) : row.values());
                 return UR_Inserted;
             };
         }
         string update_sql = getUpsertUpdateSql(example_row, cols, \updc, opt);
 
         return int sub (hash<auto> row) {
-            if (tryUpdate(update_sql, row, cols, updc))
+            if (tryUpdate(update_sql, row, cols, updc, typed))
                 return UR_Verified;
 
-            ds.vexec(insert_sql, getRowBindArgs(row));
+            ds.vexec(insert_sql, typed ? getRowBindArgs(row) : row.values());
             return UR_Inserted;
         };
     }
@@ -12159,6 +12161,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         list<string> updc();
         string select_sql = getUpsertSelectSql(example_row, cols, \updc, opt, compare_sql);
         string insert_sql = getUpsertInsertSql(example_row);
+        bool typed = hasTypedBinds();
         # nothing to update: an existing row is unchanged (issue #6683)
         *string update_sql = updc ? getUpsertUpdateSql(example_row, cols, \updc, opt) : NOTHING;
 
@@ -12182,14 +12185,14 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             }
         }
         return int sub (hash<auto> row) {
-            list<auto> args = getRowBindArgs(row{cols.keys()});
+            list<auto> args = typed ? getRowBindArgs(row{cols.keys()}) : row{cols.keys()}.values();
             if (compare_sql) {
-                args = getRowBindArgs(row{compare_sql.keys()}) + args;
+                args = (typed ? getRowBindArgs(row{compare_sql.keys()}) : row{compare_sql.keys()}.values()) + args;
             }
             #printf("select_sql: %s args: %y\n", select_sql, args);
             *hash dbrow = ds.vselectRow(select_sql, args);
             if (!dbrow) {
-                ds.vexec(insert_sql, getRowBindArgs(row));
+                ds.vexec(insert_sql, typed ? getRowBindArgs(row) : row.values());
                 return UR_Inserted;
             }
             if (!update_sql) {
@@ -12206,7 +12209,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
                     input = NULL;
                 }
                 if (!sameUpsertValue(dbrow{dkeys{key}}, input, padded{key} ?? False, sqlite)) {
-                    tryUpdate(update_sql, row, cols, updc);
+                    tryUpdate(update_sql, row, cols, updc, typed);
                     return UR_Updated;
                 }
             }
@@ -12245,18 +12248,19 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
     */
     private code<int(hash<auto>)> getUpsertInsertOnly(Columns cols, hash<auto> example_row, *hash<auto> opt) {
         string insert_sql = getUpsertInsertSql(example_row);
+        bool typed = hasTypedBinds();
         string key_sql = getUpsertKeySelectSql(cols, example_row);
 
         return int sub (hash<auto> row) {
             if (tryInsertImpl(insert_sql, row)) {
                 return UR_Inserted;
             }
-            if (ds.vselectRow(key_sql, getRowBindArgs(row{cols.keys()}))) {
+            if (ds.vselectRow(key_sql, typed ? getRowBindArgs(row{cols.keys()}) : row{cols.keys()}.values())) {
                 return UR_Unchanged;
             }
 
             # the duplicate was on another unique key: raise it
-            ds.vexec(insert_sql, getRowBindArgs(row));
+            ds.vexec(insert_sql, typed ? getRowBindArgs(row) : row.values());
             return UR_Inserted;
         };
     }
@@ -12344,9 +12348,10 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             };
         }
         string update_sql = getUpsertUpdateSql(example_row, cols, \updc, opt);
+        bool typed = hasTypedBinds();
 
         return int sub (hash<auto> row) {
-            return tryUpdate(update_sql, row, cols, updc) ? UR_Verified : UR_Unchanged;
+            return tryUpdate(update_sql, row, cols, updc, typed) ? UR_Verified : UR_Unchanged;
         };
     }
 
@@ -12479,9 +12484,11 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         return sql;
     }
 
-    private softbool tryUpdate(string sql, hash<auto> row, Columns cols, list updc) {
+    private softbool tryUpdate(string sql, hash<auto> row, Columns cols, list updc, bool typed = hasTypedBinds()) {
         # no column is in both lists
-        list<auto> args = getRowBindArgs(row{updc} + row{cols.keys()});
+        list<auto> args = typed
+            ? getRowBindArgs(row{updc} + row{cols.keys()})
+            : row{updc}.values() + row{cols.keys()}.values();
         return ds.vexec(sql, args);
     }
 
@@ -17672,7 +17679,8 @@ string sql = table.getAlignSqlString(table2);
     #! Returns the values of a row as they are bound, in the order of the row's columns
     /** Inserts, updates and upserts bind the values of their rows through this method, and a comparison by key does so
         too.  The default implementation returns the values unchanged; a driver that has to be told the type of a value
-        for some columns overrides it (ex: a date for a \c datetimeoffset column with the \c freetds driver)
+        for some columns overrides it together with @ref hasTypedBinds() (ex: a date for a \c datetimeoffset column
+        with the \c freetds driver)
 
         @param row the values by the names of their columns; a list for a column has the values of several rows
 
@@ -17682,6 +17690,17 @@ string sql = table.getAlignSqlString(table2);
     */
     list<auto> getRowBindArgs(hash<auto> row) {
         return row.values();
+    }
+
+    #! Returns @ref True "True" if @ref getRowBindArgs() can return other values than those of the row
+    /** An upsert asks once for its closure and then binds the values of each row directly if this method returns
+        @ref False "False", as the default implementation does.  A driver that overrides @ref getRowBindArgs() overrides
+        this method, too
+
+        @since %SqlUtil 3.35
+    */
+    private bool hasTypedBinds() {
+        return False;
     }
 
     #! Returns an expression with its values as they are bound

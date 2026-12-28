@@ -83,6 +83,10 @@ module FreetdsSqlUtil {
     sends each date as the local time in the time zone of the connection without its offset, and the server takes this
     as a time in UTC.
 
+    Rows that were stored before keep their values.  To correct them, the time zone that the connection had at the date
+    of each row must be known.  The two instants of the hour that is repeated when daylight saving time ends have the
+    same stored value there, so only the source of the data can tell them apart.
+
     Columns of the types \c datetime, \c datetime2 and \c smalldatetime have no offset: they get the local time in the
     time zone of the connection, and the two instants of a repeated hour give the same value there.
 
@@ -194,9 +198,10 @@ public class FreetdsTable inherits MssqlSqlUtilBase::MssqlTable {
     }
 
     #! Returns @ref True "True" if the driver binds a date with the type \c datetimeoffset
-    /** The driver has the bind type since version 1.6 (qore#10360).  It is asked once for the table, as builds of 1.6
-        from before its release do not have it; a driver without it refuses the value before it sends anything to the
-        server, and dates are then bound without a type
+    /** The driver has the bind type since version 1.6 (qore#10360).  It is asked, as builds of 1.6 from before its
+        release do not have it; a driver without it refuses the value before it sends anything to the server, and dates
+        are then bound without a type.  The table keeps the answer.  Threads that use a new table at the same time can
+        each ask the driver, with the same answer: no lock is held while a connection is taken from a pool
     */
     private:internal bool bindsInstants() {
         if (!exists driver_binds_instants) {
@@ -215,6 +220,11 @@ public class FreetdsTable inherits MssqlSqlUtilBase::MssqlTable {
             driver_binds_instants = ok;
         }
         return driver_binds_instants;
+    }
+
+    #! Returns @ref True "True": a date for a \c datetimeoffset column is bound with this type, see getRowBindArgs()
+    private bool hasTypedBinds() {
+        return True;
     }
 
     #! Returns the values of a row as they are bound: a date for a \c datetimeoffset column is bound with this type
