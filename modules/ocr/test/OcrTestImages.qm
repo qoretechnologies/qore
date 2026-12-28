@@ -148,6 +148,29 @@ public class TestImage {
             + num(width >> 8, 1) + num(width & 255, 1) + <01011100ffda0008010100003f00ffd9>;
     }
 
+    #! Returns the beginning of a JPEG file with more scans, each of which has the given parts; there is no picture
+    static binary jpegScans(int count, binary before = binary(), binary after = binary()) {
+        binary header = jpegHeader(10, 10);
+        binary scan = before + <ffda0008010100003f00> + after;
+        return header.substr(0, header.size() - 2) + parse_hex_string(strmul(make_hex_string(scan), count)) + <ffd9>;
+    }
+
+    #! Returns a correct progressive JPEG file with a gray picture of 16 x 16 pixels and up to 127 scans
+    /** The first scan has the average of each block, and each other one a bit of one of the 63 other values: for each
+        value first all bits but the last one, and then this one.  All these values are 0.
+    */
+    static binary jpeg(int scans) {
+        # the quantization table, the picture, and tables with one code for the averages and one for 4 empty blocks
+        string rv = "ffd8ffdb004300" + strmul("01", 64) + "ffc2000b080010001001011100"
+            + "ffc400140001" + strmul("00", 15) + "00" + "ffc400141001" + strmul("00", 15) + "20"
+            + "ffda00080101000000000f";
+        for (int i = 0; i < scans - 1; ++i) {
+            int value = i / 2 + 1;
+            rv += sprintf("ffda0008010100%02x%02x%s1f", value, value, i % 2 ? "10" : "01");
+        }
+        return parse_hex_string(rv + "ffd9");
+    }
+
     #! Returns a black and white PNM file with single black pixels, each of which is an area of its own
     static binary dots(int side) {
         # every second pixel of every second line

@@ -83,6 +83,7 @@ public class OcrModuleTest inherits QUnit::Test {
             addTestCase("TesseractEngine - empty image data", \emptyImageTest());
             addTestCase("TesseractEngine - memory limit of a sandbox", \memoryLimitTest());
             addTestCase("TesseractEngine - memory for a pixel", \pixelSizeTest());
+            addTestCase("TesseractEngine - scans of a JPEG file", \jpegScansTest());
             addTestCase("TesseractEngine - memory after a call", \memoryAfterCallTest());
             addTestCase("TesseractEngine - a system without memory", \noMemoryTest());
             addTestCase("TesseractEngine - several threads", \threadsTest());
@@ -584,6 +585,28 @@ string sub extract_text(binary img) {
         foreach hash<auto> i in (files.pairIterator()) {
             assertRegex("^OCR-(LIMIT-)?ERROR$", getError(engine, i.value).err, i.key);
         }
+        # data that ends anywhere in the header: nothing after it is read, which valgrind can check
+        foreach hash<auto> i in ({
+            "PNG": TestImage::pngHeader(10, 10),
+            "BMP": TestImage::bmpHeader(10, 10),
+            "GIF": TestImage::gifHeader(10, 10, 2),
+            "JPEG": TestImage::jpegHeader(10, 10),
+            # the picture is read without the place of the next page, the last 4 bytes
+            "TIFF": TestImage::tiffHeader(10, 10).substr(0, -4),
+        }.pairIterator()) {
+            for (int size = 1; size < i.value.size(); ++size) {
+                binary data = i.value.substr(0, size);
+                assertEq("OCR-ERROR", getError(engine, data).err, sprintf("%s: %d", i.key, size));
+                # a TIFF file with 3 entries of 12 bytes each has no page if it is too short for them
+                assertEq(i.key == "TIFF" && size >= 16 && size < 36 ? 0 : 1, Ocr::TesseractEngine::getPageCount(data),
+                    sprintf("%s: %d", i.key, size));
+            }
+        }
+        # the same for the place of the next page
+        binary tiff = TestImage::tiffHeader(10, 10);
+        for (int cut = 1; cut <= 4; ++cut) {
+            assertEq(1, Ocr::TesseractEngine::getPageCount(tiff.substr(0, -cut)), "TIFF without " + cut + " bytes");
+        }
         # the header is not valid
         foreach string kind in (("PNG with a width of 0", "BMP with a width below 0", "short TIFF")) {
             assertRegex("the header is not valid", getError(engine, files{kind}).desc, kind);
@@ -598,6 +621,44 @@ string sub extract_text(binary img) {
         }
         # the engine can still be used
         assertRegex("ONE", engine.extractText(TestImage::tiff(("ONE",))));
+    }
+
+    #! Each scan of a JPEG file takes the time for the whole picture, and the decoder cannot be stopped
+    jpegScansTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        # there is no text in the picture
+        map assertEq("", trim(engine.extractText(TestImage::jpeg($1))), $1 + " scans"), (1, 2, 100);
+        *hash<auto> ex = getError(engine, TestImage::jpeg(101));
+        assertEq(("OCR-LIMIT-ERROR", "a JPEG file can have up to 100 scans"), (ex.err, ex.desc));
+        # without a picture there is an error when it is decoded: so the limit comes before that
+        assertEq("OCR-ERROR", getError(engine, TestImage::jpegScans(99)).err);
+        assertEq("OCR-LIMIT-ERROR", getError(engine, TestImage::jpegScans(100)).err);
+        # the data between the markers, more bytes 0xff before a marker, and what the library skips
+        foreach hash<auto> i in ({
+            "data": (binary(), <0123ff00ffd0ff00>),
+            "0xff before a marker": (<ffffff>, binary()),
+            "bytes before a marker": (<0102030405>, binary()),
+            "a restart": (<ffd7>, <00>),
+            "a marker without a length": (binary(), <ff017f7f>),
+            "another part": (<ffe1000401020000>, binary()),
+            "a part with a length of 0": (<ffe10000>, binary()),
+        }.pairIterator()) {
+            assertEq("OCR-ERROR", getError(engine, TestImage::jpegScans(99, i.value[0], i.value[1])).err, i.key);
+            assertEq("OCR-LIMIT-ERROR", getError(engine, TestImage::jpegScans(100, i.value[0], i.value[1])).err, i.key);
+        }
+        # these are no scans: bytes of the data, one in a part such as a small preview, and what follows the end
+        foreach binary part in ((<ff00da>, <ffd0da0008>, <ff01da0008>, <ffe1000affda000801010000>)) {
+            assertEq("OCR-ERROR", getError(engine, TestImage::jpegScans(50, part + part + part)).err,
+                make_hex_string(part));
+        }
+        assertEq("OCR-ERROR", getError(engine, TestImage::jpegHeader(10, 10) + TestImage::jpegScans(200)).err);
+        assertEq("OCR-ERROR", getError(engine, TestImage::jpegHeader(10, 10) + <0002> + TestImage::jpegScans(200)).err);
+        # a file that ends in a marker or in a length
+        binary data = TestImage::jpegScans(5);
+        for (int i = 1; i < 14; ++i) {
+            assertEq("OCR-ERROR", getError(engine, data.substr(0, data.size() - i)).err, "without " + i + " bytes");
+        }
     }
 
     #! Returns the error with a memory limit of 10 MB
@@ -635,6 +696,14 @@ string sub extract_text(binary img) {
                 return TestImage::pngHeader(w, h, 16, 0); }},
             {"name": "PNG color, 16 bits", "size": 28, "make": binary sub (int w, int h) {
                 return TestImage::pngHeader(w, h, 16, 2); }},
+            # a transparent color makes a color picture of a gray one
+            {"name": "PNG gray, transparent", "size": 20, "make": binary sub (int w, int h) {
+                return TestImage::pngHeader(w, h, 8, 0) + TestImage::pngPart("tRNS", <0000>); }},
+            {"name": "PNG black, transparent", "size": 20, "make": binary sub (int w, int h) {
+                return TestImage::pngHeader(w, h, 1, 0) + TestImage::pngPart("tEXt", <00>)
+                    + TestImage::pngPart("tRNS", <0000>); }},
+            {"name": "PNG gray, 16 bits, transparent", "size": 28, "make": binary sub (int w, int h) {
+                return TestImage::pngHeader(w, h, 16, 0) + TestImage::pngPart("tRNS", <0000>); }},
             {"name": "BMP color", "size": 20, "make": binary sub (int w, int h) { return TestImage::bmpHeader(w, h); }},
             {"name": "BMP black", "size": 10, "make": binary sub (int w, int h) {
                 return TestImage::bmpHeader(w, h, 1); }},

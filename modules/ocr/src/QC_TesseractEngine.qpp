@@ -73,7 +73,7 @@ TesseractEngine::constructor(string datapath = "", string language = "eng") {
     @return the extracted text
 
     @throw OCR-ERROR if the image cannot be decoded, if it does not have the page, or if OCR fails
-    @throw OCR-LIMIT-ERROR the image is too large; see @ref ocrlimits
+    @throw OCR-LIMIT-ERROR the image is too large or has too many scans; see @ref ocrlimits
     @throw SANDBOX-MEMORY-LIMIT the memory limit of the sandbox does not allow the memory that is needed; see
     @ref ocrlimits
 */
@@ -92,7 +92,7 @@ string TesseractEngine::extractText(binary image_data, int page = 0) {
           and bounding box coordinates
 
     @throw OCR-ERROR if the image cannot be decoded, if it does not have the page, or if OCR fails
-    @throw OCR-LIMIT-ERROR the image is too large; see @ref ocrlimits
+    @throw OCR-LIMIT-ERROR the image is too large or has too many scans; see @ref ocrlimits
     @throw SANDBOX-MEMORY-LIMIT the memory limit of the sandbox does not allow the memory that is needed; see
     @ref ocrlimits
 */
@@ -104,6 +104,8 @@ hash<auto> TesseractEngine::extractTextWithMetadata(binary image_data, int page 
 /** @param image_data raw image bytes
     @return the number of pages of a TIFF file, up to 65,536, or 0 if it is not valid; 1 for all other formats; 0 for no
     data
+
+    @since ocr 3.0
 */
 static int TesseractEngine::getPageCount(binary image_data) [flags=CONSTANT] {
     return QoreTesseractEngine::getPageCount(image_data);

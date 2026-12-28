@@ -29,6 +29,9 @@ constexpr int64 OcrMaxSide = 32767;
 //! The most pages of a TIFF file that are looked at
 constexpr int OcrMaxPages = 65536;
 
+//! The most scans of a JPEG file; libtiff has the same limit
+constexpr int OcrMaxJpegScans = 100;
+
 //! Counts memory that a library allocates for the memory limit of the sandbox that governs the calling code
 /** Nothing is counted if no sandbox governs it
 */
@@ -85,9 +88,11 @@ public:
     DLLLOCAL int check(int page, OcrMemory& memory, ExceptionSink* xsink);
 
     //! Decodes the page that was checked
-    /** @return the image, or nullptr if an exception was raised
+    /** @param memory counts more memory if the image needs more than its header says
+
+        @return the image, or nullptr if an exception was raised
     */
-    DLLLOCAL OcrPix decode(ExceptionSink* xsink) const;
+    DLLLOCAL OcrPix decode(OcrMemory& memory, ExceptionSink* xsink);
 
     //! Returns the memory for an image of this size, without what is needed for the text
     DLLLOCAL double getMemory() const {
@@ -102,8 +107,14 @@ private:
     int page = 0;
     double bytes = 0;
 
+    //! Returns 0, or -1 if an exception was raised because the size is above the limits
+    DLLLOCAL static int checkSize(int64 width, int64 height, ExceptionSink* xsink);
+
     //! Sets the size and the number of bytes that each pixel needs; returns -1 if the header is not valid
     DLLLOCAL int readHeader(int64& width, int64& height, int& pixel_size);
+
+    //! Returns the number of scans of a JPEG file, up to one more than @ref OcrMaxJpegScans
+    DLLLOCAL int getJpegScanCount() const;
 
     DLLLOCAL int readBmp(int64& width, int64& height, int& pixel_size) const;
     DLLLOCAL int readGif(int64& width, int64& height, int& pixel_size);

@@ -235,7 +235,7 @@ public class DocumentOcrEngine {
         throw "OCR-FORMAT-ERROR",
             sprintf("cannot detect file format from %d bytes of data; "
                 "provide a mime_type hint or use a supported format "
-                "(PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG)", data.size());
+                "(PDF, PNG, JPEG, TIFF, BMP, GIF, WebP)", data.size());
     }
 
     #! Processes a PDF document
@@ -273,9 +273,13 @@ public class DocumentOcrEngine {
     /** Tesseract reads the pages itself; for an HTTP service, ImageMagick makes an image of each of them
     */
     private hash<DocumentOcrResult> processTiff(binary data) {
+%ifndef NoOcr
+        # this decodes nothing, so it is also done for an HTTP service
+        int native_count = max(getNativePageCount(data), 1);
+        checkPageCount(native_count, max_pages);
+%endif
         if (ocr_mode == "native") {
             int count = max(getNativePageCount(data), 1);
-            checkPageCount(count, max_pages);
             return ocrPages(count, hash<OcrResult> sub (int page) { return ocr.extractText(data, page); });
         }
 %ifndef NoImageMagick
@@ -430,6 +434,8 @@ public hashdecl DocumentOcrConfig {
     #! DPI for rasterizing scanned PDF pages, from 1 to 600; default 300
     int dpi = 300;
     #! The most pages of a PDF or TIFF document, from 1 to 65,535; default 1,000
+    /** @since QoreOcrUtils 1.2
+    */
     int max_pages = 1000;
     #! Minimum characters for a PDF page to be considered digital; default 50
     int scanned_threshold = 50;

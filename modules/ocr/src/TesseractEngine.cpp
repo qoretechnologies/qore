@@ -492,6 +492,8 @@ constexpr double PartSize = 3072;
 
 int QoreTesseractEngine::recognize(const Pix* pix, double bytes, OcrMemory& memory, ExceptionSink* xsink) {
     try {
+        // nothing that was learned from the image before, which can belong to somebody else, is used for this one
+        api->ClearAdaptiveClassifier();
         api->SetImage(const_cast<Pix*>(pix));
         // the number of characters is not known before the image is black and white
         OcrPix black(api->GetThresholdedImage());
@@ -546,7 +548,7 @@ QoreHashNode* QoreTesseractEngine::extract(const BinaryNode* data, int64 page, b
         memory, xsink)) {
         return nullptr;
     }
-    OcrPix pix = image.decode(xsink);
+    OcrPix pix = image.decode(memory, xsink);
     if (!pix) {
         return nullptr;
     }

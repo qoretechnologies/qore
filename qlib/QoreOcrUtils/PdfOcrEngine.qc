@@ -335,6 +335,8 @@ public hashdecl PdfOcrConfig {
     #! use more memory; default 300
     int dpi = 300;
     #! The most pages of a document, from 1 to 65,535; default 1,000
+    /** @since QoreOcrUtils 1.2
+    */
     int max_pages = 1000;
     #! Minimum characters of extracted text for a page to be considered digital;
     #! pages below this threshold are rasterized and OCR'd; default 50

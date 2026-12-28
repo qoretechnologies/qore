@@ -82,8 +82,10 @@ printf("Text: %s (confidence: %.0f%%)\n", result.text, result.confidence * 100);
     |Resolution for the pages of a PDF document (the \c dpi option)|600
     |Each side of an image|32,767 pixels
     |An image|268,435,456 pixels
+    |A JPEG image|100 scans
 
-    For images that are converted first, the limits of the \c imagemagick module hold, too.
+    For images that are converted first, the limits of the \c imagemagick module hold, too.  With an HTTP service, an
+    image in a format that needs no conversion is sent as it is, and the limits for its size are those of the service.
 
     With the native backend and a sandbox with a memory limit, the memory for the recognition counts for this limit; see
     the documentation of the \c ocr module.
@@ -93,8 +95,10 @@ printf("Text: %s (confidence: %.0f%%)\n", result.text, result.confidence * 100);
     @section qoreocrutilsrelnotes QoreOcrUtils Module Release Notes
 
     @subsection qoreocrutilsrelnotes_1_2 QoreOcrUtils Module Version 1.2
-    - the size and the number of pages of a document are limited; see @ref qoreocrutilslimits
-    - multi-page TIFF files are read page by page with the native backend, also without the \c imagemagick module
+    - the size of an image and the number of pages of a document (the new \c max_pages option) are limited, and the
+      \c dpi option can be up to 600; see @ref qoreocrutilslimits
+    - multi-page TIFF files are read page by page with the native backend, also without the \c imagemagick module; files
+      with tiles, which the backend cannot read, are therefore refused with \c OCR-ERROR
     - images are converted only from formats whose data cannot name other files; SVG is refused
 
     @subsection qoreocrutilsrelnotes_1_1 QoreOcrUtils Module Version 1.1

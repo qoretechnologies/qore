@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <string>
 
 namespace QoreOcr {
@@ -156,6 +157,25 @@ int OcrImage::readGif(int64& width, int64& height, int& pixel_size) {
     return pixels > OcrMaxPixels ? 1 : 0;
 }
 
+// Calls a function with the type, the start and the length of each complete part of a PNG file
+template <typename T>
+static void for_each_png_part(const unsigned char* data, size_t size, T func) {
+    size_t pos = 8;
+    while (size - pos >= 12) {
+        // the length of the part, its type, its data and a checksum
+        size_t length = static_cast<size_t>(get32high(data + pos)) + 12;
+        if (length > size - pos) {
+            break;
+        }
+        func(data + pos + 4, data + pos, length);
+        pos += length;
+    }
+}
+
+static bool is_png_transparency(const unsigned char* type) {
+    return !memcmp(type, "tRNS", 4);
+}
+
 int OcrImage::readPng(int64& width, int64& height, int& pixel_size) const {
     static const unsigned char start[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
     if (size < 33 || memcmp(data, start, sizeof(start))) {
@@ -165,12 +185,50 @@ int OcrImage::readPng(int64& width, int64& height, int& pixel_size) const {
     height = get32high(data + 20);
     int bits = data[24];
     int type = data[25];
+    // a gray picture with a transparent color is decoded to a color picture
+    bool color = type != 0;
+    for_each_png_part(data, size, [&color](const unsigned char* type, const unsigned char*, size_t) {
+        color = color || is_png_transparency(type);
+    });
     // with 16 bits for a color, more is needed to decode it
-    pixel_size = type ? PixelSizeColor : bits == 1 ? PixelSizeBlack : PixelSizeGray;
+    pixel_size = color ? PixelSizeColor : bits == 1 ? PixelSizeBlack : PixelSizeGray;
     if (bits == 16) {
         pixel_size += 8;
     }
     return 0;
+}
+
+int OcrImage::getJpegScanCount() const {
+    int rv = 0;
+    size_t pos = 2;
+    while (pos < size) {
+        // the library looks for the next marker in the same way, in the data of a scan as well as after it: 0xff with
+        // another byte than 0, and any number of 0xff between the two
+        const void* p = memchr(data + pos, 0xff, size - pos);
+        if (!p) {
+            break;
+        }
+        pos = static_cast<const unsigned char*>(p) - data;
+        while (pos < size && data[pos] == 0xff) {
+            ++pos;
+        }
+        if (pos == size) {
+            break;
+        }
+        unsigned char marker = data[pos++];
+        // a byte of the data, or a marker without a length: those below 0xc0, the restarts, and the start
+        if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd8)) {
+            continue;
+        }
+        // the end of the picture; more scans than that are not counted
+        if (marker == 0xd9 || (marker == 0xda && ++rv > OcrMaxJpegScans) || size - pos < 2) {
+            break;
+        }
+        // a part that is longer than the rest of the data ends the loop
+        size_t length = (static_cast<size_t>(data[pos]) << 8) | data[pos + 1];
+        pos += std::max(length, static_cast<size_t>(2));
+    }
+    return rv;
 }
 
 int OcrImage::readHeader(int64& width, int64& height, int& pixel_size) {
@@ -207,6 +265,15 @@ int OcrImage::readHeader(int64& width, int64& height, int& pixel_size) {
     return 0;
 }
 
+int OcrImage::checkSize(int64 width, int64 height, ExceptionSink* xsink) {
+    if (width > OcrMaxSide || height > OcrMaxSide || width * height > OcrMaxPixels) {
+        xsink->raiseException("OCR-LIMIT-ERROR", "an image can have up to " QLLD " pixels on each side and " QLLD
+            " in all, not " QLLD " x " QLLD, +OcrMaxSide, +OcrMaxPixels, width, height);
+        return -1;
+    }
+    return 0;
+}
+
 int OcrImage::check(int page, OcrMemory& memory, ExceptionSink* xsink) {
     if (!size) {
         xsink->raiseException("OCR-ERROR", "empty image data");
@@ -237,14 +304,17 @@ int OcrImage::check(int page, OcrMemory& memory, ExceptionSink* xsink) {
         xsink->raiseException("OCR-ERROR", "failed to decode image data (%zu bytes): the header is not valid", size);
         return -1;
     }
-    if (width > OcrMaxSide || height > OcrMaxSide || width * height > OcrMaxPixels) {
-        xsink->raiseException("OCR-LIMIT-ERROR", "an image can have up to " QLLD " pixels on each side and " QLLD
-            " in all, not " QLLD " x " QLLD, +OcrMaxSide, +OcrMaxPixels, width, height);
+    if (checkSize(width, height, xsink)) {
         return -1;
     }
     if (rc) {
         xsink->raiseException("OCR-LIMIT-ERROR", "the pictures in a GIF file can have up to " QLLD " pixels in all",
             +OcrMaxPixels);
+        return -1;
+    }
+    // each scan goes over the whole picture, however little data it has, and the decoder cannot be stopped
+    if (format == IFF_JFIF_JPEG && getJpegScanCount() > OcrMaxJpegScans) {
+        xsink->raiseException("OCR-LIMIT-ERROR", "a JPEG file can have up to %d scans", +OcrMaxJpegScans);
         return -1;
     }
     bytes += static_cast<double>(width * height) * pixel_size;
@@ -255,28 +325,37 @@ int OcrImage::check(int page, OcrMemory& memory, ExceptionSink* xsink) {
 // memory than they have in the file
 static std::string get_picture_parts(const unsigned char* data, size_t size) {
     std::string rv(reinterpret_cast<const char*>(data), 8);
-    size_t pos = 8;
-    while (size - pos >= 12) {
-        // the length of the part, its type, its data and a checksum
-        size_t length = static_cast<size_t>(get32high(data + pos)) + 12;
-        if (length > size - pos) {
-            break;
-        }
-        const unsigned char* type = data + pos + 4;
+    for_each_png_part(data, size, [&rv](const unsigned char* type, const unsigned char* part, size_t length) {
         // a lower-case letter: the picture can be read without this part; Tesseract uses the resolution
-        if (!(type[0] & 0x20) || !memcmp(type, "tRNS", 4) || !memcmp(type, "pHYs", 4)) {
-            rv.append(reinterpret_cast<const char*>(data + pos), length);
+        if (!(type[0] & 0x20) || is_png_transparency(type) || !memcmp(type, "pHYs", 4)) {
+            rv.append(reinterpret_cast<const char*>(part), length);
         }
-        pos += length;
-    }
+    });
     return rv;
 }
 
-OcrPix OcrImage::decode(ExceptionSink* xsink) const {
+// Returns the number of bytes that each pixel of a decoded picture needs
+static int get_pixel_size(const Pix* pix) {
+    int bits = pixGetDepth(pix);
+    l_int32 color = bits > 16;
+    PixColormap* map = pixGetColormap(const_cast<Pix*>(pix));
+    if (map) {
+        pixcmapHasColor(map, &color);
+    }
+    return color ? PixelSizeColor : bits == 1 && !map ? PixelSizeBlack : PixelSizeGray + (bits == 16 ? 8 : 0);
+}
+
+OcrPix OcrImage::decode(OcrMemory& memory, ExceptionSink* xsink) {
     OcrPix rv;
     if (format == IFF_PNG) {
-        std::string png = get_picture_parts(data, size);
-        rv.reset(pixReadMemPng(reinterpret_cast<const unsigned char*>(png.data()), png.size()));
+        try {
+            std::string png = get_picture_parts(data, size);
+            rv.reset(pixReadMemPng(reinterpret_cast<const unsigned char*>(png.data()), png.size()));
+        } catch (const std::bad_alloc&) {
+            xsink->raiseException("OCR-LIMIT-ERROR", "the image needs %zu bytes of memory for a copy of its data, "
+                "which the system does not have", size);
+            return rv;
+        }
     } else if (L_FORMAT_IS_TIFF(format)) {
         rv.reset(pixReadMemTiff(data, size, page));
     } else {
@@ -286,10 +365,17 @@ OcrPix OcrImage::decode(ExceptionSink* xsink) const {
         xsink->raiseException("OCR-ERROR", "failed to decode image data (%zu bytes)", size);
         return rv;
     }
-    // the header that was checked is the one that was used
-    if (pixGetWidth(rv.get()) > OcrMaxSide || pixGetHeight(rv.get()) > OcrMaxSide) {
-        xsink->raiseException("OCR-LIMIT-ERROR", "an image can have up to " QLLD " pixels on each side", +OcrMaxSide);
+    // the limits are for the picture that is used, also if the header was not the one of this picture
+    if (checkSize(pixGetWidth(rv.get()), pixGetHeight(rv.get()), xsink)) {
         rv.reset();
+        return rv;
+    }
+    double needed = static_cast<double>(pixGetWidth(rv.get())) * pixGetHeight(rv.get()) * get_pixel_size(rv.get());
+    if (needed > bytes) {
+        bytes = needed;
+        if (memory.reserve(bytes, xsink)) {
+            rv.reset();
+        }
     }
     return rv;
 }

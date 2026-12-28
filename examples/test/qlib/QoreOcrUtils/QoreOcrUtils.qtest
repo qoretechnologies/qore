@@ -219,6 +219,7 @@ public class QoreOcrUtilsTest inherits QUnit::Test {
                 TestImage::tiffHeader(20000, 20000), TestImage::bigTiffHeader(20000, 20000))) {
             assertThrows("OCR-LIMIT-ERROR", "20000 x 20000", \engine.processDocument(), (data,));
         }
+        assertThrows("OCR-LIMIT-ERROR", "up to 100 scans", \engine.processDocument(), (TestImage::jpeg(101),));
 %ifndef NoImageMagick
         # ImageMagick reads this one: to detect the format, and to convert it if the type is given
         binary bitmap = binary("P4\n20000 20000\n" + strmul("x", 20000 * 20000 / 8));
@@ -236,7 +237,7 @@ public class QoreOcrUtilsTest inherits QUnit::Test {
         assertThrows("OCR-DEPENDENCY-ERROR", "imagemagick", \engine.processDocument(), (svg,));
 %endif
         foreach string text in (("just a text", "%!PS-Adobe-3.0\n", "push graphic-context\n")) {
-            assertThrows("OCR-FORMAT-ERROR", "cannot detect", \engine.processDocument(), (binary(text),));
+            assertThrows("OCR-FORMAT-ERROR", "cannot detect.*GIF, WebP\\)", \engine.processDocument(), (binary(text),));
         }
     }
 
@@ -268,6 +269,12 @@ public class QoreOcrUtilsTest inherits QUnit::Test {
         assertThrows("OCR-LIMIT-ERROR", "has 4 pages; up to 3", \engine.processDocument(),
             (TestImage::tiff(("ONE", "TWO", "TWO", "ONE")),));
         assertEq(3, service.images.size());
+%ifndef NoOcr
+        # the pages are counted before any is decoded: these have no pixels
+        list<list<int>> page = ((256, 4, 1, 100), (257, 4, 1, 100), (258, 3, 1, 1), (273, 4, 1, 8));
+        assertThrows("OCR-LIMIT-ERROR", "has 4 pages; up to 3", \engine.processDocument(),
+            (TestImage::tiffPages((page, page, page, page)),));
+%endif
     }
 
     # ===================== ScannedPdfDetector Tests =====================
