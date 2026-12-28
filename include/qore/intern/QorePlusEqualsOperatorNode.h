@@ -40,9 +40,9 @@ protected:
     //! how the lvalue path is resolved, decided when the operation first runs (qore#7391)
     QoreStorePathMode store_mode;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
     template <bool Lexical>
     DLLLOCAL QoreValue evalImplInternal(bool& needs_deref, ExceptionSink* xsink) const;
@@ -66,7 +66,7 @@ public:
         return timeout_rhs;
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const override {
         auto* copy = copyBackgroundExplicit<QorePlusEqualsOperatorNode>(xsink);
         if (copy) {
             copy->timeout_rhs = timeout_rhs;

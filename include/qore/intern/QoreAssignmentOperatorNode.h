@@ -42,7 +42,7 @@ public:
             QoreBinaryLValueOperatorNode(loc, left, right) {
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         return copyBackgroundExplicit<QoreAssignmentOperatorNode>(xsink);
     }
 
@@ -107,11 +107,11 @@ protected:
     //! evaluates a weak assignment with lexical semantics
     DLLLOCAL QoreValue evalLexicalWeak(ExceptionSink* xsink, bool& needs_deref) const;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override {
         return parseInitMode(val, parse_context, AssignmentMode::Normal);
     }
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override {
         return evalIntern(xsink, needs_deref, AssignmentMode::Normal);
     }
 };
@@ -148,16 +148,16 @@ public:
             : QoreAssignmentOperatorNode(loc, left, right) {
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         return copyBackgroundExplicit<QoreWeakAssignmentOperatorNode>(xsink);
     }
 
 protected:
-    DLLLOCAL int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    DLLLOCAL int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override {
         return parseInitMode(val, parse_context, AssignmentMode::Weak);
     }
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override {
         return evalInternWeak(xsink, needs_deref);
     }
 };
@@ -175,16 +175,16 @@ public:
             : QoreAssignmentOperatorNode(loc, left, right) {
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         return copyBackgroundExplicit<QoreOpaqueAssignmentOperatorNode>(xsink);
     }
 
 protected:
-    DLLLOCAL int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    DLLLOCAL int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override {
         return parseInitMode(val, parse_context, AssignmentMode::Opaque);
     }
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override {
         return evalIntern(xsink, needs_deref, AssignmentMode::Opaque);
     }
 };
