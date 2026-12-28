@@ -888,9 +888,14 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         return getTaskResponse(task, NOTHING, version);
     }
 
+    #! Adds a push notification configuration to a task
+    /** Version 0.3 of the protocol names the task \c taskId in this call and \c id in the other ones; \c id is
+        accepted here, too
+    */
     private hash<auto> pushNotificationConfigSet(hash<auto> cx, *hash<auto> params) {
-        if (!params.id) {
-            return makeJsonRpcError(A2A_ERR_INVALID_ARGUMENT, "Missing 'id' parameter");
+        auto task_id = params.taskId ?? params.id;
+        if (!task_id) {
+            return makeJsonRpcError(A2A_ERR_INVALID_ARGUMENT, "Missing 'taskId' parameter");
         }
         if (!params.pushNotificationConfig) {
             return makeJsonRpcError(A2A_ERR_INVALID_ARGUMENT, "Missing 'pushNotificationConfig' parameter");
@@ -906,11 +911,11 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         }
 
         AutoWriteLock al(rwl);
-        if (!task_map{params.id}) {
-            return makeJsonRpcError(A2A_ERR_NOT_FOUND, sprintf("Task %y not found", params.id));
+        if (!task_map{task_id}) {
+            return makeJsonRpcError(A2A_ERR_NOT_FOUND, sprintf("Task %y not found", task_id));
         }
-        if (!push_configs{params.id}) {
-            push_configs{params.id} = ();
+        if (!push_configs{task_id}) {
+            push_configs{task_id} = ();
         }
         # record the negotiated version so that webhook deliveries use the body shape and media type that the
         # registering client understands
@@ -918,9 +923,9 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
             "id": sprintf("%d", ++push_config_id_counter),
             PushConfigVersionKey: cx.a2a_version ?? a2aDetectVersionFromMethod(cx.method),
         };
-        push_configs{params.id} += config;
+        push_configs{task_id} += config;
 
-        return {"id": params.id, "pushNotificationConfigId": config.id};
+        return {"id": task_id, "pushNotificationConfigId": config.id};
     }
 
     private hash<auto> pushNotificationConfigGet(hash<auto> cx, *hash<auto> params) {
