@@ -67,15 +67,18 @@ struct QoreMethodDispatchEntry;
 //! as dot_eval_fallback_with_args() for object \a self, with method \a method that the interpreter's inline call
 //! resolution found by the name \a method_name with \a entry, whose Program entry the call adopts (qore#8395)
 /** For a call that cannot be made inline after its lookup, which would otherwise look the method up, and enter its
-    Program, a second time; \a entry is released before the arguments if the call does not adopt it
+    Program, a second time. A null \a method completes a miss (qore#10162). The call releases \a entry before the
+    arguments if it does not adopt it.
 */
 DLLLOCAL uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char* method_name,
-    const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+    const QoreMethod* method, const QoreMethod* pseudo, QoreMethodDispatchEntry& entry,
+    const qore_class_private* class_ctx, uint64_t* args,
     int nargs, ExceptionSink* xsink);
 //! as dot_eval_resolved_method_with_args(), for a call that gives the references of its temporary arguments, as
 //! dot_eval_fallback_with_args_consume() (compiled in JITRuntimeTakeOver.cpp)
 DLLLOCAL uint64_t dot_eval_resolved_method_with_args_consume(QoreObject* self, const char* method_name,
-    const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+    const QoreMethod* method, const QoreMethod* pseudo, QoreMethodDispatchEntry& entry,
+    const qore_class_private* class_ctx, uint64_t* args,
     uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);
 //! the pseudo-method call of the JIT runtime (qore_rt_dot_eval_pseudo_method_direct()) for a call that gives the
 //! references of its temporary arguments (\a arg_cleanups), whose callee takes them over when the call is made by name
@@ -108,9 +111,10 @@ DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodD
     the function makes without the lookup once the function tiers up (qore#8534; see
     qore_rt_ir_dot_eval_object_site()).  \a dispatch_epoch is the method dispatch epoch read before the lookup: if it has changed
     since, nothing is recorded.  A call that the site makes without its cache (copy(), a deleted object, an object of
-    another Program that the call must enter) is not recorded.
+    another Program that the call must enter) is not recorded. A null \a method records a stable pseudo-method
+    or a call by name. Returns the stable pseudo-method if one was selected, otherwise nullptr.
 */
-DLLLOCAL void qore_rt_object_pseudo_site_record_found(std::atomic<QoreAOTMethodDispatchCache*>& site, QoreObject* o,
+DLLLOCAL const QoreMethod* qore_rt_object_pseudo_site_record_found(std::atomic<QoreAOTMethodDispatchCache*>& site, QoreObject* o,
     const char* method_name, const QoreMethod* method, uint64_t dispatch_epoch);
 //! makes the call by name of a call site of the IR interpreter that gives no arguments: an object's call with the
 //! site's dispatch cache \a site, as qore_rt_dot_eval_object_pseudo_site() makes it, any other as

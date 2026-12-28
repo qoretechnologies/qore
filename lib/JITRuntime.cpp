@@ -21378,7 +21378,10 @@ static QoreValue qore_rt_eval_self_method_by_name(QoreObject* self, const char* 
         return qore_method_private::evalTmpArgs(*m, xsink, rc, self, arg_list, class_ctx, nullptr, nullptr,
             explicit_type_param_instantiation);
     }
-    return priv->evalMethod(self, name, arg_list, class_ctx, rc, xsink, explicit_type_param_instantiation);
+    if (!strcmp(name, "copy")) {
+        return priv->evalMethod(self, name, arg_list, class_ctx, rc, xsink, explicit_type_param_instantiation);
+    }
+    return priv->evalMissingMethod(self, name, arg_list, class_ctx, rc, xsink, false);
 }
 
 static uint64_t qore_rt_call_self_method_dispatch_impl(const QoreAOTCallTarget& target,
@@ -30169,7 +30172,8 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
 // the call of dot_eval_fallback_with_args() for an object, with the method that the interpreter's inline call
 // resolution found and the Program entry of its lookup (qore#8395); see dot_eval_resolved_method_with_args()
 static uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char* method_name,
-        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        const QoreMethod* method, const QoreMethod* pseudo, QoreMethodDispatchEntry& entry,
+        const qore_class_private* class_ctx, uint64_t* args,
         uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
     // declared after the arguments: an entry that the call does not adopt is released before them, whose release can
@@ -30184,23 +30188,35 @@ static uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char*
     }
     RuntimeConfig& rc = rc_get_current_ref();
     const qore_class_private* priv = qore_class_private::get(*self->getClass());
+    if (pseudo) {
+        return toBits(priv->evalStableMissingMethodPseudoMethod(*pseudo, self, method_name, *arg_list, class_ctx,
+            rc, xsink));
+    }
+    if (!method) {
+        if (!self->isValid()) {
+            entry.release();
+            return toBits(priv->evalMethod(self, method_name, *arg_list, class_ctx, rc, xsink));
+        }
+        return toBits(priv->evalMissingMethod(self, method_name, *arg_list, class_ctx, rc, xsink, arg_cleanups));
+    }
 #ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
     // a write to a parameter of the method then releases its argument, as in the AST interpreter
     if (arg_cleanups) {
-        return toBits(priv->evalResolvedMethodGivenArgs(self, method_name, method, entry, *arg_list, class_ctx, rc,
+        return toBits(priv->evalResolvedMethodGivenArgs(self, method_name, *method, entry, *arg_list, class_ctx, rc,
             xsink));
     }
 #endif
-    return toBits(priv->evalResolvedMethod(self, method_name, method, entry, *arg_list, class_ctx, rc, xsink));
+    return toBits(priv->evalResolvedMethod(self, method_name, *method, entry, *arg_list, class_ctx, rc, xsink));
 }
 #endif
 
 #ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
 // documented in QoreJITIncludes.h
 DLLLOCAL uint64_t dot_eval_resolved_method_with_args_consume(QoreObject* self, const char* method_name,
-        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        const QoreMethod* method, const QoreMethod* pseudo, QoreMethodDispatchEntry& entry,
+        const qore_class_private* class_ctx, uint64_t* args,
         uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
-    return dot_eval_resolved_method_with_args(self, method_name, method, entry, class_ctx, args, arg_cleanups, nargs,
+    return dot_eval_resolved_method_with_args(self, method_name, method, pseudo, entry, class_ctx, args, arg_cleanups, nargs,
         xsink);
 }
 #endif
@@ -30233,9 +30249,10 @@ DLLLOCAL uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method
 
 // documented in QoreJITIncludes.h
 DLLLOCAL uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char* method_name,
-        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        const QoreMethod* method, const QoreMethod* pseudo, QoreMethodDispatchEntry& entry,
+        const qore_class_private* class_ctx, uint64_t* args,
         int nargs, ExceptionSink* xsink) {
-    return dot_eval_resolved_method_with_args(self, method_name, method, entry, class_ctx, args, nullptr, nargs,
+    return dot_eval_resolved_method_with_args(self, method_name, method, pseudo, entry, class_ctx, args, nullptr, nargs,
         xsink);
 }
 
@@ -31012,12 +31029,8 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
         qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, object->getClass(),
             receiver_type_info, class_ctx, caller_program_id, object_program_id, parse_options, dispatch_epoch,
             arg_types, arg_states, nargs, nullptr, nullptr, false, true);
-        if (arg_cleanups && !explicit_type_param_instantiation) {
-            return qore_rt_eval_method_given_args(object_class, object, method_name, *arg_list, class_ctx, xsink);
-        }
-        return toBits(object_class->evalMethod(object, method_name, *arg_list,
-            class_ctx, rc_get_current_ref(), xsink,
-            explicit_type_param_instantiation));
+        return toBits(object_class->evalMissingMethod(object, method_name, *arg_list, class_ctx,
+            rc_get_current_ref(), xsink, arg_cleanups && !explicit_type_param_instantiation));
     }
 
     const AbstractQoreFunctionVariant* resolved_variant = nullptr;
@@ -31081,29 +31094,32 @@ static constexpr std::array<uint8_t, QoreAOTMethodDispatchCacheEntry::MAX_ARGS>
     qore_rt_object_site_no_arg_states{};
 
 // documented in QoreJITIncludes.h
-void qore_rt_object_pseudo_site_record_found(std::atomic<QoreAOTMethodDispatchCache*>& site, QoreObject* o,
+const QoreMethod* qore_rt_object_pseudo_site_record_found(std::atomic<QoreAOTMethodDispatchCache*>& site, QoreObject* o,
         const char* method_name, const QoreMethod* method, uint64_t dispatch_epoch) {
-    assert(method);
     // the calls that qore_rt_dot_eval_object_pseudo_site() makes without its cache are not recorded
     if (!strcmp(method_name, "copy")) {
-        return;
+        return nullptr;
     }
     QoreAOTMethodDispatchCache* cache = qore_rt_get_method_dispatch_cache(site);
     if (!cache) {
-        return;
+        return nullptr;
     }
     QoreAOTDispatchThreadContext thread_ctx;
     qore_get_aot_dispatch_thread_context(thread_ctx);
     const qore_class_private* class_ctx = qore_rt_object_site_class_ctx(o, thread_ctx);
     if (!qore_rt_object_site_cacheable(o, thread_ctx)) {
-        return;
+        return nullptr;
     }
     // the entry that the site records for the method that its own lookup finds (qore#8162); a change of the dispatch
     // epoch since the lookup leaves the cache as it is
+    const QoreMethod* pseudo = method ? nullptr
+        : qore_class_private::get(*o->getClass())->getStableMissingMethodPseudoMethod(method_name, class_ctx);
     qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, o->getClass(), nullptr, class_ctx,
         qore_rt_aot_dispatch_program_id(thread_ctx.pgm), qore_rt_aot_dispatch_program_id(o->getProgram()),
         thread_ctx.parse_options, dispatch_epoch, qore_rt_object_site_no_arg_types,
-        qore_rt_object_site_no_arg_states, 0, method, nullptr, false, false, true);
+        qore_rt_object_site_no_arg_states, 0, method ? method : pseudo, nullptr, pseudo != nullptr,
+        !method && !pseudo, method != nullptr);
+    return pseudo;
 }
 
 //! returns true if \a cache holds the entry of a method found for \a inline_class of the dispatch epoch
@@ -31184,6 +31200,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_im
                 class_ctx, caller_program_id, object_program_id, thread_ctx.parse_options, dispatch_epoch,
                 no_arg_types, no_arg_states, 0, method ? method : pseudo, nullptr, pseudo != nullptr,
                 !method && !pseudo, method != nullptr, o->getClass() != inline_class ? inline_class : nullptr);
+            if (!method && !pseudo) {
+                return toBits(priv->evalMissingMethod(o, method_name, *arg_list, class_ctx, rc, xsink, arg_cleanups));
+            }
         } else if (hit.found) {
             // the method that the lookup found for the key, called as evalMethod() calls it (qore#8162)
             if (arg_cleanups) {

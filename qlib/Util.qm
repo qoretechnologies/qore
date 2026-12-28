@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.13";
+    version = "3.14";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -116,6 +116,10 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_14 Util 3.14
+    - @ref Util::substitute_env_vars() "substitute_env_vars()" accepts <tt>$$</tt> for a literal dollar sign
+      (<a href="https://github.com/qoretechnologies/qore/issues/9667">issue 9667</a>)
 
     @section util_3_13 Util 3.13
     - added @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" to mask credentials, user-name-only tokens, and
@@ -4533,8 +4537,11 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
     - \c ${VAR} - braced variable reference (allows adjacent text without spaces)
     - <tt>\$(VAR)</tt> - parenthesized variable reference
 
-    References in the value of a variable are replaced as well.  An undefined variable is replaced with an empty string,
-    and \c $ has no escape syntax.  A plain reference is replaced only as a whole name: \c $A is not replaced in \c $AB.
+    Since %Util 3.14, each <tt>$$</tt> in the input stands for one literal dollar sign. For example,
+    <tt>price$$usd.csv</tt> gives <tt>price$usd.csv</tt> even when \c usd is defined. Each part between escapes
+    is expanded separately. References in variable values still expand recursively, without interpreting escapes
+    in those values. An undefined variable becomes an empty string. A plain reference is replaced only as a whole
+    name, so \c $A is not replaced in \c $AB.
 
     The work of one call is limited, so that variables that refer to each other in a cycle, or whose values multiply,
     give an exception:
@@ -4559,7 +4566,19 @@ string s = substitute_env_vars("$UNDEFINED");        # returns "" (undefined var
 public string sub substitute_env_vars(string str) {
     # a caller that could not read the environment itself gets no values from it (qore#6844)
     hash<auto> env = SandboxManager::callerMayReadExternalInfo() ? ENV : {};
-    return substitute_env_vars_intern(str, env);
+    int steps = 0;
+    if (str.find("$$") < 0) {
+        return substitute_env_vars_intern(str, env, \steps, 0);
+    }
+    # Keep literal dollars out of recursive expansion. Share both limits across the whole input.
+    list<string> parts = ();
+    int growth = 0;
+    foreach string part in (str.split("$$", False, True)) {
+        string expanded = substitute_env_vars_intern(part, env, \steps, growth);
+        growth += expanded.size() - part.size();
+        push parts, expanded;
+    }
+    return parts.join("$");
 }
 
 #! The maximum number of steps in one substitute_env_vars() call; each step replaces one variable (qore#9667)
@@ -4593,16 +4612,17 @@ string sub env_subst_limit_error(string limit, list<string> last, hash<auto> env
 
     @param str the string
     @param env the variables
+    @param steps steps used by this call, including earlier parts
+    @param growth bytes added by earlier parts
 
     @return the string with all references replaced
 
     @throw ENV-SUBSTITUTION-ERROR one of the limits was reached
 */
-string sub substitute_env_vars_intern(string str, hash<auto> env) {
-    int size = str.size();
+string sub substitute_env_vars_intern(string str, hash<auto> env, reference<int> steps, int growth) {
+    int size = str.size() - growth;
     # the variables replaced in the last steps, for the error
     list<string> last = ();
-    int steps = 0;
     while (True) {
         # a plain reference is replaced only as a whole name: "$A" is not replaced in "$AB"
         *string plain = (str =~ x/\$([A-Za-z][A-Za-z0-9_]*)/)[0];

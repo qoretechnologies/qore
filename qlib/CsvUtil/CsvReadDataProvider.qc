@@ -192,7 +192,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                     "class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); "
                     "for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are "
                     "substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty "
-                    "string and `$` has no escape syntax",
+                    "string and `$$` gives a literal dollar sign",
             },
             "data": <DataProviderOptionInfo>{
                 "display_name": "Input data",

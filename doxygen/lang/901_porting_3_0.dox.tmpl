@@ -2082,6 +2082,9 @@
 
     @section porting_3_0_modules Standard Modules and Tools
 
+    @par Literal Dollar Signs in Paths and Other Strings
+    @ref Util::substitute_env_vars() "substitute_env_vars()" now reads <tt>$$</tt> as one literal dollar sign. Use <tt>$$$$</tt> for two.
+
     @anchor porting_3_0_csv_rfc4180
     @par CsvUtil Writes and Reads RFC 4180 CSV Data by Default
     The @ref csvutilintro "CsvUtil" writers escape quotes by doubling them and the readers read a backslash as an

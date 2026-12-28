@@ -82,7 +82,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                     "class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); "
                     "for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are "
                     "substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty "
-                    "string and `$` has no escape syntax",
+                    "string and `$$` gives a literal dollar sign",
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Output stream",
