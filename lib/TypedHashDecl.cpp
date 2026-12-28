@@ -2064,13 +2064,14 @@ TypedHashDecl::TypedHashDecl(const TypedHashDecl& old) : priv(new typed_hash_dec
     assert(priv->orNothingTypeInfo);
 }
 
-__attribute__((noinline)) void typed_hash_decl_private::derefLast() {
+__attribute__((noinline)) bool typed_hash_decl_private::derefLast() {
     assert(thd->priv == this);
     // a hashdecl whose types are still named is retired, not freed (issue #5790)
-    if (qore_type_owner_released(&type_owner)) {
-        return;
+    QoreTypeOwnerRelease r = qore_type_owner_release_last(&type_owner, refs);
+    if (r == QoreTypeOwnerRelease::Free) {
+        delete thd;
     }
-    delete thd;
+    return r != QoreTypeOwnerRelease::Referenced;
 }
 
 TypedHashDecl::~TypedHashDecl() {

@@ -29,7 +29,7 @@ them earlier was never safe for two reasons:
    its address is never reused, so every cache keys derived types by address alone.
 
 A declaration that a derived type names is therefore retired, not freed: `type_owner_derived()` keeps it until
-library cleanup (`qore_type_owner_released()`, `lib/QoreTypeInfo.cpp:1298`).  A retired class releases its methods,
+library cleanup (`qore_type_owner_release_last()`, `lib/QoreTypeInfo.cpp`).  A retired class releases its methods,
 members and static variables (`QoreTypeOwner`), but it keeps its own allocation, its types and its name.
 
 Step (b) (501a444c86) stopped a generic declaration's own type parameter types from keeping it.  What remains per
@@ -137,7 +137,7 @@ still be reading the pointer once the holder has dropped it.
 | parse-time AST nodes (`FunctionCallNode` type args and instantiations, `QoreParseListNode`/`QoreParseHashNode` types, operator nodes, `TryStatement`, `NewComplexTypeNode`, ...) | `FunctionCallNode.h:52-57,378,916-917` etc. | C, D | - | the Program's parse tree; some are read at run time by any thread running the Program |
 | thread state: `ThreadData::current_receiver_type_info`, `returnTypeInfo`, `implicit_arg*_type_info`, `thread_local runtime_type_param_instantiation`, `RuntimeConfig::return_type_info`, saved copies in context helpers; `CodeEvaluationHelper` per frame; `LValueHelper` / `lvinfo` | `lib/thread.cpp:740,901-909,2239-2240`; `lib/Function.cpp:127`; `Function.h:1185-1213`; `Variable.h:1114,1750` | C, D | - | the current frame or call: quiescent when the thread leaves the call (or Qore code) |
 | background thread start parameters `BGThreadParams::type_param_inst`, `receiver_type_info` | `lib/thread.cpp:2281-2283` | C, D | - | copied from the starting thread; read by the new thread at its start |
-| generic caches: `specialized_ir_cache` (above), `typed_hash_decl_private::parameterized_hashdecl_cache` | `typed_hash_decl_private.h:889-945`; evicted `lib/TypedHashDecl.cpp:440` | C, D | addr+serial (0 for D) | registered and evicted: by the purge of a destroyed or retired declaration for the types that it destroys or retires, and for the mortal derived types built on it when it is retired (`qore_type_owner_released()`), not when they are freed, as a thread that stays in Qore code holds the free back; an entry made later for a retired mortal type is evicted when the type is freed with its group or handed to stage 1 (`qore_free_derived_type_groups()`); the evicted entry is released after the locks (`qore_generic_cache_release_list_t`) |
+| generic caches: `specialized_ir_cache` (above), `typed_hash_decl_private::parameterized_hashdecl_cache` | `typed_hash_decl_private.h:889-945`; evicted `lib/TypedHashDecl.cpp:440` | C, D | addr+serial (0 for D) | registered and evicted: by the purge of a destroyed or retired declaration for the types that it destroys or retires, and for the mortal derived types built on it when it is retired (`qore_type_owner_release_last()`), not when they are freed, as a thread that stays in Qore code holds the free back; an entry made later for a retired mortal type is evicted when the type is freed with its group or handed to stage 1 (`qore_free_derived_type_groups()`); the evicted entry is released after the locks (`qore_generic_cache_release_list_t`) |
 | bookkeeping: `derived_type_keys`, `type_param_owner_keys`, `QoreGenericCacheRegistry::by_type` / `by_cache` | `lib/QoreTypeInfo.cpp:611,618,813-815` | C, D | addr | cleaned by the purge; registry entries for a freed derived type must be removed before its address can be reused |
 | the derived-type caches themselves | `lib/QoreTypeInfo.cpp:500-605` | D | addr of the types they are built on | the purge removes the entries; with freeing, a new type with an old address must not find a stale entry (it cannot: the entries are removed when retired) |
 
@@ -463,8 +463,16 @@ that:
   retired (something keeps them, or a derived type is built on them) are walked before the first one is released, under
   the same lock: in `~QoreTypeOwnerBatch()`, `type_owner_group_sweep()` and `type_owner_collect_group()`.  A member of a
   group can be one of them without being retired yet: a derived type can be built on it while the group keeps it.  The
-  last live member of a group is decided again after the group was collected (`qore_type_owner_released()`), as a member
-  that leaves can keep it.
+  last live member of a group is decided again after the group was collected (`qore_type_owner_release_last()`), as a
+  member that leaves can keep it.
+- **One thread decides.**  The last reference to a declaration is released with the type lock held, and the declaration
+  is decided before the lock is released (`qore_type_owner_release_last()`); every other reference is released without
+  the lock (`QoreTypeOwnerReferenceCounter::derefShared()`).  Code that references a declaration again without having a
+  reference to it (the maps of derived types, a member of its group) does so under the same lock, so the declaration is
+  either still referenced then or already decided.  The reflection API can take a reference without the lock: the count
+  is therefore read again before the declaration is decided, and the release of a reference to a declaration that is
+  already marked as retired decides nothing.
+  No code releases a reference that can be the last one while it holds the type lock (asserted in debug builds).
 - **Held members stay complete.**  A member of a group that is not retired can hold another one without a reference (a
   subclass holds its base classes).  Each declaration counts the members that hold it so
   (`QoreTypeOwner::type_owner_group_held_by`): while there is one, a declaration whose last reference is released is
@@ -482,8 +490,8 @@ The scan runs at the outermost exit of a thread from Qore code
 and from the debug hook `dbg_type_retirement_free()`; not after a retirement, as the retiring thread usually runs
 Qore code since before it (it holds the retirement back itself) and can hold locks of the Program being deleted.  It
 never waits; a free that releases a keeper rescans.  The
-freed declaration is released through its normal last-reference path (`qore_type_owner_released()` returns false for
-it), so its destructor runs the same purges and dispatch-epoch bumps as any other free.
+freed declaration is released through its normal last-reference path (`qore_type_owner_release_last()` decides
+nothing for it), so its destructor runs the same purges and dispatch-epoch bumps as any other free.
 
 From the start of library cleanup (`qore_cleanup()`, once every thread has ended: `qore_type_retirement_shutdown()`),
 the declarations retired (those of the modules' Programs, which are deleted then) are kept until library cleanup frees

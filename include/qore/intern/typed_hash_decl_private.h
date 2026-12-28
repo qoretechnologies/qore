@@ -404,18 +404,16 @@ public:
             }
             return true;
         }
-        if (refs.ROdereference()) {
-            derefLast();
-            return true;
-        }
-        return false;
+        return refs.derefShared() ? false : derefLast();
     }
 
-    //! Releases the hashdecl after its last reference was released (see deref())
+    //! Releases a reference that can be the last one, and the hashdecl if it is (see deref())
     /** Not inline, so that the release of a reference that is not the last one costs no more than before
         (issue #5790)
+
+        @return true if it was the last reference
     */
-    DLLLOCAL void derefLast();
+    DLLLOCAL bool derefLast();
 
     DLLLOCAL int parseInit();
 
@@ -1323,7 +1321,7 @@ protected:
     DLLLOCAL bool equalMembers(const typed_hash_decl_private& other) const;
 
     // references
-    mutable QoreReferenceCounter refs;
+    mutable QoreTypeOwnerReferenceCounter refs;
     //! the identity of this private hashdecl instance for the lifetime of the process
     /** Declared after refs so that the reference count stays at the start of the object, as ref() and deref()
         are frequent; it must be declared before the types, as their constructors take it.

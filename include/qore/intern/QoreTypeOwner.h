@@ -33,8 +33,10 @@
 #define _QORE_INTERN_QORETYPEOWNER_H
 
 #include <qore/common.h>
+#include <qore/QoreReferenceCounter.h>
 
 #include <atomic>
+#include <cassert>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -89,7 +91,7 @@ DLLLOCAL inline void qore_decl_ns_clear_lock(std::mutex& m, const char*) {
       yet released) or referenced member names it, directly or through other members, and the members that no such
       member reaches anymore are released; when the last live member is released, the group is collected, unless a
       member is referenced again (ex: by the reflection API): it is then live again.
-    - When the last reference to a declaration is released (qore_type_owner_released()) and a derived type or a
+    - When the last reference to a declaration is released (qore_type_owner_release_last()) and a derived type or a
       generic cache entry names its types, it is retired and kept until library cleanup (derived types are never
       freed before that), and so is a declaration that a retired one names (a retired hashdecl keeps its members);
       otherwise it is freed.
@@ -101,10 +103,11 @@ DLLLOCAL inline void qore_decl_ns_clear_lock(std::mutex& m, const char*) {
     changed, a type check in another thread is not affected.  It holds a reference to itself, so the references that
     other code takes to it and releases never bring its count to zero again.
 
-    The decisions are made under the type lock, which guards the state of the class; a declaration that is referenced
-    when it would be decided is decided when that reference is released.  So a reference taken to a declaration whose
-    count is zero (by the reflection API, through a type that names it) is safe: only a declaration that nothing can
-    reach is freed.
+    The decisions are made under the type lock, which guards the state of the class.  The last reference to a
+    declaration is released under it as well (QoreTypeOwnerReferenceCounter), so that the release and the decision are
+    one step, and one thread decides; a declaration that is referenced when it would be decided is decided when that
+    reference is released.  So a reference taken to a declaration whose count is zero (by the reflection API, through a
+    type that names it) is safe: only a declaration that nothing can reach is freed.
 */
 //! Returns true if the current Program can be deleted before library cleanup and is not a module's (issue #6419)
 DLLLOCAL bool qore_type_owner_in_deletable_program();
@@ -415,7 +418,7 @@ public:
     uint64_t type_owner_retire_epoch = 0;
     //! true if a derived type could not be orphaned from the declaration: it is kept until library cleanup
     bool type_owner_unfreeable = false;
-    //! true once the declaration is being freed after its retirement (qore_type_owner_released() returns false)
+    //! true once the declaration is being freed after its retirement (qore_type_owner_release_last())
     bool type_owner_freeing = false;
     //! true once its retirement has taken the retired derived types recorded as naming it; guarded by the type lock
     /** A retired derived type found to name it afterwards is orphaned from it at once by the thread that finds it
@@ -608,11 +611,54 @@ DLLLOCAL std::mutex* qore_type_tombstone_dbg_fork_lock();
 DLLLOCAL size_t qore_type_epoch_hold_count();
 #endif
 
-//! Called by a declaration whose last reference was released; see QoreTypeOwner
-/** @return true if the declaration was retired (or is kept as already retired): the caller must not free it; false if
-    the caller frees it
+//! The reference count of a declaration; see QoreTypeOwner
+/** References are taken and released without a lock, except the last one: derefShared() releases every other one, and
+    qore_type_owner_release_last() the last one, under the type lock
 */
-DLLLOCAL bool qore_type_owner_released(QoreTypeOwner* owner);
+class QoreTypeOwnerReferenceCounter : public QoreReferenceCounter {
+public:
+    //! Releases a reference if it is not the last one
+    /** @return true if it was released; false if it can be the last one: nothing was done then
+    */
+    DLLLOCAL bool derefShared() const {
+        int r = references.load(std::memory_order_relaxed);
+        assert(r > 0);
+        while (r > 1) {
+            // ordered as QoreReferenceCounter::ROdereference()
+            if (references.compare_exchange_weak(r, r - 1, std::memory_order_seq_cst, std::memory_order_relaxed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+//! What the release of a reference to a declaration leaves to its caller; see qore_type_owner_release_last()
+enum class QoreTypeOwnerRelease : unsigned char {
+    //! the declaration has other references
+    Referenced,
+    //! it was the last reference; the declaration was retired, or it is kept: the caller must not free it
+    Kept,
+    //! it was the last reference; the caller frees the declaration
+    Free,
+};
+
+//! Releases a reference to a declaration that can be its last one, and decides what becomes of the declaration if it
+//! is; see QoreTypeOwner
+/** The type lock is taken before the reference is released, and the declaration is decided before the lock is
+    released, so that no other thread can take and release a reference in between and decide it as well.  The caller
+    does not hold the type lock (asserted in debug builds) and, unless \c Free is returned, does not use the
+    declaration afterwards.
+
+    The type lock is not taken for a declaration that is not decided: a builtin one, one that is destroyed with its
+    object, one that is freed after its retirement, and any one at library cleanup.
+
+    @param owner the declaration
+    @param refs its reference count, in which the caller has a reference
+    @param destroying true if the declaration is destroyed with its object in any case
+*/
+DLLLOCAL QoreTypeOwnerRelease qore_type_owner_release_last(QoreTypeOwner* owner,
+        const QoreTypeOwnerReferenceCounter& refs, bool destroying = false);
 
 //! Sets the flags of the parameterized class types made before a declaration that a type argument names became mortal
 //! (QoreParameterizedClassTypeInfo::upgradeUserTypeArgs(); qore#7540)
