@@ -220,9 +220,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "get-order": "the search does not accept the ID of the form (qorus#3258)",
                 "get-product": "the search does not accept the ID of the form (qorus#3258)",
             },
-            "Xero": {
-                "updateOrCreateEmployees": "the form has no fields (qorus#3258)",
-            },
         };
 
         #! The modules of the listed actions of applications whose actions are in more than one module

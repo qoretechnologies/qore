@@ -422,8 +422,10 @@ class ActionRequestFieldsCheck {
                     return getRequestOptions(action) ? {"without": True} : {"no_input": True};
                 }
                 if (type.getFields()) {
-                    # a form without options shows no fields, unless the application asks the data provider for them
-                    return action.options || !action.data_dependent_options
+                    # an application makes the form from the request type if the action declares no options, so there
+                    # is nothing to compare; an action with an empty list of options has a form without fields, unless
+                    # the application asks the data provider for them
+                    return action.options || (action.hasKey("options") && !action.data_dependent_options)
                         ? {"differences": getDifferences(action, type)} : {};
                 }
                 return getRequestOptions(action) ? {"without": True} : {};
