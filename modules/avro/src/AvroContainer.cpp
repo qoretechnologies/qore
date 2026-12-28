@@ -350,8 +350,15 @@ static int avro_raw_inflate(AvroBuffer& out, const void* in, size_t len,
 
     zs.next_in = const_cast<Bytef*>(static_cast<const Bytef*>(in));
     zs.avail_in = (uInt)len;
-    if (out.resize(len ? len * 4 + 64 : 64, xsink)) {
-        return -1;
+    // the estimate can be more than the memory limit allows although the data fits
+    {
+        ExceptionSink probe;
+        if (out.resize(len ? len * 4 + 64 : 64, &probe)) {
+            probe.clear();
+            if (out.resize(len + 64, xsink)) {
+                return -1;
+            }
+        }
     }
     size_t written = 0;
     while (true) {

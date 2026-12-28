@@ -75,6 +75,14 @@ class AvroMemoryLimitTest inherits QUnit::Test {
         sm.setMemoryLimit(0);
         assertEq(Size, read(file), "without a limit");
 
+        # data that does not get smaller: four times its size, the first estimate, does not fit the limit
+        binary random = get_random_bytes(Size);
+        file = write("deflate", random);
+        sm.setMemoryLimit(Size * 7 / 2);
+        assertEq(Size, read(file), "random data within the limit");
+        assertRefused(Size * 3 / 2, file, "random data above the limit");
+        file = write("deflate", binary(strmul("0123456789abcdef", Size / 16)));
+
         # a damaged block
         binary damaged = file.substr(0, file.size() - 2000) + parse_hex_string(strmul("ff", 1984)) + file.substr(-16);
         sm.setMemoryLimit(Size * 3);

@@ -403,9 +403,15 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   - What the decoders allocate for themselves is charged and checked too (`QoreDecoderMemory`), also in the
     transforms of streams, because the data declares it (a Zstd window can be 128 MB). Zstd has no allocation
     functions in its stable API: `QoreZstdDecoderMemory` limits the window to what fits and charges what the decoder
-    reports.
+    reports. The limit is a power of 2, so a window can be refused that would just fit. It is set when the header of
+    a frame is complete, as the decoder allocates the window then; the transform collects the header for that.
+    Formats from before Zstd 0.8, which the library may read too, ignore this limit and are not reported, so such
+    frames are refused with `ZSTD-ERROR` while a memory limit applies. The decoder of LZ4 frames, which only streams
+    use, has buffers of a size that follows from the header of the frame (up to 8 MB); the transform reads it, and
+    checks and charges the size before the decoder gets the header.
   - The transforms of streams have output buffers of a fixed size, which are not charged.
-  - The `avro` module decompresses blocks itself, into an `AvroBuffer` on `q_sb_realloc()`.
+  - The `avro` module decompresses blocks itself, into an `AvroBuffer` on `q_sb_realloc()`. Its zlib
+    decoder allocates a small fixed amount (about 40 KB) for the time of the call, which is not charged.
 - The allocator never fails because of a limit. Overshoot: one operation plus the balances threads have borrowed;
   for the operations above, which check first, only what other threads allocate between the check and the charge.
 - Fail-closed (phase 1-3 mechanism): a charge that cannot be allocated fails the call with `SANDBOX-ERROR` naming

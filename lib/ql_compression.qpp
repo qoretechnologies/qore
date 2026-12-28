@@ -107,6 +107,57 @@ static constexpr size_t zstd_window_memory(int log) {
     return (static_cast<size_t>(1) << log) + 3 * 128 * 1024;
 }
 
+QoreZstdDecoderMemory::Format QoreZstdDecoderMemory::getFormat(const unsigned char* data, size_t size) {
+    // 0xFD2FB528 in little-endian byte order; frames that are skipped have 0x184D2A50 to 0x184D2A5F
+    static constexpr unsigned char current[] = { 0x28, 0xb5, 0x2f, 0xfd };
+    static constexpr unsigned char skippable[] = { 0x50, 0x2a, 0x4d, 0x18 };
+    const size_t len = std::min(size, sizeof(current));
+    if (!len || !memcmp(data, current, len)
+            || ((data[0] & 0xf0) == skippable[0] && !memcmp(data + 1, skippable + 1, len - 1))) {
+        return Format::Current;
+    }
+    if (len == sizeof(current)) {
+        // versions 0.2 to 0.7: 0xFD2FB522 to 0xFD2FB527
+        if (data[0] >= 0x22 && data[0] <= 0x27 && !memcmp(data + 1, current + 1, 3)) {
+            return Format::Old;
+        }
+        // version 0.1: 0xFD2FB51E in big-endian byte order
+        static constexpr unsigned char v01[] = { 0xfd, 0x2f, 0xb5, 0x1e };
+        if (!memcmp(data, v01, sizeof(v01))) {
+            return Format::Old;
+        }
+    }
+    return Format::Unknown;
+}
+
+size_t QoreZstdDecoderMemory::getHeaderSize(const unsigned char* data, size_t size) {
+    if (size < 5) {
+        return 0;
+    }
+    // a frame that is skipped has only its size after the magic number
+    if (data[0] != 0x28) {
+        return 8;
+    }
+    static constexpr unsigned char dict_id_size[] = { 0, 1, 2, 4 };
+    static constexpr unsigned char content_size_size[] = { 0, 2, 4, 8 };
+    const unsigned char descriptor = data[4];
+    const bool single_segment = descriptor & 0x20;
+    size_t content_size = content_size_size[descriptor >> 6];
+    if (single_segment && !content_size) {
+        content_size = 1;
+    }
+    return 5 + (single_segment ? 0 : 1) + dict_id_size[descriptor & 3] + content_size;
+}
+
+int QoreZstdDecoderMemory::checkFormat(Format format, ExceptionSink* xsink) {
+    if (format == Format::Old && qore_sb_available() != SIZE_MAX) {
+        xsink->raiseException("ZSTD-ERROR", "Zstd decompression failed: the data has a format from before Zstd 0.8, "
+            "which is not supported with a sandbox memory limit");
+        return -1;
+    }
+    return 0;
+}
+
 void QoreZstdDecoderMemory::prepare(void* dstream) {
     size_t available = qore_sb_available();
     if (available == SIZE_MAX) {
@@ -126,10 +177,18 @@ void QoreZstdDecoderMemory::sync(const void* dstream) {
 }
 
 bool QoreZstdDecoderMemory::checkError(size_t rc, ExceptionSink* xsink) const {
+    if (!window_log || window_log >= ZSTD_DEFAULT_WINDOW_LOG_MAX
+            || ZSTD_getErrorCode(rc) != ZSTD_error_frameParameter_windowTooLarge) {
+        return false;
+    }
     // the refused window is larger than the largest one allowed
-    return window_log && window_log < ZSTD_DEFAULT_WINDOW_LOG_MAX
-        && ZSTD_getErrorCode(rc) == ZSTD_error_frameParameter_windowTooLarge
-        && qore_sb_check_alloc(zstd_window_memory(window_log + 1), xsink, "Zstd decompression");
+    const size_t size = zstd_window_memory(window_log + 1);
+    if (!qore_sb_check_alloc(size, xsink, "Zstd decompression")) {
+        // another thread has given memory back since prepare()
+        xsink->raiseException("SANDBOX-MEMORY-LIMIT", "Zstd decompression: allocating %lld bytes would have exceeded "
+            "the sandbox memory limit", static_cast<int64>(size));
+    }
+    return true;
 }
 
 // The output buffer of a one-shot decompression, bounded by an optional maximum decompressed size
@@ -1148,8 +1207,14 @@ static int qore_unzstd_pass(DecompressionOutput& out, const BinaryNode* b, Excep
         if (out.reserve(xsink)) {
             return -1;
         }
-        // each frame declares its window; it needs none if its data fits the output buffer
+        // each frame has its own format and declares its window; it needs none if its data fits the output buffer; all
+        // the data is there, so the header is complete
         if (new_frame) {
+            const unsigned char* frame = static_cast<const unsigned char*>(input.src) + input.pos;
+            if (QoreZstdDecoderMemory::checkFormat(QoreZstdDecoderMemory::getFormat(frame, input.size - input.pos),
+                    xsink)) {
+                return -1;
+            }
             mem.prepare(dstream);
         }
         ZSTD_outBuffer output = { out.next(), out.avail(), 0 };

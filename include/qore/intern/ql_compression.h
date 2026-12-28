@@ -77,11 +77,43 @@ private:
 */
 class QoreZstdDecoderMemory {
 public:
+    //! The largest size of a frame header
+    static constexpr size_t MaxHeaderSize = 18;
+
+    //! The format that a frame has according to its first bytes
+    enum class Format {
+        //! the present format, or a frame that is skipped
+        Current,
+        //! a format from before Zstd 0.8
+        Old,
+        //! no Zstd frame
+        Unknown,
+    };
+
     DLLLOCAL ~QoreZstdDecoderMemory() {
         sb.release();
     }
 
-    //! Limits the window of a new decoder (a ZSTD_DStream)
+    //! Returns the format of the frame that begins with the given bytes, of which there can be fewer than needed
+    /** The first bytes of a frame in the present format are recognized as such, however few they are; an old format is
+        recognized from four bytes on, as in the library.
+    */
+    DLLLOCAL static Format getFormat(const unsigned char* data, size_t size);
+
+    //! Returns the size of the header of a frame in the present format, or 0 if more bytes are needed to know it
+    DLLLOCAL static size_t getHeaderSize(const unsigned char* data, size_t size);
+
+    //! Raises an exception for a frame in an old format if a memory limit applies
+    /** The library may be able to read such frames with decoders that take any window that a frame declares, and
+        does not tell what they allocate.
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL static int checkFormat(Format format, ExceptionSink* xsink);
+
+    //! Limits the window of a frame; must be called when the whole header is there, just before the decoder gets it
+    /** The decoder accepts the setting only before the first byte of a frame
+    */
     DLLLOCAL void prepare(void* dstream);
 
     //! Charges the present memory of the decoder
