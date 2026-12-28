@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class SandboxLoggerSettersInUseTest
+
+#! an appender that keeps what it logs in its members, as an appender that buffers its lines does
+class BufferingAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the lines logged
+        int lines = 0;
+    }
+
+    private {
+        #! the lines buffered
+        list<string> buffer = ();
+    }
+
+    private:internal {
+        Mutex m();
+    }
+
+    constructor() : LoggerAppenderWithLayout("buffer", new LoggerLayoutPattern("%m%n")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(m);
+        buffer += params;
+        ++lines;
+        if (buffer.size() == 50) {
+            buffer = ();
+        }
+    }
+}
+
+#! The setters of the async I/O loggers set a logger that other threads log with (qore#9880)
+class SandboxLoggerSettersInUseTest inherits QUnit::Test {
+    public {
+        #! the threads that log
+        const Senders = 3;
+
+        #! the loggers that each setter sets
+        const Loggers = 100;
+    }
+
+    constructor() : QUnit::Test("SandboxLoggerSettersInUseTest", "1.0", \ARGV) {
+        addTestCase("AsyncIoController::setLogger()", sub () {
+            inUseTest(\AsyncIoController::setLogger(), \AsyncIoController::getLogger());
+        });
+        addTestCase("set_async_io_logger()", sub () {
+            inUseTest(\set_async_io_logger(), \get_async_io_logger());
+        });
+        addTestCase("a logger whose appenders have a queue", \queueTest());
+        set_return_value(main());
+    }
+
+    #! every logger is set while other threads log with it, and each line is logged
+    private inUseTest(code setter, code getter) {
+        on_exit setter();
+        for (int i = 0; i < Loggers; ++i) {
+            Logger logger("in use", LoggerLevel::getLevelInfo());
+            BufferingAppender app();
+            logger.addAppender(app);
+            int lines = logWhile(logger, sub () {
+                setter(logger);
+            });
+            assertEq(logger, getter());
+            assertTrue(SandboxManager::isSharedObject(app));
+            assertEq(lines, app.lines);
+        }
+    }
+
+    #! the publication reads the queue as the threads push events to it: it can be refused as busy, but then marks
+    #! nothing and can be made again
+    private queueTest() {
+        on_exit set_async_io_logger();
+        Logger logger("queue", LoggerLevel::getLevelInfo());
+        LoggerAppenderNull app("queue");
+        LoggerAppenderQueue queue();
+        app.setQueue(queue);
+        app.open();
+        logger.addAppender(app);
+        int refused;
+        logWhile(logger, sub () {
+            while (get_async_io_logger() != logger) {
+                try {
+                    set_async_io_logger(logger);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "SANDBOX-REGISTRATION-BUSY") {
+                        rethrow;
+                    }
+                    ++refused;
+                    assertFalse(SandboxManager::isSharedObject(logger));
+                }
+            }
+        });
+        assertTrue(SandboxManager::isSharedObject(queue), sprintf("refused as busy: %d", refused));
+    }
+
+    #! calls \a c while threads log with \a logger; returns the number of lines that they logged
+    private static int logWhile(Logger logger, code c) {
+        bool stop = False;
+        Counter started(Senders);
+        Counter done(Senders);
+        Queue results();
+        for (int i = 0; i < Senders; ++i) {
+            background sub () {
+                int n = 0;
+                on_exit {
+                    results.push(n);
+                    done.dec();
+                }
+                on_error {
+                    if (!n) {
+                        started.dec();
+                    }
+                }
+                do {
+                    logger.info("line");
+                    if (!n++) {
+                        started.dec();
+                    }
+                } while (!stop);
+            }();
+        }
+        started.waitForZero();
+        {
+            on_exit {
+                stop = True;
+                done.waitForZero();
+            }
+            c();
+        }
+        return foldl $1 + $2, (map results.get(), xrange(Senders));
+    }
+}

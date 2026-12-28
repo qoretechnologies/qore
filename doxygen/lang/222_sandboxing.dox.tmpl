@@ -2934,10 +2934,11 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     code cannot make; it is refused before an event is taken, and the queued events stay queued. Code of an isolation
     domain cannot process the events of a queue that a process-wide registration accepted either. A logger that only
     code that a sandbox governs set is published in full by the next set of other code, also by a server that restores
-    it. A refused publication marks nothing as shared. As for any publication, a lock of an object that the logger
-    reaches that another thread holds refuses the setter with \c SANDBOX-REGISTRATION-BUSY, and the previous logger
-    stays set: set a logger before other code uses it (a logger written in %Qore that holds its own lock while it logs
-    makes the setter fail so while it logs).
+    it. A refused publication marks nothing as shared. Unlike other publications, these setters wait for the locks of
+    the objects and variables that the logger reaches, so that a logger can be set while other threads log with it;
+    internal data of an object that another thread uses at that moment, such as a queue, still refuses the setter with
+    \c SANDBOX-REGISTRATION-BUSY, as does any such lock if code that a sandbox governs sets the logger: the previous
+    logger stays set then, and the call can be made again.
 
     The registries of \c DataProvider publish what they store: a factory that
     @ref DataProvider::DataProvider::registerFactory() "DataProvider::registerFactory()" registers, and every type

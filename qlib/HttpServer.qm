@@ -771,9 +771,9 @@ log("started listener on %s", lh.desc);
     - a logger that the server sets on the process-wide async I/O controller is published (frozen) there (see
       @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), and a logger that cannot be
       published is used only by the server, and the server cannot be created (\c SANDBOX-REGISTRATION-BUSY) while
-      another thread holds the lock of an object that the logger reaches; restricted code cannot process an event of
-      the server's callback appender itself (\c SHARED-OBJECT-ERROR, or \c SANDBOX-REGISTRATION-ERROR for code of an
-      isolation domain)
+      another thread uses the internal data of an object that the logger reaches; restricted code cannot process an
+      event of the server's callback appender itself (\c SHARED-OBJECT-ERROR, or \c SANDBOX-REGISTRATION-ERROR for
+      code of an isolation domain)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
     - the response that the handler of an HTTP/2 or HTTP/3 request started through the socket of its request is the
       response of the stream: the response that the handler returns is not sent, and the server ends the stream when
@@ -1567,11 +1567,11 @@ public hashdecl HttpServerOptionInfo {
         the appenders, layouts and filters that it reaches are frozen for code that is restricted or acts for
         restricted code (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"); the server
         cannot be created
-        (\c SANDBOX-REGISTRATION-BUSY) if another thread holds the lock of an object that the logger reaches then, as
-        a logger written in %Qore that logs with its own lock held can: create the server before other code uses the
-        logger.  The logger that the server restores when it stops is published then if only code that a sandbox
-        governs set it before (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), and
-        the stop can then fail as busy in the same way.
+        (\c SANDBOX-REGISTRATION-BUSY) if another thread uses the internal data of an object that the logger reaches
+        then, such as a queue; the logger can be in use by other threads otherwise.  The logger that the server
+        restores when it stops is published then if only code that a sandbox governs set it before (see @ref
+        Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), and the stop can then fail as busy in
+        the same way.
 
         Without a logger, the server logs through a logger that has no appender, which discards its messages, and the
         controller's logger is left as it is, so that the controller's messages, such as the exception of a callback,

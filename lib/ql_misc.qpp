@@ -1109,9 +1109,10 @@ set_async_io_logger(logger);
     it to that %Program), whoever sets it, as its code would run with that sandbox or those restrictions for every
     caller (see @ref sandbox_published_objects); the logger was not set.  A logger that was set before is not checked
     again when it is set again
-    @throw SANDBOX-REGISTRATION-BUSY the logger could not be frozen, as a lock of an object that it reaches is held by
-    another thread (the publication waits for no lock); the logger was not set: set a logger before other code uses
-    it (a logger written in %Qore that holds its own lock while it logs makes the setter fail so while it logs)
+    @throw SANDBOX-REGISTRATION-BUSY the logger could not be frozen, as another thread uses the internal data of an
+    object that it reaches, such as a queue; the logger was not set, and the call can be made again.  The locks of
+    objects and variables are waited for, so that the logger can be in use by other threads; a call by code that a
+    sandbox governs does not wait and raises this exception for them too
 
     @note the logger's own configuration is frozen when it is first set (see @ref sandbox_published_objects): the
     logger and the appenders, layouts and filters of the logger module that it reaches then.  Code that is restricted

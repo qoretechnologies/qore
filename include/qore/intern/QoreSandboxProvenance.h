@@ -323,10 +323,14 @@ DLLLOCAL unsigned qore_value_check_stops();
     does not freeze (of an unselected class, or, governed, of a selected class that the publisher did not create
     detached) must be frozen (marked as shared) or a constant of the process, else the publication is refused before
     any shared mark
+    @param wait_locks true: a publication of code that no sandbox governs waits for the locks of the objects and of the
+    captured variables that the value reaches, as a registration does (for a value in use by other threads, such as a
+    logger); the calling thread must hold none of them.  No lock of private data is waited for, and a publication of
+    code that a sandbox governs waits for none (qore#9880)
 */
 DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
         bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, bool strict,
-        ExceptionSink* xsink, const char* what = "publish a value");
+        ExceptionSink* xsink, const char* what = "publish a value", bool wait_locks = false);
 
 //! The check of a published value (SandboxManager::checkPublishedObjects(); qore#8992)
 /** Walks \a value as a publication of the calling code walks it before its first mark, with the same refusals, and
