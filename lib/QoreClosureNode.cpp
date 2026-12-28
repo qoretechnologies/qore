@@ -137,11 +137,10 @@ void QoreClosureTypeContextHelper::restore() {
 const QoreTypeInfo* QoreClosureBase::getCallTypeInfo() const {
     UserClosureFunction* f = closure->getFunction();
     if (f) {
-        AbstractFunctionSignature* sig = f->getUniqueSignature();
-        if (sig) {
+        if (f->getUniqueSignature()) {
             // The signature cache is shared by every instantiation. Resolve it for this closure, even when
             // inspected outside the call that made it (qore#10190).
-            const QoreTypeInfo* ti = sig->getRuntimeCodeTypeInfo();
+            const QoreTypeInfo* ti = QoreSignatureTypeAccess(*f, *f->first()).getCodeType();
             return type_context ? qore_substitute_type_params_if_needed(ti, type_context->receiver_type_info,
                 &type_context->inst) : ti;
         }

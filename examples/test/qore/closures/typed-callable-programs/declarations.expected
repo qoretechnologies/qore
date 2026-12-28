@@ -1,0 +1,16 @@
+get_class: False True
+get_hashdecl: False True
+get_enum: False True
+get_wildcard: False True
+get_union: False True
+get_function: False True
+get_by_name: False True
+generic: False True
+every variant: False True
+one variant: True True
+imported: False True
+list: list<code>
+hash: hash<string, code>
+known: True
+known, deleted: True False
+scope: False True PROGRAM-ERROR

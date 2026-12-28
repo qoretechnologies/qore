@@ -367,9 +367,26 @@ public:
 
     //! Returns the typed callable type of the signature (code<ReturnType(ParamTypes...)>), made once (qore#6660)
     /** Called at run time only, when the types of the signature are resolved: the type of a closure or call
-        reference, and the fast check of a callable for the typed callable type it has
+        reference, and the fast check of a callable for the typed callable type it has.  The first call reads the types
+        of the signature, whose declarations the caller keeps: see QoreSignatureTypeAccess
     */
     DLLLOCAL const QoreTypeInfo* getRuntimeCodeTypeInfo() const;
+
+    //! Returns the type that getRuntimeCodeTypeInfo() returns if it has been made, otherwise nullptr
+    /** The signature holds a reference to the type, which stays valid when the declarations that it names are freed
+    */
+    DLLLOCAL const QoreTypeInfo* getCachedRuntimeCodeTypeInfo() const {
+        return reinterpret_cast<const QoreTypeInfo*>(runtime_code_type_cache.load(std::memory_order_acquire)
+            & ~static_cast<uintptr_t>(1));
+    }
+
+    //! Returns true if a type of the signature is built on a declaration that can be freed before the signature is
+    /** Only for the signatures of user code; decided when the types are set, as they cannot be read later without
+        keeping the declarations
+    */
+    DLLLOCAL bool namesMortalDecls() const {
+        return names_mortal_decls;
+    }
 
 protected:
     unsigned short num_param_types = 0,    // number of parameters that have type information
@@ -393,6 +410,8 @@ protected:
     bool declares_type_parameters = false;
     //! a builtin signature with parameters or extra arguments (see needsBuiltinArgList())
     bool builtin_arg_list = false;
+    //! see namesMortalDecls()
+    bool names_mortal_decls = false;
     mutable std::atomic<signed char> type_param_substitution_cache {-1};
     //! the typed callable type of the signature; see getRuntimeCodeTypeInfo(); the low bit is set if the slot holds
     //! a reference to it, a mortal derived type (issue #6419); set once, released with the signature
@@ -405,6 +424,19 @@ protected:
     DLLLOCAL void refSignatureTypes() {
         type_refs.add(returnTypeInfo);
         type_refs.add(typeList);
+        checkMortalDecls(returnTypeInfo);
+        checkMortalDecls(typeList);
+    }
+
+    //! Sets \a names_mortal_decls if \a ti is built on a declaration that can be freed before the signature
+    DLLLOCAL void checkMortalDecls(const QoreTypeInfo* ti) {
+        names_mortal_decls = names_mortal_decls || QoreTypeDeclRefs::namesMortal(ti);
+    }
+
+    DLLLOCAL void checkMortalDecls(const type_vec_t& types) {
+        for (const QoreTypeInfo* ti : types) {
+            checkMortalDecls(ti);
+        }
     }
 
     DLLLOCAL QORE_INTERN_NOINLINE bool computeTypeParameterSubstitution() const;
@@ -4732,6 +4764,54 @@ private:
     std::vector<QoreProgram*> held;
 
     DLLLOCAL bool holdIntern(QoreProgram* p, bool hook);
+};
+
+//! Reads the types of the signature of a function's variant, which can outlive the Program that declared them
+/** A closure or a call reference keeps the function, and a function its variants, after the Program that defined them
+    has been deleted, but the types of a class, hashdecl or enum that the signature names are freed with the Program.
+    The types are read only while the Program's teardown is kept from releasing the declarations
+    (qore_program_private::tryHoldForSignature()), and are compared with other types without that hold: with the typed
+    callable type, which the signature holds, or while this object references the declarations.  A comparison can
+    initialize classes, which must not be done with the hold.
+
+    No hold is taken for a signature that names no such declaration (AbstractFunctionSignature::namesMortalDecls()),
+    for builtin code, and for a method, whose class keeps the declarations that its signatures name.
+
+    Must not be used with the lock of a Program held; a debug build checks this.
+*/
+class QoreSignatureTypeAccess {
+public:
+    //! Creates the object for the variant \a v of \a f, both of which the caller keeps
+    DLLLOCAL QoreSignatureTypeAccess(const QoreFunction& f, const AbstractQoreFunctionVariant& v);
+
+    //! Releases the references, or hands them over (QoreTypeDeclRefs::defer()) if that could free a declaration
+    DLLLOCAL ~QoreSignatureTypeAccess();
+
+    DLLLOCAL QoreSignatureTypeAccess(const QoreSignatureTypeAccess&) = delete;
+    DLLLOCAL QoreSignatureTypeAccess& operator=(const QoreSignatureTypeAccess&) = delete;
+
+    //! Returns true if the types of the signature can only be read after refTypes() has returned true
+    DLLLOCAL bool isGuarded() const {
+        return pgm;
+    }
+
+    //! Returns the typed callable type of the signature, or the type \c code if it has not been made before the
+    //! variant's Program was deleted; never nullptr
+    DLLLOCAL const QoreTypeInfo* getCodeType() const;
+
+    //! References the declarations that the types of the signature are built on until this object is destroyed
+    //! or longer
+    /** @return true if the types can be read while this object exists, false if the variant's Program was deleted
+    */
+    DLLLOCAL bool refTypes();
+
+private:
+    const AbstractFunctionSignature* sig;
+    //! the variant's Program, which the variant keeps allocated, or nullptr if the types can be read without a hold
+    qore_program_private* pgm = nullptr;
+    //! true if refs was filled
+    bool referenced = false;
+    QoreTypeDeclRefs refs;
 };
 
 class QoreFunctionIterator {

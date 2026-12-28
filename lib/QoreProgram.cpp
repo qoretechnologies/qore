@@ -2847,6 +2847,9 @@ int qore_program_private_base::applyModulePathDirective(bool prepend, std::strin
 
 QoreHashNode* qore_program_private::runTimeGetAllDefines() {
     AutoLocker al(plock);
+#ifdef DEBUG
+    QoreDbgProgramPlockGuard plock_guard;
+#endif
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     qore_hash_private* ph = qore_hash_private::get(**h);
 
@@ -4046,6 +4049,9 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
             constants.emplace(xsink, &const_release_list);
             {
                 AutoLocker al(plock);
+#ifdef DEBUG
+                QoreDbgProgramPlockGuard plock_guard;
+#endif
                 qore_root_ns_private::clearConstants(*RootNS, *constants);
                 ns_const = true;
             }

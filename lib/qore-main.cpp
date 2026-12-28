@@ -434,6 +434,8 @@ void qore_cleanup() {
 
     // set shutdown flag for external modules
     qore_shutdown.store(true, std::memory_order_relaxed);
+    // no other thread is left that would release them
+    qore_release_deferred_type_decl_refs();
     // the declarations retired from now on are freed by the library cleanup (issue #6419)
     qore_type_retirement_shutdown();
 
