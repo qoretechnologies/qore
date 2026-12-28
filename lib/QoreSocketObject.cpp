@@ -6657,12 +6657,16 @@ int qore_socket_object_private::flushHttp2PendingDataNonBlocking(ExceptionSink* 
 /** Submitted when Http2PollOperationPriv completes a request (REQUEST_READY) while nghttp2 still has output
     that the socket did not accept (SOCK_POLLOUT / SOCK_POLLIN).  Runs on the same I/O thread as the connection
     without claiming Socket non-blocking ownership, and ends as soon as the socket has accepted all pending
-    output or the session/socket closes.
+    output, the owning Http2PollOperation is aborted/closed (shared cancellation flag), or the session/socket closes.
+
+    Note: this helper has no send-rate or stall limit of its own; it waits on the socket until the pending output is
+    accepted, the socket or session closes, or the owning operation aborts it.
 */
 class QoreSocketObjectHttp2SessionFlushPollOperation : public SocketPollOperationBase {
 public:
-    DLLLOCAL QoreSocketObjectHttp2SessionFlushPollOperation(QoreSocketObject* s, int initial_events)
-            : sock(s), initial_events(initial_events) {
+    DLLLOCAL QoreSocketObjectHttp2SessionFlushPollOperation(QoreSocketObject* s, int initial_events,
+            std::shared_ptr<std::atomic<bool>> cancelled)
+            : sock(s), initial_events(initial_events), cancelled(std::move(cancelled)) {
         sock->ref();
     }
 
@@ -6678,7 +6682,8 @@ public:
     }
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override {
-        if (done) {
+        if (done || (cancelled && cancelled->load(std::memory_order_acquire))) {
+            done = true;
             return nullptr;
         }
         if (initial_events) {
@@ -6736,12 +6741,14 @@ public:
 private:
     QoreSocketObject* sock;
     int initial_events;
+    std::shared_ptr<std::atomic<bool>> cancelled;
     bool done = false;
 };
 
-void qore_socket_object_private::submitHttp2SessionFlushOnIoThread(int initial_events) {
+void qore_socket_object_private::submitHttp2SessionFlushOnIoThread(int initial_events,
+        std::shared_ptr<std::atomic<bool>> cancelled) {
     initial_events &= (SOCK_POLLIN | SOCK_POLLOUT);
-    if (!initial_events) {
+    if (!initial_events || (cancelled && cancelled->load(std::memory_order_acquire))) {
         return;
     }
     AsyncIoControllerPriv* ctrl = qore_current_async_io_controller();
@@ -6757,7 +6764,8 @@ void qore_socket_object_private::submitHttp2SessionFlushOnIoThread(int initial_e
     }
     ReferenceHolder<QoreObject> op_obj(
         qore_socket_object_make_poll_op(*sock_obj,
-            new QoreSocketObjectHttp2SessionFlushPollOperation(so, initial_events), "flushed", &flush_xsink),
+            new QoreSocketObjectHttp2SessionFlushPollOperation(so, initial_events, std::move(cancelled)),
+            "flushed", &flush_xsink),
         &flush_xsink);
     if (flush_xsink || !op_obj) {
         flush_xsink.clear();
@@ -6782,23 +6790,6 @@ void qore_socket_object_private::submitHttp2SessionFlushOnIoThread(int initial_e
     ReferenceHolder<QoreObject> rq(ctrl->submit(nullptr, info.release(), true, &flush_xsink), &flush_xsink);
     if (flush_xsink) {
         flush_xsink.clear();
-    }
-}
-
-void qore_socket_object_private::cancelHttp2SessionFlush() {
-    SimpleRefHolder<QoreStringNode> key(new QoreStringNode("Http2Session::flush:"));
-    key->concat(so->getUniqueHash());
-
-    ExceptionSink cancel_xsink;
-    if (AsyncIoControllerPriv* ctrl = qore_current_async_io_controller()) {
-        ctrl->cancelByKey(*key, &cancel_xsink);
-        cancel_xsink.clear();
-        return;
-    }
-    ReferenceHolder<AsyncIoControllerPriv> ctrl(qore_get_async_io_controller_if_exists(), &cancel_xsink);
-    if (ctrl) {
-        ctrl->cancelByKey(*key, &cancel_xsink);
-        cancel_xsink.clear();
     }
 }
 
