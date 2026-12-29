@@ -161,6 +161,24 @@ number decimal_modulus(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS]
     return qore_decimal_op(*lhs, *rhs, '%', xsink);
 }
 
+//! Tries exact decimal addition, subtraction or multiplication of a buffer and another buffer or scalar
+/** @param lhs the left operand
+    @param rhs the right operand
+    @param op one of `+`, `-`, `*`
+
+    @return a decimal128 buffer with a missing element wherever either input is missing, or @ref nothing
+    if an operand or operation is unsupported or the result needs more than 38 digits. In that case the
+    caller can evaluate the expression element by element with @ref Qore::decimal_add() "decimal_add()",
+    decimal_subtract() or decimal_multiply(). At least one operand must be a buffer. Supported buffer
+    elements are decimal128 and int64. A scalar may be an integer or a number that fits decimal128.
+
+    @throw BUFFER-SIZE-ERROR the two buffer lengths differ
+    @since %Qore 3.0
+*/
+auto try_decimal_buffer_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_decimal_buffer_op(lhs, rhs, op->size() == 1 ? op->c_str()[0] : 0, xsink);
+}
+
 //! Returns the multiple of <b>-precision</b>-th power of 10 that is closest to <b>value</b> (numbers halfway between two such powers of 10 are rounded away from zero). (So, for non-negative <b>precision</b> just returns <b>value</b>).
 /** @param value an integer number to round
   * @param precision rounding precision

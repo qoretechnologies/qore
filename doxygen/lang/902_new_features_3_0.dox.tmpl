@@ -41,6 +41,8 @@
     - @ref Qore::decimal_add() "decimal_add()", decimal_subtract(), decimal_multiply(), decimal_divide() and
       decimal_modulus() calculate with the decimal values of numbers, rounding recurring quotients to 38 significant
       digits
+    - @ref Qore::try_decimal_buffer_op() "try_decimal_buffer_op()" adds, subtracts or multiplies decimal128
+      and int64 columns with each other or a scalar, preserving missing values
     - values are NaN-boxed in 8 bytes with short strings stored inline, transparently to code
       (<a href="https://github.com/qoretechnologies/qore/issues/5084">issue 5084</a>)
     - HTTP/2 and HTTP/3 with fully asynchronous I/O, used by @ref Qore::HTTPClient "HTTPClient" without code changes

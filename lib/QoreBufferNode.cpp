@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/ql_math.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
 
@@ -1202,6 +1203,122 @@ static int32_t qore_buffer_decimal_result_scale(const qore_buffer_runtime_operan
         return -1;
     }
     return rv;
+}
+
+namespace {
+// The input is either one decimal coefficient or a dense column. Read no payload at a null position.
+struct DecimalBufferOperand {
+    const QoreBufferNode* buffer = nullptr;
+    int scale = 0;
+    __int128 coefficient = 0;
+    __int128 factor = 1;
+
+    bool init(QoreValue value, ExceptionSink* xsink) {
+        if (buffer) {
+            if (buffer->getElementType() == QoreBufferElementType::Decimal128) {
+                scale = buffer->getDecimalScale();
+            } else if (buffer->getElementType() != QoreBufferElementType::Int64) {
+                return false;
+            }
+            return !buffer->ensureHostStorage(xsink);
+        }
+        if (value.getType() == NT_INT) {
+            coefficient = value.getAsBigInt();
+            return true;
+        }
+        if (value.getType() != NT_NUMBER) {
+            return false;
+        }
+        const QoreNumberNode* n = value.get<const QoreNumberNode>();
+        if (n->nan() || n->inf()) {
+            return false;
+        }
+        QoreString text;
+        if (n->toStringRoundTrip(text, true, xsink)) {
+            return false;
+        }
+        // Check the scientific exponent before expanding any zeros in the decimal parser.
+        const char* e = std::strchr(text.c_str(), 'e');
+        if (!e) {
+            return false;
+        }
+        long weight = std::strtol(e + 1, nullptr, 10);
+        long digits = e - text.c_str() - (text.c_str()[0] == '-') - (std::strchr(text.c_str(), '.') != nullptr);
+        if (digits > 38 || weight >= 38 || weight < digits - 39) {
+            return false;
+        }
+        qore_buffer_decimal_parse_result_t parsed;
+        if (qore_buffer_parse_decimal_string(text.c_str(), parsed, "scalar operand", xsink)) {
+            return false;
+        }
+        scale = parsed.scale;
+        coefficient = parsed.unscaled;
+        return true;
+    }
+
+    bool nullAt(size_t i) const {
+        return buffer && buffer->isElementNull(i);
+    }
+
+    bool read(size_t i, __int128& result) const {
+        __int128 v = coefficient;
+        if (buffer) {
+            if (buffer->getElementType() == QoreBufferElementType::Decimal128) {
+                v = qore_buffer_decimal_storage_to_int128(qore_buffer_node_private::view(buffer).getDecimalStorage(i));
+            } else {
+                v = buffer->getReferencedEntry(i).getAsBigInt();
+            }
+        }
+        return !__builtin_mul_overflow(v, factor, &result);
+    }
+};
+}
+
+QoreValue qore_decimal_buffer_op(QoreValue lhs, QoreValue rhs, char op, ExceptionSink* xsink) {
+    DecimalBufferOperand a{lhs.getType() == NT_BUFFER ? lhs.get<const QoreBufferNode>() : nullptr};
+    DecimalBufferOperand b{rhs.getType() == NT_BUFFER ? rhs.get<const QoreBufferNode>() : nullptr};
+    if (a.buffer && b.buffer && a.buffer->size() != b.buffer->size()) {
+        xsink->raiseException("BUFFER-SIZE-ERROR", "decimal buffer operands must have the same length");
+        return QoreValue();
+    }
+    if ((!a.buffer && !b.buffer) || (op != '+' && op != '-' && op != '*')
+            || !a.init(lhs, xsink) || !b.init(rhs, xsink)) {
+        return QoreValue();
+    }
+    int scale = op == '*' ? a.scale + b.scale : std::max(a.scale, b.scale);
+    if (scale > QORE_BUFFER_DECIMAL128_DEFAULT_PRECISION) {
+        return QoreValue();
+    }
+    if (op != '*') {
+        a.factor = qore_buffer_decimal_pow10(scale - a.scale);
+        b.factor = qore_buffer_decimal_pow10(scale - b.scale);
+    }
+    const size_t length = a.buffer ? a.buffer->size() : b.buffer->size();
+    bool nullable = (a.buffer && a.buffer->hasNullableElements()) || (b.buffer && b.buffer->hasNullableElements());
+    ReferenceHolder<QoreBufferNode> out(new QoreBufferNode(QoreBufferElementType::Decimal128, nullable,
+        length, QORE_BUFFER_DECIMAL128_DEFAULT_PRECISION, scale), xsink);
+    qore_buffer_node_private dest(*out);
+    const __int128 limit = qore_buffer_decimal_pow10(QORE_BUFFER_DECIMAL128_DEFAULT_PRECISION);
+    for (size_t i = 0; i < length; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(xsink, "decimal buffer arithmetic")) {
+            return QoreValue();
+        }
+        if (a.nullAt(i) || b.nullAt(i)) {
+            dest.setValidityBit(i, false);
+            continue;
+        }
+        __int128 x, y, result;
+        if (!a.read(i, x) || !b.read(i, y)) {
+            return QoreValue();
+        }
+        bool overflow = op == '+' ? __builtin_add_overflow(x, y, &result)
+            : op == '-' ? __builtin_sub_overflow(x, y, &result) : __builtin_mul_overflow(x, y, &result);
+        if (overflow || result <= -limit || result >= limit) {
+            return QoreValue();
+        }
+        dest.setDecimalStorage(i, qore_buffer_decimal_storage_from_int128(result));
+    }
+    return out.release();
 }
 
 QoreValue qore_buffer_binary_op(const QoreValue& left, const QoreValue& right, QoreBufferBinaryOperation op,

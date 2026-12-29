@@ -2562,6 +2562,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_69 DataProvider v3.69
+    - column filters use @ref Qore::try_decimal_buffer_op() "try_decimal_buffer_op()" for exact decimal
+      addition, subtraction and multiplication when the result fits in decimal128
     - generic expressions use decimal arithmetic with a number operand, including sum, average, median and
       percentile of numbers (see @ref dpql_number_float "Numbers and Floats")
 

@@ -418,6 +418,14 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             assertEq(ids, columnarIds(proc.processRecordsShape(block, DataProviderShape::BufferColumns)),
                 text + " ColumnarResult");
         }
+        # A single wide product makes the column fall back to the exact scalar expression.
+        ColumnarResult wide = ColumnarResult::fromColumnHash({
+            "id": (1, 2), "amount": (1n, 99999999999999999999999999999999999999n),
+        }, {"amount": {"schema": {"kind": "decimal128", "precision": 38, "scale": 0}}});
+        QoreFilterRecordsProcessor twice({"dpql_where": "@amount * 2 > @amount"});
+        assertEq((1, 2), columnarIds(twice.processRecordsShape(wide, DataProviderShape::BufferColumns)));
+        assertEq((1, 2), dataframeIds(twice.processRecordsShape(DataFrame::DataFrame::fromColumnarResult(wide),
+            DataProviderShape::DataFrameBlock)));
     }
 
     private floatNumberComparisonFilters() {
