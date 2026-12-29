@@ -722,6 +722,22 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
             assertEq((record("g3", 2),), obs.take(), i.key + ": the same after a restart");
         }
 
+        # the time is sent in UTC: the same time written in three time zones, and the time now
+        foreach date since in (2026-03-31T23:30:15Z, 2026-04-01T01:30:15+02:00, 2026-03-31T12:30:15-11:00) {
+            object watch = watches.firstValue().watch();
+            watch.setCheckpointPersistence(new_checkpoint + {"since": since}, saver);
+            watch.look();
+            assertRegex("ModifiedSince=2026-03-31T23:30:15(&|$)", decode_url(handler.requests.last().path),
+                since.format("Z"));
+        }
+        {
+            date before = now_us();
+            object watch = watches.firstValue().watch();
+            watch.look();
+            *string sent = (decode_url(handler.requests.last().path) =~ x/ModifiedSince=([-0-9T:]+)/)[0];
+            assertEq(True, date(sent + "Z") >= before - 1s && date(sent + "Z") <= now_us(), sent);
+        }
+
         # the other triggers report a record once
         hash<string, hash<auto>> once = {
             "new payment": {

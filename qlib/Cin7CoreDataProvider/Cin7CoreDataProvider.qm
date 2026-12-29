@@ -840,6 +840,8 @@ printf("Created customer: %s\n", new_customer.ID);
       change of each record was reported.  An automation that changes the record that started it is therefore started
       again by its own change
     - a trigger that is stopped while it reports records does not report the same records again when it is started
+    - dates in searches and triggers are sent in UTC; before, a trigger on a server with a time zone ahead of UTC asked
+      for the changes of a time in the future and did not report any
 
     @subsection cin7coredataproviderv1_3_1 Cin7CoreDataProvider v1.3.1
     - fixed adding a sale pack or a shipment and updating a stock adjustment with lines, and updating a sale payment

@@ -65,7 +65,8 @@ public class UnleashedNewCustomerEventDataProvider inherits UnleashedWatchDataPr
     #! Poll for customer updates
     list<hash<auto>> pollOnceImpl() {
         hash<auto> params = {
-            "modifiedSince": formatDate(since),
+            # the day in UTC
+            "modifiedSince": formatDate(gmtime(since)),
             "pageSize": MaxPageSize,
         };
 

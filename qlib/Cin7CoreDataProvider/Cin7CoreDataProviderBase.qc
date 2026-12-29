@@ -163,9 +163,9 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
         foreach string key in (keys params) {
             auto val = params{key};
             if (exists val) {
-                # Cin7Core uses ISO format for dates
+                # Cin7Core uses ISO format for dates, in UTC and without a time zone marker
                 if (val.typeCode() == NT_DATE) {
-                    val = format_date("YYYY-MM-DDTHH:mm:SS", val);
+                    val = gmtime(val).format("YYYY-MM-DDTHH:mm:SS");
                 }
                 parts += sprintf("%s=%s", key, encode_url(string(val), True));
             }

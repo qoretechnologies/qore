@@ -1175,6 +1175,14 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
             watch.setCheckpointPersistence(NOTHING, saver);
             watch.look();
             assertEq(3, obs.take().size(), i.key + ": a new trigger with a start date");
+
+            # the day is sent in UTC: the same time written in three time zones
+            foreach date time in (2026-03-31T23:30:15Z, 2026-04-01T01:30:15+02:00, 2026-03-31T12:30:15-11:00) {
+                watch = i.value.watch();
+                watch.setCheckpointPersistence(new_checkpoint + {"since": time}, saver);
+                watch.look();
+                assertRegex("modifiedSince=2026-03-31(&|$)", handler.requests.last().path, time.format("Z"));
+            }
         }
 
         # a record without a time of the change or without an ID is recognized by its contents
