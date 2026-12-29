@@ -380,7 +380,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
     #! Removes the listener of a stream; see @ref HttpClientConnectionView::removeStreamListener()
     /** @param stream_id the HTTP/2 stream ID
 
-        @since HttpClientIo 1.46
+        @since HttpClientIo 1.47
     */
     removeStreamListener(int stream_id) {
         poll_op.removeStreamListener(stream_id);

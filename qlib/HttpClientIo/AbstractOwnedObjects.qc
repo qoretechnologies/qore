@@ -197,7 +197,7 @@ public class AbstractOwnedObjects {
     #! Returns @ref True if @ref makeForOwner() makes objects as code of the owner of this object
     /** @ref False if they belong to the code that calls it: they are bound to the limits of that call then
 
-        @since HttpClientIo 1.46
+        @since HttpClientIo 1.47
     */
     private final bool isMadeForOwner() {
         return owner && owner_call ? True : False;

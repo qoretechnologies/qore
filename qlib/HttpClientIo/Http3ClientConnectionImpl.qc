@@ -370,7 +370,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
     #! Removes the listener of a stream; see @ref HttpClientConnectionView::removeStreamListener()
     /** @param stream_id the QUIC stream ID
 
-        @since HttpClientIo 1.46
+        @since HttpClientIo 1.47
     */
     removeStreamListener(int stream_id) {
         poll_op.removeStreamListener(stream_id);

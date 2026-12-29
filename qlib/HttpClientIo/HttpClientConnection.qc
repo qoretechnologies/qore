@@ -1455,7 +1455,7 @@ public class HttpClientConnectionView {
         @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
         any more (see @ref isActive()), or it names another request's stream
 
-        @since HttpClientIo 1.46
+        @since HttpClientIo 1.47
     */
     bool removeStreamListener(int stream_id) {
         checkActive();
