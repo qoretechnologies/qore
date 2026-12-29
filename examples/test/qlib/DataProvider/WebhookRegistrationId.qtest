@@ -1183,6 +1183,26 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             assertEq(!(i.key =~ /REFUSED|CONNECT|ADDRINFO|OTHER/),
                 raised.desc =~ /a webhook may be left at the service/, i.key + ": " + raised.desc);
         }
+        # without a certificate that is accepted, no request is sent
+        foreach hash<auto> i in ((
+            {"arg": {"ssl_verify_error": 18}, "sent": False},
+            {"arg": {"arg": {"arg": {"ssl_verify_error": 18}}}, "sent": False},
+            {"arg": {"ssl_verify_error": 0}, "sent": True},
+            {"arg": {"ssl_verify_error": "18"}, "sent": True},
+            {"arg": {"arg": ("ssl_verify_error",)}, "sent": True},
+            # the status of an answer goes first
+            {"arg": {"status_code": 503, "ssl_verify_error": 18}, "sent": True},
+            # the connection that was lost is another one than that whose certificate was refused
+            {"arg": {"failed_leg_error": {"err": "SOCKET-SSL-ERROR", "arg": {"ssl_verify_error": 18}}}, "sent": True},
+        )) {
+            try {
+                throw "SOCKET-SSL-ERROR", "text", i.arg;
+            } catch (hash<ExceptionInfo> ex) {
+                raised = getRaised(ex);
+            }
+            assertEq(i.sent, raised.desc =~ /a webhook may be left at the service/, sprintf("%y: %s", i.arg,
+                raised.desc));
+        }
 
         # the code of the error, which a service can make, too
         try {

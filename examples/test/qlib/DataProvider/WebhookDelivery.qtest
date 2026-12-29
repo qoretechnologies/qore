@@ -608,7 +608,7 @@ class WebhookDeliveryTest inherits QUnit::Test {
                 assertTrue(WebhookDelivery::isTemporaryError(ex), ex.err + ": " + ex.desc);
             }
         }
-        # a certificate that is refused is refused again
+        # a certificate that is refused can be right again soon; the delivery would be lost
         string url = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
@@ -620,21 +620,14 @@ class WebhookDeliveryTest inherits QUnit::Test {
             fail("no exception");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("SOCKET-SSL-ERROR", ex.err, ex.desc);
-            assertFalse(WebhookDelivery::isTemporaryError(ex), ex.desc);
+            assertTrue(WebhookDelivery::isTemporaryError(ex), ex.desc);
         }
-        foreach hash<auto> i in ((
-            {"arg": {"ssl_verify_error": 18}, "temporary": False},
-            {"arg": {"arg": {"arg": {"ssl_verify_error": 18}}}, "temporary": False},
-            {"arg": {"ssl_verify_error": 0}, "temporary": True},
-            {"arg": {"ssl_verify_error": "18"}, "temporary": True},
-            {"arg": {"arg": ("ssl_verify_error",)}, "temporary": True},
-            # the status of an answer goes first
-            {"arg": {"status_code": 503, "ssl_verify_error": 18}, "temporary": True},
-        )) {
+        # the status of an answer goes first
+        foreach int status in (503, 404) {
             try {
-                throw "SOCKET-SSL-ERROR", "invented", i.arg;
+                throw "SOCKET-SSL-ERROR", "invented", {"status_code": status, "ssl_verify_error": 18};
             } catch (hash<ExceptionInfo> ex) {
-                assertEq(i.temporary, WebhookDelivery::isTemporaryError(ex), sprintf("%y", i.arg));
+                assertEq(status == 503, WebhookDelivery::isTemporaryError(ex));
             }
         }
 

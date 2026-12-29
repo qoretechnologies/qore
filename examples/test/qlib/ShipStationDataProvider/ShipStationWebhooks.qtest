@@ -99,6 +99,26 @@ class WebhookHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A client whose next request finds a certificate of the service that it refuses
+class ShipStationClient inherits ShipStationRestClientIo {
+    public {
+        #! True if the certificate is refused
+        bool refused = False;
+    }
+
+    constructor(hash<auto> opts) : ShipStationRestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestWithOptions(string method, string path, auto body,
+            *hash<auto> hdr, *hash<auto> call_opts) {
+        if (refused) {
+            refused = False;
+            throw "SOCKET-SSL-ERROR", "invented-4711: certificate has expired", {"arg": {"ssl_verify_error": 10}};
+        }
+        return ShipStationRestClientIo::restDoRequestWithOptions(method, path, body, hdr, call_opts);
+    }
+}
+
 #! Counts the events of a trigger
 class EventCounter inherits DataProvider::Observer {
     public {
@@ -167,6 +187,8 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         DelayedObservable provider;
         EventCounter observer;
         MemoryAppender log;
+        #! the client of the trigger
+        *ShipStationClient client;
         Logger logger;
         string type;
         string resource;
@@ -220,11 +242,12 @@ class ShipStationWebhooksTest inherits QUnit::Test {
     private startTrigger(string type, *int store, *hash<auto> client_options) {
         self.type = type;
         resource = type =~ /SHIP/ ? "shipments" : "orders";
-        provider = Triggers{type}.newObject(new ShipStationRestClient::ShipStationRestClientIo({
+        client = new ShipStationClient({
             "api_key": "invented-key",
             "api_secret": "invented-secret",
             "url": url,
-        } + client_options), store ? {"store_id": store} : NOTHING);
+        } + client_options);
+        provider = Triggers{type}.newObject(client, store ? {"store_id": store} : NOTHING);
         log = new MemoryAppender();
         logger = new Logger("test", LoggerLevel::getLevelDebug());
         logger.addAppender(log);
@@ -640,6 +663,21 @@ class ShipStationWebhooksTest inherits QUnit::Test {
                 assertEq((1, 2, 3), getIds());
             }
         }
+
+        # a certificate that is refused can be right again soon
+        startCount();
+        api.answer = auto sub (string path) { return getAnswer((1,), 1, 1, 1); };
+        hash<auto> delivery = {
+            "resource_url": "https://ssapi.shipstation.com/" + resource + "?importBatch=note-4711",
+            "resource_type": type,
+        };
+        client.refused = True;
+        assertThrows("SHIPSTATION-WEBHOOK-ERROR", "of a delivery could not be read", webhook.config.callback, delivery);
+        assertEq((), getIds());
+        assertRegex("error fetching page 1 .*SOCKET-SSL-ERROR.*of the delivery have no", log.text);
+        assertEq(-1, log.text.find("4711"), log.text);
+        webhook.config.callback(delivery);
+        assertEq((1,), getIds());
     }
 
     #! The status decides, whatever the body is and however the client is made

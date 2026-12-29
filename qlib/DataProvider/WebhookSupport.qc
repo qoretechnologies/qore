@@ -970,7 +970,8 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
             return (status >= 200 && status < 300) || status == 408 || status >= 500;
         }
         # there was no connection, so no request
-        if (ex.err =~ /^QOREADDRINFO-|-CONNECT-(ERROR|TIMEOUT|REFUSED|UNSUPPORTED)$/) {
+        if (ex.err =~ /^QOREADDRINFO-|-CONNECT-(ERROR|TIMEOUT|REFUSED|UNSUPPORTED)$/
+            || WebhookDelivery::isCertificateError(ex)) {
             return False;
         }
         # the answer is missing, or cannot be read, or the thread was stopped while it waited for it
@@ -1068,9 +1069,9 @@ try {
 
         @return @ref True for an answer with the status 408, 429, or 500 and above, and @ref False for one with
         another status.  Without a status: @ref True for a timeout and for an error of the HTTP client or of its
-        connection; @ref False for any other error, also for a wrong option, URL or header of the request, an answer
-        that is too large, and a certificate of the server that is refused, if the argument of the exception has the key
-        \c ssl_verify_error, as with @ref RestClientIo::RestClientIo "RestClientIo"
+        connection, also if the certificate of the server is refused (a renewed certificate or a corrected clock ends
+        this, and a delivery that gets a success is not sent again); @ref False for any other error, also for a wrong
+        option, URL or header of the request, and for an answer that is too large
 
         @since %DataProvider 3.71
     */
@@ -1084,9 +1085,6 @@ try {
         }
         # these stay the same
         if (ex.err =~ /(-OPTION-ERROR|-URL-ERROR|-TOO-LARGE|-REQUEST-HEADER-ERROR|-CREDENTIAL-ORIGIN-ERROR)$/) {
-            return False;
-        }
-        if (WebhookDelivery::isCertificateError(ex)) {
             return False;
         }
         # the errors of the HTTP client, of its connections, of the I/O thread, and of the name of the server

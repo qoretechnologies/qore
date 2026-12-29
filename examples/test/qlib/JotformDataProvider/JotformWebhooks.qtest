@@ -149,6 +149,26 @@ class WebhookClass inherits AbstractRestClass {
     }
 }
 
+#! A client whose next request finds a certificate of the service that it refuses
+class JotformClient inherits JotformRestClientIo {
+    public {
+        #! True if the certificate is refused
+        bool refused = False;
+    }
+
+    constructor(hash<auto> opts) : JotformRestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestWithOptions(string method, string path, auto body,
+            *hash<auto> hdr, *hash<auto> call_opts) {
+        if (refused) {
+            refused = False;
+            throw "SOCKET-SSL-ERROR", "invented-4711: certificate has expired", {"arg": {"ssl_verify_error": 10}};
+        }
+        return JotformRestClientIo::restDoRequestWithOptions(method, path, body, hdr, call_opts);
+    }
+}
+
 #! Keeps the events of a trigger
 class EventCounter inherits DataProvider::Observer {
     public {
@@ -251,6 +271,8 @@ class JotformWebhooksTest inherits QUnit::Test {
         DelayedObservable provider;
         EventCounter observer;
         MemoryAppender log;
+        #! the client of the trigger
+        *JotformClient client;
     }
 
     constructor() : Test("JotformWebhooks test", "1.0") {
@@ -641,6 +663,18 @@ class JotformWebhooksTest inherits QUnit::Test {
             assertEq(1, observer.events.size());
             observer.events = ();
         }
+        # the certificate can be right again soon
+        client.refused = True;
+        log.text = "";
+        assertThrows("JOTFORM-WEBHOOK-ERROR", "the submission of a delivery could not be read", webhook.config.callback,
+            {"submissionID": Submission});
+        assertEq(0, observer.events.size());
+        assertRegex("error reading submission " + Submission + " .*SOCKET-SSL-ERROR", log.text);
+        assertEq(-1, log.text.find("4711"), log.text);
+        webhook.config.callback({"submissionID": Submission});
+        assertEq(1, observer.events.size());
+        observer.events = ();
+
         foreach list<int> error in (((404, 404), (401, 401), (200, 404))) {
             api.submission_error = error;
             webhook.config.callback({"submissionID": Submission});
@@ -1292,7 +1326,7 @@ class JotformWebhooksTest inherits QUnit::Test {
     }
 
     private DelayedObservable getProvider(string name, string form) {
-        JotformRestClientIo client({"apikey": "invented-key", "url": api_url});
+        client = new JotformClient({"apikey": "invented-key", "url": api_url});
         return name == EVENT_NEW_PAYMENT
             ? new JotformPaymentEventDataProvider(client, {"formID": form})
             : new JotformSubmissionEventDataProvider(client, {"formID": form});
