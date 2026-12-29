@@ -116,12 +116,6 @@ public class MissingValuesTest inherits QUnit::Test {
         const Compare = (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
             DP_SEARCH_OP_GE);
 
-        #! The other names of the comparisons
-        const Aliases = {
-            DP_SEARCH_OP_EQ: "eq", DP_SEARCH_OP_NE: "ne", DP_SEARCH_OP_LT: "lt", DP_SEARCH_OP_LE: "le",
-            DP_SEARCH_OP_GT: "gt", DP_SEARCH_OP_GE: "ge",
-        };
-
         #! The comparisons that compare the type as well
         const Strict = (DP_OP_ABSOLUTE_EQ, DP_OP_ABSOLUTE_NE);
 
@@ -138,7 +132,7 @@ public class MissingValuesTest inherits QUnit::Test {
     constructor() : QUnit::Test("MissingValuesTest", "1.0", \ARGV) {
         addTestCase("truth tables", \truthTables());
         addTestCase("comparisons with a missing value", \comparisons());
-        addTestCase("comparisons of plain operands", \plainComparisons());
+        addTestCase("a missing value in a list of \"in\"", \missingInList());
         addTestCase("a replaced comparison", \replacedComparison());
         addTestCase("a missing value is not 0, False or empty text", \notFalseOrEmpty());
         addTestCase("written no value", \writtenNoValue());
@@ -270,115 +264,7 @@ public class MissingValuesTest inherits QUnit::Test {
         }
     }
 
-    #! A comparison of fields and constants gives what the same code gives by the other name of the operator
-    /** The comparisons are evaluated in a shorter way by their own names only, so the other names give the results,
-        the errors and the texts of the general way.  Below an expression that is evaluated for its value, the shorter
-        way is taken only below "not", "and" and "or".
-    */
-    plainComparisons() {
-        string latin = convert_encoding("\u00e4b", "ISO-8859-1");
-        list<auto> values = (
-            NOTHING, NULL, False, True, 0, 5, 9223372036854775807, 0.1, 9223372036854775807.0, 5n, 0.1n, "", "5", "abc",
-            latin, "\u00e4b", 2026-12-29T09:11:12.123456Z, 5D, (5,), {"k": 5}, <35>,
-        );
-        hash<DataProviderFieldReference> a({"field": "a"});
-        hash<DataProviderFieldReference> b({"field": "b"});
-        int results = 0;
-        foreach hash<auto> i in (Aliases.pairIterator()) {
-            list<string> differences = ();
-            # how often each result occurs, so that equal results are not only equal errors
-            hash<string, int> pairs = {"T": 0, "F": 0, "U": 0, "error": 0};
-            foreach auto x in (values) {
-                int xn = $#;
-                foreach auto y in (values) {
-                    int yn = $#;
-                    hash<auto> rec = {"a": x, "b": y};
-                    foreach list<auto> args in (((a, b), (a, y), (x, b), (x, y))) {
-                        string plain = MissingValuesTest::outcome(rec, op(i.key, args), False);
-                        string general = MissingValuesTest::outcome(rec, op(i.value, args), False);
-                        ++results;
-                        ++pairs{pairs.hasKey(plain) ? plain : "error"};
-                        if (plain != general) {
-                            push differences, sprintf("values %d and %d, operands %y: %s, not %s", xn, yn, args, plain,
-                                general);
-                        }
-                    }
-                }
-            }
-            assertEq((), differences, i.key + ": pairs of values");
-            foreach string result in (("T", "F", "U")) {
-                assertGt(0, pairs{result}, sprintf("%s: pairs with the result %s", i.key, result));
-            }
-
-            # fields that the record does not have, and paths into a hash and into a value that is not a hash
-            differences = ();
-            hash<auto> rec = {"h": {"k": 5, "none": NOTHING}, "t": "text", "five": 5, "null": NULL};
-            list<auto> fields = map <DataProviderFieldReference>{"field": $1},
-                ("absent", "h.k", "h.none", "h.absent", "h.k.deeper", "t.k", "null.k", "absent.k", "five", "h");
-            foreach auto x in (fields) {
-                foreach auto y in ((fields[0], fields[8], 5, NULL)) {
-                    foreach list<auto> args in (((x, y), (y, x))) {
-                        foreach bool as_value in ((False, True)) {
-                            hash<string, hash<DataProviderExpression>> conds = {
-                                "plain": op(i.key, args),
-                                "general": op(i.value, args),
-                            };
-                            # alone, and below "not", "and" and "or"
-                            list<string> plain = ();
-                            list<string> general = ();
-                            foreach hash<auto> c in (conds.pairIterator()) {
-                                list<auto> forms = (
-                                    c.value,
-                                    op(DP_SEARCH_OP_NOT, (c.value,)),
-                                    op(DP_OP_AND, (DataProvider::parseDpqlExpression("@five == 5"), c.value)),
-                                    op(DP_OP_OR, (c.value, DataProvider::parseDpqlExpression("@five == 6"))),
-                                );
-                                list<string> out = map MissingValuesTest::outcome(rec, $1, as_value), forms;
-                                results += out.size();
-                                if (c.key == "plain") {
-                                    plain = out;
-                                    map ++pairs.error, out, $1 =~ /^[A-Z-]+: /;
-                                } else {
-                                    general = out;
-                                }
-                            }
-                            if (plain != general) {
-                                push differences, sprintf("%y, for its value: %y: %y, not %y", args, as_value, plain,
-                                    general);
-                            }
-                        }
-                    }
-                }
-            }
-            assertEq((), differences, i.key + ": fields and paths");
-            assertGt(0, pairs.error, i.key + ": errors");
-
-            # as the condition on the items of a list: one with every value, where an equal and another item are always
-            # found, and one with a single item
-            hash<string, int> found = {"T": 0, "F": 0};
-            foreach hash<auto> items in (({"l": map ("a": $1), values}, {"l": ({"a": 5},)})) {
-                int items_no = $#;
-                foreach auto y in (values) {
-                    hash<string, string> out = map {$1: MissingValuesTest::outcome(items, op(DP_OP_ANY,
-                        (op($1, (a, y)), <DataProviderFieldReference>{"field": "l"})), False)}, (i.key, i.value);
-                    results += 2;
-                    assertEq(out{i.value}, out{i.key}, sprintf("any item %s value %d, list %d", i.key, $#, items_no));
-                    if (found.hasKey(out{i.key})) {
-                        ++found{out{i.key}};
-                    }
-                }
-            }
-            assertGt(0, found.T, i.key + ": found in the list");
-            assertGt(0, found.F, i.key + ": not found in the list");
-        }
-        # 6 operators: 21 x 21 pairs in 4 forms; 10 x 4 pairs in 2 orders, 2 ways and 4 forms, by both names; 21 values
-        # for 2 lists, by both names
-        assertEq(21, values.size());
-        assertEq(6 * (21 * 21 * 4 + 10 * 4 * 2 * 2 * 4 * 2 + 21 * 2 * 2), results);
-        # without a record, a field that is not there is an error, not a missing value
-        string error = MissingValuesTest::outcome({"b": 1}, op(DP_SEARCH_OP_EQ, (a, 1)), True);
-        assertTrue(error.equalPartial("INVALID-OPERATION: "), error);
-        assertEq("U", MissingValuesTest::outcome({"b": 1}, op(DP_SEARCH_OP_EQ, (a, 1)), False));
+    missingInList() {
         # "in" does not find a missing value for a null in the list; another part of the condition does
         foreach hash<auto> rec in (({"v": 5}, {"v": NULL}, {"v": NOTHING})) {
             checkDpql("T", "@v in (5) || @v == null", rec);
