@@ -62,6 +62,9 @@ public class Observer {
 */
 public class ForwardingObserver inherits Observer {
     #! Returns @ref True if the object that the events are forwarded to has an observer
+    /** Must not call @ref DataProvider::Observable::hasListeners() "hasListeners()" of the object that this observer is
+        registered with, which calls this method.
+    */
     abstract bool isListening();
 }
 }

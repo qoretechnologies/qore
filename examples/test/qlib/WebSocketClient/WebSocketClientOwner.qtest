@@ -25,7 +25,18 @@ class EchoConnection inherits WebSocketConnection {
     constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
     }
 
+    connectionClosed() {
+        cast<EchoHandler>(handler).closed.push(True);
+    }
+
     gotMessage(string msg) {
+        if (msg == "hold") {
+            # no close frame is read, and so none is answered, until the test says so
+            EchoHandler h = cast<EchoHandler>(handler);
+            h.held.push(True);
+            h.release.get(60s);
+            return;
+        }
         send("echo " + msg);
     }
 
@@ -34,6 +45,12 @@ class EchoConnection inherits WebSocketConnection {
 }
 
 class EchoHandler inherits WebSocketHandler {
+    public {
+        Queue held();
+        Queue release();
+        Queue closed();
+    }
+
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         return new EchoConnection(self);
     }
@@ -146,6 +163,21 @@ class StoppedClient inherits WebSocketClientWithSerialization {
     }
 }
 
+#! Tells when it sends its close frame, with its lock held
+class ClosingClient inherits WebSocketClientWithSerialization {
+    public {
+        Queue closing();
+    }
+
+    constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
+    }
+
+    private sendClose(int code, *string txtmsg) {
+        closing.push(True);
+        WebSocketClientWithSerialization::sendClose(code, txtmsg);
+    }
+}
+
 class WebSocketClientOwnerTest inherits QUnit::Test {
     private {
         const Code = "%modern
@@ -175,6 +207,7 @@ list<auto> sub use_own(object conn) { return use(conn.get(False)); }
         };
 
         HttpServer server;
+        EchoHandler echo();
         RefusingHandler refusing();
         string url;
         string tls_url;
@@ -210,6 +243,11 @@ list<auto> sub use_own(object conn) { return use(conn.get(False)); }
         }
         foreach string name in (keys Connections) {
             addTestCase(name + ": the owner's call that stops the events", \stopCallTest(), name);
+            foreach string end in (("answer", "limit", "cancel", "interrupt")) {
+                addTestCase(sprintf("%s: the owner's call closes the connection manager; end of the wait: %s", name,
+                    end),
+                    \stoppedStopCallTest(), (name, end));
+            }
         }
         foreach string name in (keys Connections) {
             addTestCase(name + ": the first caller may not close the connection in another way", \closeFrameTest(),
@@ -225,7 +263,7 @@ list<auto> sub use_own(object conn) { return use(conn.get(False)); }
 
     globalSetUp() {
         server = new HttpServer(<HttpServerOptionInfo>{});
-        server.setDefaultHandler("echo", new EchoHandler());
+        server.setDefaultHandler("echo", echo);
         server.setHandler("refusing", "/refusing", MimeTypeHtml, refusing);
         url = sprintf("ws://127.0.0.1:%d",
             server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port);
@@ -493,6 +531,69 @@ object sub make(hash<auto> opts) { return new WebSocketClientWithSerialization(o
         p.callFunction("call", stop);
         assertFalse(client.isOpen());
         assertEq((), client.warnings);
+    }
+
+    #! The connection is closed with the owner's permission also when the calling code ends before the server answers
+    stoppedStopCallTest(string name, string end) {
+        hash<auto> info = Connections{name};
+        SandboxManager sm = getSandbox("127.0.0.1/32");
+        Program p = getProgram(sm);
+        hash<auto> opts = {"url": info.tls ? tls_url : url, "ssl_verify_cert": False, "timeout": 60s};
+        if (info.http_version) {
+            opts.http_version = info.http_version;
+        }
+        ClosingClient client(opts);
+        WarningAppender appender();
+        Logger logger("warnings", LoggerLevel::getLevelWarn());
+        logger.addAppender(appender);
+        client.setLogger(logger);
+        code<nothing()> stop = client.getStopCall();
+        # the closer of the connection manager is refused to code that isn't the owner
+        p.callFunction("connect", client);
+        checkProtocol(name, client);
+        echo.closed.clear();
+        # the row before can have left one
+        echo.release.clear();
+        if (end != "answer") {
+            client.send("hold");
+            assertTrue(echo.held.get(30s));
+        }
+        on_exit echo.release.push(True);
+        if (end == "answer") {
+            p.callFunction("call", stop);
+        } else if (end == "limit") {
+            # the limit holds for the call that stops the events alone
+            sm.setWallTimeLimit(1000);
+            assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("call", stop));
+        } else {
+            Queue result();
+            int tid = background sub () {
+                try {
+                    p.callFunction("call", stop);
+                    result.push("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    # a cancelled thread can't push: the error is given by the queue of another thread
+                    background result.push(ex.err);
+                }
+            }();
+            # disconnect() waits for the answer of the server once it has taken the connection
+            client.closing.get(30s);
+            assertFalse(client.isOpen());
+            if (end == "cancel") {
+                cancel_thread(tid);
+            } else {
+                sm.requestInterrupt();
+            }
+            assertEq(end == "cancel" ? "THREAD-CANCELLED" : "PROGRAM-INTERRUPTED", result.get(30s));
+        }
+        assertFalse(client.isOpen());
+        # not only when it is deleted
+        assertEq((), (select appender.getMessages(), $1 =~ /connection manager/), "the connection manager is closed");
+        echo.release.push(True);
+        assertTrue(echo.closed.get(30s), "the server's connection ends");
+        client.connect();
+        assertTrue(client.isOpen(), "the owner connects");
+        client.disconnect();
     }
 
     #! Only the owner of the client disconnects it

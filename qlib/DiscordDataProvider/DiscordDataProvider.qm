@@ -159,7 +159,7 @@ module DiscordDataProvider {
 
     @subsection Discorddataprovider_v2_9 DiscordDataProvider v2.9
     - sandboxed code that a gateway data provider is lent to can stop its events: the connection is closed unless other
-      code still has an observer registered
+      code still has an observer registered or the client was made with a \c raw_callback option
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @subsection Discorddataprovider_v2_8 DiscordDataProvider v2.8

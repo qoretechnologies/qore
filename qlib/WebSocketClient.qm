@@ -35,7 +35,7 @@
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.26
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.10
 %requires ProducerClose >= 1.3
@@ -501,8 +501,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
     - the exception for sandboxed code that disconnects a client that it was lent says that only the owner of the client
       can disconnect it, and only the owner can send a close frame or get the poll operation of the client; added
-      @ref WebSocketClient::WebSocketClientWithSerialization::getStopCall() "getStopCall()" for objects that keep a
-      client and are lent
+      @ref WebSocketClient::WebSocketClientWithSerialization::getStopCall() "getStopCall()" and
+      @ref WebSocketClient::WebSocketClientWithSerialization::isNeeded() "isNeeded()" for objects that keep a client
+      and are lent
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section wsc_v2_24 v2.24
@@ -2962,7 +2963,10 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         #! capability of the thread that creates the client (qore#8815)
         ProducerClose::ProducerCloseControl close_ctl();
 
-        #! what makeOwned() made for its caller, under the name of the object; protected by \c m
+        #! what makeOwned() made for its caller, under the name of the object
+        /** Used only by the thread that connects or reconnects: under \c m, or in the client's action, which one thread
+            holds at a time
+        */
         transient *hash<auto> made_objects;
         #! the callbacks of the poll operation that makeOwned() makes; protected by \c m
         transient *hash<auto> poll_op_args;
@@ -4657,11 +4661,8 @@ ws.connect();
                 # the destructor closes every connection, also one published while it waited for a close handshake
                 taken = closeAllConnectionsUnlocked();
             } else {
-                *hash<WscAsyncIoResources> res = closeAndWaitUnlocked(cmd);
+                *hash<WscAsyncIoResources> res = closeAndWaitUnlocked(cmd, permitted);
                 if (res) {
-                    if (permitted) {
-                        permitClose(\res);
-                    }
                     push taken, res;
                 }
             }
@@ -4697,7 +4698,7 @@ ws.connect();
     }
 
     #! Lets the calling code close the connection manager of a connection that it took from the client (qore#10065)
-    /** For a disconnect that the owner of the client allowed; must be called with \c m held
+    /** For a disconnect that the owner of the client allowed
 
         @param res the resources of the connection
     */
@@ -5412,12 +5413,15 @@ ws.setEventQueue();
     /** The lock is released while waiting for the close handshake to end (see waitCloseHandshake()).
 
         @param cmd the close code
+        @param permitted the owner of the client allowed the disconnect; see permitClose()
 
         @return the resources of the connection, or @ref nothing if the client has no connection
 
-        @since WebSocketClient 2.5
+        @since
+        - WebSocketClient 2.5
+        - WebSocketClient 2.25 added the \a permitted parameter
     */
-    private *hash<WscAsyncIoResources> closeAndWaitUnlocked(int cmd) {
+    private *hash<WscAsyncIoResources> closeAndWaitUnlocked(int cmd, *bool permitted) {
         # the operation is the closing one before its close frame is sent and before it stops being the client's:
         # startPollSend(), which reads the operation without the lock, finds the one or the other at every moment, so a
         # data message sent after the close frame raises WEBSOCKET-CLOSING-ERROR, never WEBSOCKET-NOT-CONNECTED-ERROR
@@ -5435,6 +5439,10 @@ ws.setEventQueue();
                 on_exit defer_thread_cancel(sub () { m.lock(); });
                 # the callers do not get the connection if this thread is cancelled while it waits
                 on_error releaseAndNotifyClosed((res,));
+                if (permitted) {
+                    # before the wait: this thread releases the connection also if it is stopped while it waits
+                    permitClose(\res);
+                }
                 waitCloseHandshake(res);
             }
             # Refresh close info after the handshake completes: detachAsyncIo() ran before waitCloseHandshake(), so
@@ -9094,6 +9102,21 @@ class MyObserver inherits Observer {
     */
     stopEvents() {
         disconnect();
+    }
+
+    #! Returns @ref True if the owner of the client or an observer needs its messages
+    /** The \c raw_callback option counts as a need of the owner, who gave it to the client, as long as the client
+        exists.  A subclass that gets the messages in a method of its own is not known here: its owner registers an
+        observer to keep the connection while the client is lent.
+
+        @param except an observer that does not count
+
+        @see @ref DataProvider::Observable::hasListeners() "hasListeners()" for the observers that count
+
+        @since WebSocketClient 2.25
+    */
+    final bool isNeeded(*DataProvider::Observer except) {
+        return exists raw_callback || hasListeners(except);
     }
 
     #! Returns a call that stops the events of the client for its owner, whoever makes the call

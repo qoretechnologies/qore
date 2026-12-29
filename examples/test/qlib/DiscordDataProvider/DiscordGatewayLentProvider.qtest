@@ -30,6 +30,8 @@ class Gateway inherits WebSocketHandler {
     public {
         Queue opened();
         Queue closed();
+        Queue held();
+        Queue release();
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
@@ -52,7 +54,12 @@ class GatewayConnection inherits WebSocketConnection {
         gateway.closed.push(True);
     }
 
+    #! Handles the message "hold" until the test ends it: the connection answers nothing meanwhile
     gotMessage(string msg) {
+        if (msg =~ /hold/) {
+            gateway.held.push(True);
+            gateway.release.get(60s);
+        }
     }
 
     gotMessage(binary msg) {
@@ -60,6 +67,21 @@ class GatewayConnection inherits WebSocketConnection {
 
     message(string content) {
         send(make_json({"op": 0, "t": "MESSAGE_CREATE", "s": 1, "d": {"content": content}}));
+    }
+}
+
+#! Tells when it sends its close frame
+class ClosingClient inherits DiscordWebSocketClient {
+    public {
+        Queue closing();
+    }
+
+    constructor(hash<auto> opts) : DiscordWebSocketClient(opts) {
+    }
+
+    private sendClose(int code, *string txtmsg) {
+        DiscordWebSocketClient::sendClose(code, txtmsg);
+        closing.push(True);
     }
 }
 
@@ -193,10 +215,14 @@ object sub make_own_provider(hash<auto> opts) {
         addTestCase("the borrower stops after the owner's plain observer was deleted", \deletedObserverTest(), True);
         addTestCase("the borrower stops while another provider of the client has an observer", \otherProviderTest());
         addTestCase("the borrower stops while the client has an observer", \clientObserverTest());
+        addTestCase("the borrower stops while the owner of the client has a callback", \ownCallbackTest(), False);
+        addTestCase("the borrower gives the last reference back while the owner of the client has a callback",
+            \ownCallbackTest(), True);
         addTestCase("the borrower stops after the client's observer was deleted", \deletedClientObserverTest());
         addTestCase("the borrower stops while another provider of the client has no observer", \idleProviderTest());
         addTestCase("the borrowers of two providers of one client stop", \twoBorrowersTest());
         addTestCase("one borrower after the other starts and stops", \nextBorrowerTest());
+        addTestCase("one borrower after the other, the first is stopped while its stop waits", \stoppedStopTest());
         addTestCase("the owner starts the events after a borrower stopped them", \ownerStartTest());
         addTestCase("a borrower's start that is refused", \refusedStartTest());
         addTestCase("an observer starts the events again when they end", \restartTest());
@@ -321,6 +347,75 @@ object sub make_own_provider(hash<auto> opts) {
         ClientObserver observer();
         client.registerObserver(observer);
         checkOtherObserver(client, provider, observer.messages, "later");
+    }
+
+    #! The owner uses the client through a callback of its own, without an observer
+    ownCallbackTest(bool last_reference) {
+        Queue events();
+        DiscordWebSocketClient client = getClient("HTTP/1.1", {
+            "raw_callback": int sub (hash<auto> event) {
+                events.push(event.msg);
+                return WebSocketClient::WSC_Process;
+            },
+        });
+        *DiscordGatewayDataProvider provider = new DiscordGatewayDataProvider(client);
+        Program p = getBorrower();
+        Queue messages();
+        p.callFunction("register", provider, messages, False);
+        p.callFunction("start", provider);
+        GatewayConnection conn = checkDelivery(messages, "the borrower gets the events");
+        if (last_reference) {
+            p.callFunction("keep", provider);
+            remove provider;
+            p.callFunction("release");
+        } else {
+            p.callFunction("stop", provider);
+        }
+        assertTrue(client.isOpen(), "the connection stays");
+        events.clear();
+        conn.message("later");
+        assertRegex("later", events.get(30s).toString(), "the owner's callback is still called");
+        assertTrue(messages.empty(), "the borrower gets no more events");
+        client.stopEvents();
+        checkClosed(client);
+    }
+
+    stoppedStopTest() {
+        ClosingClient client({"url": url, "token": "invented", "timeout": 60s});
+        DiscordGatewayDataProvider provider(client);
+        Program p = getBorrower();
+        Queue messages();
+        p.callFunction("register", provider, messages, False);
+        p.callFunction("start", provider);
+        checkDelivery(messages, "the first borrower gets the events");
+        client.send("hold");
+        assertTrue(gateway.held.get(30s));
+        {
+            on_exit gateway.release.push(True);
+            Queue result();
+            int tid = background sub () {
+                try {
+                    p.callFunction("stop", provider);
+                    result.push("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    # a cancelled thread can't push: the error is given by the queue of another thread
+                    background result.push(ex.err);
+                }
+            }();
+            client.closing.get(30s);
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", result.get(30s));
+        }
+        assertFalse(client.isOpen(), "the first borrower's stop ended the connection");
+        gateway.closed.get(30s);
+        # the first borrower's observer is still registered, but needs nothing
+        Program p2 = getBorrower();
+        Queue messages2();
+        p2.callFunction("register", provider, messages2, False);
+        p2.callFunction("start", provider);
+        checkDelivery(messages2, "the second borrower gets the events");
+        p2.callFunction("stop", provider);
+        checkClosed(client);
     }
 
     deletedClientObserverTest() {
@@ -655,14 +750,14 @@ object sub make_own_provider(hash<auto> opts) {
         return conn;
     }
 
-    private DiscordWebSocketClient getClient(string name) {
+    private DiscordWebSocketClient getClient(string name, *hash<auto> opts) {
         hash<auto> info = Connections{name};
         return new DiscordWebSocketClient({
             "url": info.tls ? tls_url : url,
             "token": "invented",
             "ssl_verify_cert": False,
             "reconnect": True,
-        } + (info - "tls"));
+        } + (info - "tls") + opts);
     }
 
     private Program getBorrower(string mod = "DataProvider", string code_str = Code) {

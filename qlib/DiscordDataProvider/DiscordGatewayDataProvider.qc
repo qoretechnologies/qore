@@ -186,7 +186,7 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
                     rethrow;
                 }
                 # the last code that held this object was lent it by the owner of the client
-                if (stop_call && !ws.hasListeners()) {
+                if (stop_call && !ws.isNeeded()) {
                     stop_call();
                 }
             }
@@ -273,9 +273,10 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
 
         If sandboxed code that this object was lent to calls this method, only the observers that this code created are
         removed while an observer of other code is registered with this object, or while the client has another observer
-        that needs its events: the connection stays open for them then.  Otherwise the connection is closed, as for the
-        owner of the object.  If sandboxed code created this object, nothing changes while the caller has an observer
-        registered: the connection stays open, and the observer still gets the events; it can be removed with
+        that needs its events or was made with a \c raw_callback option: the connection stays open for them then.
+        Otherwise the connection is closed, as for the owner of the object.  If sandboxed code created this object,
+        nothing changes while the caller has an observer registered: the connection stays open, and the observer still
+        gets the events; it can be removed with
         @ref DataProvider::Observable::deregisterObserver() "deregisterObserver()".
     */
     stopEvents() {
@@ -283,7 +284,7 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
             ws.stopEvents();
             return;
         }
-        if (!leaveOtherObservers(ws.hasListeners(forwarder))) {
+        if (!leaveOtherObservers(ws.isNeeded(forwarder))) {
             # the caller's observers are told of the end and stay registered, but do not keep the connection open for
             # the next code that starts the events; noted before the end, as an observer can start them again when it
             # is told
