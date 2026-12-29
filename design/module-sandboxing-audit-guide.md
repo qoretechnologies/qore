@@ -2319,6 +2319,7 @@ Guidance for module authors:
 | `pthread_create`, `std::thread` | Bypasses the thread limit and sandbox inheritance; use `q_start_thread()` |
 | Large `malloc()` / `realloc()` buffers for a caller | Not counted against the memory limit; use `q_sb_malloc()` |
 | Native recursion over untrusted data | May exhaust the stack; call `q_check_stack()` |
+| A count or limit of its own for each sandbox, by the address of the manager | If more than one sandbox governs the code, the manager is a combination made for each lookup, so the count never adds up; count for each number of `qore_sandbox_member_ids()` (`QORE_HAVE_SANDBOX_MEMBER_IDS`) |
 
 #### Qore-Language Modules
 
