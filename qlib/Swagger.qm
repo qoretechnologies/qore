@@ -159,8 +159,10 @@ RestHandler handler(NOTHING, swagger);
     - header parameters are found without regard to the case of their names, and a server converts their text to the
       declared type, in the \c collectionFormat of an array, before the check: a required \c X-Limit was always taken as
       missing by a server, and a number, boolean, or array was refused.  A value that does not fit the declaration is
-      now refused, also if it was not checked because of the case of the name.  A client can give the value or its
-      text, which is checked and sent as it is
+      now refused, also if it was not checked because of the case of the name.  A field in several lines has the
+      elements of one array, or is one text joined with a comma and a space.  A client can give the value or its
+      text, which is checked and sent as it is.  If the schema validator of a REST handler belongs to a restricted
+      %Program, the value is checked and the handler gets the text of the field
 
     @section swagger_2_27 Swagger v2.27
     - the limits of numbers and \c multipleOf are compared with all digits of a float, so that 1234567890.4 is refused
@@ -5095,6 +5097,11 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
             value = RestSchemaValidator::AbstractParameterObject::convertQueryArg(type, format, items, path,
                 method, name, value, allowEmptyValue);
         } else if (inLoc == "header" && exists value) {
+            if (!serialize && type != "array" && value.typeCode() == NT_LIST && value
+                && !(map True, value, $1.typeCode() != NT_STRING)) {
+                # the lines of a field have the parts of one value (RFC 9110, section 5.3)
+                value = foldl $1 + ", " + $2, value;
+            }
             auto arg = convertHeaderArg(path, method, value);
             if (serialize && value.typeCode() == NT_STRING && arg.typeCode() != NT_STRING) {
                 # a client can give the text of the field instead of the value: it is checked, and sent as it is
@@ -5184,8 +5191,18 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
         if (value.typeCode() != NT_STRING) {
             return value;
         }
+        return convertHeaderParts(items, separator, path, method, value);
+    }
+
+    #! Converts the elements of an array in a header field; an array in it has the \c collectionFormat of its items
+    private list<auto> convertHeaderParts(SchemaObject element, string separator, string path, string method,
+            string value) {
         list<string> parts = trim(value) == "" ? () : (map trim($1), value.split(separator, False, True));
-        return map convertPathScalar(items.type, items.format, path, method, $1), parts;
+        if (element.type == "array") {
+            string inner = form_array_separator(element) ?? ",";
+            return map convertHeaderParts(element.items, inner, path, method, $1), parts;
+        }
+        return map convertPathScalar(element.type, element.format, path, method, $1), parts;
     }
 
     #! Converts one decoded integer, number or boolean of a path parameter; any other value is returned as it is

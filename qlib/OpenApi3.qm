@@ -257,7 +257,8 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
     - \c P or path parameter name in URI: path parameter (for every HTTP method; the name must be in the path)
     - \c H: header parameter (for every HTTP method)
 
-    Any other single letter in this place, and a prefix in a nested line, is refused with \c OPENAPI3-SCHEMA-ERROR.
+    Any other single capital letter in this place, and a prefix in a nested line, is refused with
+    \c OPENAPI3-SCHEMA-ERROR.
 
     @note this module keeps the parameters of an operation by name: a header parameter must not have the name of a
     path parameter, as it would take its place when requests are checked
@@ -494,8 +495,10 @@ or a date, and a \c date-time string property of an object alternative a date
     The value of a header parameter is read in the style \c simple, then converted and checked by the same rules as the
     text of a path parameter (see @ref openapi3_path_parameters), except that it is not percent-decoded, and that the
     whitespace around the parts of an array or object is ignored.  If a request has the field in several lines, they
-    have the parts of one array or object.  The handler gets the converted value in the headers of the request.  The
-    names of the fields are compared without regard to case.
+    have the parts of one array or object; for any other type they are joined to one text with a comma and a space.  The
+    handler gets the converted value in the headers of the request; if the schema validator of a REST handler belongs to
+    a restricted %Program, the value is checked and the handler gets the text of the field.  The names of the fields are
+    compared without regard to case.
 
     A client can give a header parameter as a value of its type or as the text of the field; the text is checked and
     sent as it is.  A value for a list of several types is not converted.
@@ -552,8 +555,8 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
     - the schema generator writes parameters with the prefix \c H (header) for every HTTP method, and those with the
       prefix \c Q (query) also for methods other than GET; they were left out of the schema, so that a server with it
       refused a request with such a query parameter.  A server with the schema now also refuses a request without a
-      header parameter that is documented as required.  Another letter before the name, and a prefix in a nested line,
-      are refused with \c OPENAPI3-SCHEMA-ERROR
+      header parameter that is documented as required.  Another capital letter before the name, and a prefix in a
+      nested line, are refused with \c OPENAPI3-SCHEMA-ERROR
     - header parameters are found without regard to the case of their names, and a server converts their text to the
       declared type before the check: a required \c X-Limit was always taken as missing by a server, and a number,
       boolean, or array was refused.  A value that does not fit the schema is now refused, also if it was not checked
@@ -6591,6 +6594,9 @@ public class ParameterObject inherits ParameterBase {
         on_error rethrow $1.err, sprintf("%s (while checking %s parameter)", $1.desc, self.name);
 
         # issue #2388 ensure that query parameters are converted to their target type first
+        if (inLoc == "header" && !serialize) {
+            value = joinFieldLines(request, path, method, value);
+        }
         if (content) {
             if (!serialize) {
                 value = inLoc == "cookie" ? deserializeCookieContent(value) : deserializeContent(value);
@@ -6625,6 +6631,34 @@ public class ParameterObject inherits ParameterBase {
         if (content && serialize && (inLoc == "header" || inLoc == "cookie")) {
             value = serializeContent(value);
         }
+    }
+
+    #! Returns the text of a received header field that came in several lines
+    /** The lines have the parts of one value (RFC 9110, section 5.3), joined here with a comma and a space.  The lines
+        of an array or object are joined by convertHeaderArg(), and those for a schema without a single type that
+        accepts a list are returned as they are, like any other value.
+    */
+    private auto joinFieldLines(bool request, string path, string method, auto value) {
+        if (value.typeCode() != NT_LIST || !value || (map True, value, $1.typeCode() != NT_STRING)) {
+            return value;
+        }
+        if (!content) {
+            if (!severalTypes && (schema.type == "array" || schema.type == "object")) {
+                return value;
+            }
+            if (severalTypes || !SchemaObject::ScalarTypes{schema.type}) {
+                try {
+                    auto lines = value;
+                    schema.check(False, request, path, method, name, \lines);
+                    return value;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "SCHEMA-VALIDATION-ERROR") {
+                        rethrow;
+                    }
+                }
+            }
+        }
+        return foldl $1 + ", " + $2, value;
     }
 
     #! Converts the texts of a query parameter with several types if the first one is integer, number or boolean
@@ -12006,13 +12040,13 @@ public class OpenApi3SchemaTokenizer {
 
         @return the parameter; @ref nothing if the line does not declare one
 
-        @throw OPENAPI3-SCHEMA-ERROR the letter before the name of the parameter is not a location prefix, or a nested
-        line has a location prefix
+        @throw OPENAPI3-SCHEMA-ERROR the capital letter before the name of the parameter is not a location prefix, or a
+        nested line has a location prefix
     */
     static *hash<ParamInfo> parseParamLine(string line, int depth) {
         # Pattern: - [Q |P |H ]name (type): description
         # the prefix gives the location of the parameter: Q: query, P: path, H: header
-        *list<auto> parts = (line =~ x/^-\s+([a-zA-Z]\s+)?([a-zA-Z_][a-zA-Z0-9_-]*)\s+\(([^)]+)\):\s*(.*)$/);
+        *list<auto> parts = (line =~ x/^-\s+([A-Z]\s+)?([a-zA-Z_][a-zA-Z0-9_-]*)\s+\(([^)]+)\):\s*(.*)$/);
         if (!parts || parts.size() < 4) {
             return;
         }

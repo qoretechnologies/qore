@@ -241,6 +241,7 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         addTestCase("OpenAPI 3.1 types", \nullableTest());
         addTestCase("lists of several types", \severalTypesTest());
         addTestCase("header parameters", \headerTest());
+        addTestCase("header fields in several lines", \headerLinesTest());
         addTestCase("required header parameters", \requiredHeaderTest());
         addTestCase("ignored header parameters", \ignoredHeaderTest());
         addTestCase("unknown query parameters", \unknownQueryTest());
@@ -439,6 +440,47 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         hash<auto> hdr = {"headers": {"v": ("3", "4, 5")}};
         getSchema("header", {"schema": IntArray}).parseRequest("GET", "/a", NOTHING, \hdr);
         assertEq((3, 4, 5), hdr.headers.v);
+    }
+
+    #! The lines of a field are one text for a parameter that is not an array
+    headerLinesTest() {
+        list<auto> rows = (
+            ({"schema": {"type": "string"}}, ("a", "b"), "a, b"),
+            ({"schema": {"type": "string"}}, ("a", "b, c", "d"), "a, b, c, d"),
+            ({"schema": {"type": "string", "maxLength": 3}}, ("a", "b"), Refused),
+            ({"schema": {"type": "integer"}}, ("3", "4"), Refused),
+            ({"schema": {"type": "number"}}, ("3", "4"), Refused),
+            ({"schema": {"type": "boolean"}}, ("true", "true"), Refused),
+            ({"schema": {"type": ("string", "null")}}, ("a", "b"), "a, b"),
+            ({"schema": {"type": ("string", "integer")}}, ("a", "b"), "a, b"),
+            # the first type decides, as for the text of one line
+            ({"schema": {"type": ("integer", "string")}}, ("a", "b"), Refused),
+            ({"schema": {"type": ("integer", "string")}}, ("a",), Refused),
+            ({"schema": {"anyOf": ({"type": "string"}, {"type": "null"})}}, ("a", "b"), "a, b"),
+            # a schema that accepts a list gets the lines
+            ({"schema": {"type": ("array", "string"), "items": {"type": "string"}}}, ("a", "b"), ("a", "b")),
+            ({"schema": {}}, ("a", "b"), ("a", "b")),
+            ({"content": {"application/json": {"schema": {"type": "object"}}}}, ("{\"a\": 1", "\"b\": 2}"),
+                {"a": 1, "b": 2}),
+        );
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%y %y", row[0], row[1]);
+            OpenApi3Schema schema = getSchema("header", row[0], "3.1.0");
+            foreach bool fields in (True, False) {
+                hash<auto> hdr = fields ? {"headers": {"v": row[1]}} : {"v": row[1]};
+                *string expected = row[2] === Refused ? Refused : NOTHING;
+                assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), label);
+                if (!expected) {
+                    assertEq(row[2], fields ? hdr.headers.v : hdr.v, label);
+                }
+            }
+        }
+
+        # a client gives one value or text; it does not join a list
+        OpenApi3Schema schema = getSchema("header", {"schema": {"type": "string"}});
+        assertEq(Refused, getError(sub () {
+            schema.processRequest("GET", "/a", NOTHING, {"v": ("a", "b")});
+        }), "client");
     }
 
     #! A required header parameter is found by its name in any case, and is missing without the field

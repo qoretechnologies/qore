@@ -165,6 +165,8 @@ class SwaggerPathParametersTest inherits QUnit::Test {
         addTestCase("empty query values", \emptyQueryTest());
         addTestCase("arrays", \arrayTest());
         addTestCase("header parameters", \headerTest());
+        addTestCase("header fields in several lines", \headerLinesTest());
+        addTestCase("arrays in arrays of header parameters", \nestedHeaderTest());
         addTestCase("required header parameters", \requiredHeaderTest());
         addTestCase("unknown query parameters", \unknownQueryTest());
         addTestCase("undescribed status codes", \undescribedStatusTest());
@@ -280,6 +282,53 @@ class SwaggerPathParametersTest inherits QUnit::Test {
         hash<auto> hdr = {"headers": {"v": ("3", "4, 5")}};
         getSchema("header", IntArray).parseRequest("GET", "/a", NOTHING, \hdr);
         assertEq((3, 4, 5), hdr.headers.v);
+    }
+
+    #! The lines of a field are one text for a parameter that is not an array
+    headerLinesTest() {
+        list<auto> rows = (
+            ({"type": "string"}, ("a", "b"), "a, b"),
+            ({"type": "string"}, ("a", "b, c", "d"), "a, b, c, d"),
+            ({"type": "string", "maxLength": 3}, ("a", "b"), Refused),
+            ({"type": "integer"}, ("3", "4"), Refused),
+            ({"type": "number"}, ("3", "4"), Refused),
+            ({"type": "boolean"}, ("true", "true"), Refused),
+        );
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%y %y", row[0], row[1]);
+            SwaggerSchema schema = getSchema("header", row[0]);
+            foreach bool fields in (True, False) {
+                hash<auto> hdr = fields ? {"headers": {"v": row[1]}} : {"v": row[1]};
+                *string expected = row[2] === Refused ? Refused : NOTHING;
+                assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), label);
+                if (!expected) {
+                    assertEq(row[2], fields ? hdr.headers.v : hdr.v, label);
+                }
+            }
+        }
+
+        # a client gives one value or text; it does not join a list
+        SwaggerSchema schema = getSchema("header", {"type": "string"});
+        assertEq(Refused, getError(sub () {
+            schema.processRequest("GET", "/a", NOTHING, {"v": ("a", "b")});
+        }), "client");
+    }
+
+    #! An array in an array of a header field is split at its own separator
+    nestedHeaderTest() {
+        hash<auto> inner = {"type": "array", "collectionFormat": "pipes", "items": {"type": "integer"}};
+        SwaggerSchema schema = getSchema("header", {"type": "array", "items": inner});
+        foreach hash<auto> i in ({"3|4,5": ((3, 4), (5,)), "3": ((3,),), "3|x,5": Refused}.pairIterator()) {
+            *string expected = i.value === Refused ? Refused : NOTHING;
+            hash<auto> hdr = {"headers": {"v": i.key}};
+            assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                "server " + i.key);
+            if (!expected) {
+                assertEq(i.value, hdr.headers.v, "server " + i.key);
+            }
+            assertEq(expected, getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"v": i.key}); }),
+                "client " + i.key);
+        }
     }
 
     #! A required header parameter is found by its name in any case, and is missing without the field

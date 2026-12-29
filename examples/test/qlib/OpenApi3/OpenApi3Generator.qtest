@@ -1283,7 +1283,7 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
 
     # another letter before the name is an error and not a parameter that is left out
     testUnknownPrefix() {
-        foreach string prefix in ("C", "X", "q") {
+        foreach string prefix in ("C", "X") {
             string source = "/** @REST GET /orders\n"
                 "    @SCHEMA\n"
                 "    @summary Lists the orders\n"
@@ -1304,6 +1304,11 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
                     "      - Q limit (*int): the number of orders\n");
             });
         assertEq(NOTHING, OpenApi3::OpenApi3SchemaTokenizer::parseParamLine("- see the manual", 0));
+        # a word of one small letter is not a prefix
+        foreach int depth in (0, 1) {
+            assertEq(NOTHING, OpenApi3::OpenApi3SchemaTokenizer::parseParamLine("- a list (optional): the orders",
+                depth), "depth " + depth);
+        }
     }
 
     testBackslashContinuation() {
