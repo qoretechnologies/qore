@@ -745,6 +745,34 @@ hashdecl SandboxTimeZonePathInfo {
     int bytes = 0;
 }
 
+//! The CPU time that each call into a sandbox may use in each period
+/** @see @ref Qore::SandboxManager::getCPUPeriodLimit() "SandboxManager::getCPUPeriodLimit()"
+
+    @since %Qore 3.0
+*/
+hashdecl SandboxCpuPeriodInfo {
+    //! the CPU time in milliseconds that a call may use in each period
+    int max_cpu_time_ms;
+    //! the length of the periods in milliseconds
+    int period_ms;
+}
+
+//! The CPU time of a running call into a sandbox
+/** @see @ref Qore::SandboxManager::getCallCPUTimes() "SandboxManager::getCallCPUTimes()"
+
+    @since %Qore 3.0
+*/
+hashdecl SandboxCallCpuInfo {
+    //! the TID of the thread that entered the sandbox
+    int tid;
+    //! the number of threads that run the call now
+    int threads;
+    //! the CPU time in microseconds that all threads of the call have used, also those that have ended
+    int cpu_time_us;
+    //! the CPU time in microseconds that the call has used in the present period, if it has a limit for each period
+    *int period_cpu_time_us;
+}
+
 //! Full sandbox configuration
 /** @since %Qore 3.0
 */
@@ -759,6 +787,10 @@ hashdecl SandboxConfigInfo {
     int wall_time_limit;
     //! CPU time limit of each call into the sandbox in milliseconds (0 = unlimited)
     int cpu_time_limit;
+    //! CPU time that each call into the sandbox may use in each period in milliseconds (0 = no such limit)
+    int cpu_period_limit;
+    //! The length of the periods of \c cpu_period_limit in milliseconds (0 = no such limit)
+    int cpu_period;
     //! Stack size limit of each call into the sandbox in bytes (0 = unlimited)
     int max_stack_size;
     //! Memory limit of the sandbox in bytes (0 = unlimited)
@@ -1254,6 +1286,121 @@ nothing SandboxManager::setCPUTimeLimit(int max_cpu_time_ms) [flags=NAMED_ARGS] 
 */
 int SandboxManager::getCPUTimeLimit() {
     return sm->getCPUTimeLimit();
+}
+
+//! Sets the CPU time that each call into the sandbox may use in each period
+/** For a call that runs for a long time, such as the main loop of a server: a limit of its whole CPU time (see
+    setCPUTimeLimit()) would end it in the end, whatever its load is.  With this limit, a call may use
+    \a max_cpu_time_ms of CPU time in each period of \a period_ms.
+
+    The first period starts with the call.  CPU time that is not used in a period is not added to the next one.  All
+    threads of the call are measured together, so a call with several threads can use more CPU time than the length of
+    the period, and the limit can be longer than the period.  Both kinds of limit can be set.
+
+    When the CPU time of a period is used up, the call is ended as with setCPUTimeLimit(): its threads raise a
+    \c SANDBOX-TIMEOUT exception naming this limit at their next cancellation point.  The call is not paused until the
+    next period.  See @ref sandbox_cpu_limit for how the time is measured.
+
+    @param max_cpu_time_ms the CPU time in milliseconds that a call may use in each period, at least 10; 0 = no such
+    limit
+    @param period_ms the length of the periods in milliseconds, at least 100; 0 if \a max_cpu_time_ms is 0
+
+    @par Example:
+    @code{.py}
+# a server's calls may use up to 5 seconds of CPU time in each period of 10 seconds: half a CPU
+sm.setCPUPeriodLimit(max_cpu_time_ms: 5000, period_ms: 10000);
+    @endcode
+
+    @throw SANDBOX-CONFIG-ERROR a value is negative, too low or above 4294967295, or only one of them is 0
+    @throw SANDBOX-ACCESS-ERROR sandboxed or restricted code set a limit looser than that of the sandboxes that govern
+    it (more CPU time or a shorter period), or no limit where they have one (see @ref sandbox_limit_caps)
+
+    @note a change applies to the calls that start afterwards; a running call keeps the limit that it started with
+
+    @since %Qore 3.0
+*/
+nothing SandboxManager::setCPUPeriodLimit(int max_cpu_time_ms, int period_ms) [flags=NAMED_ARGS] {
+    int64 limit, period;
+    bool limited = sm->getCPUPeriodLimit(limit, period);
+    // a stricter limit only adds restrictions (see qore_sandbox_manager_check_change())
+    if (!(max_cpu_time_ms > 0 && (!limited || (max_cpu_time_ms <= limit && period_ms >= period)))
+        && qore_sandbox_manager_check_change(sm, "SandboxManager::setCPUPeriodLimit()", xsink)) {
+        return QoreValue();
+    }
+    if ((max_cpu_time_ms || period_ms) && (max_cpu_time_ms < QSB_MIN_CPU_PERIOD_LIMIT_MS
+            || period_ms < QSB_MIN_CPU_PERIOD_MS || max_cpu_time_ms > UINT32_MAX || period_ms > UINT32_MAX)) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "the CPU time for each period must be " QLLD " to %u ms and the "
+            "period " QLLD " to %u ms, or both 0 for no limit; got: " QLLD " ms in " QLLD " ms",
+            QSB_MIN_CPU_PERIOD_LIMIT_MS, UINT32_MAX, QSB_MIN_CPU_PERIOD_MS, UINT32_MAX, max_cpu_time_ms, period_ms);
+        return QoreValue();
+    }
+    // sandboxed code cannot set a limit looser than its own (qore#9420)
+    if (qore_sandbox_check_cpu_period_cap(max_cpu_time_ms, period_ms, qore_sandbox_limit_caps(),
+            "SandboxManager::setCPUPeriodLimit()", xsink)) {
+        return QoreValue();
+    }
+    sm->setCPUPeriodLimit(max_cpu_time_ms, period_ms);
+}
+
+//! Gets the CPU time that each call into the sandbox may use in each period
+/** @return the limit, or @ref nothing if there is no such limit; for a composition of sandboxes, each of which limits a
+    call on its own, the limit of the sandbox that allows the smallest share of the time
+
+    @see setCPUPeriodLimit()
+
+    @since %Qore 3.0
+*/
+*hash<SandboxCpuPeriodInfo> SandboxManager::getCPUPeriodLimit() {
+    int64 limit, period;
+    if (!sm->getCPUPeriodLimit(limit, period)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclSandboxCpuPeriodInfo, xsink), xsink);
+    rv->setKeyValue("max_cpu_time_ms", limit, xsink);
+    rv->setKeyValue("period_ms", period, xsink);
+    return *xsink ? QoreValue() : QoreValue(rv.release());
+}
+
+//! Returns the CPU time that each running call into the sandbox has used
+/** Only calls with a CPU time limit (see setCPUTimeLimit() and setCPUPeriodLimit()) are measured and returned.  To
+    observe calls without limiting them, set a limit that is never reached. A call that has returned is listed until the
+    threads that it started have ended too, as its limits apply to them.
+
+    @return one entry for each such call that runs now, in no particular order; for a composition of sandboxes, one for
+    each call and sandbox of the composition with a limit
+
+    @par Example:
+    @code{.py}
+foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
+    printf("TID %d: %d us with %d thread(s)\n", call.tid, call.cpu_time_us, call.threads);
+}
+    @endcode
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed or restricted and may not change this sandbox
+
+    @since %Qore 3.0
+*/
+list<hash<SandboxCallCpuInfo>> SandboxManager::getCallCPUTimes() {
+    if (qore_sandbox_manager_check_change(sm, "SandboxManager::getCallCPUTimes()", xsink)) {
+        return QoreValue();
+    }
+    std::vector<QoreSandboxCallCpuTime> calls;
+    qore_sandbox_get_call_cpu_times(*sm, calls);
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(hashdeclSandboxCallCpuInfo->getTypeInfo()), xsink);
+    for (const QoreSandboxCallCpuTime& call : calls) {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclSandboxCallCpuInfo, xsink), xsink);
+        h->setKeyValue("tid", call.tid, xsink);
+        h->setKeyValue("threads", call.threads, xsink);
+        h->setKeyValue("cpu_time_us", static_cast<int64>(call.used_ns / 1000), xsink);
+        if (call.period_used_ns >= 0) {
+            h->setKeyValue("period_cpu_time_us", static_cast<int64>(call.period_used_ns / 1000), xsink);
+        }
+        if (*xsink) {
+            return QoreValue();
+        }
+        rv->push(h.release(), xsink);
+    }
+    return *xsink ? QoreValue() : QoreValue(rv.release());
 }
 
 //! Sets the memory limit of the sandbox

@@ -42,6 +42,8 @@
 
 class ExceptionSink;
 
+class QoreSandboxCallBudget;
+
 //! The memory used by the data of one sandbox: one per QoreSandboxManager
 /** Referenced by its manager and by every charge that charges it, so it outlives the manager while data charged to
     it is alive.  \c used includes the bytes that threads have borrowed and not used yet (see QoreSandboxMemTls).
@@ -85,6 +87,18 @@ public:
     std::atomic<int64_t> tz_zones{0};
     //! the time zone memory in bytes charged to the account (qore#7566)
     std::atomic<int64_t> tz_bytes{0};
+
+    //! the CPU time limit for each period of a call (qore#10150): the limit in milliseconds in the upper 32 bits and
+    //! the length of the periods in milliseconds in the lower ones; 0 = none (default)
+    /** One value, so that a call never starts with a part of a change
+    */
+    std::atomic<uint64_t> cpu_period{0};
+    //! the running calls into the sandbox whose CPU time is measured, and their number; guarded by the watchdog lock
+    /** Each is referenced by its threads and removes itself when its last reference goes; see
+        qore_sandbox_get_call_cpu_times()
+    */
+    QoreSandboxCallBudget* cpu_calls = nullptr;
+    size_t cpu_call_count = 0;
 
 private:
     std::atomic<int> refs{1};

@@ -14,7 +14,7 @@ enforcement, in four phases:
 |---|---|---|---|
 | 1 | wall time per call, plus interrupt reason codes | `SANDBOX-TIMEOUT` | implemented |
 | 2 | stack size per call | `STACK-LIMIT-EXCEEDED` | implemented |
-| 3 | CPU time per call | `SANDBOX-TIMEOUT` | implemented |
+| 3 | CPU time per call, and in each period of a call | `SANDBOX-TIMEOUT` | implemented |
 | 4 | memory, then the `q_sb_*` allocation API | `SANDBOX-MEMORY-LIMIT` | implemented |
 
 It builds on [cooperative-cancellation.md](cooperative-cancellation.md) (how a request reaches a running or blocked
@@ -307,6 +307,40 @@ every fail-closed path deterministically (`testFailClosed()` in `sandbox-limits.
   distance to the next cancellation point. The CPU clock is never read at cancellation points.
 - **Exception:** `SANDBOX-TIMEOUT`, `<operation>: the sandbox CPU time limit of <N> ms was exceeded`,
   `arg: {"cpu_time_limit": N}`; the wall-time one has `arg: {"wall_time_limit": N}`.
+
+### CPU-time limit for each period, and the CPU time of running calls (qore#10150)
+
+`setCPUPeriodLimit(limit, period)` limits the CPU time of a call in each period, for calls that run for a long time.
+The budget, its attachments and its event are those of the CPU-time limit; `QoreSandboxCallLimits` holds the limits
+that a call started with.
+
+- **One value.** The manager keeps the limit and the period in one atomic (`QoreSandboxMemoryAccount::cpu_period`, 32
+  bits each), so that a call cannot start with the limit of one setting and the period of another.
+- **Periods** follow each other from the start of the call. `lookAtCpu()` reads the monotonic time before and after the
+  thread clocks: a period starts before and ends after what is counted in it. If the period has ended, the look begins
+  the next one, with the CPU time of the call as its start value.
+- **Late looks.** A look can come long after the end of a period (a busy host, a suspended process, a call that
+  waited). `isPeriodUsedUp()` then ends the call only if more than the limit was certainly used in one period: the
+  threads cannot have used the surplus since the period ended, or the average over the periods is above the limit. A
+  call is never ended for work that could have been within its limit.
+- **Looks:** at the earliest point at which either limit could be used up, as for the CPU-time limit. A call that only
+  has the limit for each period and that used less than 1% of the time since the last look is looked at after 100 ms
+  at the earliest (`QSB_IDLE_CPU_CHECK_US`), as such calls live long and mostly wait. The setter takes at least 10 ms
+  in at least 100 ms, which bounds the looks at a busy call.
+- **`fork()`**: the clock of a thread is found by the thread's system ID, so a child cannot read any clock of the
+  parent, not even that of the forking thread, which has another ID there (before qore#10150, no CPU-time limit ended
+  a call in a child). `QoreTimedEvent::beforeFork()` records the CPU time of each call under the watchdog lock, which
+  the fork handler holds anyway; `afterFork()` gives the forking thread its own clock and drops the threads of the
+  parent, so the call goes on with the time that it had used, and a child gains no time.
+- **Running calls:** `getCallCPUTimes()` reads the budgets with a CPU-time limit of either kind, which are linked in
+  the sandbox's memory account under the watchdog lock. Threads attach and detach under this lock, so no clock of a
+  thread that has ended is read. The memory for the result is allocated before the lock is taken.
+- **Order of two limits:** neither of 10 ms in 100 ms and 50 ms in 1 s is tighter than the other. A limit is looser
+  than a cap if it allows more time or has a shorter period; several caps combine to the lowest time with the longest
+  period. A composition has a budget for each member; its getter gives the member with the smallest share of the time.
+- **Tests:** `sandbox-cpu-period-limit.qtest`; `dbg_sandbox_age_cpu_period()` moves the present period back, so that no
+  test waits for one, `dbg_sandbox_cpu_looks()` counts the looks, and `dbg_sandbox_cpu_period_used_up()` gives the
+  answer of `isPeriodUsedUp()` for given values, as a test cannot make the watchdog late by an exact time.
 
 ### Tests
 

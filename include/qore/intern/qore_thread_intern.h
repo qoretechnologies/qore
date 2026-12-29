@@ -5499,17 +5499,9 @@ DLLLOCAL void qore_sandbox_manager_record_creator(const QoreSandboxManager* sm);
     stack and memory limits of the call budgets of the thread, see QoreSandboxBudgetStack) and that of the sandbox that
     its threads are counted against (see QoreInheritedSandbox::capture()); 0 if none of them has the limit.
 */
-struct QoreSandboxLimitCaps {
+struct QoreSandboxLimitCaps : public QoreSandboxCallLimits {
     //! the most threads at once
     int64 max_threads = 0;
-    //! the wall time of a call in milliseconds
-    int64 wall_time_ms = 0;
-    //! the CPU time of a call in milliseconds
-    int64 cpu_time_ms = 0;
-    //! the stack size of a call in bytes
-    int64 stack_bytes = 0;
-    //! the memory in bytes
-    int64 memory_bytes = 0;
 };
 
 //! Returns the resource limits that the sandboxes that the calling code creates cannot exceed (qore#9420)
@@ -5542,6 +5534,21 @@ DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const Qore
 DLLLOCAL int qore_sandbox_check_limit_cap(int64 value, int64 cap, const char* unit, const char* what,
         ExceptionSink* xsink);
 
+//! Checks the CPU time limit for each period that the calling code sets against that of the sandboxes that govern it
+/** As qore_sandbox_check_limit_cap(), for the two values of QoreSandboxManager::setCPUPeriodLimit(): a limit is not
+    looser than the cap if it allows no more CPU time in periods that are not shorter (qore#10150)
+
+    @param limit_ms the limit to set; 0 or less is no limit
+    @param period_ms the length of the periods to set
+    @param caps the caps (qore_sandbox_limit_caps())
+    @param what the API, for the exception
+    @param xsink raises \c SANDBOX-ACCESS-ERROR if the limit is looser than the cap
+
+    @return 0 if the limit may be set, -1 if an exception was raised
+*/
+DLLLOCAL int qore_sandbox_check_cpu_period_cap(int64 limit_ms, int64 period_ms, const QoreSandboxLimitCaps& caps,
+        const char* what, ExceptionSink* xsink);
+
 //! Sets the budget of a sandbox for time zones loaded from paths (qore#7566)
 /** Only code that is not restricted (see qore_caller_is_untrusted()) can raise either limit, also of a manager that
     restricted code created; restricted code can only lower them.
@@ -5557,6 +5564,12 @@ DLLLOCAL int qore_sandbox_set_tz_path_limits(QoreSandboxManager* sm, int64 max_z
 
 //! the type of SandboxManager::getTimeZonePathLimits() (qore#7566)
 DLLLOCAL extern const TypedHashDecl* hashdeclSandboxTimeZonePathInfo;
+
+//! the type of SandboxManager::getCPUPeriodLimit() (qore#10150)
+DLLLOCAL extern const TypedHashDecl* hashdeclSandboxCpuPeriodInfo;
+
+//! the type of the elements of SandboxManager::getCallCPUTimes() (qore#10150)
+DLLLOCAL extern const TypedHashDecl* hashdeclSandboxCallCpuInfo;
 
 //! Checks that the code running on the current thread may change \a sm (issue #5659)
 /** Trusted code may change any sandbox manager; code that is not trusted (see qore_calling_code_is_untrusted()) may

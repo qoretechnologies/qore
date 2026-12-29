@@ -135,6 +135,10 @@ void QoreWatchdog::afterFork() {
         left.swap(firing);
         fired = in_flight;
         in_flight = nullptr;
+        const int tid = q_gettid();
+        for (auto& i : events) {
+            i.second->afterFork(tid);
+        }
         if (!events.empty() && ensureStartedLocked()) {
             // the events of the forking thread do not come; the next timed event fails closed if the thread still
             // cannot be started
@@ -146,6 +150,13 @@ void QoreWatchdog::afterFork() {
     }
     if (fired) {
         fired->derefEvent();
+    }
+}
+
+void QoreWatchdog::prepareFork() {
+    lck.lock();
+    for (auto& i : events) {
+        i.second->beforeFork();
     }
 }
 
@@ -235,7 +246,7 @@ public:
     }
 
     void prepare() noexcept override {
-        qore_watchdog.lck.lock();
+        qore_watchdog.prepareFork();
     }
 
     void parent() noexcept override {
