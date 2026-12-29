@@ -1029,12 +1029,19 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         # the examples of all fields in the description have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
+            # a type described after the examples ran out can lack its example: the next alternative of a union, which
+            # has a count of its own, describes it again
+            if (Priv::exmade >= Priv::MaxDescriptionExampleValues) {
+                remove imap;
+            }
             remove Priv::exmade;
         }
-        # the types described for the description have one count
+        # the types described for the description have one count, and their descriptions are kept until it ends
         bool first_part = Priv::open_type_parts(self);
         on_exit if (first_part) {
             remove Priv::iroot;
+            remove imap;
+            remove itrunc;
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -1043,12 +1050,6 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         # to catch recursive fields
         string uh = Priv::get_described_identity(self);
-        # the descriptions of the fields' types are kept until the outermost description ends, as in getInfo()
-        bool toplevel = !rimap;
-        on_exit if (toplevel) {
-            remove imap;
-            remove itrunc;
-        }
         # a truncated description has the key of the description that it stands for, so that it is restored as that type
         *string unique_key = rimap{uh};
         bool recursive = exists unique_key;
@@ -1075,7 +1076,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         @return a description of the type
 
         @note
-        - A type whose example needs too many values is described without an example; see getExampleValue()
+        - A type whose example needs too many values is described without an example; see getExampleValue().  The
+          examples of each alternative of a union that is described itself have a limit of their own: if the examples of
+          one alternative run out, its types, fields and names are complete, and the next alternative has examples
+        - A type that several alternatives of a union refer to is described once for all of them, and equal types of a
+          @ref hashdecl "hashdecl" have the same \c unique_key in all alternatives
         - A type that refers to itself, directly or through other types, is described with its fields once on each path;
           below that, its description has \c recursive set to @ref True and the \c unique_key of the description that it
           stands for.  The types of the members of @ref hashdecl "hashdecls" are recognized by the hashdecl, so
@@ -1093,17 +1098,25 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         @since DataProvider 3.49 the number of values made for the examples in one description has a limit
         @since DataProvider 3.64 a type of a hashdecl that refers to itself can be described
         @since DataProvider 3.64 the number of type descriptions made for one description has a limit
+        @since DataProvider 3.71 the alternatives of a union share the descriptions of their types
     */
     hash<DataTypeInfo> getInfo(*bool simple) {
         # the examples of all fields in the description have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
+            # a type described after the examples ran out can lack its example: the next alternative of a union, which
+            # has a count of its own, describes it again
+            if (Priv::exmade >= Priv::MaxDescriptionExampleValues) {
+                remove imap;
+            }
             remove Priv::exmade;
         }
-        # the types described for the description have one count
+        # the types described for the description have one count, and their descriptions are kept until it ends
         bool first_part = Priv::open_type_parts(self);
         on_exit if (first_part) {
             remove Priv::iroot;
+            remove imap;
+            remove itrunc;
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -1125,14 +1138,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         # "rimap" only tracks types on the current path, so a type object reachable by more than one path (i.e. any
         # shared subtype in a type DAG) would be re-expanded at every occurrence, which is exponential in the depth
-        # of the graph.  Memoize each type's info for the duration of the traversal instead; results are shared by
-        # reference, so this bounds both the time and the memory by the number of distinct type objects
+        # of the graph.  Memoize each type's info for the duration of the outermost call instead, so also for all
+        # alternatives of a union; results are shared by reference, so this bounds both the time and the memory by the
+        # number of distinct type objects
         string ck = uh + (simple ? "-s" : "-f");
-        bool toplevel = !rimap;
-        on_exit if (toplevel) {
-            remove imap;
-            remove itrunc;
-        }
         if (*hash<DataTypeInfo> cached = imap{ck}) {
             return cached;
         }
@@ -3297,6 +3306,9 @@ thread_local hash<string, string> rimap;
 #! Memoizes type info for the duration of a single getInfo() traversal, keyed by type object identity
 /** Without this, a type object shared by multiple parents in a type DAG is re-expanded once per path, which is
     exponential in the depth of the graph
+
+    It is removed by the outermost call, with \c iroot, so that it is kept for all alternatives of a union.  A union
+    has two entries: the description that the base method makes, and the finished one (see get_finished_key())
 */
 thread_local hash<string, hash<DataTypeInfo>> imap;
 
@@ -3345,8 +3357,8 @@ sub count_type_part() {
 #! Starts the count of the type descriptions if there is none in this thread
 /** @param type the type that is described
 
-    @return @ref True if the caller must remove \c iroot when it ends, without a call, as a call can fail at the
-    stack limit
+    @return @ref True if the caller must remove \c iroot, \c imap and \c itrunc when it ends, without a call, as a call
+    can fail at the stack limit
 */
 bool sub open_type_parts(AbstractDataProviderType type) {
     if (iroot) {
@@ -3355,6 +3367,20 @@ bool sub open_type_parts(AbstractDataProviderType type) {
     iwork = 0;
     iroot = type;
     return True;
+}
+
+#! Returns the key of the finished description of a type that has more parts than the base method describes
+/** The identities of types must be open; see open_type_identities()
+
+    @param type the type that is described
+    @param simple as given to getInfo()
+
+    @return the key, or @ref nothing in a type graph description, in which such a type can be a reference
+*/
+*string sub get_finished_key(AbstractDataProviderType type, *bool simple) {
+    if (!tgraph) {
+        return get_described_identity(type) + (simple ? "-sf" : "-ff");
+    }
 }
 
 #! The base type names of the base type codes, for a type whose name is not a Qore type name

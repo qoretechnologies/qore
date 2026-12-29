@@ -199,11 +199,26 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     hash<DataTypeInfo> getInfo(*bool simple) {
-        # one count for the description, as the parts below are made after the base method has ended
+        # one count for the description and one memo, as the parts below are made after the base method has ended; the
+        # keys of the memo are the identities of types
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
         bool first_part = Priv::open_type_parts(self);
         on_exit if (first_part) {
             remove Priv::iroot;
+            remove Priv::imap;
+            remove Priv::itrunc;
         }
+        *string key = Priv::get_finished_key(self, simple);
+        if (key) {
+            *hash<DataTypeInfo> cached = Priv::imap{key};
+            if (cached) {
+                return cached;
+            }
+        }
+        int trunc0 = Priv::itrunc ?? 0;
         hash<DataTypeInfo> rv = AbstractDataProviderType::getInfo(simple);
         # a reference in a type graph description describes nothing else
         if (rv.type_ref) {
@@ -215,6 +230,10 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             push union_types, type.getInfo(simple);
         }
         rv.union_types = union_types;
+        # only a description in which no type was truncated by a cycle is the same on each path
+        if (key && (Priv::itrunc ?? 0) == trunc0) {
+            Priv::imap{key} = rv;
+        }
         return rv;
     }
 
