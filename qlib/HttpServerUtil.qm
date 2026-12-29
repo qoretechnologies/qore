@@ -4739,6 +4739,16 @@ public class Http1BodyReader {
                 buffered_offset = 0;
             }
         } else {
+            bool own_keep_open = False;
+            try {
+                s.setKeepOpenOnPeerEof(True);
+                own_keep_open = True;
+            } catch () {
+                # Http1HandlerSocket manages keep-open itself
+            }
+            on_exit if (own_keep_open) {
+                try { s.setKeepOpenOnPeerEof(False); } catch () {}
+            }
             part = s.recvBinary(size, timeout_ms);
             if (part.size() != size) {
                 throw "HTTP-BODY-INCOMPLETE", sprintf("HTTP/1.x request body ended after %d of %d bytes",
@@ -7904,6 +7914,11 @@ public class PendingRequestBody {
         }
         bound.add(part.size());
         return size - body.size();
+    }
+
+    #! Returns the number of bytes collected so far
+    int getReceived() {
+        return body.size();
     }
 
     #! Returns the part of the body that has arrived, which this object then no longer holds
@@ -12068,6 +12083,18 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             *bool old_whole = http_whole_body_read;
             http_whole_body_read = True;
             on_exit http_whole_body_read = old_whole;
+            # keep the socket open on clean peer read-EOF for raw Socket callers (Http1HandlerSocket manages this
+            # itself in runBodyRead() and refuses setKeepOpenOnPeerEof(); qore#10277)
+            bool own_keep_open = False;
+            try {
+                s.setKeepOpenOnPeerEof(True);
+                own_keep_open = True;
+            } catch () {
+                # Http1HandlerSocket or mock socket without keep-open opt-in
+            }
+            on_exit if (own_keep_open) {
+                try { s.setKeepOpenOnPeerEof(False); } catch () {}
+            }
             try {
                 # a wait without data is not longer than the time for a part
                 s.readHTTPChunkedBodyBinaryWithCallback(recv, bound.getWait());

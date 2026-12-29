@@ -9820,6 +9820,7 @@ public class HttpAsyncSocketIoController {
                     *binary part = body_op.getOutput();
                     if (part && !cinfo.pending_body && part.size() == cinfo.pending_body_size) {
                         # the whole body, in the time of its first part: dispatch to handler with full request
+                        try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
                         handleBodyComplete(uh, cinfo, part);
                     } else {
                         # a part of the body has arrived: read on
@@ -9827,6 +9828,7 @@ public class HttpAsyncSocketIoController {
                     }
                 } else {
                     # Error reading body — close connection
+                    try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
                     handleConnectionClosed(uh, cinfo);
                 }
                 break;
@@ -9998,6 +10000,24 @@ public class HttpAsyncSocketIoController {
             }
         }
 
+        if (state == HttpConnectionState::ReadBody) {
+            try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
+        }
+
+        # a failed write (EPIPE/ECONNRESET/peer close) of a half-closed body 400 response produces no error in the log
+        # (qore#10277)
+        if (state == HttpConnectionState::SendStreamResponse && cinfo.suppress_send_error_log
+                && (ex.err == "SOCKET-SEND-ERROR" || ex.err == "SOCKET-SSL-ERROR" || ex.err == "SOCKET-CLOSED")) {
+            logIntern(LoggerLevel::DEBUG, "Suppressing send error on half-closed 400 response for %y: %s", uh,
+                log_get_masked_exception_summary(ex));
+            {
+                AutoWriteLock al(m_pin);
+                remove connections{uh};
+            }
+            try { cinfo.sock.close(); } catch () {}
+            return;
+        }
+
         if ((state == HttpConnectionState::Idle || state == HttpConnectionState::KeepAlive
                 || state == HttpConnectionState::ReadHeader
                 || state == HttpConnectionState::SendAndReadHeader
@@ -10095,7 +10115,7 @@ public class HttpAsyncSocketIoController {
         close; @ref False if the response could not be started, in which case the caller closes the connection
     */
     private bool sendBadRequest(string uh, hash<HttpActiveConnectionInfo> cinfo, string desc, int code = 400,
-            string reason = "Bad Request") {
+            string reason = "Bad Request", bool silent_send_error = False) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         AbstractPollOperation op;
@@ -10119,6 +10139,7 @@ public class HttpAsyncSocketIoController {
             "stream_op": op,
             "ssl": cinfo.ssl,
             "return_to_idle_after_send": False,
+            "suppress_send_error_log": silent_send_error,
         };
         {
             AutoWriteLock al(m_pin);
@@ -10273,6 +10294,9 @@ public class HttpAsyncSocketIoController {
             if (pre_read_body && !has_expect) {
                 try {
                     softint cl = content_length;
+                    # keep the socket open on a clean peer read-EOF during the HTTP/1.1 body read so we can answer
+                    # a half-closed incomplete body with 400 Bad Request before closing (qore#10277)
+                    dispatch_sock.setKeepOpenOnPeerEof(True);
                     # the body is read as it arrives, and must arrive in time (see RequestBodyBound), so that a slow
                     # client is not refused as long as it sends; most bodies arrive at once, and only another one needs
                     # a PendingRequestBody
@@ -10283,6 +10307,7 @@ public class HttpAsyncSocketIoController {
                         AutoWriteLock al(m_pin);
                         # a connection whose listener's connections were closed is not registered again (qore#7692)
                         if (have_removed_listeners && connectionRefusedUnlocked(dispatch_uh, dispatch_sock)) {
+                            try { dispatch_sock.setKeepOpenOnPeerEof(False); } catch () {}
                             return;
                         }
                         hash<HttpActiveConnectionInfo> upd =
@@ -10301,6 +10326,7 @@ public class HttpAsyncSocketIoController {
                     submitConnectionOp(dispatch_uh, new_cinfo);
                     return;
                 } catch (hash<ExceptionInfo> ex) {
+                    try { dispatch_sock.setKeepOpenOnPeerEof(False); } catch () {}
                     # the cast of the entry raises an exception if the entry was removed after it was read: a stop of
                     # the controller, or the close of the listener's connections, took it; the connection is gone,
                     # and its request is not dispatched (qore#8044).  The entry is tested here, on the error path, so
@@ -10944,6 +10970,18 @@ public class HttpAsyncSocketIoController {
         bool first = False;
         # no data: the client closed the connection before the end of the body
         if (!data) {
+            try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
+            # on a clean half-close (plain FIN or TLS close_notify), the socket stayed open: answer with 400 Bad
+            # Request (non-blocking, with ordinary response timeout; a failed write on full-close produces no error
+            # in the log; qore#10277)
+            if (cinfo.sock.isOpen()) {
+                int have = pending ? pending.getReceived() : 0;
+                if (sendBadRequest(uh, cinfo,
+                        sprintf("Incomplete request body: client closed connection after %d of %d bytes",
+                            have, cinfo.pending_body_size), 400, "Bad Request", True)) {
+                    return;
+                }
+            }
             handleConnectionClosed(uh, cinfo);
             return;
         }
@@ -10960,11 +10998,13 @@ public class HttpAsyncSocketIoController {
             # a body that is complete, or for which there is no room beside the others: a handler thread reads the rest
             # of it then, after the login was checked
             if (!rest || (first && !pending.reserve(pending_bodies))) {
+                try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
                 handleBodyComplete(uh, cinfo, rest ? NOTHING : pending.take(), pending);
                 return;
             }
             body_op = cinfo.sock.startPollRecvAvailableBinary(rest);
         } catch (hash<ExceptionInfo> ex) {
+            try { cinfo.sock.setKeepOpenOnPeerEof(False); } catch () {}
             if (ex.err == "HTTP-REQUEST-BODY-TIMEOUT" && refuseSlowBody(uh, cinfo, ex)) {
                 return;
             }
@@ -11528,6 +11568,7 @@ public class HttpAsyncSocketIoController {
                         "after_send": after_send,
                         "return_to_idle_after_send": exists after_send && !result.close && result.return_to_idle,
                         "ttl": result.ttl ?? DefaultIdleTimeout,
+                        "suppress_send_error_log": result.suppress_send_error_log,
                     };
                     hash<HttpActiveConnectionInfo> cinfo = writeResponseEntry(uh, new_cinfo);
                     submitConnectionOp(uh, cinfo);
@@ -16520,6 +16561,9 @@ hashdecl HttpActiveConnectionInfo {
         HttpAsyncSocketIoController::writeResponseEntry())
     */
     bool return_to_idle_after_send = False;
+
+    #! True to suppress error logging if sending a half-closed body 400 response fails (EPIPE/ECONNRESET; qore#10277)
+    bool suppress_send_error_log = False;
 }
 
 #! Internal delayed-response timer info

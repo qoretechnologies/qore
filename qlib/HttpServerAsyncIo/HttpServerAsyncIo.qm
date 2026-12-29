@@ -578,6 +578,9 @@ public namespace HttpServerAsyncIo {
         #! Response headers (for HTTP/2 responses sent through h2op)
         *hash<auto> hdr;
 
+        #! Suppress ERROR logging if sending this response fails due to peer close (EPIPE/ECONNRESET) (qore#10277)
+        bool suppress_send_error_log = False;
+
         #! Response body (for HTTP/2 responses sent through h2op)
         *data body;
 

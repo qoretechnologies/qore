@@ -1,0 +1,973 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - TCP half-close (shutdownWrite) and TLS close_notify (SSL_ERROR_ZERO_RETURN) on HTTP/1.1 body reads
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires ../../TestCertificates.qm
+%exec-class HttpServerHalfClosedBodyTest
+
+#! Records ERROR and WARN log messages from the server
+class ErrorLogAppender inherits LoggerAppender {
+    public {
+        Mutex lck();
+        list<string> errors = ();
+        list<string> warnings = ();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lck);
+            if (params.level >= LoggerLevel::ERROR) {
+                errors += params.msg;
+            } else if (params.level >= LoggerLevel::WARN) {
+                warnings += params.msg;
+            }
+        }
+    }
+
+    auto serializeImpl(LoggerEvent event) {
+        return {
+            "level": event.getLevel().getValue(),
+            "msg": event.getMessage(),
+        };
+    }
+
+    reset() {
+        AutoLock al(lck);
+        errors = ();
+        warnings = ();
+    }
+
+    list<string> getErrors() {
+        AutoLock al(lck);
+        return errors;
+    }
+
+    list<string> getWarnings() {
+        AutoLock al(lck);
+        return warnings;
+    }
+}
+
+#! Whole-body handler for Content-Length and chunked requests
+class WholeBodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex lck();
+        int call_count = 0;
+        *string last_body;
+    }
+
+    reset() {
+        AutoLock al(lck);
+        call_count = 0;
+        last_body = NOTHING;
+    }
+
+    int getCallCount() {
+        AutoLock al(lck);
+        return call_count;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        {
+            AutoLock al(lck);
+            ++call_count;
+        }
+        if (hdr.path =~ /chunked/) {
+            *data cb = getMessageBody(s, hdr, body);
+            {
+                AutoLock al(lck);
+                last_body = cb.typeCode() == NT_BINARY ? cb.toString() : cb;
+            }
+            return makeResponse(200, sprintf("chunked:%d", cb.size()), {"Content-Type": "text/plain"});
+        }
+        {
+            AutoLock al(lck);
+            last_body = body.typeCode() == NT_BINARY ? body.toString() : body;
+        }
+        return makeResponse(200, sprintf("whole:%d", body.size()), {"Content-Type": "text/plain"});
+    }
+}
+
+#! Stream handler that reads HTTP/1.1 body via Http1BodyReader or Socket::readHTTPChunkedBodyBinaryWithCallback()
+class StreamBodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex lck();
+        *string last_error;
+        bool start_response_first = False;
+    }
+
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    reset(bool start_first = False) {
+        AutoLock al(lck);
+        last_error = NOTHING;
+        start_response_first = start_first;
+    }
+
+    *string getLastError() {
+        AutoLock al(lck);
+        return last_error;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (start_response_first) {
+            s.sendHTTPResponseHeader(200, "OK", "1.1", {"Content-Type": "text/plain", "Transfer-Encoding": "chunked"});
+            s.send("7\r\nstarted\r\n");
+        }
+        try {
+            if (cx."header-info".body_reader) {
+                Http1BodyReader reader = cx."header-info".body_reader;
+                while (*binary chunk = reader.read(5s)) {
+                    # consume
+                }
+            } else if (hdr."transfer-encoding" =~ /chunked/i) {
+                s.readHTTPChunkedBodyBinaryWithCallback(sub (hash<auto> h) {
+                    # consume
+                }, 5s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            {
+                AutoLock al(lck);
+                last_error = ex.err;
+            }
+            rethrow;
+        }
+        if (start_response_first) {
+            s.send("0\r\n\r\n");
+            return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+        }
+        return makeResponse(200, "stream-ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Handler for waiting-request limit tests
+class BlockingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue blocked();
+        Queue gate();
+        Mutex lck();
+        int non_block_calls = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /block/) {
+            blocked.push(True);
+            gate.get(30s);
+            return makeResponse(200, "unblocked", {"Content-Type": "text/plain"});
+        }
+        {
+            AutoLock al(lck);
+            ++non_block_calls;
+        }
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+
+    int getNonBlockCalls() {
+        AutoLock al(lck);
+        return non_block_calls;
+    }
+}
+
+#! Subclass with 1 handler thread and 1 waiting slot
+class LimitedServer inherits HttpServer {
+    public {
+        Queue submitted();
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts, int max_waiting) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new LimitedController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger,
+            {"max_handler_threads": 1, "max_waiting_requests": max_waiting}, submitted);
+        asyncIo.start();
+    }
+
+    HttpAsyncSocketIoController getController() {
+        return asyncIo;
+    }
+}
+
+class LimitedController inherits HttpAsyncSocketIoController {
+    private {
+        Queue submitted;
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts, Queue submitted)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+        self.submitted = submitted;
+    }
+
+    private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
+        HttpAsyncSocketIoController::submitHandlerTask(pool, task, cancel_data);
+        submitted.push(True);
+    }
+}
+
+#! Plain TCP forwarder that can send a bare TCP FIN toward the server without a TLS close_notify alert
+class TcpCutProxy {
+    private {
+        Socket listener();
+        int proxy_port;
+        int target_port;
+        Mutex m();
+        Condition cond();
+        *Socket up_sock;
+        bool cut_c2s = False;
+        bool stopped = False;
+        Counter done(1);
+    }
+
+    constructor(int target_port) {
+        self.target_port = target_port;
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        proxy_port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    int getPort() {
+        return proxy_port;
+    }
+
+    #! Waits until the upstream connection is established, then sends a bare TCP FIN to the target (no TLS close_notify)
+    cutClientToServer(timeout max_wait = 5s) {
+        int deadline = clock_get_monotonic_us() + max_wait * 1000;
+        AutoLock al(m);
+        while (!up_sock && !stopped) {
+            int rem_ms = (deadline - clock_get_monotonic_us()) / 1000;
+            if (rem_ms <= 0) {
+                break;
+            }
+            cond.wait(m, rem_ms);
+        }
+        cut_c2s = True;
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            stopped = True;
+            cond.broadcast();
+        }
+        listener.close();
+        done.waitForZero(5s);
+    }
+
+    private run() {
+        on_exit done.dec();
+        *Socket cli;
+        try {
+            cli = listener.accept(5s);
+        } catch () {
+            return;
+        }
+        if (!cli) {
+            return;
+        }
+        on_exit cli.close();
+        Socket up();
+        try {
+            up.connectINET("127.0.0.1", target_port, 5s);
+        } catch () {
+            return;
+        }
+        on_exit up.close();
+        {
+            AutoLock al(m);
+            up_sock = up;
+            cond.broadcast();
+        }
+        bool fin_sent = False;
+        while (True) {
+            bool do_stop;
+            bool do_cut;
+            {
+                AutoLock al(m);
+                do_stop = stopped;
+                do_cut = cut_c2s;
+            }
+            if (do_stop) {
+                return;
+            }
+            if (do_cut && !fin_sent) {
+                # Drain any already-buffered client ciphertext before sending bare TCP FIN
+                try {
+                    while (cli.isDataAvailable(20ms)) {
+                        binary d = cli.recvBinary(0, 100ms);
+                        if (!d.size()) {
+                            break;
+                        }
+                        up.sendBinary2(d);
+                    }
+                } catch () {
+                }
+                up.shutdownWrite();
+                fin_sent = True;
+            }
+            list<hash<SocketPollInfo>> plist = (
+                <SocketPollInfo>{"events": SOCK_POLLIN, "socket": up},
+            );
+            if (!fin_sent) {
+                plist += <SocketPollInfo>{"events": SOCK_POLLIN, "socket": cli};
+            }
+            list<hash<SocketPollInfo>> ready;
+            try {
+                ready = Socket::poll(plist, 20ms);
+            } catch () {
+                return;
+            }
+            string up_uid = up.uniqueHash();
+            foreach hash<SocketPollInfo> info in (ready) {
+                if (!(info.events & SOCK_POLLIN)) {
+                    continue;
+                }
+                Socket rs = cast<Socket>(info.socket);
+                try {
+                    binary d = rs.recvBinary(0, 100ms);
+                    if (!d.size()) {
+                        if (rs.uniqueHash() == up_uid) {
+                            cli.shutdownWrite();
+                            return;
+                        } else {
+                            up.shutdownWrite();
+                            fin_sent = True;
+                        }
+                    } else if (rs.uniqueHash() == up_uid) {
+                        cli.sendBinary2(d);
+                    } else {
+                        up.sendBinary2(d);
+                    }
+                } catch () {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+class HttpServerHalfClosedBodyTest inherits QUnit::Test {
+    private {
+        const Guard = 15s;
+
+        Logger logger;
+        ErrorLogAppender appender;
+        HttpServer server;
+        WholeBodyHandler whole_handler;
+        StreamBodyHandler stream_handler;
+        int plain_port;
+        int tls_port;
+    }
+
+    constructor() : Test("HttpServerHalfClosedBodyTest", "1.0", \ARGV) {
+        addTestCase("Socket default recv closes on EOF (plain and TLS)", \socketDefaultRecvTest());
+        addTestCase("Socket opt-in keep-open on EOF (plain and TLS)", \socketOptInKeepOpenTest());
+        addTestCase("Whole-body Content-Length small (async pre-read), plain & TLS", \wholeSmallContentLengthTest());
+        addTestCase("Whole-body Content-Length large (handler thread), plain & TLS", \wholeLargeContentLengthTest());
+        addTestCase("Whole-body chunked, plain & TLS", \wholeChunkedTest());
+        addTestCase("Stream handler Content-Length & chunked, plain & TLS", \streamHandlerTest());
+        addTestCase("Stream handler already-started response", \streamAlreadyStartedResponseTest());
+        addTestCase("Between-requests keep-alive close (no 400, no log)", \keepAliveBetweenRequestsTest());
+        addTestCase("Waiting-request limits (batch IG): client ends while waiting", \waitingRequestsLimitTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        appender = new ErrorLogAppender();
+        appender.open();
+        logger = new Logger("test", LoggerLevel::getLevelWarn());
+        logger.addAppender(appender);
+        whole_handler = new WholeBodyHandler();
+        stream_handler = new StreamBodyHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("whole", "^whole", NOTHING, whole_handler);
+        server.setHandler("stream", "^stream", NOTHING, stream_handler);
+        server.waitForAsyncIo();
+
+        plain_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "request_body_min_rate": 0,
+            "request_body_timeout": 0,
+        }).port;
+
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "1.1",
+            "request_body_min_rate": 0,
+            "request_body_timeout": 0,
+        }).port;
+    }
+
+    tearDown() {
+        delete server;
+    }
+
+    private Socket connectPlain() {
+        Socket s();
+        s.connectINET("127.0.0.1", plain_port, Guard);
+        s.setNoDelay();
+        return s;
+    }
+
+    private Socket connectTls() {
+        Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_NONE);
+        s.connectINETSSL("127.0.0.1", tls_port, Guard);
+        s.setNoDelay();
+        return s;
+    }
+
+    private Socket connect(bool tls) {
+        return tls ? connectTls() : connectPlain();
+    }
+
+    private hash<auto> readHttpResponse(Socket s) {
+        hash<auto> h = s.readHTTPHeader(Guard);
+        *string body;
+        if (exists h."content-length" && h."content-length".toInt() > 0) {
+            body = s.recv(h."content-length".toInt(), Guard);
+        }
+        return {
+            "code": h.status_code,
+            "connection": h.connection,
+            "body": body,
+        };
+    }
+
+    private assertPeerCloses(Socket s, string label) {
+        try {
+            *string rest = s.recv(0, Guard);
+            assertEq("", rest ?? "", label + ": peer closed with empty recv");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-SSL-ERROR",
+                sprintf("%s: expected SOCKET-CLOSED/SOCKET-SSL-ERROR, got %s: %s", label, ex.err, ex.desc));
+        }
+    }
+
+    #! Requirement 1: ordinary Socket::recv() and TLS read without opt-in still close as before
+    socketDefaultRecvTest() {
+        # Plain TCP
+        {
+            Socket srv();
+            srv.bindINET("127.0.0.1", 0);
+            srv.listen();
+            int p = srv.getSocketInfo().port;
+
+            Queue done();
+            background sub () {
+                Socket acc = srv.accept(Guard);
+                assertFalse(acc.getKeepOpenOnPeerEof(), "plain default keep_open_on_eof is False");
+                assertEq("hello", acc.recv(5, Guard));
+                try {
+                    acc.recv(0, Guard);
+                } catch (hash<ExceptionInfo> ex) {
+                    # may throw SOCKET-CLOSED or return ""
+                }
+                done.push(acc.isOpen());
+            }();
+
+            Socket cli();
+            cli.connectINET("127.0.0.1", p, Guard);
+            cli.send("hello");
+            cli.shutdownWrite();
+            assertFalse(done.get(Guard), "plain ordinary recv(0) closes socket on peer EOF");
+            cli.close();
+            srv.close();
+        }
+
+        # TLS
+        {
+            Socket srv();
+            srv.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            srv.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            srv.bindINET("127.0.0.1", 0);
+            srv.listen();
+            int p = srv.getSocketInfo().port;
+
+            Queue done();
+            background sub () {
+                Socket acc = srv.acceptSSL(Guard);
+                assertFalse(acc.getKeepOpenOnPeerEof(), "TLS default keep_open_on_eof is False");
+                assertEq("hello", acc.recv(5, Guard));
+                try {
+                    acc.recv(0, Guard);
+                } catch (hash<ExceptionInfo> ex) {
+                    # expected SOCKET-CLOSED
+                }
+                done.push(acc.isOpen());
+            }();
+
+            Socket cli();
+            cli.setSslVerifyMode(SSL_VERIFY_NONE);
+            cli.connectINETSSL("127.0.0.1", p, Guard);
+            cli.send("hello");
+            cli.shutdownSSL();
+            assertFalse(done.get(Guard), "TLS ordinary recv(0) closes socket on peer close_notify");
+            cli.close();
+            srv.close();
+        }
+    }
+
+    #! Requirement 1 & 2: opt-in keep_open_on_eof keeps socket open on plain FIN and TLS close_notify,
+    #! but closes on TLS abrupt cut without close_notify
+    socketOptInKeepOpenTest() {
+        # Plain TCP opt-in
+        {
+            Socket srv();
+            srv.bindINET("127.0.0.1", 0);
+            srv.listen();
+            int p = srv.getSocketInfo().port;
+
+            Queue done();
+            background sub () {
+                Socket acc = srv.accept(Guard);
+                acc.setKeepOpenOnPeerEof(True);
+                assertTrue(acc.getKeepOpenOnPeerEof(), "plain keep_open_on_eof enabled");
+                assertEq("hi", acc.recv(2, Guard));
+                binary buf = binary();
+                assertEq(0, acc.recvAvailableBinary(\buf, 10, Guard));
+                bool still_open = acc.isOpen();
+                if (still_open) {
+                    acc.send("reply");
+                    acc.close();
+                }
+                done.push(still_open);
+            }();
+
+            Socket cli();
+            cli.connectINET("127.0.0.1", p, Guard);
+            cli.send("hi");
+            cli.shutdownWrite();
+            assertTrue(done.get(Guard), "plain opt-in stays open after FIN");
+            assertEq("reply", cli.recv(5, Guard), "plain client receives reply after FIN");
+            cli.close();
+            srv.close();
+        }
+
+        # TLS opt-in with close_notify
+        {
+            Socket srv();
+            srv.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            srv.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            srv.bindINET("127.0.0.1", 0);
+            srv.listen();
+            int p = srv.getSocketInfo().port;
+
+            Queue done();
+            background sub () {
+                Socket acc = srv.acceptSSL(Guard);
+                acc.setKeepOpenOnPeerEof(True);
+                assertEq("hi", acc.recv(2, Guard));
+                binary buf = binary();
+                assertEq(0, acc.recvAvailableBinary(\buf, 10, Guard));
+                bool still_open = acc.isOpen();
+                if (still_open) {
+                    acc.send("reply");
+                    acc.shutdownSSL();
+                    acc.close();
+                }
+                done.push(still_open);
+            }();
+
+            Socket cli();
+            cli.setSslVerifyMode(SSL_VERIFY_NONE);
+            cli.connectINETSSL("127.0.0.1", p, Guard);
+            cli.send("hi");
+            cli.shutdownSSL();
+            assertTrue(done.get(Guard), "TLS opt-in stays open after close_notify");
+            assertEq("reply", cli.recv(5, Guard), "TLS client receives reply after close_notify");
+            assertPeerCloses(cli, "TLS server sends close_notify after reply");
+            cli.close();
+            srv.close();
+        }
+
+        # TLS opt-in with abrupt cut (TCP FIN without close_notify) -> still closes
+        {
+            Socket srv();
+            srv.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            srv.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            srv.bindINET("127.0.0.1", 0);
+            srv.listen();
+            int p = srv.getSocketInfo().port;
+
+            Queue got_hi();
+            Queue done();
+            background sub () {
+                Socket acc = srv.acceptSSL(Guard);
+                acc.setKeepOpenOnPeerEof(True);
+                assertEq("hi", acc.recv(2, Guard));
+                got_hi.push(True);
+                binary buf = binary();
+                try {
+                    acc.recvAvailableBinary(\buf, 10, Guard);
+                } catch (hash<ExceptionInfo> ex) {
+                    # SSL_ERROR_SYSCALL / SOCKET-SSL-ERROR expected
+                }
+                done.push(acc.isOpen());
+            }();
+
+            TcpCutProxy proxy(p);
+            on_exit proxy.stop();
+
+            Socket cli();
+            cli.setSslVerifyMode(SSL_VERIFY_NONE);
+            cli.connectINETSSL("127.0.0.1", proxy.getPort(), Guard);
+            cli.send("hi");
+            got_hi.get(Guard);
+            # Bare TCP FIN without TLS close_notify via plain TCP proxy
+            proxy.cutClientToServer();
+            assertFalse(done.get(Guard), "TLS opt-in closes socket on abrupt TCP FIN without close_notify");
+            cli.close();
+            srv.close();
+        }
+    }
+
+    #! Small Content-Length (<= DefaultBodyStreamThreshold) pre-read on I/O thread
+    wholeSmallContentLengthTest() {
+        foreach bool tls in ((False, True)) {
+            string mode = tls ? "TLS" : "plain";
+            whole_handler.reset();
+            appender.reset();
+
+            # Half-close after partial body -> 400 Bad Request, Connection: close, handler never runs
+            {
+                Socket s = connect(tls);
+                s.send("POST /whole/small HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\nhello");
+                if (tls) {
+                    s.shutdownSSL();
+                } else {
+                    s.shutdownWrite();
+                }
+                hash<auto> resp = readHttpResponse(s);
+                assertEq(400, resp.code, mode + ": small Content-Length half-close -> 400");
+                assertEq("close", resp.connection, mode + ": small Content-Length Connection: close");
+                assertPeerCloses(s, mode + ": small Content-Length server closes cleanly");
+                assertEq(0, whole_handler.getCallCount(), mode + ": handler never ran");
+                assertEq(0, server.getHttpAsyncIo().getPendingBodySize(Guard), mode + ": pending body size 0");
+                s.close();
+            }
+
+            # TLS abrupt cut without close_notify -> no answer, closed
+            if (tls) {
+                TcpCutProxy proxy(tls_port);
+                on_exit proxy.stop();
+                Socket s();
+                s.setSslVerifyMode(SSL_VERIFY_NONE);
+                s.connectINETSSL("127.0.0.1", proxy.getPort(), Guard);
+                s.setNoDelay();
+                s.send("POST /whole/small-cut HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\nhello");
+                proxy.cutClientToServer();
+                assertPeerCloses(s, "TLS small Content-Length abrupt cut -> no 400");
+                assertEq(0, whole_handler.getCallCount(), "TLS abrupt cut: handler never ran");
+                s.close();
+            }
+
+            # Full-close -> no error in server log
+            {
+                appender.reset();
+                Socket s = connect(tls);
+                s.send("POST /whole/small-fullclose HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\nhello");
+                s.close();
+                # Sync with a subsequent valid request so the I/O thread finishes handling the close
+                Socket probe = connect(tls);
+                probe.send("GET /whole/ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+                assertEq(200, readHttpResponse(probe).code, mode + ": probe ok");
+                probe.close();
+                assertEq((), appender.getErrors(), mode + ": full-close produces no ERROR in log");
+            }
+        }
+    }
+
+    #! Large Content-Length (> DefaultBodyStreamThreshold) read on handler thread
+    wholeLargeContentLengthTest() {
+        int large_len = HttpServer::DefaultBodyStreamThreshold + 1024;
+        foreach bool tls in ((False, True)) {
+            string mode = tls ? "TLS" : "plain";
+            whole_handler.reset();
+            appender.reset();
+
+            # Half-close after partial body -> 400 Bad Request, Connection: close, handler never runs
+            {
+                Socket s = connect(tls);
+                s.send(sprintf("POST /whole/large HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %d\r\n\r\npart",
+                    large_len));
+                if (tls) {
+                    s.shutdownSSL();
+                } else {
+                    s.shutdownWrite();
+                }
+                hash<auto> resp = readHttpResponse(s);
+                assertEq(400, resp.code, mode + ": large Content-Length half-close -> 400");
+                assertEq("close", resp.connection, mode + ": large Content-Length Connection: close");
+                assertPeerCloses(s, mode + ": large Content-Length server closes cleanly");
+                assertEq(0, whole_handler.getCallCount(), mode + ": large handler never ran");
+                s.close();
+            }
+
+            # TLS abrupt cut without close_notify -> no answer, closed
+            if (tls) {
+                TcpCutProxy proxy(tls_port);
+                on_exit proxy.stop();
+                Socket s();
+                s.setSslVerifyMode(SSL_VERIFY_NONE);
+                s.connectINETSSL("127.0.0.1", proxy.getPort(), Guard);
+                s.setNoDelay();
+                s.send(sprintf("POST /whole/large-cut HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %d\r\n\r\npart",
+                    large_len));
+                proxy.cutClientToServer();
+                assertPeerCloses(s, "TLS large Content-Length abrupt cut -> no 400");
+                assertEq(0, whole_handler.getCallCount(), "TLS large abrupt cut: handler never ran");
+                s.close();
+            }
+
+            # Full-close -> no error in server log
+            {
+                appender.reset();
+                Socket s = connect(tls);
+                s.send(sprintf("POST /whole/large-full HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %d\r\n\r\npart",
+                    large_len));
+                s.close();
+                Socket probe = connect(tls);
+                probe.send("GET /whole/ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+                assertEq(200, readHttpResponse(probe).code, mode + ": large probe ok");
+                probe.close();
+                assertEq((), appender.getErrors(), mode + ": large full-close produces no ERROR in log");
+            }
+        }
+    }
+
+    #! Whole-body chunked request (handler calls getMessageBody())
+    wholeChunkedTest() {
+        foreach bool tls in ((False, True)) {
+            string mode = tls ? "TLS" : "plain";
+            whole_handler.reset();
+
+            # Half-close mid-chunked body (missing terminating 0\r\n\r\n) -> 400 Bad Request
+            {
+                Socket s = connect(tls);
+                s.send("POST /whole/chunked HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    "5\r\nhello\r\n");
+                if (tls) {
+                    s.shutdownSSL();
+                } else {
+                    s.shutdownWrite();
+                }
+                hash<auto> resp = readHttpResponse(s);
+                assertEq(400, resp.code, mode + ": chunked half-close -> 400");
+                assertEq("close", resp.connection, mode + ": chunked Connection: close");
+                assertPeerCloses(s, mode + ": chunked server closes cleanly");
+                s.close();
+            }
+
+            # TLS abrupt cut without close_notify -> no answer, closed
+            if (tls) {
+                TcpCutProxy proxy(tls_port);
+                on_exit proxy.stop();
+                Socket s();
+                s.setSslVerifyMode(SSL_VERIFY_NONE);
+                s.connectINETSSL("127.0.0.1", proxy.getPort(), Guard);
+                s.setNoDelay();
+                s.send("POST /whole/chunked HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    "5\r\nhello\r\n");
+                proxy.cutClientToServer();
+                assertPeerCloses(s, "TLS chunked abrupt cut -> no 400");
+                s.close();
+            }
+        }
+    }
+
+    #! Stream handler: keeps SOCKET-CLOSED contract on read, server answers 400
+    streamHandlerTest() {
+        int large_len = HttpServer::DefaultBodyStreamThreshold + 1024;
+        foreach bool tls in ((False, True)) {
+            string mode = tls ? "TLS" : "plain";
+
+            # Stream handler reading Content-Length via Http1BodyReader::read()
+            {
+                stream_handler.reset(False);
+                Socket s = connect(tls);
+                s.send(sprintf("POST /stream/cl HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %d\r\n\r\npart",
+                    large_len));
+                if (tls) {
+                    s.shutdownSSL();
+                } else {
+                    s.shutdownWrite();
+                }
+                hash<auto> resp = readHttpResponse(s);
+                assertEq(400, resp.code, mode + ": stream Content-Length half-close -> 400");
+                assertEq("close", resp.connection, mode + ": stream Content-Length Connection: close");
+                assertEq("SOCKET-CLOSED", stream_handler.getLastError(),
+                    mode + ": Http1BodyReader::read() keeps SOCKET-CLOSED error contract");
+                assertPeerCloses(s, mode + ": stream Content-Length server closes cleanly");
+                s.close();
+            }
+
+            # Stream handler reading chunked via Socket::readHTTPChunkedBodyBinaryWithCallback()
+            {
+                stream_handler.reset(False);
+                Socket s = connect(tls);
+                s.send("POST /stream/chunked HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    "5\r\nhello\r\n");
+                if (tls) {
+                    s.shutdownSSL();
+                } else {
+                    s.shutdownWrite();
+                }
+                hash<auto> resp = readHttpResponse(s);
+                assertEq(400, resp.code, mode + ": stream chunked half-close -> 400");
+                assertEq("close", resp.connection, mode + ": stream chunked Connection: close");
+                assertTrue(stream_handler.getLastError() == "SOCKET-CLOSED"
+                    || stream_handler.getLastError() == "SOCKET-HTTP-ERROR",
+                    sprintf("%s: stream chunked read raised %y", mode, stream_handler.getLastError()));
+                assertPeerCloses(s, mode + ": stream chunked server closes cleanly");
+                s.close();
+            }
+        }
+    }
+
+    #! Already-started stream response: closes without sending a second response
+    streamAlreadyStartedResponseTest() {
+        stream_handler.reset(True);
+        Socket s = connectPlain();
+        s.send("POST /stream/started HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n");
+        s.shutdownWrite();
+        hash<auto> h = s.readHTTPHeader(Guard);
+        assertEq(200, h.status_code, "already-started stream response keeps 200 header");
+        # Read the chunk "started", then the server must close without writing a second HTTP/1.1 400 response
+        string rest = "";
+        while (True) {
+            try {
+                *string part = s.recv(0, Guard);
+                if (!part.val()) {
+                    break;
+                }
+                rest += part;
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+        }
+        assertRegex("started", rest, "client received initial chunk");
+        assertFalse(rest =~ /HTTP\/1\.1 400/, "no second 400 response written after response started");
+        s.close();
+    }
+
+    #! Requirement 3: between-requests keep-alive close stays an ordinary close, no 400, no log line
+    keepAliveBetweenRequestsTest() {
+        foreach bool tls in ((False, True)) {
+            string mode = tls ? "TLS" : "plain";
+            appender.reset();
+            Socket s = connect(tls);
+            s.send("GET /whole/ka HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            hash<auto> resp = readHttpResponse(s);
+            assertEq(200, resp.code, mode + ": first keep-alive request -> 200");
+            # Close cleanly between requests
+            if (tls) {
+                s.shutdownSSL();
+            } else {
+                s.shutdownWrite();
+            }
+            assertPeerCloses(s, mode + ": between-requests keep-alive close sends no 400");
+            s.close();
+            # Sync with a probe request
+            Socket probe = connect(tls);
+            probe.send("GET /whole/ka2 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+            assertEq(200, readHttpResponse(probe).code, mode + ": keep-alive probe ok");
+            probe.close();
+            assertEq((), appender.getErrors(), mode + ": between-requests close produces no ERROR log");
+            assertEq((), appender.getWarnings(), mode + ": between-requests close produces no WARN log");
+        }
+    }
+
+    #! Requirement 6: waiting-request limits (batch IG): client ends while waiting -> no handler starts, slot returned
+    waitingRequestsLimitTest() {
+        Logger l("wait-test", LoggerLevel::getLevelWarn());
+        ErrorLogAppender la();
+        la.open();
+        l.addAppender(la);
+        BlockingHandler bh();
+        LimitedServer ls(<HttpServerOptionInfo>{"logger": l}, 1);
+        on_exit {
+            bh.gate.push(True);
+            delete ls;
+        }
+        ls.setHandler("wait", "^wait", NOTHING, bh);
+        ls.waitForAsyncIo();
+        int p = ls.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "request_body_min_rate": 0,
+            "request_body_timeout": 0,
+        }).port;
+        HttpAsyncSocketIoController ctrl = ls.getController();
+
+        # Occupy the only handler thread
+        Socket blocker();
+        blocker.connectINET("127.0.0.1", p, Guard);
+        blocker.setNoDelay();
+        blocker.send("GET /wait/block HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        bh.blocked.get(Guard);
+        ls.submitted.get(Guard);
+
+        # Case A: small Content-Length in ReadBody while handler thread is blocked -> 400 from I/O thread, no slot used
+        {
+            Socket c1();
+            c1.connectINET("127.0.0.1", p, Guard);
+            c1.setNoDelay();
+            c1.send("POST /wait/small HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\npart");
+            c1.shutdownWrite();
+            hash<auto> resp = readHttpResponse(c1);
+            assertEq(400, resp.code, "waiting small Content-Length half-close -> 400 without waiting for handler");
+            assertEq(0, bh.getNonBlockCalls(), "small ReadBody half-close starts no handler");
+            assertEq(0, ctrl.getWaitingRequestInfo().waiting, "waiting count stays 0");
+            assertEq(0, ctrl.getPendingBodySize(Guard), "pending body size returns to 0");
+            c1.close();
+        }
+
+        # Case B: large Content-Length takes the 1 waiting slot, client ends while waiting -> no handler starts, slot returned
+        {
+            int large_len = HttpServer::DefaultBodyStreamThreshold + 1024;
+            Socket c2();
+            c2.connectINET("127.0.0.1", p, Guard);
+            c2.setNoDelay();
+            c2.send(sprintf("POST /wait/large HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %d\r\n\r\npart",
+                large_len));
+            ls.submitted.get(Guard);
+            assertEq(1, ctrl.getWaitingRequestInfo().waiting, "large request occupies the 1 waiting slot");
+            # Client half-closes while waiting for the handler thread
+            c2.shutdownWrite();
+            # Unblock the handler thread
+            bh.gate.push(True);
+            assertEq(200, readHttpResponse(blocker).code, "blocker completes");
+            hash<auto> resp = readHttpResponse(c2);
+            assertEq(400, resp.code, "queued large Content-Length half-close -> 400");
+            assertEq(0, bh.getNonBlockCalls(), "queued large half-close starts no handler");
+            assertEq(<HttpWaitingRequestInfo>{"max_waiting": 1, "waiting": 0, "queue_entries": 0},
+                ctrl.getWaitingRequestInfo(), "waiting slot returned");
+            c2.close();
+            blocker.close();
+        }
+    }
+}
