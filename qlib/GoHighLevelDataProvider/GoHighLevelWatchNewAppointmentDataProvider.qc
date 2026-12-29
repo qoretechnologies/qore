@@ -182,6 +182,15 @@ public class GoHighLevelWatchNewAppointmentDataProvider inherits GoHighLevelWatc
         return map $1, found.iterator();
     }
 
+    #! Returns the configuration that defines the feed, with a version
+    /** Version 2 is the feed of the appointments by the time when they were added. A position that was saved before is
+        one of the appointments by their start, and does not fit; with the version, a host does not find it, and the
+        event starts as a new one does
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        return (GoHighLevelWatchDataProviderBase::getWatchStreamIdentityImpl() ?? {}) + {"version": 2};
+    }
+
     #! Returns the ID of the appointment, or that of the series if it is one of a series
     private string getRecordId(hash<auto> record) {
         return string(record.masterEventId ?? record.id);

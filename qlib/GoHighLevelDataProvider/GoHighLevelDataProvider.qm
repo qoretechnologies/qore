@@ -1090,6 +1090,9 @@ module GoHighLevelDataProvider {
       - the event for messages reports each inbound message instead of the conversation; the connection needs the scope
         \c conversations/message.readonly for it, which is not one of its default scopes
       - the event for contacts asks only for new contacts; before, it read the first 1000
+      - a position that the events for appointments and messages saved before does not fit any more: they start again as
+        new ones do, from the start that is set, or from now without one. With a start that is set, they report what was
+        added since then; without one, they do not report what was added while the event was stopped
 
     @subsection gohighleveldataproviderv1_5 GoHighLevelDataProvider v1.5
     - the action to update a contact takes the custom fields of its form

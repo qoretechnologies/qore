@@ -901,6 +901,11 @@ public class EventActionOptionsTest inherits QUnit::Test {
             SquarespaceDataProvider::AppName: {"option": "start_date", "key": "start_date"},
             SystemeIoDataProvider::AppName: {"option": "start_date", "key": "start_date"},
         };
+        # the feeds that have more than their start in the identity
+        hash<string, hash<auto>> versions = {
+            GoHighLevelDataProvider::AppName + " new-appointment": {"version": 2},
+            GoHighLevelDataProvider::AppName + " new-message": {"version": 2},
+        };
         int count = 0;
         foreach hash<auto> app in (getApplications()) {
             *hash<string, string> start_info = starts{app.app};
@@ -916,10 +921,11 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 }
                 string name = (action.path =~ x/([^\/]+)$/)[0];
                 string label = app.app + " " + name;
-                assertEq({start_info.key: NOTHING}, getIdentity(parent, name, {}), label);
+                *hash<auto> version = versions{label};
+                assertEq({start_info.key: NOTHING} + version, getIdentity(parent, name, {}), label);
                 foreach date start in ((2026-01-01Z, 2026-02-01Z)) {
-                    assertEq({start_info.key: start}, getIdentity(parent, name, {start_info.option: start}),
-                        label);
+                    assertEq({start_info.key: start} + version, getIdentity(parent, name,
+                        {start_info.option: start}), label);
                 }
             }
         }

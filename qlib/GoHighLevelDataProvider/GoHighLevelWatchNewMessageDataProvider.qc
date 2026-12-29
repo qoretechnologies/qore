@@ -123,6 +123,9 @@ public class GoHighLevelWatchNewMessageDataProvider inherits GoHighLevelWatchDat
             "constructor_options": WatchConstructorOptions,
         };
 
+        #! The OAuth2 scope that the connection needs to read messages
+        const MessageScope = "conversations/message.readonly";
+
         #! The names of the types of messages by the values of the service
         const MessageTypes = {
             "TYPE_SMS": "SMS",
@@ -149,6 +152,15 @@ public class GoHighLevelWatchNewMessageDataProvider inherits GoHighLevelWatchDat
         return "Watch for new inbound messages in GoHighLevel";
     }
 
+    #! Returns the configuration that defines the feed, with a version
+    /** Version 2 is the feed of the messages by the time when they were added. A position that was saved before is
+        one of the conversations by their last message, and does not fit; with the version, a host does not find it, and
+        the event starts as a new one does
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        return (GoHighLevelWatchDataProviderBase::getWatchStreamIdentityImpl() ?? {}) + {"version": 2};
+    }
+
     #! Fetches the inbound messages that were added at or after the given date
     /** The service lists the conversations whose last message was sent in a range of time, and the messages of one
         conversation, so that all new messages of a conversation are returned
@@ -160,8 +172,7 @@ public class GoHighLevelWatchNewMessageDataProvider inherits GoHighLevelWatchDat
             hash<string, bool> seen = {};
             int page = 0;
             while (True) {
-                hash<auto> page_info = doGet("conversations/" + encode_url(id, True) + "/messages", params).messages
-                    ?? {};
+                hash<auto> page_info = fetchMessages(id, params);
                 *list<auto> recent = select page_info.messages, (getRecordTimestamp($1) ?? since) >= since;
                 map rv += getMessage($1), recent, $1.direction == "inbound";
                 # the next page has older messages
@@ -173,6 +184,23 @@ public class GoHighLevelWatchNewMessageDataProvider inherits GoHighLevelWatchDat
             }
         }
         return rv;
+    }
+
+    #! Returns a page of the messages of a conversation
+    /** The conversations are listed with a scope that the connection has by default, and their messages are not, so a
+        refusal here names the scope
+    */
+    private hash<auto> fetchMessages(string id, hash<auto> params) {
+        try {
+            return doGet("conversations/" + encode_url(id, True) + "/messages", params).messages ?? {};
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "REST-RESPONSE-ERROR" && (ex.arg.status_code == 401 || ex.arg.status_code == 403)) {
+                throw "GOHIGHLEVEL-SCOPE-ERROR", sprintf("the service refuses to give the messages of a conversation; "
+                    "the connection needs the OAuth2 scope \"%s\", which is not one of its default scopes: %s",
+                    MessageScope, ex.desc), ex.arg;
+            }
+            rethrow;
+        }
     }
 
     #! Returns the IDs of the conversations whose last message was sent at or after the given date

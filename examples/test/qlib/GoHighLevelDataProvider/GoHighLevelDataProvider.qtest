@@ -62,8 +62,10 @@ class LocalGoHighLevelService inherits AbstractHttpRequestHandler {
         list<auto> contacts = ();
         #! the paths of the requests
         list<string> requests = ();
-        #! the part of a path that is refused with 400 Bad Request, if any
+        #! the part of a path that is refused, if any
         *string refused;
+        #! the code of a refusal
+        int refused_code = 400;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -72,7 +74,7 @@ class LocalGoHighLevelService inherits AbstractHttpRequestHandler {
         }
         push requests, hdr.path;
         if (refused && hdr.path.find(refused) >= 0) {
-            return answer(400, {"message": "refused by the test"});
+            return answer(refused_code, {"message": "refused by the test"});
         }
         hash<auto> params = parse_uri_query(hdr.path).params ?? {};
         string path = (hdr.path =~ x/^\/?([^?]+)/)[0];
@@ -271,6 +273,7 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
         addTestCase("events of a local service", \localEventTests());
+        addTestCase("the saved positions of the events", \positionTests());
 
         # Integration tests (require GoHighLevel credentials)
         addTestCase("integration tests", \integrationTests());
@@ -483,6 +486,73 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
             push service.contacts, service.contacts.last() + {"id": "same time"};
             assertEq(("same time",), (map $1.id, look(event, observer)));
         }
+    }
+
+    #! The saved positions of the events: which feed they belong to, and how an event goes on from one
+    positionTests() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LocalGoHighLevelService service();
+        server.setDefaultHandler("gohighlevel", service);
+        GoHighLevelRestClient::GoHighLevelRestClientIo rest({"url": "http://127.0.0.1:" + port, "token": "x",
+            "location_id": "loc1"});
+        LocalGoHighLevelObserver observer();
+        date start = localtime(date(get_epoch_seconds(now()) - 3600));
+        string added = getTime(start + 1m);
+        # two records with the same time, and a third one for later
+        list<hash<auto>> appointments = map {"id": $1} + {"startTime": getTime(start + 3D), "dateAdded": added},
+            ("a", "b", "c");
+        list<hash<auto>> messages = map {"id": $1} + {"direction": "inbound", "dateAdded": added}, ("a", "b", "c");
+        list<hash<auto>> contacts = map {"id": $1} + {"dateAdded": added}, ("a", "b", "c");
+
+        # the identity that all three events had when their positions were by other times
+        hash<auto> old_identity = {"start_date": start};
+        hash<string, hash<auto>> identities = {
+            "new-appointment": old_identity + {"version": 2},
+            "new-message": old_identity + {"version": 2},
+            "new-contact": old_identity,
+        };
+        foreach hash<auto> i in (identities.pairIterator()) {
+            service.calendars = {"c1": appointments[0..1]};
+            service.conversations = {"v1": messages[0..1]};
+            service.contacts = contacts[0..1];
+            object event = getEvent(rest, i.key, start, observer);
+            assertEq(i.value, event.getWatchStreamIdentity(), i.key);
+            hash<auto> position;
+            event.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) { position = checkpoint; });
+            assertEq(("a", "b"), sort(map $1.id, look(event, observer)), i.key);
+            assertEq({"version": 1, "last_check": date(added), "last_ids": ("a", "b")},
+                position + {"last_ids": sort(position.last_ids)}, i.key);
+            assertEq(i.value, event.getWatchStreamIdentity(), i.key + ": the identity stays");
+
+            # another event goes on from there; the new record has the time of the known ones
+            service.calendars = {"c1": appointments};
+            service.conversations = {"v1": messages[0..1], "v2": (messages[2],)};
+            service.contacts = contacts;
+            object next = getEvent(rest, i.key, start, observer);
+            next.setCheckpointPersistence(position, sub (hash<auto> checkpoint) { position = checkpoint; });
+            assertEq(("c",), (map $1.id, look(next, observer)), i.key);
+            assertEq(("a", "b", "c"), sort(position.last_ids), i.key);
+            assertEq((), look(next, observer), i.key);
+        }
+
+        # a refusal of the messages names the scope; another error stays as it is
+        object event = getEvent(rest, "new-message", start, observer);
+        service.refused = "/messages";
+        foreach int code in ((401, 403)) {
+            service.refused_code = code;
+            assertThrows("GOHIGHLEVEL-SCOPE-ERROR", "conversations/message.readonly.*HTTP " + code, \look(),
+                (event, observer));
+        }
+        service.refused_code = 404;
+        assertThrows("REST-RESPONSE-ERROR", "HTTP 404", \look(), (event, observer));
+        # the conversations need another scope
+        service += {"refused": "conversations/search", "refused_code": 403};
+        assertThrows("REST-RESPONSE-ERROR", "HTTP 403", \look(), (event, observer));
+        assertEq((), observer.reported);
+        delete service.refused;
+        assertEq(3, look(event, observer).size(), "nothing was lost");
     }
 
     localServerTests() {
