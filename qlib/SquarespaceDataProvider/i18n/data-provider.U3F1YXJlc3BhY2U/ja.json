@@ -2836,12 +2836,12 @@
           "message": "開始日"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "この日付より後に作成または変更されたレコードのみを検出します"
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "この日時より後に作成または変更されたレコードのみを検出します"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.display_name": {
           "source": "Product created/updated",
@@ -2872,12 +2872,12 @@
           "message": "開始日"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "この日付より後に作成または変更されたレコードのみを検出します"
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "この日時より後に作成または変更されたレコードのみを検出します"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.display_name": {
           "source": "Transaction created/updated",
@@ -2908,12 +2908,12 @@
           "message": "開始日"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "この日付より後に作成または変更されたレコードのみを検出します"
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "この日時より後に作成または変更されたレコードのみを検出します"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         }
       }
     }

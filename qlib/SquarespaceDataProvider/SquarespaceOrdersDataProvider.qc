@@ -149,12 +149,7 @@ public class SquarespaceOrdersDataProvider inherits SquarespaceDataProviderBase 
         if (search_options.fulfillment_status) {
             params.fulfillmentStatus = search_options.fulfillment_status;
         }
-        if (search_options.modified_after) {
-            params.modifiedAfter = search_options.modified_after;
-        }
-        if (search_options.modified_before) {
-            params.modifiedBefore = search_options.modified_before;
-        }
+        params += getModifiedParams(search_options.modified_after, search_options.modified_before, True);
 
         list<hash<auto>> all_records = fetchAllPages("1.0/commerce/orders", "result", params,
             AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);

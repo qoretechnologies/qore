@@ -2836,12 +2836,12 @@
           "message": "Datum zahájení"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "Zjišťovat pouze záznamy vytvořené nebo změněné po tomto datu"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásit pouze události od tohoto data/času"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "Zjišťovat pouze záznamy vytvořené nebo změněné po tomto datu a čase"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásit pouze události od tohoto data/času. Není-li zadáno, začíná se od aktuálního okamžiku."
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.display_name": {
           "source": "Product created/updated",
@@ -2872,12 +2872,12 @@
           "message": "Datum zahájení"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "Zjišťovat pouze záznamy vytvořené nebo změněné po tomto datu"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásit pouze události od tohoto data/času"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "Zjišťovat pouze záznamy vytvořené nebo změněné po tomto datu a čase"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásit pouze události od tohoto data/času. Není-li zadáno, začíná se od aktuálního okamžiku."
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.display_name": {
           "source": "Transaction created/updated",
@@ -2908,12 +2908,12 @@
           "message": "Datum zahájení"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "Zjišťovat pouze záznamy vytvořené nebo změněné po tomto datu"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásit pouze události od tohoto data/času"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "Zjišťovat pouze záznamy vytvořené nebo změněné po tomto datu a čase"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásit pouze události od tohoto data/času. Není-li zadáno, začíná se od aktuálního okamžiku."
         }
       }
     }

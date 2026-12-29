@@ -2836,12 +2836,12 @@
           "message": "Data rozpoczęcia"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "Wykrywaj tylko rekordy utworzone lub zmodyfikowane po tej dacie"
+          "source": "Only report events from this date/time on",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "Wykrywaj tylko rekordy utworzone lub zmodyfikowane po tej dacie i godzinie"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny. Jeśli nie podano, zaczyna się od teraz."
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.display_name": {
           "source": "Product created/updated",
@@ -2872,12 +2872,12 @@
           "message": "Data rozpoczęcia"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "Wykrywaj tylko rekordy utworzone lub zmodyfikowane po tej dacie"
+          "source": "Only report events from this date/time on",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "Wykrywaj tylko rekordy utworzone lub zmodyfikowane po tej dacie i godzinie"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny. Jeśli nie podano, zaczyna się od teraz."
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.display_name": {
           "source": "Transaction created/updated",
@@ -2908,12 +2908,12 @@
           "message": "Data rozpoczęcia"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "Wykrywaj tylko rekordy utworzone lub zmodyfikowane po tej dacie"
+          "source": "Only report events from this date/time on",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "Wykrywaj tylko rekordy utworzone lub zmodyfikowane po tej dacie i godzinie"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny. Jeśli nie podano, zaczyna się od teraz."
         }
       }
     }

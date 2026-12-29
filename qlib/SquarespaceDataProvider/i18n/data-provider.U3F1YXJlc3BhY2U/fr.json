@@ -2836,12 +2836,12 @@
           "message": "Date de début"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "Détecter uniquement les enregistrements créés ou modifiés après cette date"
+          "source": "Only report events from this date/time on",
+          "message": "Signaler uniquement les événements à partir de cette date/heure"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "Détecter uniquement les enregistrements créés ou modifiés après cette date et cette heure"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les événements à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.display_name": {
           "source": "Product created/updated",
@@ -2872,12 +2872,12 @@
           "message": "Date de début"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "Détecter uniquement les enregistrements créés ou modifiés après cette date"
+          "source": "Only report events from this date/time on",
+          "message": "Signaler uniquement les événements à partir de cette date/heure"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "Détecter uniquement les enregistrements créés ou modifiés après cette date et cette heure"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les événements à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.display_name": {
           "source": "Transaction created/updated",
@@ -2908,12 +2908,12 @@
           "message": "Date de début"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created/modified after this date",
-          "message": "Détecter uniquement les enregistrements créés ou modifiés après cette date"
+          "source": "Only report events from this date/time on",
+          "message": "Signaler uniquement les événements à partir de cette date/heure"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created or modified after this date/time",
-          "message": "Détecter uniquement les enregistrements créés ou modifiés après cette date et cette heure"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les événements à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         }
       }
     }
