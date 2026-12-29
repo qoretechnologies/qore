@@ -800,10 +800,10 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
         }
     }
 
-    #! Sets the time that a client waits for others to 500 ms
-    private limitWait(object rc) {
+    #! Sets the time that a client waits for others: 200 ms and the given timeout together
+    private limitWait(object rc, date timeout = 300ms) {
         rc.setConnectTimeout(200ms);
-        rc.setTimeout(300ms);
+        rc.setTimeout(timeout);
     }
 
     waitLimitTest(string way) {
@@ -811,7 +811,7 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
         reset();
         hash<auto> first = startHeldSignIn(getClient(way), way);
         object second = getClient(way);
-        limitWait(second);
+        limitWait(second, 1800ms);
         Queue result();
         date start = now_us();
         startRequest(second, way, "two", result);
@@ -824,7 +824,7 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
         }
         date waited = now_us() - start;
         assertEq("TABLEAU-SESSION-TIMEOUT", result.get(10s), way);
-        assertEq(True, waited >= 490ms && waited < 10s, sprintf("%s: waited %y", way, waited));
+        assertEq(True, waited >= 1990ms && waited < 10s, sprintf("%s: waited %y", way, waited));
         assertGt(1, others, way + ": sign-ins in the meantime");
 
         # the client that signs in still does, so another one cannot

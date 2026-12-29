@@ -63,6 +63,8 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
         bool refuse_sign_in;
         #! how long a sign-in takes
         date sign_in_time = 0s;
+        #! sign-ins wait until this counter is zero
+        *Counter hold_sign_in;
         #! the answer to a request for a new webhook, if it is not a new webhook
         *hash<HttpResponseInfo> webhook_response;
         #! the IDs of the webhooks that exist
@@ -83,6 +85,9 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
         };
         if (hdr.path =~ /auth\/signin$/) {
             usleep(sign_in_time);
+            if (hold_sign_in) {
+                hold_sign_in.waitForZero(20s);
+            }
             int session = ++sign_ins;
             if (refuse_sign_in) {
                 return <HttpResponseInfo>{
@@ -319,6 +324,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         addTestCase("url option tests", \urlOptionTests());
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("transport retry tests", \transportRetryTests());
+        addTestCase("a request that waits for another sign-in", \waitRetryTests());
         addTestCase("example data request tests", \exampleDataRequestTests());
         addTestCase("name resolution tests", \nameResolutionTests());
 
@@ -1707,6 +1713,80 @@ public class TableauDataProviderTest inherits QUnit::Test {
     }
 
     #! Example data is requested once, and the fake data is returned when the request fails
+    waitRetryTests() {
+        checkJson();
+        date orig_unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
+        on_exit DataProviderRetryUtil::setTransportRetryDelayUnit(orig_unit);
+        DataProviderRetryUtil::setTransportRetryDelayUnit(0s);
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        FakeTableauHandler handler = tableau.handler;
+        Counter hold(1);
+        handler.hold_sign_in = hold;
+
+        # the first client signs in, and Tableau does not answer
+        Queue first();
+        background callAndPut(getCall(new TableauRestClient::TableauRestClientIo(tableau.opts), "restGet", "projects"),
+            first);
+        waitForRequests(handler, 1);
+
+        # the second one waits for it, but only for a short time: its request is tried again
+        CountingTableauRestClientIo rest(tableau.opts);
+        rest.setConnectTimeout(500ms);
+        rest.setTimeout(1s);
+        Queue second();
+        background callAndPut(getCall(new TableauDataProvider::TableauDataProvider({"tableaurestclient": rest})
+            .getChildProviderEx("projects"), "searchRecords"), second);
+        date end = now_us() + 20s;
+        while (rest.requests < 2 && !second.size() && now_us() < end) {
+            usleep(10ms);
+        }
+        hold.dec();
+        assertEq("ok", second.get(20s), "the second client gets the session after all");
+        assertEq(2, rest.requests, "its request is made twice");
+        assertEq("ok", first.get(20s), "the first client");
+        assertEq(1, handler.sign_ins, "one sign-in for both");
+        assertEq(("session-1", "session-1"), (map $1.auth, handler.requests, $1.method == "GET"));
+
+        # if Tableau does not answer in the end, the error says why
+        Counter silent(1);
+        handler.hold_sign_in = silent;
+        hash<auto> opts = tableau.opts + {"token_name": "silent"};
+        int count = handler.requests.size();
+        background callAndPut(getCall(new TableauRestClient::TableauRestClientIo(opts), "restGet", "projects"), first);
+        waitForRequests(handler, count + 1);
+        CountingTableauRestClientIo last(opts);
+        last.setConnectTimeout(50ms);
+        last.setTimeout(50ms);
+        AbstractDataProvider projects = new TableauDataProvider::TableauDataProvider({"tableaurestclient": last})
+            .getChildProviderEx("projects");
+        assertThrows("TABLEAU-SESSION-TIMEOUT", sub () {
+            projects.searchRecords();
+        });
+        assertEq(TableauDataProvider::MaxRetries + 1, last.requests);
+        silent.dec();
+        assertEq("ok", first.get(20s), "the client that signs in");
+    }
+
+    #! Waits until the server has the given number of requests
+    private waitForRequests(FakeTableauHandler handler, int count) {
+        date end = now_us() + 20s;
+        while (handler.requests.size() < count && now_us() < end) {
+            usleep(10ms);
+        }
+        assertEq(count, handler.requests.size(), "requests at the server");
+    }
+
+    #! Makes the call and puts "ok" or the code of the error in the queue
+    private callAndPut(code call, Queue result) {
+        try {
+            call();
+            result.push("ok");
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
+    }
+
     exampleDataRequestTests() {
         date orig_unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
         on_exit DataProviderRetryUtil::setTransportRetryDelayUnit(orig_unit);

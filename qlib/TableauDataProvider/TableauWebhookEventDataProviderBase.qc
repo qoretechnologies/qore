@@ -42,7 +42,7 @@ public namespace TableauDataProvider {
       failure is only logged, as Tableau switches a webhook off after several events that were refused each time.  Two
       updates of a datasource with the same time are counted together.
     - If the thread that reports an event is cancelled, the event is refused too, also if an observer has handled it
-      already; it is then reported twice.
+      already; the event can then be reported twice.
     - If Tableau sends an event again while it is still being handled, the second delivery is left out and accepted.  If
       the event cannot be handled in the end, Tableau does not send it once more, and the event is lost.
     - The access token of the connection is used only at the start and at the stop, and Tableau ends a token that is not

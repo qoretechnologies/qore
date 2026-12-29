@@ -664,6 +664,7 @@ module TableauDataProvider {
     - all steps and triggers of a process with the same connection use one session (see
       @ref tableaurestclientsessions); before, steps that ran at the same time ended the sessions of each other and
       failed with the HTTP status 401
+    - a request that waited too long for the sign-in of another step is tried again, as after a transport error
     - these triggers have no poll interval anymore, as it had no effect
     - the trigger for new projects asks for the newest projects first; before, new projects could be missed on a site
       with more than 100 projects
