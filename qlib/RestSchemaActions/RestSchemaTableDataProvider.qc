@@ -88,6 +88,10 @@ public namespace RestSchemaActions {
     is not known.  A sandbox or security policy denial is raised unchanged, so it does not say how many records were
     changed before it.
 
+    A record is created with one request, which is never sent twice.  If its answer is lost, for example with a timeout,
+    or if the service answers with an internal error, the description of the error says that it is not known if the
+    request had an effect: a caller that creates the record again without looking for it first can create it twice.
+
     An update or delete changes every record that matches: the \c limit and \c offset options are for searches only,
     and a write with a \c limit, or with an \c offset other than 0, is refused; use \c max_records to refuse a write to
     too many records.
@@ -100,6 +104,24 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
         */
         const TableSearchOptions = AbstractDataProvider::GenericRecordSearchOptions{
             ("columns", "limit", "offset", "max_records", "requires_result")
+        };
+
+        #! The errors of a request that was sent and not answered: it is not known if it had an effect
+        /** @since RestSchemaActions 1.15
+        */
+        const UnansweredErrors = {
+            "FUTURE-TIMEOUT": True,
+            "HTTP-CLIENT-RECEIVE-ERROR": True,
+            "HTTP2-CONNECTION-CLOSED": True,
+            "HTTP3-CONNECTION-CLOSED": True,
+            "HTTP3-IDLE-CLOSE": True,
+            "HTTP3-PEER-CLOSE": True,
+            "HTTP3-PEER-UNRESPONSIVE": True,
+            "HTTPCLIENT-STREAM-CLOSED": True,
+            "HTTPCLIENT-TIMEOUT": True,
+            "SOCKET-CLOSED": True,
+            "SOCKET-RECV-ERROR": True,
+            "SOCKET-TIMEOUT": True,
         };
 
         #! Search options that only give the order of the records and leave no record out
@@ -757,8 +779,18 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y cannot create records; the application "
                 "exports no create action for it", table.name);
         }
-        auto resp = getLister(table.create_action).doRequest(getScope(create_options, "create", table.create_action)
-            + getWriteBody(table.create_action, rec));
+        auto resp;
+        try {
+            resp = getLister(table.create_action).doRequest(getScope(create_options, "create", table.create_action)
+                + getWriteBody(table.create_action, rec));
+        } catch (hash<ExceptionInfo> ex) {
+            auto status = get_exception_arg_hash(ex.arg).status_code;
+            if (status.typeCode() == NT_INT ? status < 500 : !UnansweredErrors{ex.err}) {
+                rethrow;
+            }
+            rethrow ex.err, sprintf("%s (it is not known if the request had an effect; look for the record before it "
+                "is created again)", ex.desc), ex.arg;
+        }
         return table.write_returns_record ? readWriteResponse(resp) : rec;
     }
 

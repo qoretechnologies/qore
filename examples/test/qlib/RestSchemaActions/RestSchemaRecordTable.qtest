@@ -30,6 +30,7 @@
 %requires DataProvider
 %requires RestSchemaActions
 %requires RestClientIo
+%requires GraphQLDataProvider
 
 %requires json
 
@@ -536,6 +537,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         addTestCase("record type derivation", \recordTypeTest());
         addTestCase("reading one record by ID", \readOneTest());
         addTestCase("create", \createTest());
+        addTestCase("the error of a create request without an answer", \createErrorTest());
         addTestCase("update and delete", \writeTest());
         addTestCase("a limit or an offset is refused before a write", \writePagingTest());
         foreach string kind in ("search", "update", "single update", "delete") {
@@ -549,6 +551,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         }
         addTestCase("scope options", \scopeTest());
         addTestCase("the options of a table are public", \publicOptionsTest());
+        addTestCase("a GraphQL query with a limit and an offset", \graphqlTest());
         addTestCase("a listing without parameters", \noParametersTest());
         addTestCase("a projection of the API's shape", \projectionTest());
         addTestCase("declaration errors", \declarationErrorTest());
@@ -1959,6 +1962,60 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         }
     }
 
+    createErrorTest() {
+        # an error after which the record can exist, and one after which it does not
+        hash<string, hash<auto>> errors = {
+            "timeout": {"err": "HTTPCLIENT-TIMEOUT", "unknown": True},
+            "closed": {"err": "SOCKET-CLOSED", "unknown": True},
+            "future": {"err": "FUTURE-TIMEOUT", "arg": "x", "unknown": True},
+            "http3": {"err": "HTTP3-IDLE-CLOSE", "unknown": True},
+            "500": {"err": "REST-RESPONSE-ERROR", "arg": {"status_code": 500}, "unknown": True},
+            "504": {"err": "HTTP-CLIENT-RECEIVE-ERROR", "arg": <RstErrArgStatus>{"status_code": 504}, "unknown": True},
+            "400": {"err": "REST-RESPONSE-ERROR", "arg": {"status_code": 400}, "unknown": False},
+            "429": {"err": "HTTP-CLIENT-RECEIVE-ERROR", "arg": {"status_code": 429}, "unknown": False},
+            "connect": {"err": "HTTPCLIENT-CONNECT-ERROR", "unknown": False},
+            "denied": {"err": "NETWORK-ACCESS-DENIED", "unknown": False},
+        };
+        foreach hash<auto> i in (errors.pairIterator()) {
+            hash<auto> e = i.value;
+            ScriptedRestClient rest;
+            RestSchemaTableDataProvider items = table(ItemTable, \rest, auto sub (string method, string path) {
+                throw e.err, "no luck", e.arg;
+            });
+            bool raised;
+            try {
+                items.createRecord({"name": "x"});
+            } catch (hash<ExceptionInfo> ex) {
+                raised = True;
+                # the common code keeps the original error in the argument, except for the refusal of a sandbox
+                if (e.err == "NETWORK-ACCESS-DENIED") {
+                    assertEq((e.err, e.arg), (ex.err, ex.arg), i.key);
+                } else {
+                    assertEq("CREATE-RECORD-ERROR", ex.err, i.key);
+                    assertEq((e.err, e.arg), (ex.arg.ex.err, ex.arg.ex.arg), i.key);
+                    assertEq(e.arg.status_code, ex.arg.status_code, i.key);
+                }
+                assertRegex("no luck", ex.desc, i.key);
+                assertEq(e.unknown, ex.desc =~ /not known if the request had an effect; look for the record/, i.key);
+            }
+            assertTrue(raised, i.key);
+            assertEq(("POST",), rest.methods, i.key + ": sent once");
+        }
+
+        # a record that is refused before the request, here without its required name, does not say so
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider items = table(ItemTable, \rest);
+        *string desc;
+        try {
+            items.createRecord({"status": "open"});
+        } catch (hash<ExceptionInfo> ex) {
+            desc = ex.desc;
+        }
+        assertRegex("name", desc);
+        assertNRegex("not known", desc);
+        assertEq((), rest.methods);
+    }
+
     writeTest() {
         ScriptedRestClient rest;
         RestSchemaTableDataProvider items = table(ItemTable, \rest, auto sub (string method, string path) {
@@ -2220,6 +2277,34 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
     }
 
     #! The listing of a table can have no parameters at all, not even for paging
+    graphqlTest() {
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider items = table(ItemTable, \rest, auto sub (string method, string path) {
+            *list<string> m = (path =~ x/[?&]page=([0-9]+)/);
+            int page = m[0].toInt();
+            return {"data": itemPage(page, 25, 60), "has_more": page < 3};
+        });
+        GraphQLExecutor executor = DataProviderGraphQLSchema::createExecutor(items);
+        # the GraphQL bridge hands the limit and the offset to the table; they count the matching records
+        hash<string, list<string>> queries = {
+            "limit: 2": ("i_0", "i_1"),
+            "limit: 2, offset: 24": ("i_24", "i_25"),
+            "limit: 0": (),
+            "limit: 5, offset: 58": ("i_58", "i_59"),
+            "limit: 5, offset: 60": (),
+            "where: \"@count >= 30\", limit: 2, offset: 1": ("i_31", "i_32"),
+            "where: \"@count >= 30\", limit: 9, offset: 28": ("i_58", "i_59"),
+        };
+        foreach hash<auto> i in (queries.pairIterator()) {
+            hash<auto> resp = executor.execute(sprintf("{ search(%s) { id } }", i.key));
+            assertNothing(resp.errors, i.key);
+            assertEq(i.value, (map $1.id, resp.data.search), i.key);
+        }
+        rest.reset();
+        executor.execute("{ search(limit: 2) { id } }");
+        assertEq(1, rest.paths.size());
+    }
+
     noParametersTest() {
         ScriptedRestClient rest;
         hash<RestSchemaRecordTableInfo> unions = <RestSchemaRecordTableInfo>{

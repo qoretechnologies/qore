@@ -268,9 +268,10 @@ module PaddleDataProvider {
 
     @section paddledataprovider_pagination Paging Through a Listing
 
-    A listing returns at most 200 records.  <tt>meta.pagination.has_more</tt> says whether another page
-    exists, and <tt>meta.pagination.next</tt> is the URL of that page, with its \c after cursor already set -
-    pass that cursor to the same action's \c after option to continue.
+    A listing returns at most 200 records, and that of transactions at most 30.
+    <tt>meta.pagination.has_more</tt> says whether another page exists, and <tt>meta.pagination.next</tt> is the
+    URL of that page, with its \c after cursor already set - pass that cursor to the same action's \c after
+    option to continue.
 
     \c next is returned even on the last page, so paging on its presence never terminates; page on
     \c has_more.
