@@ -172,6 +172,11 @@ class SecondRest inherits RestHandler {
         setHostsCode(bool sub (auto handler, auto cx, auto key) { return True; });
     }
 "),
+    ("the class has a private:internal method setHostsCode() with one argument", OtherClass,
+        "OtherHandler, RestHandler", "
+    private:internal setHostsCode(*code c) {
+    }
+"),
 );
 
 #! handlers that keep all requests out of a session
@@ -312,13 +317,13 @@ class RestHandlerSessionBasesTest inherits QUnit::Test {
             addTestCase("a " + access + " parent class RestHandler, first", \hiddenTest(),
                 access + " RestHandler, OtherHandler");
         }
-        foreach string method in ("private:internal setHostsCode(*code c)", "setHostsCode(code c)") {
+        foreach string method in ("private:internal setHostsCode(*code c, *code d)", "setHostsCode(code c)") {
             addTestCase("a class with a method " + method, \finalTest(), method);
         }
-        addTestCase("a host handler without setHandlerSocketView(), another handler last", \socketTest(),
-            ("RestHandler, OtherHandler", 200));
-        addTestCase("a host handler without setHandlerSocketView(), another handler first", \socketTest(),
-            ("OtherHandler, RestHandler", 500));
+        addTestCase("a host handler that calls setHandlerSocketView(), another handler last", \socketTest(),
+            "RestHandler, OtherHandler");
+        addTestCase("a host handler that calls setHandlerSocketView(), another handler first", \socketTest(),
+            "OtherHandler, RestHandler");
         addTestCase("a session that is opened before the constructor of RestHandler has run", \earlyTest());
         addTestCase("a request for a REST class before the constructor of RestHandler has run", \earlyClassTest());
 
@@ -344,7 +349,11 @@ class RestHandlerSessionBasesTest inherits QUnit::Test {
         HTTPClient c = client(port, FirstUseLimit);
         on_exit c.disconnect();
         foreach string path in ("a?action=begin", "b", "a") {
-            c.send(NOTHING, "GET", "/rest/" + path);
+            try {
+                c.send(NOTHING, "GET", "/rest/" + path);
+            } catch (hash<ExceptionInfo> ex) {
+                # the test cases check the answers
+            }
         }
     }
 
@@ -380,13 +389,7 @@ class RestHandlerSessionBasesTest inherits QUnit::Test {
     }
 
     private AbstractHttpRequestHandler makeHandler(string classes, string parents, string methods, bool sandboxed) {
-        AbstractHttpRequestHandler rv = handlerProgram(handlerSource(classes, parents, methods),
-            sandboxed).callFunction("make_test_handler");
-        if (!sandboxed) {
-            # a handler of the host that hands its requests to code that is not trusted
-            rv.setHandlerSocketView();
-        }
-        return rv;
+        return handlerProgram(handlerSource(classes, parents, methods), sandboxed).callFunction("make_test_handler");
     }
 
     private AbstractRestClass restClass(string owner_name, string name, Api api) {
@@ -481,7 +484,6 @@ class RestHandlerSessionBasesTest inherits QUnit::Test {
     copyTest(string parents, bool own_copy) {
         Program p = handlerProgram(handlerSource(OtherClass, parents, "") + CopySource, False);
         AbstractHttpRequestHandler made = p.callFunction(own_copy ? "make_own_copy_handler" : "make_test_handler");
-        made.setHandlerSocketView();
         Api api();
         RestHandler original = cast<RestHandler>(made);
         original.addClass(restClass("owner-a", "a", api));
@@ -505,7 +507,6 @@ class RestHandlerSessionBasesTest inherits QUnit::Test {
     #! no code outside the class sees its RestHandler: such a handler serves no REST class, so it opens no session
     hiddenTest(string parents) {
         AbstractHttpRequestHandler handler = makeHiddenHandler(parents);
-        handler.setHandlerSocketView();
         Api api();
         api.setHandler(handler);
         call_object_method(handler, "add", restClass("owner-a", "a", api));
@@ -522,30 +523,16 @@ class RestHandlerSessionBasesTest inherits QUnit::Test {
         assertEq(0, api.closed.size(), "no code of the class has made the connection persistent");
     }
 
-    #! a handler of the host that does not ask for the socket of the request serves the host's class in any case
-    socketTest(string parents, int status) {
-        AbstractHttpRequestHandler handler = handlerProgram(handlerSource(OtherClass, parents, ""),
-            False).callFunction("make_test_handler");
+    #! a handler of the host that asks for the socket of the request itself has the same sessions
+    socketTest(string parents) {
+        AbstractHttpRequestHandler handler = makeHandler(OtherClass, parents, "", False);
+        handler.setHandlerSocketView();
         HttpServer server(<HttpServerOptionInfo>{});
         on_exit server.stop();
         Api api();
-        int port = start(server, handler, api);
-        HTTPClient c = client(port);
+        HTTPClient c = client(start(server, handler, api));
         on_exit c.disconnect();
-        assertEq("h", get(c, "h")[0], "the class of the host answers");
-        c.disconnect();
-        HTTPClient other = client(port);
-        on_exit other.disconnect();
-        if (status == 200) {
-            assertEq("a", get(other, "a")[0], "the class of a sandboxed Program answers");
-            return;
-        }
-        try {
-            other.send(NOTHING, "GET", "/rest/a");
-            fail("the class of a sandboxed Program is refused");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq(status, ex.arg.status_code, "the class of a sandboxed Program is refused");
-        }
+        checkSessions(c, api);
     }
 
     #! a class cannot replace the method that RestHandler gives its check to
@@ -583,7 +570,6 @@ class RestHandlerSessionBasesTest inherits QUnit::Test {
         Queue answers();
         AbstractHttpRequestHandler handler = handlerProgram(EarlySource, False).callFunction("make_early_handler",
             sub (AbstractHttpRequestHandler h) {
-                h.setHandlerSocketView();
                 c = client(listen(server, h));
                 answers.push(get(c, "early"));
             });
@@ -607,7 +593,6 @@ class RestHandlerSessionBasesTest inherits QUnit::Test {
         Queue codes();
         AbstractHttpRequestHandler handler = handlerProgram(EarlySource, False).callFunction("make_early_handler",
             sub (AbstractHttpRequestHandler h) {
-                h.setHandlerSocketView();
                 call_object_method(h, "prepare");
                 api.setHandler(h);
                 cast<RestHandler>(h).addClass(restClass("owner-a", "a", api));

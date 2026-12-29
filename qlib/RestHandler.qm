@@ -572,7 +572,8 @@ Content-Length: 16
 
     @section rh_1_29 RestHandler v1.29
     - a class can inherit another HTTP request handler and a @ref RestHandler::RestHandler "RestHandler" in any order:
-      a persistent session serves the same requests on its thread
+      a persistent session serves the same requests on its thread, and the handler gets the same socket and the same
+      treatment whatever the order of its parent classes
 
     @section rh_1_28 RestHandler v1.28
     - a request whose body is read after the dispatch is validated with its credentials if the REST class gets the
@@ -2814,11 +2815,20 @@ public namespace RestHandler {
             const NotReadyText = "the request was not executed; the handler is not ready";
         }
 
+        #! Returns the objects whose code a handler runs; see getHostedRestObjects()
+        /** Static, with the handler as an argument, for the same reasons as checkSessionOwners()
+
+            @throw RUNTIME-CAST-ERROR the handler does not give access to its RestHandler: it cannot be decided
+        */
+        private:internal static list<object> getHostedObjectsOf(object handler) {
+            return cast<RestHandler>(handler).getHostedRestObjects();
+        }
+
         #! Returns the REST classes and the schema validator of the handler, whose code it runs (qore#7305, qore#9161)
         /** A REST class or a schema validator of a sandboxed Program makes the handler's code get the socket of its
             HTTP/1.x request (see @ref httpserver_handler_socket)
         */
-        private list<object> hostedObjects() {
+        private:internal list<object> getHostedRestObjects() {
             *hash<string, AbstractRestClass> classes = getServedClasses();
             return (classes ? classes.values() : ()) + (validator ? (validator,) : ());
         }
@@ -2834,7 +2844,8 @@ public namespace RestHandler {
                 : HttpServer::AbstractHttpRequestHandler(auth, True) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
             # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
-            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners());
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             self.validator = new NullRestSchemaValidator();
             rest_ready = True;
         }
@@ -2850,7 +2861,8 @@ public namespace RestHandler {
                 : HttpServer::AbstractHttpRequestHandler(auth, True) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
             # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
-            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners());
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             self.validator = validator;
             rest_ready = True;
         }
@@ -2867,7 +2879,8 @@ public namespace RestHandler {
                 : HttpServer::AbstractHttpRequestHandler(auth, True), LoggerWrapper(logger) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
             # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
-            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners());
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             self.validator = new NullRestSchemaValidator(logger);
             rest_ready = True;
         }
@@ -2884,7 +2897,8 @@ public namespace RestHandler {
                 : HttpServer::AbstractHttpRequestHandler(auth, True), LoggerWrapper(logger) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
             # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
-            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners());
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             # the validator logs into the handler's logger in the handler's view of it, as it can be a schema that
             # other code shares or that is published and immutable (runInValidatorView(); qore#6947)
             self.validator = validator;

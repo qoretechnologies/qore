@@ -9159,7 +9159,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # Reset per-request raw HTTP/1.1 tracking on reused RequestHelper (e.g. persistent connections; qore#10277)
         remove request_helper.h1_raw_bytes_sent_before;
         request_helper.h1_raw_body_peer_eof = False;
-        bool hosts_sandboxed = hosts_code && handler && handler.hostsSandboxedCode();
+        # a handler that was set before its constructor had run can host code only since then; it never ends
+        bool hosts_sandboxed = handler && (hosts_code || handler.hostsCode()) && handler.hostsSandboxedCode();
         if (!handler_socket_view && handler && !is_multiplexed) {
             handler_socket_view = SandboxManager::isFromRestrictedProgram(handler)
                 || hosts_sandboxed

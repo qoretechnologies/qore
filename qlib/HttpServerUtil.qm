@@ -521,6 +521,7 @@ class MyHandler inherits AbstractHttpRequestHandler {
     @section httputil1_30 HttpServerUtil 1.30
     - @ref HttpServer::AbstractHttpRequestHandler::servesSession() "AbstractHttpRequestHandler::servesSession()" says
       whether a request is served by the code of the owners of a persistent session
+    - the objects whose code a handler runs are known for a handler with several parent classes in any order
 
     @section httputil1_29 HttpServerUtil 1.29
     - the arguments of a request that is filtered (see @ref httpserverutil_request_credentials) take values of any
@@ -9730,6 +9731,8 @@ public class AbstractHttpRequestHandler {
         bool host_code = False;
         #! the checks given to setHostsCode(), which are only added to; a copy of the handler has them, too
         list<code> session_checks = ();
+        #! the calls given to setHostsCode() that return the objects whose code the handler runs; as session_checks
+        list<code> hosted_object_lists = ();
         #! set by setHandlerSocketView(): the handler's code gets the socket of its HTTP/1.x request (qore#7305)
         bool handler_socket_view = False;
         #! whether the class of the handler overrides authenticateRequest() or preprocessRequest(); -1 until it is
@@ -9896,7 +9899,7 @@ public class AbstractHttpRequestHandler {
             if (!host_code) {
                 return False;
             }
-            foreach object obj in (hostedObjects()) {
+            foreach object obj in (getAllHostedObjects()) {
                 if (SandboxManager::isFromRestrictedProgram(obj)) {
                     return True;
                 }
@@ -9925,13 +9928,19 @@ public class AbstractHttpRequestHandler {
         session (see isSessionCode()); returns @ref True if the owners of the code that serves the request are exactly
         those of the key.  It gets the handler as an argument, as a copy of the handler has the same checks: it must
         not be bound to one handler
+        @param hosted_objects called with the handler; returns a list of objects whose code the handler runs, in
+        addition to those that hostedObjects() returns.  As \a session_check, it belongs to the handler object, must not
+        be bound to one handler, and cannot be removed
 
         @since
         - HttpServerUtil 1.6
-        - HttpServerUtil 1.30 added the \a session_check argument
+        - HttpServerUtil 1.30 added the \a session_check and \a hosted_objects arguments
     */
-    final private setHostsCode(*code session_check) {
+    final private setHostsCode(*code session_check, *code hosted_objects) {
         host_code = True;
+        if (hosted_objects) {
+            hosted_object_lists += hosted_objects;
+        }
         if (session_check) {
             session_checks += session_check;
         }
@@ -9945,6 +9954,15 @@ public class AbstractHttpRequestHandler {
     */
     private list<object> hostedObjects() {
         return ();
+    }
+
+    #! Returns the objects of hostedObjects() and those of the calls given to setHostsCode()
+    private:internal list<object> getAllHostedObjects() {
+        list<object> rv = hostedObjects();
+        foreach code objects in (hosted_object_lists) {
+            rv += objects(self);
+        }
+        return rv;
     }
 
     #! Returns @ref True "True" if this handler wants to receive streaming requests without waiting for the full
@@ -12300,7 +12318,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             if (!hostsCode()) {
                 return False;
             }
-            foreach object obj in (hostedObjects()) {
+            foreach object obj in (getAllHostedObjects()) {
                 if (SandboxManager::isFromRestrictedProgram(obj)) {
                     return True;
                 }
