@@ -14,6 +14,7 @@ const Opts = {
     "dox":        "d,dox",
     "define":     "D,define=s@",
     "dot_batch":  "B,dot-batch-size=s",
+    "doxyfile":   "F,doxyfile=s",
     "extra_pfx":  "X,extra-prefix=s",
     "extra":      "E,extra-files=s@",
     "help":       "h,help",
@@ -40,6 +41,8 @@ class qdx {
         *string psname;
         string build;
         string qorever;
+        #! with "post" and "doxyfile": the type names that are not linked
+        list<string> ambiguous = ();
 
         const DefaultExtraPrefix = "../doxygen/";
         # Doxygen 1.17+ DOT_BATCH_SIZE accepts 1..1000 (config.xml minval="1", maxval="1000", default 50)
@@ -77,6 +80,9 @@ class qdx {
         }
 
         if (o.post) {
+            if (o.doxyfile) {
+                ambiguous = get_doxygen_ambiguous_types(readTagFiles(File::readTextFile(o.doxyfile)));
+            }
             map postProcess($1), ARGV;
             return;
         }
@@ -117,6 +123,9 @@ class qdx {
   -D,--define=ARG     define symbol for conditional parsing (repeatable)
   -E,--extra-files=ARG
                       with -M: extra file for {extra_files} (repeatable)
+  -F,--doxyfile=ARG   with -p: the doxyfile of the files; the names of types that
+                      more than one namespace in its tag files has are not
+                      linked in signatures
   -X,--extra-prefix=ARG
                       with -M: prefix for -E extra files (default: ../doxygen/)
   -M,--module-dx=ARG  prepare doxyfile module template; ARG=<src>:<trg>
@@ -250,19 +259,30 @@ class qdx {
         }
     }
 
+    #! Returns the texts of the tag files of a doxyfile
+    /** @param config the text of the doxyfile; relative paths in it are relative to the current directory, as for doxygen
+    */
+    private list<string> readTagFiles(string config) {
+        list<string> rv();
+        foreach string tag in (get_doxygen_config_list(config, "TAGFILES")) {
+            # remove the location of the HTML documentation
+            tag =~ s/=[^=]*$//;
+            # doxygen warns about missing tag files
+            if (is_file(tag)) {
+                rv += File::readTextFile(tag);
+            }
+        }
+        return rv;
+    }
+
     #! Adds the namespaces in the tag files of a doxyfile to its input files generated from Qore code
     /** @param fn the doxyfile; relative paths in it are relative to the current directory, as for doxygen
     */
     private useNamespaces(string fn) {
         string config = File::readTextFile(fn);
         hash<string, bool> namespaces();
-        foreach string tag in (get_doxygen_config_list(config, "TAGFILES")) {
-            # remove the location of the HTML documentation
-            tag =~ s/=[^=]*$//;
-            # doxygen warns about missing tag files
-            if (is_file(tag)) {
-                map namespaces{$1} = True, get_doxygen_tag_namespaces(File::readTextFile(tag));
-            }
+        foreach string tags in (readTagFiles(config)) {
+            map namespaces{$1} = True, get_doxygen_tag_namespaces(tags);
         }
         list<string> names = sort(keys namespaces);
         foreach string input in (get_doxygen_config_list(config, "INPUT")) {
@@ -348,6 +368,7 @@ class qdx {
             if (!highlightCode(ifn)) {
                 i.setHighlightCode(False);
             }
+            i.setAmbiguousTypes(ambiguous);
             ins = i;
         }
 

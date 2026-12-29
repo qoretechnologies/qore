@@ -1878,6 +1878,8 @@ string html = highlighter.process(File::readTextFile("index.html"));
             *QoreCodeFragmentHighlighter highlighter;
             #! the line separator inserted between the lines of a code fragment when lines are trimmed
             *string trimmedLineSeparator;
+            #! matches links to other modules' types with a name that more than one namespace has
+            *string ambiguousLinks;
         }
 
         /** Creates the object for iterating over the given @ref Qore::InputStream "InputStream"
@@ -1991,6 +1993,20 @@ string html = highlighter.process(File::readTextFile("index.html"));
             highlightCode = enable;
         }
 
+        #! Sets the names of types whose links to the documentation of other modules are removed from signatures
+        /** @param names the names of the types without their namespaces, as returned by
+            @ref Qdx::get_doxygen_ambiguous_types() "get_doxygen_ambiguous_types()"; an empty list to keep all links
+
+            @since Qdx 1.2
+        */
+        setAmbiguousTypes(list<string> names) {
+            # the text of a link is the name as it is in the source: a name with its namespace is not ambiguous
+            ambiguousLinks = names
+                ? "<a class=\"elRef\" [^>]*>(" + (map regex_subst($1, "[^A-Za-z0-9_]", "", RE_Global), names).join("|")
+                    + ")</a>"
+                : NOTHING;
+        }
+
         #! Removes links from type and parameter names in signatures to other symbols with the same name
         /** Doxygen links any word in a signature that is the name of a documented symbol, so that the types \c int and
             \c hash link to the conversion functions with these names.  The link of the name declared by the signature is
@@ -2002,8 +2018,13 @@ string html = highlighter.process(File::readTextFile("index.html"));
             }
             # the names of builtin types, except where a symbol with the name is declared
             line =~ s/<td class="mem(?:Templ)?ItemRight"[^>]*><a [^>]*>(*SKIP)(*FAIL)|<a class="el(?:Ref)?" [^>]*>((?:soft)?(?:int|float|number|bool|string|date|list|binary|hash|object|code|reference|nothing|null|data|any|auto|timeout))<\/a>(?! \()/$1/g;
-            # parameter names
-            line =~ s/<a class="el(?:Ref)?" [^>]*href="[^"#]*(?:group__|namespace)[^"#]*#[^"]*"[^>]*>([a-z_][A-Za-z0-9_]*)<\/a>(?=[,)]| =)/$1/g;
+            # parameter names: a name after a type; a name in a list of types or in a default value follows a bracket, a
+            # comma or an operator and keeps its link
+            line =~ s/(?:(?<=[A-Za-z0-9_>;] )|(?<=&#160;))<a class="el(?:Ref)?" [^>]*href="[^"#]*(?:group__|namespace)[^"#]*#[^"]*"[^>]*>([a-z_][A-Za-z0-9_]*)<\/a>(?=[,)]| =)/$1/g;
+            # doxygen links a name that is in several namespaces to one of them, which can be another one than Qore's
+            if (ambiguousLinks) {
+                line = regex_subst(line, ambiguousLinks, "$1", RE_Global);
+            }
             return line;
         }
 
@@ -2234,6 +2255,52 @@ list<string> namespaces = get_doxygen_tag_namespaces(File::readTextFile("logger_
             }
         }
         return sort(keys namespaces);
+    }
+
+    #! Returns the names of the classes, hashdecls and enums that more than one namespace in doxygen tag files has
+    /** Doxygen links such a name, given without its namespace, to a type that it selects itself, while %Qore selects the
+        one in the namespace closest to the root namespace, and with the same distance the one that was loaded first.
+
+        @param tags the texts of the tag files
+
+        @return the sorted names without their namespaces; a type in more than one tag file counts once
+
+        @par Example:
+        @code
+list<string> names = get_doxygen_ambiguous_types((File::readTextFile("a.tag"), File::readTextFile("b.tag")));
+        @endcode
+
+        @since Qdx 1.2
+    */
+    public list<string> sub get_doxygen_ambiguous_types(list<string> tags) {
+        # the namespaces of each name
+        hash<string, hash<string, bool>> names();
+        foreach string text in (tags) {
+            hash<string, bool> namespaces = map {$1: True}, get_doxygen_tag_namespaces(text);
+            *string kind;
+            *string compound;
+            *string member_kind;
+            foreach string line in (text.split("\n")) {
+                if (*list<*string> m = (line =~ x/<compound kind="([a-z]+)"/)) {
+                    kind = m[0];
+                    remove compound;
+                    remove member_kind;
+                } else if (*list<*string> mm = (line =~ x/<member kind="([a-z]+)"/)) {
+                    member_kind = mm[0];
+                } else if (*list<*string> n = (line =~ x/^\s*<name>([^<&]+)<\/name>/)) {
+                    if (!compound) {
+                        compound = n[0];
+                        int pos = compound.rfind("::");
+                        if ((kind == "class" || kind == "struct") && pos > 0 && namespaces{compound.substr(0, pos)}) {
+                            names{compound.substr(pos + 2)}{compound.substr(0, pos)} = True;
+                        }
+                    } else if (kind == "namespace" && (member_kind == "enumeration" || member_kind == "typedef")) {
+                        names{n[0]}{compound} = True;
+                    }
+                }
+            }
+        }
+        return sort(map $1.key, names.pairIterator(), $1.value.size() > 1);
     }
 
     #! Adds namespaces to doxygen input generated from %Qore code so that doxygen resolves names in them

@@ -113,6 +113,7 @@ public class TypeLinksTest inherits QUnit::Test {
         addTestCase("namespaces of a tag file", \testTagNamespaces());
         addTestCase("directives", \testAddNamespaces());
         addTestCase("links in signatures", \testSignatureLinks());
+        addTestCase("names in several namespaces", \testAmbiguousTypes());
         addTestCase("qdx --use-namespaces", \testQdx());
         addTestCase("doxygen", \testDoxygen());
         set_return_value(main());
@@ -149,8 +150,9 @@ public class TypeLinksTest inherits QUnit::Test {
         assertEq(code, add_doxygen_namespaces(code, ()));
     }
 
-    private string post(string line) {
+    private string post(string line, list<string> ambiguous = ()) {
         QorePostProcessingInputStreamLineIterator i(new StringInputStream(line));
+        i.setAmbiguousTypes(ambiguous);
         assertTrue(i.next());
         return i.getValue();
     }
@@ -174,6 +176,24 @@ public class TypeLinksTest inherits QUnit::Test {
             post("<td class=\"memItemLeft\">code&lt; " + func + "int</a>(" + func
             + "hash</a>&lt; auto &gt;)&gt;&#160;</td>"));
 
+        # a lower-case type in a list of types and a constant or function in a default value are not parameter names
+        string limit = "<a class=\"elRef\" href=\"namespace_a.html#a5\">default_limit</a>";
+        string type = "<a class=\"elRef\" href=\"../b/namespace_b.html#a6\">my_type</a>";
+        foreach string line in (
+            "<td class=\"memItemRight\" valign=\"bottom\">" + own + "f</a> (int x = " + limit + ")</td>",
+            "<td class=\"memItemRight\" valign=\"bottom\">" + own + "f</a> (int x = " + limit + ", int y = 1 + "
+                + limit + ")</td>",
+            "<td class=\"paramname\"><em>x</em> = " + limit + ", </td>",
+            "<td class=\"memItemLeft\">code&lt; " + type + "(" + type + ", " + type + ")&gt;&#160;</td>",
+            "<td class=\"paramtype\">hash&lt; string, " + type + " &gt;</td>",
+        ) {
+            assertEq(line, post(line));
+        }
+        # the name of the parameter next to them
+        assertEq("<td class=\"memItemRight\">" + own + "f</a> (" + type + " length = " + limit + ")</td>",
+            post("<td class=\"memItemRight\">" + own + "f</a> (" + type + " " + func + "length</a> = " + limit
+                + ")</td>"));
+
         # declared names are kept
         foreach string line in (
             "<td class=\"memItemRight\" valign=\"bottom\">" + func + "int</a> (string arg)</td>",
@@ -186,6 +206,44 @@ public class TypeLinksTest inherits QUnit::Test {
         ) {
             assertEq(line, post(line));
         }
+    }
+
+    testAmbiguousTypes() {
+        string a = tag("A", "Item") + tag("A", "Only") + tag("A", "Deep");
+        string b = tag("B", "Item") + tag("B::C", "Deep");
+        assertEq(("Deep", "Item"), get_doxygen_ambiguous_types((a, b)));
+        # the namespaces can be in one tag file, and the same type can be in several
+        assertEq(("Deep", "Item"), get_doxygen_ambiguous_types((a + b,)));
+        assertEq((), get_doxygen_ambiguous_types((a, a)));
+        assertEq((), get_doxygen_ambiguous_types(()));
+        # an enum has its name in the namespace; a type in a class is not found without its class
+        assertEq(("Color",), get_doxygen_ambiguous_types((Tags, tag("A", "Color"))));
+        assertEq((), get_doxygen_ambiguous_types((tag("A", "Item") + tag("A::Item", "Part"),
+            tag("B", "Box") + tag("B::Box", "Part"))));
+
+        string item = "<a class=\"elRef\" href=\"../b/class_b_1_1_item.html\">Item</a>";
+        string only = "<a class=\"elRef\" href=\"../a/class_a_1_1_only.html\">Only</a>";
+        string own = "<a class=\"el\" href=\"class_m_1_1_item.html\">Item</a>";
+        string full = "<a class=\"elRef\" href=\"../b/class_b_1_1_item.html\">B::Item</a>";
+        assertEq("<td class=\"paramtype\">hash&lt; Item, " + only + " &gt;</td>",
+            post("<td class=\"paramtype\">hash&lt; " + item + ", " + only + " &gt;</td>", ("Deep", "Item")));
+        foreach string line in (
+            # the module's own type, a name with its namespace, and text
+            "<td class=\"paramtype\">" + own + "</td>",
+            "<td class=\"paramtype\">" + full + "</td>",
+            "<p>see " + item + "</p>",
+        ) {
+            assertEq(line, post(line, ("Deep", "Item")));
+        }
+        # nothing is removed without names
+        assertEq("<td class=\"paramtype\">" + item + "</td>", post("<td class=\"paramtype\">" + item + "</td>"));
+    }
+
+    #! returns the entry of a class in a tag file
+    private string tag(string ns, string name) {
+        return sprintf("  <compound kind=\"class\">\n    <name>%s::%s</name>\n    <filename>%s.html</filename>\n"
+            "    <member kind=\"function\">\n      <name>get</name>\n    </member>\n  </compound>\n", ns, name,
+            tolower("class_" + replace(ns, "::", "_1_1_") + "_1_1_" + name));
     }
 
     private string qdx(string args, string dir) {
@@ -237,6 +295,8 @@ public class TypeLinksTest inherits QUnit::Test {
 
         TmpDir tmp("qdx-type-links-");
         write(tmp.path + DirSep + "lang.tag", Tags);
+        write(tmp.path + DirSep + "a.tag", "<tagfile>\n" + tag("A", "Item") + "</tagfile>\n");
+        write(tmp.path + DirSep + "b.tag", "<tagfile>\n" + tag("B::C", "Item") + "</tagfile>\n");
         write(tmp.path + DirSep + "M.qm", "%modern
 #! the M namespace
 public namespace M {
@@ -244,6 +304,8 @@ public namespace M {
     public hashdecl Opts {
         #! the logger
         *LogInterface logger;
+        #! a type in two namespaces
+        *Item item;
         #! a number
         int count;
         #! more
@@ -251,7 +313,8 @@ public namespace M {
     }
 }
 ");
-        write(tmp.path + DirSep + "Doxyfile", "PROJECT_NAME = M\nINPUT = M.qm.dox.h\nTAGFILES = lang.tag=../lang\n"
+        write(tmp.path + DirSep + "Doxyfile", "PROJECT_NAME = M\nINPUT = M.qm.dox.h\n"
+            "TAGFILES = lang.tag=../lang a.tag=../a b.tag=../b\n"
             "CASE_SENSE_NAMES = NO\nGENERATE_LATEX = NO\nHAVE_DOT = NO\nEXTENSION_MAPPING = h=c++\nQUIET = YES\n");
         qdx("M.qm M.qm.dox.h", tmp.path);
         qdx("--use-namespaces Doxyfile", tmp.path);
@@ -261,11 +324,16 @@ public namespace M {
         # without the clean-up, the type links to the function with its name
         assertRegex("href=\"../lang/group__conv.html#ga1\">int</a>", File::readTextFile(page));
 
-        qdx("--post html", tmp.path);
+        # doxygen selects one of the types with the same name
+        assertRegex("href=\"../[ab]/class_[ab_1c]*item.html\">Item</a>", File::readTextFile(page));
+
+        qdx("--post --doxyfile=Doxyfile html", tmp.path);
         string html = File::readTextFile(page);
         assertRegex("\\*<a class=\"elRef\" href=\"../lang/class_lang_1_1_log_1_1_log_interface.html\">LogInterface</a>",
             html);
         assertRegex("href=\"../lang/struct_lang_1_1_info.html\">Info</a>", html);
         assertNRegex("group__conv", html);
+        assertNRegex(">Item</a>", html);
+        assertRegex("Item", html);
     }
 }
