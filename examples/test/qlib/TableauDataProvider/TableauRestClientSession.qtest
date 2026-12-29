@@ -38,6 +38,8 @@ class SessionPeer inherits AbstractHttpRequestHandler {
         bool refuse_first = False;
         #! each sign-in gives the session of another site
         bool new_sites = False;
+        #! a refused session is only told in the body of an answer with the HTTP status 200
+        bool refuse_in_body = False;
         #! the answers to sign-in requests wait until this is zero
         *Counter hold_sign_in;
         #! counts the sign-in requests that arrived and wait
@@ -105,7 +107,9 @@ class SessionPeer inherits AbstractHttpRequestHandler {
         if (path =~ /serverinfo$/ || accepted) {
             return makeResponse(200, "{\"ok\":true}", {"Content-Type": MimeTypeJson});
         }
-        return makeResponse(401, "{\"error\":{\"code\":\"401002\"}}", {"Content-Type": MimeTypeJson});
+        return refuse_in_body
+            ? makeResponse(200, "{\"refused\":true}", {"Content-Type": MimeTypeJson})
+            : makeResponse(401, "{\"error\":{\"code\":\"401002\"}}", {"Content-Type": MimeTypeJson});
     }
 
     clear() {
@@ -203,6 +207,24 @@ class CountingClientIo inherits TableauRestClientIo {
 
     private waitForSession(date delay) {
         ++waits;
+    }
+}
+
+#! A client that calls the test after it got a session, before it uses the session
+class PausingClient inherits TableauRestClient {
+    public {
+        #! called once
+        *code pause;
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient(opts, True) {
+    }
+
+    private ensureAuthenticated() {
+        TableauRestClient::ensureAuthenticated();
+        if (*code call = remove pause) {
+            call();
+        }
     }
 }
 
@@ -326,6 +348,22 @@ object sub get_client(string cls, hash<auto> opts) {
 auto sub request(object rc, string method, string path) {
     return call_object_method(rc, method, \"GET\", path);
 }
+
+auto sub call(code function) {
+    return function();
+}
+
+auto sub request_in_thread(object rc, string method, string path) {
+    Queue result();
+    background sub () {
+        try {
+            result.push(call_object_method(rc, method, \"GET\", path));
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
+    }();
+    return result.get(20s);
+}
 ";
 
         #! part of the token name: the clients of a process with the same token have one session
@@ -356,11 +394,16 @@ auto sub request(object rc, string method, string path) {
             addTestCase(way + ": threads that wait with one client", \threadsTest(), way);
             addTestCase(way + ": a client that provides its sessions itself", \ownSessionTest(), way);
             addTestCase(way + ": sessions of different sites", \newSiteTest(), way);
+            addTestCase(way + ": a refused session that only the body tells", \bodyTest(), way);
+            addTestCase(way + ": sandboxed code that the host trusts", \trustedSandboxTest(), way);
+            addTestCase(way + ": restricted code in a thread or inside a policy barrier", \restrictedCallTest(), way);
+            addTestCase(way + ": clients of other restricted code", \foreignClientTest(), way);
             addTestCase(way + ": clients of sandboxed code with a class of their own", \sandboxClassTest(), way);
             addTestCase(way + ": clients of the module in sandboxed code", \sandboxClientTest(), way);
             addTestCase(way + ": sandboxed code in one isolation domain", \sandboxDomainTest(), way);
             addTestCase(way + ": sign-ins of sandboxed and other code at the same time", \sandboxWaitTest(), way);
         }
+        addTestCase("a client that sandboxed and other code use at the same time", \mixedUseTest());
         addTestCase("a late refusal of an old session", \lateTest());
         addTestCase("many sessions", \manySessionsTest());
         addTestCase("many sessions of sandboxed code", \manySandboxSessionsTest());
@@ -424,9 +467,17 @@ auto sub request(object rc, string method, string path) {
             + (way == "io" ? "Io" : ""), getOptions());
     }
 
+    #! Returns a sandboxed program that the host trusts, as the one of an interface that has a sandbox for its limits
+    private Program getTrustedSandbox() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        return getSandbox(NOTHING, sm);
+    }
+
     #! Makes a request with the code of a sandboxed program
-    private hash<auto> sandboxRequest(Program sandbox, object rc, string way, string path) {
-        return sandbox.callFunction("request", rc, way == "io" ? "restDoRequest" : "doRequest", path);
+    private hash<auto> sandboxRequest(Program sandbox, object rc, string way, string path,
+            string function = "request") {
+        return sandbox.callFunction(function, rc, way == "io" ? "restDoRequest" : "doRequest", path);
     }
 
     private hash<auto> request(object rc, string way, string method, string path, *hash<auto> body, *hash<auto> hdr) {
@@ -834,6 +885,166 @@ auto sub request(object rc, string method, string path) {
         }
     }
 
+    bodyTest(string way) {
+        hash<auto> opts = {"rest_body_auth_error_check": {"refused": True}};
+        # each repetition is sent to the site of its session, as for the HTTP status 401
+        reset();
+        peer.refuse_in_body = True;
+        peer.new_sites = True;
+        peer.first_session = 3;
+        object rc = getClient(way, opts);
+        assertEq({"ok": True}, request(rc, way, "POST", "orders", {"a": 1}).body, way);
+        assertEq((SignIn, "POST sites/site-1/orders 1", SignIn, "POST sites/site-2/orders 2", SignIn,
+            "POST sites/site-3/orders 3"), peer.getLines(), way + ": requests");
+        assertEq(1, rc.waits, way + ": waits before the second repetition");
+        peer.clear();
+        assertEq({"ok": True}, request(rc, way, "GET", "next").body, way);
+        assertEq(("GET sites/site-3/next 3",), peer.getLines(), way + ": the next request");
+
+        # in the end, the caller gets the last answer
+        reset();
+        peer.refuse_in_body = True;
+        peer.first_session = 100;
+        assertEq({"refused": True}, request(getClient(way, opts), way, "GET", "result").body, way);
+        assertEq(TableauRestClient::MaxSessionRepeats + 1, (map $1, peer.getLines(), $1 == SignIn).size(),
+            way + ": sign-ins");
+
+        # of a request that a redirect answered, only the target is requested again
+        reset({Orders: {"status": 303, "location": "/result"}});
+        peer.refuse_in_body = True;
+        assertEq({"ok": True}, request(getClient(way, opts), way, "POST", "orders", {"a": 1}).body, way);
+        assertEq((SignIn, "POST sites/site-1/orders 1", "GET /result 1", SignIn, "GET /result 2"), peer.getLines(),
+            way + ": a redirect");
+
+        # without the option, such an answer is like any other
+        reset();
+        peer.refuse_in_body = True;
+        assertEq({"refused": True}, request(getClient(way), way, "GET", "result").body, way);
+        assertEq((SignIn, "GET sites/site-1/result 1"), peer.getLines(), way + ": without the option");
+    }
+
+    trustedSandboxTest(string way) {
+        # the host can run code that it trusts in a sandbox, for example for its limits: one sign-in for all of it
+        foreach bool host_first in (True, False) {
+            reset();
+            peer.first_session = 1;
+            list<Program> trusted = (getTrustedSandbox(), getTrustedSandbox());
+            list<object> clients = map getSandboxClient($1, way, False), trusted;
+            object rc = getClient(way);
+            if (host_first) {
+                assertEq({"ok": True}, request(rc, way, "GET", "host").body, way);
+            }
+            foreach int i in (xrange(0, 2)) {
+                assertEq({"ok": True}, sandboxRequest(trusted[i], clients[i], way, "trusted-" + i).body, way);
+                assertEq({"ok": True}, sandboxRequest(trusted[i], rc, way, "given-" + i).body, way);
+            }
+            # also if the host calls the client of such a program
+            assertEq({"ok": True}, request(clients[0], way, "GET", "called").body, way);
+            assertEq({"ok": True}, request(rc, way, "GET", "host").body, way);
+            assertEq(1, (map $1, peer.getLines(), $1 == SignIn).size(),
+                sprintf("%s: one sign-in, the host first: %y", way, host_first));
+            assertEq(host_first ? 7 : 6, (map $1, peer.getLines(), $1 =~ / 1$/).size(), way + ": one session");
+        }
+
+        # a class of such a program belongs to code that the host trusts too
+        reset();
+        peer.first_session = 1;
+        Program trusted = getTrustedSandbox();
+        object own = getSandboxClient(trusted, way, True);
+        assertEq({"ok": True}, sandboxRequest(trusted, own, way, "one").body, way);
+        assertEq({"ok": True}, request(getClient(way), way, "GET", "two").body, way);
+        assertEq(("GET sites/site-77/one 77", "GET sites/site-77/two 77"), peer.getLines(), way + ": a class");
+        assertEq(1, own.sign_ins, way);
+
+        # but code that acts for restricted code is restricted
+        reset();
+        peer.first_session = 1;
+        object rc = getSandboxClient(getSandbox("domain-1"), way, False);
+        assertEq({"ok": True}, sandboxRequest(trusted, rc, way, "one").body, way);
+        assertEq({"ok": True}, sandboxRequest(trusted, getSandboxClient(trusted, way, False), way, "two").body, way);
+        assertEq((SignIn, "GET sites/site-1/one 1", SignIn, "GET sites/site-1/two 2"), peer.getLines(),
+            way + ": a client of restricted code");
+    }
+
+    restrictedCallTest(string way) {
+        # the session of restricted code is for no other code, also if it signs in in another thread or if library code
+        # lends it the network
+        foreach string how in ("thread", "barrier", "thread and barrier") {
+            string label = way + ": " + how;
+            string function = how =~ /thread/ ? "request_in_thread" : "request";
+            reset();
+            peer.first_session = 1;
+            Program sandbox = getSandbox();
+            object rc = getSandboxClient(sandbox, way, False);
+            code call = sub (string path) {
+                assertEq({"ok": True}, sandboxRequest(sandbox, rc, way, path, function).body, label);
+            };
+            if (how =~ /barrier/) {
+                SandboxManager::callWithSystemPolicy(call, "one");
+            } else {
+                call("one");
+            }
+            call("two");
+            assertEq({"ok": True}, request(getClient(way), way, "GET", "three").body, label);
+            assertEq((SignIn, "GET sites/site-1/one 1", "GET sites/site-1/two 1", SignIn,
+                "GET sites/site-1/three 2"), peer.getLines(), label);
+        }
+    }
+
+    foreignClientTest(string way) {
+        # what a class of other restricted code returns is not used by the code of an isolation domain that calls it
+        foreach *string domain in ((NOTHING, "domain-1", "domain-2")) {
+            string label = sprintf("%s: a class of a program with the domain %y", way, domain);
+            reset();
+            peer.first_session = 1;
+            Program other_code = getSandbox(domain);
+            Program user = getSandbox("domain-1");
+            object rc = getSandboxClient(other_code, way, True);
+            assertEq({"ok": True}, sandboxRequest(user, rc, way, "one").body, label);
+            assertEq({"ok": True}, sandboxRequest(user, getSandboxClient(user, way, False), way, "two").body, label);
+            assertEq({"ok": True}, sandboxRequest(other_code, rc, way, "three").body, label);
+            assertEq(("GET sites/site-77/one 77", SignIn, "GET sites/site-1/two 1", "GET sites/site-77/three 77"),
+                peer.getLines(), label);
+            assertEq(1, rc.sign_ins, label);
+        }
+
+        # nor is the session of a client that code outside the domain created, for example with a connection manager of
+        # its own
+        foreach *string domain in ((NOTHING, "domain-1", "domain-2")) {
+            string label = sprintf("%s: a client of a program with the domain %y", way, domain);
+            reset();
+            peer.first_session = 1;
+            Program other_code = getSandbox(domain);
+            Program user = getSandbox("domain-1");
+            object rc = getSandboxClient(other_code, way, False);
+            foreach string path in ("one", "two") {
+                assertEq({"ok": True}, sandboxRequest(user, rc, way, path).body, label);
+            }
+            assertEq({"ok": True}, sandboxRequest(user, getSandboxClient(user, way, False), way, "three").body, label);
+            assertEq({"ok": True}, sandboxRequest(other_code, rc, way, "four").body, label);
+            assertEq((SignIn, "GET sites/site-1/one 1", "GET sites/site-1/two 1")
+                + (domain == "domain-1"
+                    ? ("GET sites/site-1/three 1", "GET sites/site-1/four 1")
+                    : (SignIn, "GET sites/site-1/three 2", SignIn, "GET sites/site-1/four 3")),
+                peer.getLines(), label);
+        }
+
+        # but trusted code creates clients for restricted code: they have the session of that code
+        foreach *string domain in ((NOTHING, "domain-1")) {
+            string label = sprintf("%s: clients of trusted code for a program with the domain %y", way, domain);
+            reset();
+            peer.first_session = 1;
+            Program user = getSandbox(domain);
+            foreach string path in ("one", "two") {
+                object made = user.callFunction("call", object sub () { return getClient(way); });
+                assertEq({"ok": True}, sandboxRequest(user, made, way, path).body, label);
+            }
+            assertEq({"ok": True}, sandboxRequest(user, getSandboxClient(user, way, False), way, "three").body, label);
+            assertEq((SignIn, "GET sites/site-1/one 1", "GET sites/site-1/two 1", "GET sites/site-1/three 1"),
+                peer.getLines(), label);
+        }
+    }
+
     sandboxClassTest(string way) {
         # a session that a class of sandboxed code makes is used only by the clients of its program
         reset();
@@ -1190,6 +1401,32 @@ auto sub request(object rc, string method, string path) {
         sandboxRequest(sandbox, clients.last(), "sync", "two");
         sandboxRequest(sandbox, clients[0], "sync", "two");
         assertEq((2, 1), (clients[0].sign_ins, clients.last().sign_ins), "the sessions of the sandboxed code");
+    }
+
+    mixedUseTest() {
+        # restricted code gets a session with this client, and before it uses it, other code gets another one
+        reset();
+        peer.first_session = 1;
+        PausingClient rc(getOptions());
+        Counter go(1);
+        Queue result();
+        background sub () {
+            go.waitForZero(20s);
+            try {
+                result.push(request(rc, "sync", "GET", "two").body);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        auto other_result;
+        rc.pause = sub () {
+            go.dec();
+            other_result = result.get(20s);
+        };
+        assertEq({"ok": True}, sandboxRequest(getSandbox(), rc, "sync", "one").body);
+        assertEq({"ok": True}, other_result, "the other code");
+        assertEq((SignIn, SignIn, "GET sites/site-1/two 2", "GET sites/site-1/one 1"), peer.getLines(),
+            "each uses the session that it got");
     }
 
     lateTest() {

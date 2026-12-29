@@ -37,8 +37,9 @@ public namespace TableauDataProvider {
       reason.
     - If the answer to the request for the webhook is lost, for example with a timeout, the request is made again, and
       Tableau can have made both webhooks.  Each start uses a new name, so the provider finds the one that it does not
-      use by its name and deletes it: at the start, and if this fails, when it stops.  Until then, each event can arrive
-      twice.
+      use by its name and deletes it: at the start, and once more when it stops.  Until then, each event can arrive
+      twice.  If the start fails, the provider looks only once, at the end of the start: a webhook that Tableau makes
+      later stays.
     - Events are not sent again later: the ones that occur while the provider is stopped are lost.
     - Tableau can send the same event more than once.  Repeated events are left out, except for updates of datasources:
       Tableau does not say if the time in such an event is the one of the update, so two updates can look alike.
@@ -203,14 +204,14 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
             *softlist<auto> webhooks = getNestedValue(response.body ?? {}, "webhooks.webhook");
             foreach hash<auto> webhook in (webhooks) {
                 if (webhook.name == webhook_name && webhook.id != webhook_id) {
-                    rest.restDoRequest("DELETE", WebhookPath + "/" + webhook.id);
+                    checkResponse(rest.restDoRequest("DELETE", WebhookPath + "/" + webhook.id));
                     log(LoggerLevel::INFO, "Deleted the webhook %y for %s events, which is not used", webhook.id,
                         tableau_event_type);
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Cannot check if Tableau has another webhook with the name %y: %s", webhook_name,
-                log_get_masked_exception_summary(ex));
+            log(LoggerLevel::WARN, "Cannot find or delete a webhook with the name %y that is not used: %s",
+                webhook_name, log_get_masked_exception_summary(ex));
         }
     }
 

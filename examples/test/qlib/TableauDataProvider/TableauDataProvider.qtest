@@ -79,6 +79,10 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
         bool leave_out_id;
         #! with @ref True, the list of the webhooks is refused
         bool refuse_list;
+        #! the webhooks that Tableau refuses to delete
+        list<string> keep_webhooks = ();
+        #! with @ref True, this refusal has no error of Tableau in its body
+        bool plain_refusals;
         #! the number of webhooks created
         int webhook_count;
     }
@@ -172,6 +176,16 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
             };
         }
         if (*string id = (hdr.path =~ x/\/webhooks\/([^\/]+)$/)[0]) {
+            if (inlist(id, keep_webhooks)) {
+                if (plain_refusals) {
+                    return <HttpResponseInfo>{"code": 403, "hdr": {"Content-Type": "text/plain"}, "body": "no access"};
+                }
+                return <HttpResponseInfo>{
+                    "code": 403,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"error": {"summary": "Forbidden", "code": "403004"}}),
+                };
+            }
             if (hdr.method != "DELETE" || !remove webhooks{id}) {
                 return <HttpResponseInfo>{
                     "code": 404,
@@ -1247,6 +1261,45 @@ public class TableauDataProviderTest inherits QUnit::Test {
         trigger.stopEvents();
         assertEq(Other, handler.webhooks, "deleted at the stop");
 
+        # a webhook that Tableau does not delete is not logged as deleted, also if the client passes error responses on
+        foreach int variant in (xrange(0, 4)) {
+            bool passthru = (variant & 1) == 1;
+            handler.plain_refusals = (variant & 2) == 2;
+            string label = sprintf("error_passthru: %y, plain refusals: %y", passthru, handler.plain_refusals);
+            TableauRestClient::TableauRestClientIo other_rest(tableau.opts + {"error_passthru": passthru});
+            other_rest.restGet("projects");
+            other_rest.setTimeout(1s);
+            object other_trigger = (new TableauDataProvider::TableauDataProvider(other_rest))
+                .getChildProviderEx("events").getChildProviderEx("datasource-created");
+            MessageAppender appender();
+            Logger log("tableau", LoggerLevel::getLevelInfo());
+            log.addAppender(appender);
+            other_trigger.setLogger(log);
+            other_trigger.registerObserver(observer);
+            handler.lost_answers = 1;
+            string lost = "webhook-" + (handler.webhook_count + 1);
+            handler.keep_webhooks = (lost,);
+            other_trigger.observersReady();
+            assertEq((), (map $1, appender.messages, $1 =~ /Deleted the webhook/), label);
+            assertRegex("^WARN .*Cannot find or delete a webhook with the name .* that is not used: .*"
+                "(HTTP 403|HTTP status 403|Forbidden)", appender.messages.last(), label);
+            # it is deleted when the trigger stops
+            handler.keep_webhooks = ();
+            other_trigger.stopEvents();
+            assertRegex("Deleted the webhook \"" + lost, appender.messages.last(), label);
+            assertEq(Other, handler.webhooks, label);
+
+            # the log also has a list that Tableau refuses
+            handler.lost_answers = 1;
+            handler.refuse_list = True;
+            other_trigger.observersReady();
+            assertRegex("^WARN .*Cannot find or delete a webhook with the name .* that is not used: .*403",
+                appender.messages.last(), label);
+            handler.refuse_list = False;
+            other_trigger.stopEvents();
+            assertEq(Other, handler.webhooks, label);
+        }
+
         # the trigger does not start
         foreach string reason in ("no answer at all", "gateway", "no ID") {
             handler.lost_answers = reason == "no answer at all" ? TableauDataProvider::MaxRetries + 1 : 0;
@@ -1275,7 +1328,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(Other, handler.webhooks);
 
         # nor is one whose first request was not sent
-        foreach string err in (keys TableauDataProvider::TableauWebhookEventDataProviderBase::NotSentErrors) {
+        foreach string err in (("SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR", "TABLEAU-SESSION-TIMEOUT")) {
             UnsentTableauRestClientIo unsent(tableau.opts);
             trigger = (new TableauDataProvider::TableauDataProvider(unsent)).getChildProviderEx("events")
                 .getChildProviderEx("datasource-created");
