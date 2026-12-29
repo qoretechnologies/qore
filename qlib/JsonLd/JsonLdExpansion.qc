@@ -257,15 +257,9 @@ public class JsonLdExpansion {
         # Track keyword aliases for collision detection
         hash<string, string> seen_keywords = {};
 
-        # Check for nested properties and flatten them
+        # The "@nest" of a term definition is only for the compaction: here such a term is a property like any other,
+        # and only a key that expands to "@nest" itself is nested (JSON-LD 1.1 API, 5.1.2, steps 13 and 14)
         hash<auto> input_elem = element;
-        foreach string key in (keys_list) {
-            *hash<JsonLdTermDefinition> key_td = active_context.termDefinitions{key};
-            if (exists key_td && exists key_td.nestValue) {
-                # Skip nest containers - they'll be processed via nesting
-                continue;
-            }
-        }
 
         # Process each key in the element
         foreach string key in (keys_list) {
@@ -450,24 +444,6 @@ public class JsonLdExpansion {
                 mergeExpandedValue(\result."@reverse", expanded_property, expanded_value);
             } else {
                 mergeExpandedValue(\result, expanded_property, expanded_value);
-            }
-        }
-
-        # Handle nested properties (terms with @nest: "containerTerm")
-        foreach string key in (keys_list) {
-            *hash<JsonLdTermDefinition> key_td = active_context.termDefinitions{key};
-            if (exists key_td && exists key_td.nestValue) {
-                # Apply the nest term's property-scoped context if it has one
-                hash<JsonLdActiveContext> nest_ctx = active_context;
-                if (key_td.hasLocalContext) {
-                    nest_ctx = contextProcessor.processContext(active_context,
-                        key_td.localContext, key_td.baseUrl, NOTHING, True);
-                }
-                auto nested_value = input_elem{key};
-                if (nested_value.typeCode() == NT_HASH) {
-                    expandNestContent(\result, nest_ctx, active_property,
-                        nested_value, base_url, frame_expansion, ordered);
-                }
             }
         }
 

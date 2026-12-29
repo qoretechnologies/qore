@@ -10,6 +10,21 @@
 %requires JsonLd
 %exec-class JsonLdExpansionTest
 
+# Counts the calls of the expansion
+class CountingExpansion inherits JsonLdExpansion {
+    public {
+        int calls = 0;
+    }
+
+    constructor(JsonLdContext ctx, hash<JsonLdOptions> opts) : JsonLdExpansion(ctx, opts) {}
+
+    auto expand(hash<JsonLdActiveContext> active_context, *string active_property, auto element, *string base_url,
+            bool frame_expansion = False, bool ordered = False) {
+        ++calls;
+        return JsonLdExpansion::expand(active_context, active_property, element, base_url, frame_expansion, ordered);
+    }
+}
+
 class JsonLdExpansionTest inherits QUnit::Test {
     constructor() : QUnit::Test("JsonLdExpansion test", "1.0") {
         addTestCase("IRI expansion basic test", \iriExpansionBasicTest());
@@ -27,6 +42,8 @@ class JsonLdExpansionTest inherits QUnit::Test {
         addTestCase("expand simple document test", \expandSimpleDocumentTest());
         addTestCase("expand with context test", \expandWithContextTest());
         addTestCase("expand nested properties test", \expandNestedPropertiesTest());
+        addTestCase("a term with @nest is a property like any other", \expandTermWithNestTest());
+        addTestCase("a term with @nest is expanded once at each level", \expandTermWithNestCallsTest());
         addTestCase("expand type test", \expandTypeTest());
         addTestCase("expand id test", \expandIdTest());
         addTestCase("expand graph test", \expandGraphTest());
@@ -279,6 +296,53 @@ class JsonLdExpansionTest inherits QUnit::Test {
         assertEq(1, result.size());
         hash<auto> node = result[0];
         assertEq("Jane", node."http://schema.org/name"[0]."@value");
+    }
+
+    # JSON-LD 1.1 API, 5.1.2: only a key that expands to "@nest" is nested; the "@nest" of a term is for the compaction
+    private expandTermWithNestTest() {
+        hash<auto> ctx = {
+            "ex": "http://example.org/",
+            "labels": "@nest",
+            "main": {"@id": "ex:main", "@nest": "labels"},
+            "scoped": {"@id": "ex:scoped", "@nest": "labels", "@context": {"p": "ex:q"}},
+            "p": "ex:p",
+        };
+        const string Main = "http://example.org/main";
+        const string P = "http://example.org/p";
+        const list<auto> Value = ({"@value": "v"},);
+
+        # the value's members and its ID stay in the value
+        assertEq(({"@id": "http://example.org/s", Main: ({"@id": "http://example.org/x", P: Value},)},),
+            doExpand({"@context": ctx, "@id": "ex:s", "main": {"@id": "ex:x", "p": "v"}}));
+        assertEq(({"@id": "http://example.org/s", Main: ({P: Value},)},),
+            doExpand({"@context": ctx, "@id": "ex:s", "main": {"p": "v"}}));
+        # with a context of its own
+        assertEq(({"@id": "http://example.org/s", "http://example.org/scoped": ({"http://example.org/q": Value},)},),
+            doExpand({"@context": ctx, "@id": "ex:s", "scoped": {"p": "v"}}));
+        # a list, a string and a value object
+        assertEq(({"@id": "http://example.org/s", Main: ({P: Value}, {"@value": "a"}, {"@value": 1})},),
+            doExpand({"@context": ctx, "@id": "ex:s", "main": ({"p": "v"}, "a", {"@value": 1})}));
+        # the same under the nesting key, as a compaction with this context writes it
+        assertEq(({"@id": "http://example.org/s", Main: ({"@id": "http://example.org/x", P: Value},)},),
+            doExpand({"@context": ctx, "@id": "ex:s", "labels": {"main": {"@id": "ex:x", "p": "v"}}}));
+    }
+
+    private int countCalls(int levels) {
+        auto doc = "v";
+        for (int i = 0; i < levels; ++i) {
+            doc = {"main": doc};
+        }
+        JsonLdContext ctx_processor();
+        CountingExpansion expander(ctx_processor, <JsonLdOptions>{});
+        expander.expand(makeCtx(), NOTHING, {
+            "@context": {"labels": "@nest", "main": {"@id": "http://example.org/main", "@nest": "labels"}},
+        } + doc);
+        return expander.calls;
+    }
+
+    private expandTermWithNestCallsTest() {
+        # the document and one value for each level
+        map assertEq($1 + 1, countCalls($1)), (1, 2, 4, 8);
     }
 
     private expandTypeTest() {

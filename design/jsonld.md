@@ -44,6 +44,13 @@ results in expansion, compaction, flattening and RDF conversion simultaneously, 
 predicates now use `hasKey()` and carry a comment saying why. Any new keyword check anywhere in the
 module should be written the same way — grep for `hasKey("@` to see the existing sites.
 
+## `@nest` in a term definition is for compaction only
+
+The Expansion algorithm (JSON-LD 1.1 API, 5.1.2, steps 13 and 14) nests a key only if the key itself expands to
+`@nest`; the word "nest value" of a term definition does not occur in it.  A term defined with `"@nest": "labels"` is
+therefore expanded like any other property.  Only the compaction reads the nest value, to choose where it writes the
+term.  The W3C tests have no object directly under such a term, so `JsonLdExpansion.qtest` checks this.
+
 ## The W3C conformance suite
 
 `examples/test/qlib/JsonLd/JsonLdW3cConformance.qtest` runs the official W3C test manifests from
