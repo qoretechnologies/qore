@@ -113,6 +113,10 @@ module AsyncApi {
       parses as a JSON object or JSON array that does not match the schema is refused (while non-matching JSON scalars
       such as \c 42, \c true, \c null, or empty/whitespace text fall back to raw text)
       (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - self-referential and mutually recursive component schemas (through \c properties, \c items, or
+      \c additionalProperties) are cached before their child schemas are parsed and finalized once all component schemas
+      have been loaded, with cache rollback if loading fails
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @section asyncapi_1_7 AsyncApi v1.7
     - JSON messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -972,7 +976,8 @@ public class MessageObject inherits ObjectBase {
         #! Reference to parent schema for $ref resolution
         AsyncApi3Schema asyncapi;
 
-        #! Cached text-frame handling mode computed once at construction (0 = raw text, 1 = always JSON, 2 = JSON with raw-text fallback)
+        #! Cached text-frame handling mode computed once at construction
+        /** 0 = raw text, 1 = always JSON, 2 = JSON with raw-text fallback */
         *int text_frame_mode;
     }
 
@@ -1545,6 +1550,21 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             required = map {$1.toString(): True}, reqList;
         }
 
+        # Default type to "any" if not specified
+        if (!type) {
+            type = "any";
+        }
+
+        # Register component schemas in the cache before reading child schemas so self-referential and
+        # mutually recursive schemas resolve to this instance; inline child schemas do not consume the name
+        *Priv::SchemaLoadContext load_ctx = Priv::schema_load_ctx;
+        bool in_component_load = load_ctx && load_ctx.owner_id == get_object_unique_hash(asyncapi);
+        if (in_component_load && exists load_ctx.pending_component_name) {
+            string comp_name = remove load_ctx.pending_component_name;
+            (load_ctx.register_schema)(comp_name, self);
+            push load_ctx.cached_names, comp_name;
+        }
+
         # Parse items for arrays
         if (oh.hasKey("items")) {
             if (oh.items.typeCode() == NT_HASH) {
@@ -1634,11 +1654,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        # Default type to "any" if not specified
-        if (!type) {
-            type = "any";
+        # Defer checksPartsAgain() while component schemas are still being loaded so it never inspects a
+        # half-read referenced schema
+        if (in_component_load) {
+            push load_ctx.finalizers, sub () {
+                checks_parts_again = checksPartsAgain();
+            };
+        } else {
+            checks_parts_again = checksPartsAgain();
         }
-        checks_parts_again = checksPartsAgain();
     }
 
     #! Runs check() for a value that is not a part of another value and returns the normalized value
@@ -1820,7 +1844,24 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle object type
         if (type == "object" && value.typeCode() == NT_HASH) {
+            bool prev_wrap = boolean(Priv::in_array_wrap);
+            Priv::in_array_wrap = False;
+            on_exit Priv::in_array_wrap = prev_wrap;
             checkObjectValue(serialize, request, channel, operation, pname, \value);
+            return;
+        }
+
+        # Handle array type: allow single-level scalar-to-list promotion as in RestSchemaValidator, but never
+        # re-promote the same non-list value (which would recurse indefinitely on a self-referencing array schema)
+        if (type == "array") {
+            if (!exists value || (value.typeCode() != NT_LIST && Priv::in_array_wrap)) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y has invalid type %y (should be \"array\")",
+                    pname, value.type());
+            }
+            bool prev_wrap = boolean(Priv::in_array_wrap);
+            Priv::in_array_wrap = value.typeCode() != NT_LIST;
+            on_exit Priv::in_array_wrap = prev_wrap;
+            SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
             return;
         }
 
@@ -2078,13 +2119,30 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             # Parse schemas
             if (comp.hasKey("schemas") && comp.schemas.typeCode() == NT_HASH) {
                 source_definition_hash = comp.schemas;
+                *Priv::SchemaLoadContext prev_ctx = Priv::schema_load_ctx;
+                Priv::SchemaLoadContext ctx(get_object_unique_hash(self),
+                    sub (string sname, SchemaObject sobj) {
+                        schema_cache{sname} = sobj;
+                    });
+                Priv::schema_load_ctx = ctx;
+                on_exit {
+                    Priv::schema_load_ctx = prev_ctx;
+                    delete ctx.finalizers;
+                    delete ctx.register_schema;
+                    delete source_definition_hash;
+                }
+                on_error {
+                    delete schema_cache;
+                    delete components.schemas;
+                }
                 foreach hash<auto> item in (comp.schemas.pairIterator()) {
                     if (item.value.typeCode() == NT_HASH) {
-                        components.schemas{item.key} = new SchemaObject(item.key, item.value, self);
-                        schema_cache{item.key} = components.schemas{item.key};
+                        components.schemas{item.key} = loadComponentSchema(item.key, item.value, ctx);
                     }
                 }
-                delete source_definition_hash;
+                foreach code<nothing()> fin in (ctx.finalizers) {
+                    fin();
+                }
             }
 
             # Parse messages
@@ -2169,6 +2227,50 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         return result;
     }
 
+    #! Loads a component schema once, rolling back any schemas cached during a failed load
+    private SchemaObject loadComponentSchema(string schemaName, hash<auto> def, Priv::SchemaLoadContext ctx) {
+        if (schema_cache{schemaName}) {
+            return schema_cache{schemaName};
+        }
+        int cache_mark = ctx.cached_names.size();
+        int fin_mark = ctx.finalizers.size();
+        *string prev_pending = ctx.pending_component_name;
+        ctx.pending_component_name = schemaName;
+        on_exit {
+            ctx.pending_component_name = prev_pending;
+        }
+        on_error {
+            while (ctx.cached_names.size() > cache_mark) {
+                string cname = pop ctx.cached_names;
+                remove schema_cache{cname};
+            }
+            if (ctx.finalizers.size() > fin_mark) {
+                splice ctx.finalizers, fin_mark;
+            }
+        }
+        return new SchemaObject(schemaName, def, self);
+    }
+
+    #! Loads a component schema in a fresh load context when none is active for this schema
+    private SchemaObject loadComponentSchemaWithContext(string schemaName, hash<auto> def) {
+        *Priv::SchemaLoadContext prev_ctx = Priv::schema_load_ctx;
+        Priv::SchemaLoadContext ctx(get_object_unique_hash(self),
+            sub (string sname, SchemaObject sobj) {
+                schema_cache{sname} = sobj;
+            });
+        Priv::schema_load_ctx = ctx;
+        on_exit {
+            Priv::schema_load_ctx = prev_ctx;
+            delete ctx.finalizers;
+            delete ctx.register_schema;
+        }
+        SchemaObject rv = loadComponentSchema(schemaName, def, ctx);
+        foreach code<nothing()> fin in (ctx.finalizers) {
+            fin();
+        }
+        return rv;
+    }
+
     #! Resolves a schema reference
     *SchemaObject resolveSchemaRef(string ref) {
         # Handle local references like "#/components/schemas/MySchema"
@@ -2178,10 +2280,12 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                 return schema_cache{schemaName};
             }
             # Check if we have the source definition
-            if (source_definition_hash{schemaName}) {
-                SchemaObject schema = new SchemaObject(schemaName, source_definition_hash{schemaName}, self);
-                schema_cache{schemaName} = schema;
-                return schema;
+            if (source_definition_hash{schemaName} && source_definition_hash{schemaName}.typeCode() == NT_HASH) {
+                *Priv::SchemaLoadContext ctx = Priv::schema_load_ctx;
+                if (ctx && ctx.owner_id == get_object_unique_hash(self)) {
+                    return loadComponentSchema(schemaName, source_definition_hash{schemaName}, ctx);
+                }
+                return loadComponentSchemaWithContext(schemaName, source_definition_hash{schemaName});
             }
         }
         return NOTHING;
@@ -4151,6 +4255,37 @@ public class AsyncApiSchemaGenerator {
 
 # private namespace for internal definitions
 namespace Priv {
+#! State tracked on the current thread while an AsyncApi3Schema is loading its component schemas
+class SchemaLoadContext {
+    public {
+        #! Unique identity of the AsyncApi3Schema currently loading its component schemas
+        string owner_id;
+
+        #! Component schema name to be registered by the next top-level SchemaObject constructor
+        *string pending_component_name;
+
+        #! Component schema names added to schema_cache during this load (for rollback on error)
+        list<string> cached_names = ();
+
+        #! Post-load callbacks that finalize derived fields once all component schemas are populated
+        list<code<nothing()>> finalizers = ();
+
+        #! Callback inserting a schema into the owning AsyncApi3Schema's schema_cache
+        *code<nothing(string, AsyncApi::SchemaObject)> register_schema;
+    }
+
+    constructor(string owner_id, code<nothing(string, AsyncApi::SchemaObject)> register_schema) {
+        self.owner_id = owner_id;
+        self.register_schema = register_schema;
+    }
+}
+
+#! Active component schema load context for the current thread
+thread_local *SchemaLoadContext schema_load_ctx;
+
+#! True while checking the element of a non-list value promoted to a one-element array
+thread_local *bool in_array_wrap;
+
 #! The access to the count of the checks of a value, for the code of this module only (see get_check_access())
 our *ValueCheckAccess shared_check_access;
 

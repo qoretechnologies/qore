@@ -1,0 +1,740 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+%requires AsyncApiDataProvider
+%requires DataProvider
+%requires json
+%requires yaml
+
+%exec-class AsyncApiRecursiveSchemaTest
+
+#! Subclass exposing schema_cache state when an incremental component load fails mid-way
+class RollbackProbeSchema inherits AsyncApi::AsyncApi3Schema {
+    constructor(string src, hash<auto> oh) : AsyncApi3Schema(src, oh) {
+    }
+
+    hash<string, bool> probeFailedMutualLoad(hash<auto> failing_schemas) {
+        source_definition_hash = failing_schemas;
+        bool threw = False;
+        try {
+            resolveSchemaRef("#/components/schemas/BrokenA");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+        }
+        delete source_definition_hash;
+        return {
+            "threw": threw,
+            "has_broken_a": schema_cache.hasKey("BrokenA"),
+            "has_peer_b": schema_cache.hasKey("PeerB"),
+            "has_good_base": schema_cache.hasKey("GoodBase"),
+        };
+    }
+
+    bool hasCachedSchema(string name) {
+        return schema_cache.hasKey(name);
+    }
+}
+
+class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
+    constructor() : Test("AsyncApiRecursiveSchemaTest", "1.0", \ARGV) {
+        addTestCase("self-referencing object property (next)", \linkedListTest());
+        addTestCase("self-referencing array items (tree and nested list)", \listRecursionTest());
+        addTestCase("self-referencing additionalProperties", \additionalPropertiesTest());
+        addTestCase("mutually recursive schemas (A <-> B)", \mutualRecursionTest());
+        addTestCase("generator round-trip with recursive schemas", \generatorTest());
+        addTestCase("data provider types for recursive schemas", \dataTypeTest());
+        addTestCase("mid-load failure leaves no half-read schema in cache", \midLoadFailureTest());
+        set_return_value(main());
+    }
+
+    private static string makeDoc(hash<auto> schemas, hash<auto> payload_schema, string action = "receive",
+            *string extra_action) {
+        hash<auto> ops = {
+            "opMain": {
+                "action": action,
+                "channel": {"$ref": "#/channels/main"},
+                "messages": ({"$ref": "#/channels/main/messages/msg"},),
+            },
+        };
+        if (extra_action) {
+            ops.opAlt = {
+                "action": extra_action,
+                "channel": {"$ref": "#/channels/main"},
+                "messages": ({"$ref": "#/channels/main/messages/msg"},),
+            };
+        }
+        return make_json({
+            "asyncapi": "3.0.0",
+            "defaultContentType": "application/json",
+            "info": {"title": "Recursive Schema Test", "version": "1.0.0"},
+            "channels": {
+                "main": {
+                    "address": "/main",
+                    "messages": {
+                        "msg": {
+                            "name": "msg",
+                            "payload": payload_schema,
+                        },
+                    },
+                },
+            },
+            "operations": ops,
+            "components": {
+                "schemas": schemas,
+            },
+        });
+    }
+
+    private linkedListTest() {
+        string doc = makeDoc({
+            "Node": {
+                "type": "object",
+                "required": ("value",),
+                "properties": {
+                    "value": {"type": "string"},
+                    "next": {"$ref": "#/components/schemas/Node"},
+                },
+            },
+        }, {"$ref": "#/components/schemas/Node"});
+
+        AsyncApi::AsyncApi3Schema api = AsyncApi::AsyncApi3Loader::fromString(doc, True);
+        AsyncApi::SchemaObject node = api.components.schemas.Node;
+        assertEq(get_object_unique_hash(node), get_object_unique_hash(node.properties.next));
+
+        # Valid 1-level and 4-level linked lists
+        auto v1 = {"value": "head"};
+        api.validateIncomingMessage("main", \v1, {});
+
+        auto v4 = {
+            "value": "n0",
+            "next": {
+                "value": "n1",
+                "next": {
+                    "value": "n2",
+                    "next": {
+                        "value": "n3",
+                    },
+                },
+            },
+        };
+        api.validateIncomingMessage("main", \v4, {});
+
+        # Raw text-frame validation works on the cached text_frame_mode
+        string raw_ok = make_json(v4);
+        api.validateServerIncomingMessage("main", \raw_ok, {}, NOTHING, True);
+
+        # Refused at level 0
+        auto bad0 = {"value": 123};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.value", sub () {
+            api.validateIncomingMessage("main", \bad0, {});
+        });
+
+        # Refused at level 1 (missing required field)
+        auto bad1 = {"value": "n0", "next": {}};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.next.*value", sub () {
+            api.validateIncomingMessage("main", \bad1, {});
+        });
+
+        # Refused at level 2 (wrong value type)
+        auto bad2 = {
+            "value": "n0",
+            "next": {
+                "value": "n1",
+                "next": {"value": 999},
+            },
+        };
+        assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.next\\.next\\.value", sub () {
+            api.validateIncomingMessage("main", \bad2, {});
+        });
+
+        # Refused at level 2 (non-object next)
+        auto bad2_type = {
+            "value": "n0",
+            "next": {
+                "value": "n1",
+                "next": "not-an-object",
+            },
+        };
+        assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.next\\.next", sub () {
+            api.validateIncomingMessage("main", \bad2_type, {});
+        });
+    }
+
+    private listRecursionTest() {
+        # Tree via array items
+        string tree_doc = makeDoc({
+            "TreeNode": {
+                "type": "object",
+                "required": ("label",),
+                "properties": {
+                    "label": {"type": "string"},
+                    "children": {
+                        "type": "array",
+                        "items": {"$ref": "#/components/schemas/TreeNode"},
+                    },
+                },
+            },
+        }, {"$ref": "#/components/schemas/TreeNode"});
+
+        AsyncApi::AsyncApi3Schema tree_api = AsyncApi::AsyncApi3Loader::fromString(tree_doc, True);
+        AsyncApi::SchemaObject tn = tree_api.components.schemas.TreeNode;
+        assertEq(get_object_unique_hash(tn), get_object_unique_hash(tn.properties.children.items));
+
+        auto valid_tree = {
+            "label": "root",
+            "children": (
+                {"label": "left", "children": ()},
+                {
+                    "label": "right",
+                    "children": (
+                        {"label": "grandchild", "children": ({"label": "leaf"},)},
+                    ),
+                },
+            ),
+        };
+        tree_api.validateIncomingMessage("main", \valid_tree, {});
+
+        # Wrong type at deep nested array element
+        auto bad_tree = {
+            "label": "root",
+            "children": (
+                {"label": "left"},
+                {
+                    "label": "right",
+                    "children": (
+                        {"label": "grandchild", "children": ({"label": 42},)},
+                    ),
+                },
+            ),
+        };
+        assertThrows("SCHEMA-VALIDATION-ERROR", "label", sub () {
+            tree_api.validateIncomingMessage("main", \bad_tree, {});
+        });
+
+        # Missing required property at second level
+        auto missing_label = {
+            "label": "root",
+            "children": (
+                {"label": "ok"},
+                {"children": ()},
+            ),
+        };
+        assertThrows("SCHEMA-VALIDATION-ERROR", "missing required property \"label\"", sub () {
+            tree_api.validateIncomingMessage("main", \missing_label, {});
+        });
+
+        # Direct self-referencing array
+        string list_doc = makeDoc({
+            "NestedList": {
+                "type": "array",
+                "items": {"$ref": "#/components/schemas/NestedList"},
+            },
+        }, {"$ref": "#/components/schemas/NestedList"});
+
+        AsyncApi::AsyncApi3Schema list_api = AsyncApi::AsyncApi3Loader::fromString(list_doc, True);
+        AsyncApi::SchemaObject nl = list_api.components.schemas.NestedList;
+        assertEq(get_object_unique_hash(nl), get_object_unique_hash(nl.items));
+
+        auto valid_nested = ((), ((), ((),)));
+        list_api.validateIncomingMessage("main", \valid_nested, {});
+
+        auto bad_nested = ((), ((), ("oops",)));
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            list_api.validateIncomingMessage("main", \bad_nested, {});
+        });
+    }
+
+    private additionalPropertiesTest() {
+        string doc = makeDoc({
+            "TreeMap": {
+                "type": "object",
+                "properties": {
+                    "weight": {"type": "integer"},
+                },
+                "additionalProperties": {"$ref": "#/components/schemas/TreeMap"},
+            },
+        }, {"$ref": "#/components/schemas/TreeMap"});
+
+        AsyncApi::AsyncApi3Schema api = AsyncApi::AsyncApi3Loader::fromString(doc, True);
+        AsyncApi::SchemaObject tm = api.components.schemas.TreeMap;
+        assertEq(get_object_unique_hash(tm),
+            get_object_unique_hash(cast<AsyncApi::SchemaObject>(tm.additionalProperties)));
+
+        auto valid = {
+            "weight": 1,
+            "left": {
+                "weight": 2,
+                "deep": {"weight": 3},
+            },
+            "right": {},
+        };
+        api.validateIncomingMessage("main", \valid, {});
+
+        # Invalid known property at level 3
+        auto bad_leaf = {
+            "weight": 1,
+            "left": {
+                "deep": {"weight": "not-an-int"},
+            },
+        };
+        assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.left\\.deep\\.weight", sub () {
+            api.validateIncomingMessage("main", \bad_leaf, {});
+        });
+
+        # Invalid additionalProperty value (not an object) at level 2
+        auto bad_branch = {
+            "left": {
+                "bad": 123,
+            },
+        };
+        assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.left\\.bad", sub () {
+            api.validateIncomingMessage("main", \bad_branch, {});
+        });
+    }
+
+    private mutualRecursionTest() {
+        # NodeA declared before NodeB; NodeB refers back to NodeA directly and via oneOf
+        string doc = makeDoc({
+            "NodeA": {
+                "type": "object",
+                "required": ("tag",),
+                "properties": {
+                    "tag": {"type": "string"},
+                    "b": {"$ref": "#/components/schemas/NodeB"},
+                },
+            },
+            "NodeB": {
+                "type": "object",
+                "required": ("count",),
+                "properties": {
+                    "count": {"type": "integer"},
+                    "a": {"$ref": "#/components/schemas/NodeA"},
+                    "maybeA": {
+                        "oneOf": (
+                            {"$ref": "#/components/schemas/NodeA"},
+                            {"type": "null"},
+                        ),
+                    },
+                },
+            },
+        }, {"$ref": "#/components/schemas/NodeA"});
+
+        AsyncApi::AsyncApi3Schema api = AsyncApi::AsyncApi3Loader::fromString(doc, True);
+        AsyncApi::SchemaObject a = api.components.schemas.NodeA;
+        AsyncApi::SchemaObject b = api.components.schemas.NodeB;
+        # Forward-referenced NodeB is reused, not duplicated
+        assertEq(get_object_unique_hash(b), get_object_unique_hash(a.properties.b));
+        assertEq(get_object_unique_hash(a), get_object_unique_hash(b.properties.a));
+        assertEq(get_object_unique_hash(a), get_object_unique_hash(b.properties.maybeA.oneOf[0]));
+
+        auto valid = {
+            "tag": "a0",
+            "b": {
+                "count": 1,
+                "a": {
+                    "tag": "a1",
+                    "b": {
+                        "count": 2,
+                        "maybeA": {"tag": "a2"},
+                    },
+                },
+            },
+        };
+        api.validateIncomingMessage("main", \valid, {});
+
+        # Wrong value at level 1 (NodeB.count)
+        auto bad_b1 = {
+            "tag": "a0",
+            "b": {"count": "bad"},
+        };
+        assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.b\\.count", sub () {
+            api.validateIncomingMessage("main", \bad_b1, {});
+        });
+
+        # Wrong value at level 2 (NodeA.tag)
+        auto bad_a1 = {
+            "tag": "a0",
+            "b": {
+                "count": 1,
+                "a": {"tag": 77},
+            },
+        };
+        assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.b\\.a\\.tag", sub () {
+            api.validateIncomingMessage("main", \bad_a1, {});
+        });
+
+        # Wrong value at level 3 (NodeB.count)
+        auto bad_b2 = {
+            "tag": "a0",
+            "b": {
+                "count": 1,
+                "a": {
+                    "tag": "a1",
+                    "b": {"count": "deep-bad"},
+                },
+            },
+        };
+        assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.b\\.a\\.b\\.count", sub () {
+            api.validateIncomingMessage("main", \bad_b2, {});
+        });
+
+        # allOf + property mutual recursion combined with oneOf string/object text-frame mode
+        string allof_doc = make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "allOf Mutual Test", "version": "1.0.0"},
+            "channels": {
+                "c": {
+                    "address": "/c",
+                    "messages": {
+                        "m": {
+                            "name": "m",
+                            "payload": {
+                                "oneOf": ({"$ref": "#/components/schemas/Sub"}, {"type": "string"}),
+                            },
+                        },
+                    },
+                },
+            },
+            "operations": {
+                "sendSub": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/c"},
+                    "messages": ({"$ref": "#/channels/c/messages/m"},),
+                },
+            },
+            "components": {
+                "schemas": {
+                    "Sub": {
+                        "allOf": ({"$ref": "#/components/schemas/Base"},),
+                        "type": "object",
+                        "required": ("extra",),
+                        "properties": {"extra": {"type": "string"}},
+                    },
+                    "Base": {
+                        "type": "object",
+                        "required": ("id",),
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "next": {"$ref": "#/components/schemas/Sub"},
+                        },
+                    },
+                },
+            },
+        });
+        AsyncApi::AsyncApi3Schema allof_api = AsyncApi::AsyncApi3Loader::fromString(allof_doc, True);
+        string raw_str = "plain text";
+        allof_api.validateServerIncomingMessage("c", \raw_str, {}, AsyncApi::AsyncApiPerspective::Client, True);
+        string raw_obj = make_json({"id": 1, "extra": "a", "next": {"id": 2, "extra": "b"}});
+        allof_api.validateServerIncomingMessage("c", \raw_obj, {}, AsyncApi::AsyncApiPerspective::Client, True);
+        string raw_bad = make_json({"id": 1, "extra": "a", "next": {"id": "bad", "extra": "b"}});
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            allof_api.validateServerIncomingMessage("c", \raw_bad, {}, AsyncApi::AsyncApiPerspective::Client, True);
+        });
+    }
+
+    private generatorTest() {
+        AsyncApi::AsyncApiSchemaGenerator gen({
+            "title": "Recursive Generated API",
+            "version": "1.0.0",
+        });
+        gen.registerSchema("TreeNode", {
+            "type": "object",
+            "required": ("name",),
+            "properties": {
+                "name": {"type": "string"},
+                "next": {"$ref": "#/components/schemas/TreeNode"},
+                "children": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/TreeNode"},
+                },
+            },
+        });
+
+        string src = "/** @WEBSOCKET /tree\n"
+            "    @ASYNCAPI\n"
+            "    @summary Recursive tree updates\n"
+            "    @publish TreeUpdate\n"
+            "    - root (hash<TreeNode>): tree root\n"
+            "    - extra (*list<hash<TreeNode>>): optional extra roots\n"
+            "    @ENDASYNCAPI\n"
+            "*/\n";
+        list<hash<AsyncApi::ChannelSchemaInfo>> chs = AsyncApi::AsyncApiSchemaTokenizer::parseChannelBlocks(src);
+        assertEq(1, chs.size());
+        gen.addChannel(chs[0]);
+
+        string yaml_str = gen.toYaml();
+        string json_str = gen.toJson();
+
+        foreach string spec in ((yaml_str, json_str)) {
+            AsyncApi::AsyncApi3Schema api = AsyncApi::AsyncApi3Loader::fromString(spec);
+            assertTrue(api.components.schemas.hasKey("TreeNode"));
+            assertEq(get_object_unique_hash(api.components.schemas.TreeNode),
+                get_object_unique_hash(api.components.schemas.TreeNode.properties.next));
+
+            auto ok_msg = {
+                "root": {
+                    "name": "r0",
+                    "next": {"name": "r1"},
+                    "children": ({"name": "c0", "children": ({"name": "c0_0"},)},),
+                },
+            };
+            api.validateIncomingMessage("tree", \ok_msg, {});
+
+            auto bad_msg = {
+                "root": {
+                    "name": "r0",
+                    "next": {"name": 123},
+                },
+            };
+            assertThrows("SCHEMA-VALIDATION-ERROR", "payload\\.root\\.next\\.name", sub () {
+                api.validateIncomingMessage("tree", \bad_msg, {});
+            });
+        }
+    }
+
+    private dataTypeTest() {
+        # Linked list, tree, nested list, additionalProperties, and mutual recursion via DataProvider
+        string doc = make_json({
+            "asyncapi": "3.0.0",
+            "defaultContentType": "application/json",
+            "info": {"title": "Recursive DP Test", "version": "1.0.0"},
+            "channels": {
+                "ch": {
+                    "address": "/ch",
+                    "messages": {
+                        "linked": {"name": "linked", "payload": {"$ref": "#/components/schemas/Node"}},
+                        "tree": {"name": "tree", "payload": {"$ref": "#/components/schemas/Tree"}},
+                        "nestedList": {"name": "nestedList", "payload": {"$ref": "#/components/schemas/NestedList"}},
+                        "treeMap": {"name": "treeMap", "payload": {"$ref": "#/components/schemas/TreeMap"}},
+                        "mutual": {"name": "mutual", "payload": {"$ref": "#/components/schemas/NodeA"}},
+                    },
+                },
+            },
+            "operations": {
+                "sendLinked": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/ch"},
+                    "messages": ({"$ref": "#/channels/ch/messages/linked"},),
+                },
+                "recvTree": {
+                    "action": "receive",
+                    "channel": {"$ref": "#/channels/ch"},
+                    "messages": ({"$ref": "#/channels/ch/messages/tree"},),
+                },
+                "sendNestedList": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/ch"},
+                    "messages": ({"$ref": "#/channels/ch/messages/nestedList"},),
+                },
+                "sendTreeMap": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/ch"},
+                    "messages": ({"$ref": "#/channels/ch/messages/treeMap"},),
+                },
+                "sendMutual": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/ch"},
+                    "messages": ({"$ref": "#/channels/ch/messages/mutual"},),
+                },
+            },
+            "components": {
+                "schemas": {
+                    "Node": {
+                        "type": "object",
+                        "required": ("val",),
+                        "properties": {
+                            "val": {"type": "string"},
+                            "next": {"$ref": "#/components/schemas/Node"},
+                        },
+                    },
+                    "Tree": {
+                        "type": "object",
+                        "required": ("label",),
+                        "properties": {
+                            "label": {"type": "string"},
+                            "children": {
+                                "type": "array",
+                                "items": {"$ref": "#/components/schemas/Tree"},
+                            },
+                        },
+                    },
+                    "NestedList": {
+                        "type": "array",
+                        "items": {"$ref": "#/components/schemas/NestedList"},
+                    },
+                    "TreeMap": {
+                        "type": "object",
+                        "properties": {
+                            "leaf": {"type": "integer"},
+                        },
+                        "additionalProperties": {"$ref": "#/components/schemas/TreeMap"},
+                    },
+                    "NodeA": {
+                        "type": "object",
+                        "required": ("tag",),
+                        "properties": {
+                            "tag": {"type": "string"},
+                            "b": {"$ref": "#/components/schemas/NodeB"},
+                        },
+                    },
+                    "NodeB": {
+                        "type": "object",
+                        "required": ("count",),
+                        "properties": {
+                            "count": {"type": "integer"},
+                            "a": {"$ref": "#/components/schemas/NodeA"},
+                        },
+                    },
+                },
+            },
+        });
+
+        AsyncApi::AsyncApi3Schema api = AsyncApi::AsyncApi3Loader::fromString(doc, True);
+        AsyncApiDataProvider::AsyncApiDataProvider dp(api);
+        AbstractDataProvider ch_dp = dp.getChildProviderEx("ch");
+
+        # 1. Linked list request type & message types
+        AbstractDataProvider linked_op = ch_dp.getChildProviderEx("sendLinked");
+        *AbstractDataProviderType linked_type = linked_op.getRequestType();
+        assertTrue(exists linked_type);
+        *hash<string, AbstractDataField> lfields = linked_type.getFields();
+        assertTrue(lfields.hasKey("val"));
+        assertTrue(lfields.hasKey("next"));
+        # Recursive field is not truncated
+        *hash<string, AbstractDataField> next_fields = lfields.next.getType().getFields();
+        assertTrue(next_fields.hasKey("val"));
+        assertTrue(next_fields.hasKey("next"));
+        assertEq({"val": "a", "next": {"val": "b", "next": {"val": "c"}}},
+            linked_type.acceptsValue({"val": "a", "next": {"val": "b", "next": {"val": "c"}}}));
+        assertThrows("TYPE-VALUE-ERROR", "next.*val", sub () {
+            linked_type.acceptsValue({"val": "a", "next": {"val": 42}});
+        });
+        hash<string, hash<DataProviderMessageInfo>> msg_types = linked_op.getMessageTypes();
+        assertTrue(msg_types.hasKey("linked"));
+        assertTrue(msg_types.linked.type.getFields().next.getType().getFields().hasKey("val"));
+
+        # 2. Tree event type
+        AbstractDataProvider tree_op = ch_dp.getChildProviderEx("recvTree");
+        hash<string, hash<DataProviderMessageInfo>> ev_types = tree_op.getEventTypes();
+        assertTrue(ev_types.hasKey("tree"));
+        AbstractDataProviderType tree_type = ev_types.tree.type;
+        *AbstractDataProviderType elem_type = tree_type.getFields().children.getType().getElementType();
+        assertTrue(exists elem_type);
+        assertTrue(elem_type.getFields().hasKey("label"));
+        assertTrue(elem_type.getFields().hasKey("children"));
+        assertEq({"label": "r", "children": ({"label": "c1", "children": ({"label": "c2"},)},)},
+            tree_type.acceptsValue({"label": "r", "children": ({"label": "c1", "children": ({"label": "c2"},)},)}));
+        assertThrows("TYPE-VALUE-ERROR", "children.*label", sub () {
+            tree_type.acceptsValue({"label": "r", "children": ({"label": 99},)});
+        });
+
+        # 3. Direct self-referencing array
+        AbstractDataProvider nl_op = ch_dp.getChildProviderEx("sendNestedList");
+        *AbstractDataProviderType nl_type = nl_op.getRequestType();
+        assertTrue(exists nl_type);
+        assertEq(((), ((),)), nl_type.acceptsValue(((), ((),))));
+
+        # 4. additionalProperties recursive map
+        AbstractDataProvider tm_op = ch_dp.getChildProviderEx("sendTreeMap");
+        *AbstractDataProviderType tm_type = tm_op.getRequestType();
+        assertTrue(exists tm_type);
+        assertTrue(exists tm_type.getDefaultOtherFieldType());
+        assertEq({"leaf": 1, "sub": {"leaf": 2, "deep": {"leaf": 3}}},
+            tm_type.acceptsValue({"leaf": 1, "sub": {"leaf": 2, "deep": {"leaf": 3}}}));
+        assertThrows("TYPE-VALUE-ERROR", "leaf", sub () {
+            tm_type.acceptsValue({"sub": {"deep": {"leaf": "bad"}}});
+        });
+
+        # 5. Mutual recursion A <-> B
+        AbstractDataProvider mut_op = ch_dp.getChildProviderEx("sendMutual");
+        *AbstractDataProviderType a_type = mut_op.getRequestType();
+        assertTrue(exists a_type);
+        *hash<string, AbstractDataField> b_fields = a_type.getFields().b.getType().getFields();
+        assertTrue(b_fields.hasKey("count"));
+        assertTrue(b_fields.hasKey("a"));
+        assertTrue(b_fields.a.getType().getFields().hasKey("tag"));
+        assertTrue(b_fields.a.getType().getFields().hasKey("b"));
+        assertEq({"tag": "a0", "b": {"count": 1, "a": {"tag": "a1", "b": {"count": 2}}}},
+            a_type.acceptsValue({"tag": "a0", "b": {"count": 1, "a": {"tag": "a1", "b": {"count": 2}}}}));
+        assertThrows("TYPE-VALUE-ERROR", "count", sub () {
+            a_type.acceptsValue({"tag": "a0", "b": {"count": 1, "a": {"tag": "a1", "b": {"count": "bad"}}}});
+        });
+        # getInfo() terminates cleanly on recursive types
+        hash<DataTypeInfo> info = linked_type.getInfo();
+        assertTrue(info.fields.hasKey("val"));
+        assertTrue(info.fields.hasKey("next"));
+    }
+
+    private midLoadFailureTest() {
+        # 1. Self-referential schema failing on an invalid property mid-load
+        string bad_self = makeDoc({
+            "BrokenNode": {
+                "type": "object",
+                "properties": {
+                    "next": {"$ref": "#/components/schemas/BrokenNode"},
+                    "bad": {"type": "string", "minLength": "not-an-int"},
+                },
+            },
+        }, {"$ref": "#/components/schemas/BrokenNode"});
+        assertThrows("INVALID-FIELD-TYPE", sub () {
+            AsyncApi::AsyncApi3Loader::fromString(bad_self, True);
+        });
+
+        # 2. Mutually recursive schemas failing after peer resolved half-read root
+        string bad_mutual = makeDoc({
+            "BrokenA": {
+                "type": "object",
+                "properties": {
+                    "b": {"$ref": "#/components/schemas/PeerB"},
+                    "badRegex": {"type": "string", "pattern": "[unclosed"},
+                },
+            },
+            "PeerB": {
+                "type": "object",
+                "properties": {
+                    "a": {"$ref": "#/components/schemas/BrokenA"},
+                },
+            },
+        }, {"$ref": "#/components/schemas/BrokenA"});
+        assertThrows("REGEX-COMPILATION-ERROR", sub () {
+            AsyncApi::AsyncApi3Loader::fromString(bad_mutual, True);
+        });
+
+        # 3. Direct rollback check: neither BrokenA nor PeerB (which referenced half-read BrokenA) remains in cache
+        string base_doc = makeDoc({
+            "GoodBase": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                },
+            },
+        }, {"$ref": "#/components/schemas/GoodBase"});
+        RollbackProbeSchema probe(base_doc, parse_json(base_doc));
+        assertTrue(probe.hasCachedSchema("GoodBase"));
+        hash<string, bool> res = probe.probeFailedMutualLoad({
+            "BrokenA": {
+                "type": "object",
+                "properties": {
+                    "b": {"$ref": "#/components/schemas/PeerB"},
+                    "bad": {"type": "string", "minLength": "not-an-int"},
+                },
+            },
+            "PeerB": {
+                "type": "object",
+                "properties": {
+                    "a": {"$ref": "#/components/schemas/BrokenA"},
+                },
+            },
+        });
+        assertTrue(res.threw);
+        assertFalse(res.has_broken_a);
+        assertFalse(res.has_peer_b);
+        assertTrue(res.has_good_base);
+    }
+}

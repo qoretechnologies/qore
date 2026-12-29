@@ -329,25 +329,56 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
 
     #! Returns a data provider type from a schema object
     private *AbstractDataProviderType getTypeFromSchema(AsyncApi::SchemaObject schemaObj, *string type_name) {
+        hash<string, AbstractDataProviderType> seen = {};
+        return getTypeFromSchemaIntern(schemaObj, type_name, \seen);
+    }
+
+    #! Recursively builds a data provider type from a schema object, preserving recursive references
+    private *AbstractDataProviderType getTypeFromSchemaIntern(AsyncApi::SchemaObject schemaObj, *string type_name,
+            reference<hash<string, AbstractDataProviderType>> seen) {
+        string key = get_object_unique_hash(schemaObj);
+        if (seen.hasKey(key)) {
+            return seen{key};
+        }
         string type = schemaObj.type ?? "object";
         switch (type) {
             case "object": {
                 HashDataType rv(sprintf("%s: %s", operation_id, type_name ?? "message"));
+                seen{key} = rv;
+                rv.beginBuildingFields();
+                bool built = False;
+                on_exit rv.finishBuildingFields(built);
                 if (schemaObj.properties) {
                     foreach hash<auto> i in (schemaObj.properties.pairIterator()) {
                         bool is_required = schemaObj.required{i.key} ?? False;
-                        AbstractDataProviderType prop_type = getPropertyType(i.key, i.value, is_required);
+                        AbstractDataProviderType prop_type = getPropertyType(i.key, i.value, is_required, \seen);
                         rv.addField(new QoreDataField(i.key, i.value.desc ?? "", prop_type));
                     }
                 }
+                if (schemaObj.additionalProperties.typeCode() == NT_BOOLEAN) {
+                    if (schemaObj.additionalProperties) {
+                        rv.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
+                    } else {
+                        rv.setDefaultOtherFieldType();
+                    }
+                } else if (schemaObj.additionalProperties instanceof AsyncApi::SchemaObject) {
+                    *AbstractDataProviderType other_type = getTypeFromSchemaIntern(
+                        cast<AsyncApi::SchemaObject>(schemaObj.additionalProperties),
+                        type_name ? type_name + " additionalProperties" : "additionalProperties", \seen);
+                    rv.setDefaultOtherFieldType(other_type ?? AbstractDataProviderTypeMap."auto");
+                }
+                built = True;
                 return rv;
             }
             case "array":
                 if (schemaObj.items) {
-                    *AbstractDataProviderType element_type = getTypeFromSchema(schemaObj.items,
-                        type_name ? type_name + " item" : "item");
+                    seen{key} = AbstractDataProviderTypeMap."list";
+                    *AbstractDataProviderType element_type = getTypeFromSchemaIntern(schemaObj.items,
+                        type_name ? type_name + " item" : "item", \seen);
                     if (element_type) {
-                        return new ListDataType(element_type, True);
+                        ListDataType rv(element_type, True);
+                        seen{key} = rv;
+                        return rv;
                     }
                 }
                 return AbstractDataProviderTypeMap."list";
@@ -366,8 +397,9 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     }
 
     #! Returns the type for a property
-    private AbstractDataProviderType getPropertyType(string name, AsyncApi::SchemaObject prop, bool required) {
-        *AbstractDataProviderType type = getTypeFromSchema(prop, name);
+    private AbstractDataProviderType getPropertyType(string name, AsyncApi::SchemaObject prop, bool required,
+            reference<hash<string, AbstractDataProviderType>> seen) {
+        *AbstractDataProviderType type = getTypeFromSchemaIntern(prop, name, \seen);
         if (!type) {
             type = AbstractDataProviderTypeMap."auto";
         }
