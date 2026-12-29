@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+
+%requires json
+
+%exec-class DecimalLimitsTest
+
+#! Numeric limits in a schema keep all digits of a number with a fraction
+class DecimalLimitsTest inherits QUnit::Test {
+    private {
+        #! The limit, the values that are valid, and those that are not
+        const Rows = (
+            ({"maximum": 1234567890.5}, (1234567890.5, 1234567890.25, 1234567890, -1234567890.5),
+                (1234567890.75, 1234567891, 1234567891.5)),
+            ({"minimum": 1234567890.5}, (1234567890.5, 1234567890.75, 1234567891), (1234567890.25, 1234567890)),
+            ({"maximum": -1234567890.5}, (-1234567890.5, -1234567890.75), (-1234567890.25, -1234567890)),
+            ({"minimum": 1234567890.25, "maximum": 1234567890.5}, (1234567890.25, 1234567890.5),
+                (1234567890.125, 1234567890.75)),
+            ({"maximum": 1234567890}, (1234567890, 1234567889.5), (1234567890.4,)),
+            ({"maximum": 0.1}, (0.1, 0.0625), (0.125,)),
+            ({"minimum": 0.1}, (0.1, 0.125), (0.0625,)),
+            # the sum of the floats is 0.30000000000000004, which is also the value that a receiver gets
+            ({"maximum": 0.3}, (0.3, 0.25), (0.1 + 0.2, 0.5)),
+        );
+
+        #! Rows for enumerations; the data type of a schema compares the texts of the values, with 9 digits
+        const EnumRows = (
+            ({"enum": (1.23456789012, 5, 0.5)}, (1.23456789012, 5, 5.0, 0.5), (1.5, 6)),
+        );
+
+        #! Rows for limits that exclude their value (OpenAPI 3.1)
+        const ExclusiveRows = (
+            ({"exclusiveMaximum": 1234567890.5}, (1234567890.25, 1234567890), (1234567890.5, 1234567890.75)),
+            ({"exclusiveMinimum": 1234567890.5}, (1234567890.75, 1234567891), (1234567890.5, 1234567890.25)),
+            ({"exclusiveMaximum": 0.1}, (0.0625,), (0.1, 0.125)),
+            ({"exclusiveMinimum": 0.1}, (0.125,), (0.1, 0.0625)),
+        );
+    }
+
+    constructor() : Test("decimal limits of schemas", "1.0") {
+        addTestCase("schemas", \schemaTest());
+        addTestCase("data types of schemas", \typeTest());
+        addTestCase("constraints of data types", \constraintTest());
+
+        set_return_value(main());
+    }
+
+    #! Returns the document with the schema "a" and the schema, which needs its document for its data type
+    private static list<object> load(string api, hash<auto> schema) {
+        hash<auto> doc = {"info": {"title": "t", "version": "1"}};
+        switch (api) {
+            case "Swagger": {
+                object api_doc = SwaggerLoader::fromString(make_json(doc + {"swagger": "2.0", "paths": {},
+                    "definitions": {"a": schema}}), True);
+                return (api_doc, api_doc.definitions.a);
+            }
+        }
+        object api_doc = OpenApi3Loader::fromString(make_json(doc + {"openapi": "3.1.0", "paths": {},
+            "components": {"schemas": {"a": schema}}}), True);
+        return (api_doc, api_doc.components.schemas.a);
+    }
+
+    #! Checks each value of each row with a module and returns the wrong results
+    /** @param api the module
+        @param rows the rows
+        @param error the error for a value that is not valid
+        @param check gets the schema and the value and throws an exception if the value is not valid
+    */
+    private static list<string> getWrong(string api, list<auto> rows, string error, code check) {
+        list<string> wrong = ();
+        foreach list<auto> row in (rows + (api == "Swagger" ? () : ExclusiveRows)) {
+            list<object> loaded = load(api, {"type": "number"} + row[0]);
+            foreach auto value in (row[1] + row[2]) {
+                string expected = inlist(value, row[1]) ? "ok" : error;
+                string result = "ok";
+                try {
+                    check(loaded[1], value);
+                } catch (hash<ExceptionInfo> ex) {
+                    result = ex.err;
+                }
+                if (result != expected) {
+                    push wrong, sprintf("%s: %y, %s: %s", api, row[0],
+                        value.typeCode() == NT_FLOAT ? value.toStringRoundTrip() : value.toString(), result);
+                }
+            }
+        }
+        return wrong;
+    }
+
+    private schemaTest() {
+        list<string> wrong = ();
+        foreach string api in ("OpenApi3", "Swagger") {
+            foreach bool send in (True, False) {
+                list<string> rows = getWrong(api, Rows + EnumRows, "SCHEMA-VALIDATION-ERROR",
+                    sub (object schema, auto given) {
+                        auto value = given;
+                        schema.check(send, send, "/", "POST", "value", \value);
+                    });
+                wrong += map (send ? "sent, " : "received, ") + $1, rows;
+            }
+        }
+        assertEq((), wrong);
+    }
+
+    private typeTest() {
+        list<string> wrong = ();
+        foreach string api in ("OpenApi3", "Swagger") {
+            wrong += getWrong(api, Rows, "TYPE-VALUE-ERROR", sub (object schema, auto value) {
+                schema.getDataType(True).acceptsValue(value);
+            });
+        }
+        assertEq((), wrong);
+    }
+
+    #! The data type of a schema gets the limits as they are in the schema
+    private constraintTest() {
+        foreach string api in ("OpenApi3", "Swagger") {
+            list<object> loaded = load(api, {"type": "number", "minimum": 1234567890.25,
+                "maximum": 1234567890.5, "multipleOf": 1234567890.125});
+            *hash<DataTypeConstraintInfo> info = loaded[1].getConstraintInfo();
+            assertEq(1234567890.25n, info.minimum, api);
+            assertEq(1234567890.5n, info.maximum, api);
+            assertEq(1234567890.125n, info.multiple_of, api);
+        }
+    }
+}

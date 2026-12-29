@@ -1077,7 +1077,7 @@ public namespace RestSchemaValidator {
         }
 
         private static number decimalBound(auto value) {
-            return value.typeCode() == NT_FLOAT ? number(value.toString()) : number(value);
+            return number(value.typeCode() == NT_FLOAT ? value.toStringRoundTrip() : value);
         }
         public {
             #! Maximum value constraint
@@ -1169,8 +1169,7 @@ public namespace RestSchemaValidator {
                 rv{exclusiveMin ? "exclusive_minimum" : "minimum"} = minimum;
             }
             if (multipleOf) {
-                # a float converted directly to a number carries its binary rounding error
-                rv.multiple_of = number(multipleOf.toString());
+                rv.multiple_of = decimalBound(multipleOf);
             }
             if (exists minLength) {
                 rv.min_length = minLength;
@@ -1701,7 +1700,9 @@ public namespace RestSchemaValidator {
                             name, pl, path, ml, method, exclusiveMinValue);
             }
 
-            if ((enumValues || enumValueList) && !enumValues{value}) {
+            # the keys of the enumeration are the texts of its values, in which a float is rounded
+            number key = number(v.typeCode() == NT_FLOAT ? v.toString() : v);
+            if ((enumValues || enumValueList) && !enumValues{key}) {
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
                         name, pl, path, ml, method, enumValueList ?? keys enumValues);
