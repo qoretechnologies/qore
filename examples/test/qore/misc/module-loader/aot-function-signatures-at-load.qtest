@@ -20,6 +20,15 @@
     module calls the function at parse time and by name at run time with the same results as with the module's
     source, also when the Program declares a class of the same name of its own, and as the default value of a
     parameter of another function of the module (\c withDefault(string s = dflt())).
+
+    The module \c GenSigNs has a class \c Item in each of two namespaces and in each a generic function whose bound
+    and default name \c Item without a path, a function with two variants of different return types whose second
+    variant is generic, and a class whose member default calls the generic function of the other namespace: each
+    signature names the class of its own namespace, from source and compiled.
+
+    A source compiled with qcc beside an object compiled from another file (\c qcc \c -c \c -L) calls a generic
+    function of the object whose bound and default name a class of the function's namespace without a path, and has
+    a class of the same name of its own: the call is compiled against the function's own class.
 */
 class AotFunctionSignaturesAtLoadTest inherits QUnit::Test {
     public {
@@ -60,6 +69,125 @@ public namespace GenSigLoad {
 }
 ";
 
+        #! the module with a class of the same name in two namespaces
+        const NsModuleSource = "%modern
+module GenSigNs {
+    version = \"1.0\";
+    desc = \"function signature namespace test module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace GenSigNsA {
+    public class Item {
+        string name() {
+            return \"a\";
+        }
+    }
+
+    public class ItemImpl inherits Item {
+        string name() {
+            return \"a-impl\";
+        }
+    }
+
+    public string sub pick<T: Item = ItemImpl>(*T v) {
+        return v ? v.name() : \"none-a\";
+    }
+
+    public string sub multi(int i) {
+        return sprintf(\"int %d\", i);
+    }
+
+    public int sub multi<T: Item = ItemImpl>(T v, string s) {
+        return v.name().size() + s.size();
+    }
+
+    public class Holder {
+        public {
+            string m = GenSigNsB::pick(new GenSigNsB::ItemImpl());
+        }
+    }
+}
+
+public namespace GenSigNsB {
+    public class Item {
+        string name() {
+            return \"b\";
+        }
+    }
+
+    public class ItemImpl inherits Item {
+        string name() {
+            return \"b-impl\";
+        }
+    }
+
+    public string sub pick<T: Item = ItemImpl>(*T v) {
+        return v ? v.name() : \"none-b\";
+    }
+}
+";
+
+        #! the importing Program of GenSigNs: direct calls, then calls by name with an object of each namespace
+        const NsChild = "%modern
+%requires GenSigNs
+printf(\"%s\\n\", GenSigNsA::pick(new GenSigNsA::ItemImpl()));
+printf(\"%s\\n\", GenSigNsB::pick(new GenSigNsB::ItemImpl()));
+printf(\"%s\\n\", GenSigNsA::pick());
+printf(\"%s\\n\", GenSigNsB::pick());
+printf(\"%s\\n\", GenSigNsA::multi(1));
+printf(\"%d\\n\", GenSigNsA::multi(new GenSigNsA::ItemImpl(), \"x\"));
+printf(\"%s\\n\", (new GenSigNsA::Holder()).m);
+foreach list<auto> c in ((\"GenSigNsA::pick\", \"GenSigNsA::ItemImpl\"), (\"GenSigNsA::pick\", \"GenSigNsB::ItemImpl\"),
+        (\"GenSigNsB::pick\", \"GenSigNsB::ItemImpl\"), (\"GenSigNsB::pick\", \"GenSigNsA::ItemImpl\"),
+        (\"GenSigNsA::multi\", \"GenSigNsA::ItemImpl\", \"x\"), (\"GenSigNsA::multi\", \"GenSigNsB::ItemImpl\", \"x\")) {
+    try {
+        printf(\"%s(%s): %y\\n\", c[0], c[1], call_function_args(c[0], (create_object(c[1]),) + c[2..]));
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s(%s): %s\\n\", c[0], c[1], ex.err);
+    }
+}
+";
+
+        #! the output of the direct calls of the importing Program of GenSigNs
+        const NsExpectedDirect = "a-impl\nb-impl\nnone-a\nnone-b\nint 1\n7\nb-impl\n";
+
+        #! the file compiled first, whose object the second file is compiled beside
+        const SiblingDefiner = "%modern
+namespace GenSigSibA {
+    class Item {
+        string name() {
+            return \"a\";
+        }
+    }
+
+    class ItemImpl inherits Item {
+        string name() {
+            return \"a-impl\";
+        }
+    }
+
+    string sub pick<T: Item = ItemImpl>(*T v) {
+        return v ? v.name() : \"none-a\";
+    }
+}
+";
+
+        #! the file compiled beside the object of the first one, with a class of the same name of its own
+        const SiblingConsumer = "%modern
+class Item {
+    string name() {
+        return \"mine\";
+    }
+}
+
+string sub describe() {
+    return GenSigSibA::pick(new GenSigSibA::ItemImpl()) + \"/\" + GenSigSibA::pick();
+}
+";
+
         #! the calls of the importing Programs
         const Calls = "printf(\"%s\\n\", GenSigLoad::first(new GenSigLoad::Impl()));
 printf(\"%s\\n\", GenSigLoad::dflt(new GenSigLoad::Impl()));
@@ -89,14 +217,21 @@ printf(\"%s\\n\", GenSigLoad::withDefault());
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         addTestCase("module source", \testSource());
         addTestCase("compiled module", \testCompiled());
+        addTestCase("sibling object", \testSibling());
         set_return_value(main());
     }
 
-    #! writes the module and the importing Programs to \a dir
+    #! writes the modules and the importing Programs to \a dir
     private writeFiles(string dir) {
         File f();
         f.open2(dir + DirSep + "GenSigLoad.qm", O_CREAT | O_WRONLY | O_TRUNC);
         f.write(ModuleSource);
+        f.close();
+        f.open2(dir + DirSep + "GenSigNs.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(NsModuleSource);
+        f.close();
+        f.open2(dir + DirSep + "namespaces.q", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(NsChild);
         f.close();
         foreach hash<auto> i in (Children.pairIterator()) {
             f.open2(dir + DirSep + i.key + ".q", O_CREAT | O_WRONLY | O_TRUNC);
@@ -117,23 +252,71 @@ printf(\"%s\\n\", GenSigLoad::withDefault());
         }
     }
 
+    #! runs the importing Program of GenSigNs with the module in \a dir and returns its output
+    private string runNamespaces(string dir, string label) {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b %s", libqore_dir, libqore_dir, dir, qore_bin,
+            dir + DirSep + "namespaces.q"));
+        assertEq(0, res.rc, sprintf("%s, namespaces: exit status (output: %y)", label, res.out));
+        assertEq(NsExpectedDirect, res.stdout.substr(0, NsExpectedDirect.size()), sprintf("%s, namespaces: direct "
+            "calls", label));
+        assertEq("", res.stderr, sprintf("%s, namespaces: stderr", label));
+        return res.stdout;
+    }
+
+    #! compiles the module \a name in \a dir with qcc and removes its source
+    private compileModule(string dir, string name) {
+        string src = dir + DirSep + name + ".qm";
+        string qmod = dir + DirSep + name + ".qmod";
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
+            "%s --module --strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, dir,
+            TestInterpreter::require_qcc_compiler(), qmod, src));
+        assertTrue(is_file(qmod), sprintf("qcc compiled the module %s: %s", name, out));
+        # the importing Programs must load the compiled module: there is no source to fall back to
+        unlink(src);
+    }
+
     testSource() {
         TmpDir tmp("qore-aot-function-signatures-src-");
         writeFiles(tmp.path);
         checkChildren(tmp.path, "source");
+        runNamespaces(tmp.path, "source");
     }
 
     testCompiled() {
+        string expected_ns;
+        {
+            TmpDir tmp("qore-aot-function-signatures-ns-");
+            writeFiles(tmp.path);
+            expected_ns = runNamespaces(tmp.path, "source for comparison");
+        }
         TmpDir tmp("qore-aot-function-signatures-aot-");
         writeFiles(tmp.path);
-        string src = tmp.path + DirSep + "GenSigLoad.qm";
-        string qmod = tmp.path + DirSep + "GenSigLoad.qmod";
-        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
-            "%s --module --strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, tmp.path,
-            TestInterpreter::require_qcc_compiler(), qmod, src));
-        assertTrue(is_file(qmod), sprintf("qcc compiled the module: %s", out));
-        # the importing Programs must load the compiled module: there is no source to fall back to
-        unlink(src);
+        compileModule(tmp.path, "GenSigLoad");
         checkChildren(tmp.path, "compiled");
+        compileModule(tmp.path, "GenSigNs");
+        assertEq(expected_ns, runNamespaces(tmp.path, "compiled"), "compiled, namespaces: the same as from source");
+    }
+
+    testSibling() {
+        TmpDir tmp("qore-aot-function-signatures-sib-");
+        string definer = tmp.path + DirSep + "definer.q";
+        string consumer = tmp.path + DirSep + "consumer.q";
+        File f();
+        f.open2(definer, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(SiblingDefiner);
+        f.close();
+        f.open2(consumer, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(SiblingConsumer);
+        f.close();
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("%s %s -c --output-dir=%s %s 2>&1", env, qcc, tmp.path, definer));
+        assertTrue(is_file(tmp.path + DirSep + "definer.qo"), sprintf("qcc compiled the definer: %s", out));
+        out = backquote(sprintf("%s %s -c -L %s --output-dir=%s %s 2>&1", env, qcc, tmp.path, tmp.path, consumer));
+        assertTrue(is_file(tmp.path + DirSep + "consumer.qo"), sprintf("sibling: the consumer compiles beside the "
+            "definer's object: %s", out));
+        assertEq(-1, out.find("error"), sprintf("sibling: no error from qcc: %s", out));
     }
 }

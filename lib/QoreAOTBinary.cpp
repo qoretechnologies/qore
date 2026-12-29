@@ -18202,7 +18202,9 @@ bool QoreAOTBinaryDeserializer::resolveTypesAndMembers(std::string& error) {
     if (!rebuildRootIndexes(error, IndexPhase::Functions)) {
         return false;
     }
-    return resolveStaticMembersPhase(error)
+    // the types of the functions, before any expression that can read them is read
+    return resolveLoadedFunctionTypes(error)
+        && resolveStaticMembersPhase(error)
         && resolveMembers(error);
 }
 
@@ -18610,18 +18612,57 @@ bool QoreAOTBinaryDeserializer::finalizePostIndex(std::string& error) {
     return true;
 }
 
+//! the parse sink of the Program that the binary is loaded into, which the loader's resolution raises its errors in
+static ExceptionSink* qore_aot_load_parse_sink(QoreProgram* pgm) {
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    return pp->parseSink ? pp->parseSink : pp->pendingParseSink;
+}
+
+//! appends to \a error the reason that the loader's resolution raised in the Program's parse sink and takes it from
+//! there; a sink that held an exception before the resolution is left as it is (qore#7553)
+static void qore_aot_add_load_parse_error(QoreProgram* pgm, bool sink_clean, std::string& error) {
+    // the sink is read again: an error makes a new pending parse sink in a Program that had none
+    ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
+    if (sink_clean && sink && *sink) {
+        error += ": ";
+        error += qoreAOTExceptionText(*sink);
+    }
+}
+
+//! the error of a plain function of the binary whose signature cannot be resolved
+static void qore_aot_function_signature_error(QoreProgram* pgm, QoreFunction* func, qore_ns_private* ns,
+        bool sink_clean, std::string& error) {
+    std::string path;
+    ns->getPath(path);
+    if (!path.empty()) {
+        path += "::";
+    }
+    error = "the signature of function '" + path + func->getName() + "()' cannot be resolved";
+    qore_aot_add_load_parse_error(pgm, sink_clean, error);
+}
+
+bool QoreAOTBinaryDeserializer::resolveLoadedFunctionTypes(std::string& error) {
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
+    ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
+    bool sink_clean = !sink || !*sink;
+    for (auto& i : loaded_functions) {
+        if (i.first->resolveLoadedTypes(i.second)) {
+            qore_aot_function_signature_error(pgm, i.first, i.second, sink_clean, error);
+            return false;
+        }
+    }
+    return true;
+}
+
 bool QoreAOTBinaryDeserializer::resolveLoadedFunctionSignatures(std::string& error) {
     [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     std::vector<std::pair<QoreFunction*, qore_ns_private*>> functions;
     functions.swap(loaded_functions);
+    ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
+    bool sink_clean = !sink || !*sink;
     for (auto& i : functions) {
         if (i.first->resolveLoadedSignatures(i.second)) {
-            std::string path;
-            i.second->getPath(path);
-            if (!path.empty()) {
-                path += "::";
-            }
-            error = "the signature of function '" + path + i.first->getName() + "()' cannot be resolved";
+            qore_aot_function_signature_error(pgm, i.first, i.second, sink_clean, error);
             return false;
         }
     }
@@ -18632,9 +18673,14 @@ bool QoreAOTBinaryDeserializer::initializeLoadedHashDecls(std::string& error) {
     [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     std::vector<TypedHashDecl*> hashdecls;
     hashdecls.swap(loaded_hashdecls);
+    ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
+    bool sink_clean = !sink || !*sink;
     for (TypedHashDecl* hd : hashdecls) {
-        if (typed_hash_decl_private::get(*hd)->parseInit()) {
+        // a hashdecl that a parameterized form made from it initialized earlier in the load keeps its result
+        typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
+        if (hdp->parseInit() || hdp->parseInitFailed()) {
             error = "hashdecl '" + std::string(hd->getName()) + "' cannot be initialized";
+            qore_aot_add_load_parse_error(pgm, sink_clean, error);
             return false;
         }
     }
@@ -22404,8 +22450,11 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
             }
         }
 
-        // Commit all pending variants to the committed list
-        func->parseCommit();
+        // Commit all pending variants to the committed list; their signatures are resolved in the function's
+        // namespace: their types once the functions of all binaries of the load are read and indexed
+        // (resolveLoadedFunctionTypes()), before anything reads them, then the rest of them in the last phase of the
+        // load (resolveLoadedFunctionSignatures())
+        func->parseCommitLoaded();
 
         // Add function to namespace
         ns_list[ns_idx]->func_list.add(func, ns_list[ns_idx]);

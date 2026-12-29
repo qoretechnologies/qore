@@ -194,11 +194,9 @@ public:
     }
 
     DLLLOCAL const char* getSignatureText() const {
-        // Lazy build — populated on first request.  The AOT deserialization
-        // path skips the eager build in setupFromAOTMetadata because most
-        // of the 656 k variants' signature text is never queried at
-        // runtime.  Source-parse paths still build eagerly via resolve(),
-        // so they short-circuit through the empty-check below.
+        // made by resolve(), which the parse of a source and the loader of an AOT binary call for each signature (the
+        // reader of an AOT closure makes it when it reads the closure); made here for a signature that is not
+        // resolved yet
         if (str.empty() && (!typeList.empty() || varargs)) {
             addAbstractParameterSignature(str);
         }
@@ -4020,9 +4018,19 @@ public:
     */
     DLLLOCAL void resolvePendingSignatures(qore_ns_private* ns = nullptr);
 
+    //! resolves the types of the signatures of all variants of a plain function loaded from an AOT binary
+    /** Called by the AOT loader for each plain function that it creates, once the functions of all of its binaries
+        are read and indexed and before anything reads their types (a default value, a member default, a source
+        parsed with the binaries), with the function's namespace as the context: the defaults and bounds of the type
+        parameters name the declarations of the function's own namespace
+
+        @return 0 for OK, -1 if a type cannot be resolved
+    */
+    DLLLOCAL int resolveLoadedTypes(qore_ns_private* ns);
+
     //! resolves the signatures of all variants of a plain function loaded from an AOT binary
-    /** Called by the AOT loader for each plain function that it creates, after the declarations that the signatures
-        can name are committed, with the function's namespace as the context, as resolvePendingSignatures() is: the
+    /** Called by the AOT loader for each plain function that it creates in the last phase of the load, after
+        resolveLoadedTypes(), with the function's namespace as the context, as resolvePendingSignatures() is: the
         importers of the module share the variants, and so no importer completes a signature
 
         @return 0 for OK, -1 if a signature cannot be resolved
@@ -4146,6 +4154,13 @@ public:
     }
 
     DLLLOCAL void parseCommit();
+
+    //! commits the variants that the AOT loader added to a plain function, without resolving their signatures
+    /** The loader resolves them later in the function's namespace (resolveLoadedTypes(), resolveLoadedSignatures());
+        whether the variants have the same return type is decided from the return types read from the binary
+    */
+    DLLLOCAL void parseCommitLoaded();
+
     DLLLOCAL void parseRollback();
 
     DLLLOCAL const QoreTypeInfo* getUniqueReturnTypeInfo() const {

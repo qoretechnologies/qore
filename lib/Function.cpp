@@ -4300,9 +4300,8 @@ void UserSignature::setupFromAOTMetadata(
         }
     }
 
-    // Intentionally skip the eager signature-string build here: at ~656 k
-    // variants in qwf that's one std::string construction per variant and
-    // most are never queried.  `getSignatureText()` lazy-builds on demand.
+    // the text of the signature is made by resolve(), which the loader of the AOT binary calls for the signatures of
+    // its functions and methods; the reader of a closure makes it when it reads the closure
     assert(str.empty());
 }
 
@@ -14816,6 +14815,19 @@ bool QoreAOTLoadSignatureResolveHelper::active() {
 }
 #endif
 
+int QoreFunction::resolveLoadedTypes(qore_ns_private* ns) {
+    assert(!getClass());
+    QorePlainFunctionParseContextHelper pch(ns);
+    int err = 0;
+    for (auto* v : vlist) {
+        UserVariantBase* uvb = v->getUserVariantBase();
+        if (uvb && uvb->getUserSignature()->resolveTypes()) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
 int QoreFunction::resolveLoadedSignatures(qore_ns_private* ns) {
     assert(!getClass());
     QorePlainFunctionParseContextHelper pch(ns);
@@ -14958,6 +14970,19 @@ void QoreFunction::parseCommit() {
 
     parse_rt_done = true;
     parse_init_done = true;
+}
+
+void QoreFunction::parseCommitLoaded() {
+    // parseCommit() resolves no signature (parseCheckReturnType())
+    parse_rt_done = true;
+    for (vlist_t::iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
+        if (i != vlist.begin()
+            && !QoreTypeInfo::isOutputIdentical((*i)->getReturnTypeInfo(), first()->getReturnTypeInfo())) {
+            same_return_type = false;
+            break;
+        }
+    }
+    parseCommit();
 }
 
 void QoreFunction::parseRollback() {

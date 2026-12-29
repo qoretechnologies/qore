@@ -419,6 +419,11 @@ public:
 
     DLLLOCAL int parseInit();
 
+    //! returns true if parseInit() found an error, also when it was called before (it then returns 0)
+    DLLLOCAL bool parseInitFailed() const {
+        return parse_init_failed;
+    }
+
     DLLLOCAL int parseInitHashDeclInitialization(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreParseListNode* args, bool& runtime_check) const;
 
@@ -1573,6 +1578,8 @@ protected:
     bool reexport = false;
 
     bool parse_init_done = false;
+    //! if parseInit() found an error (see parseInitFailed())
+    bool parse_init_failed = false;
 #ifdef DEBUG
     //! set for a hashdecl read from an AOT binary: its loader initializes it (see QoreAOTLoadSignatureResolveHelper)
     bool aot_load_init = false;

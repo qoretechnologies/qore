@@ -540,6 +540,9 @@ int typed_hash_decl_private::parseInit() {
             }
         }
     }
+    // kept for the loader of an AOT binary, which asks for it also when the hashdecl was initialized earlier in the
+    // load (by a parameterized form made from it; see parseInitFailed())
+    parse_init_failed = err != 0;
     return err;
 }
 

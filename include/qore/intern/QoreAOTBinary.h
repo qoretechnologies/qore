@@ -4899,6 +4899,11 @@ private:
     bool resolveNativeExprDefaults(std::string& error);
     //! resolves deferred no-arg function-call param defaults; see PendingFunctionDefault
     bool resolveFunctionCallDefaults(std::string& error);
+public:
+    //! resolves the types of the signatures of the plain functions of the binary (see
+    //! QoreFunction::resolveLoadedTypes()), once the functions of all binaries of the load are read and indexed
+    bool resolveLoadedFunctionTypes(std::string& error);
+private:
     //! resolves the signatures of the plain functions of the binary (see QoreFunction::resolveLoadedSignatures())
     bool resolveLoadedFunctionSignatures(std::string& error);
     //! initializes the hashdecls of the binary as the parse of their source does (typed_hash_decl_private::parseInit())
@@ -5702,6 +5707,11 @@ public:
             if (!sessions.empty()) {
                 rebuildRootIndexesOnce();
             }
+            // the types of the functions of all binaries, before any expression that can read them is read
+            if (!runSessionPhase("AOT function type resolution",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.resolveLoadedFunctionTypes(error);
+                    })) return false;
             if (!runSessionPhase("AOT static member resolution",
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.resolveStaticMembersPhase(error);
@@ -5909,6 +5919,14 @@ public:
         }
         if (!sessions.empty()) {
             rebuildRootIndexesOnce();
+        }
+        // the types of the functions of all binaries, before the source is committed and before any expression that
+        // can read them is read
+        if (!runSessionPhase("AOT function type resolution",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.resolveLoadedFunctionTypes(error);
+                })) {
+            return false;
         }
         if (!runSessionPhase("AOT static member resolution",
                 [&error](QoreAOTBinaryDeserializer& sess) {
