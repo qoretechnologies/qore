@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.24";
+    version = "1.25";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -568,6 +568,11 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_25 RestHandler v1.25
+    - a REST class that is called directly and without arguments takes them from the message with the field \c action if
+      the handler takes this field as data (see @ref RestHandler::RestHandler::usesActionArgument()
+      "RestHandler::usesActionArgument()")
 
     @section rh_1_24 RestHandler v1.24
     - added @ref RestHandler::RestHandler::usesActionArgument() "RestHandler::usesActionArgument()": a handler whose
@@ -2050,7 +2055,7 @@ public namespace RestHandler {
         hash<HttpServer::HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh,
                 Socket s, *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
             if (!args && cx.body.typeCode() == NT_HASH) {
-                args = cx.body - "action";
+                args = rh.usesActionArgument() ? cx.body - "action" : cx.body;
             }
             # the raw socket of an HTTP/1.1 request is given only to the code of a REST class of a Program that no
             # restricted sandbox governs (qore#6843; qore#7305; qore#7577): a handler socket of the server is a view

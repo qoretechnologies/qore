@@ -274,7 +274,8 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
         hash<string, list<string>> parts = DataProvider::WebhookSignature::parseKeyValueHeader(sig_header);
         *string timestamp = parts{SignatureTimestampKey}[0];
         *list<string> signatures = parts{SignatureSchemeKey};
-        if (!timestamp.val() || !signatures) {
+        # the time is a count of seconds; a number that is too long for one is no time
+        if (!timestamp.val() || timestamp !~ /^[0-9]{1,11}$/ || !signatures) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no %y and %y values",
                 self.className(), SignatureHeader, SignatureTimestampKey, SignatureSchemeKey);
             return;

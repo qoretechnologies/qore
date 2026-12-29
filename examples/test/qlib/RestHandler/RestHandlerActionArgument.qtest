@@ -59,10 +59,23 @@ class EchoRestClass inherits AbstractRestClass {
     }
 }
 
-#! A handler with methods of its own and one REST class
+#! A class that handles its requests as EchoRestClass, but does not hand over the arguments
+class ForwardRestClass inherits EchoRestClass {
+    string name() {
+        return "forward";
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        return EchoRestClass::handleRequest(listener, rh, s, cl, mn, cx);
+    }
+}
+
+#! A handler with methods of its own and two REST classes
 class ActionHandler inherits RestHandler {
     constructor() {
         addClass(new EchoRestClass());
+        addClass(new ForwardRestClass());
     }
 
     hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
@@ -98,6 +111,7 @@ class RestHandlerActionArgumentTest inherits QUnit::Test {
         addTestCase("a request with the method OPTIONS", \optionsTest());
         addTestCase("a body that is read after the request is dispatched", \chunkedTest());
         addTestCase("a call outside the HTTP server", \externalTest());
+        addTestCase("a class that is called without arguments", \directTest());
 
         set_return_value(main());
     }
@@ -233,5 +247,13 @@ class RestHandlerActionArgumentTest inherits QUnit::Test {
         assertEq("root postOpened", old.handleExternalRequest("POST", "?action=opened", {"number": 7}).method);
         assertThrows("INVALID-REST-ARGS", "not assigned to a string", \old.handleExternalRequest(),
             ("POST", "echo", message));
+    }
+
+    #! A class takes its arguments from the message if its caller has none
+    directTest() {
+        hash<auto> message = {"action": "closed", "number": 7};
+        check("post", message, send("message", "POST", "/forward", message), "the field is data");
+        hash<auto> rv = send("default", "POST", "/forward", {"action": "opened", "number": 7});
+        assertEq((200, "postOpened", {"number": 7}), (rv.code, rv.method, rv.args), "the field names the method");
     }
 }
