@@ -55,6 +55,17 @@ class WeakArgumentsTest inherits QUnit::Test {
                 "value 1 {a: 1} ({a: 1}, \"x\", {a: 1}) {a: 1} {a: 1} {a: 1}",
                 "enum background 3",
             ),
+            "weak-argument-sources.q": (
+                "strong hash iterator [\"{a: 1}\", \"{a: 1}\"]",
+                "strong typed list select [\"2\", \"2\"]",
+                "strong class iterator [\"item 1\", \"item 1\"]",
+                "weak hash iterator [\"{a: 1}\", \"{a: 1}\"]",
+                "weak hash select [\"{a: 1}\", \"{a: 1}\"]",
+                "weak list iterator [\"[1, 2]\", \"[1, 2]\"]",
+                "weak list select [\"[1, 2]\", \"[1, 2]\"]",
+                "weak object iterator [\"item 1\", \"item 1\"]",
+                "weak object select [\"item 1\", \"item 1\"]",
+            ),
         };
 
         #! enough rounds for the functions that become hot to change the tier

@@ -1322,8 +1322,10 @@ resolves the parent pointers of hashdecls that the match reads.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. Each format bump sets the minimum to the version that it writes: v61
-(class hashes made from the declarations of constants, qore#10212; v60,
+range. Each format bump sets the minimum to the version that it writes: v62
+(a third operand of `ListSetScannedType`, a second one of `MapHashKeyValue` and the check of
+each element of a typed foreach loop; v61 had class hashes made from the declarations of
+constants, qore#10212; v60,
 the version of the AOT9 batch, had the source kind and the operand with which map and
 select take a buffer as one value and iterate a slice of one, the checks of the limits
 of sandboxed code between the elements of operators, qore#10192, and the flag for untyped
@@ -1334,7 +1336,7 @@ the implicit arguments of its own call, qore#8613; v57, the AOT6
 batch, had the opcodes of a loop's implicit-argument context, qore#7917; v56, the
 AOT5 batch, had the civil fields of ambient date literals, qore#8045, and the exit
 releases of foldr's reverse iterator, qore#8076), is the minimum, so artifacts from
-v60 and earlier require recompilation; a qcc executable checks the version of the
+v61 and earlier require recompilation; a qcc executable checks the version of the
 program image that it embeds when it starts, before it reads anything else. A reader change within the supported range
 still needs to invalidate cached artifacts when it changes their interpretation.
 

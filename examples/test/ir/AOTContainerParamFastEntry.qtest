@@ -29,8 +29,17 @@
 */
 class AOTContainerParamFastEntryTest inherits QUnit::Test {
     public {
+        #! the number of counted calls of each case (see the fixture)
+        const Rounds = 50;
+
         #! the cases whose callee never reaches the container parameter: no call binds it on the stack
-        const FastCases = ("unused_hash", "unused_list", "unused_plain_hash", "unused_plain_list",
+        const FastCases = ("typed_hash", "typed_list", "typed_plain_hash", "typed_plain_list",
+            "typed_beside_read");
+
+        #! the same calls with an argument whose type is not known without a check: the type of a read of a variable
+        #! declared hash<auto> or list<auto> is that of the value assigned last, which no store checks; every call
+        #! binds the parameter, which checks the value
+        const UncheckedCases = ("unused_hash", "unused_list", "unused_plain_hash", "unused_plain_list",
             "unused_beside_read");
 
         #! the cases whose callee reaches the parameter in a way that a narrower container can observe, which must
@@ -110,6 +119,9 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         }
         foreach string name in (FastCases) {
             assertEq(0, actual{name}.bound, sprintf("%s: %s takes the fast entry", what, name));
+        }
+        foreach string name in (UncheckedCases) {
+            assertEq(Rounds, actual{name}.bound, sprintf("%s: %s binds in every call", what, name));
         }
         foreach string name in (BoundCases) {
             assertTrue(actual{name}.bound > 0, sprintf("%s: %s is still bound", what, name));

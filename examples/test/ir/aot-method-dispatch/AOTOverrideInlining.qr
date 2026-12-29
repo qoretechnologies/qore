@@ -150,6 +150,40 @@ string sub oiFinalLocal(OiFinal f, int v) {
     }
 }
 
+# arguments whose values do not have the types of their expressions: the sum of variables without a value is NOTHING,
+# which the call refuses, and the sum of an int and a float variable without a value is an int, which the call converts.
+# The callers catch the exceptions: a sum that can raise one in a try block ends what is known about the receiver, and
+# the call is then made without the guard
+int sub oiNoInt(OiBase receiver, bool set) {
+    int a;
+    int b;
+    if (set) {
+        a = 3;
+        b = 4;
+    }
+    return receiver.next(a + b);
+}
+float sub oiNoFloat(OiBase receiver, bool set) {
+    float a;
+    float b;
+    if (set) {
+        a = 3.0;
+        b = 5.0;
+    }
+    return receiver.half(a + b);
+}
+string sub oiCaught(OiBase receiver, bool set, bool number) {
+    try {
+        return number ? sprintf("%y", oiNoFloat(receiver, set)) : sprintf("%d", oiNoInt(receiver, set));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub oiIntForFloat(OiBase receiver) {
+    float a;
+    return sprintf("%y", receiver.half(8 + a));
+}
+
 list<OiBase> receivers = (new OiBase(), new OiA(), new OiB(), new OiC(), new OiD());
 list<string> out = ();
 foreach OiBase r in (receivers) {
@@ -169,6 +203,12 @@ out += sprintf("wide:%s", (map (oiWide($1, 8) + "/" + oiWide($1, 9) + "/" + oiWi
 out += sprintf("fwide:%s", (map (oiFWide($1, 1.5) + "/" + oiFWide($1, 2.5) + "/" + oiFWide($1, 3.5)), receivers)
     .join(","));
 out += sprintf("throwing:%s:%s", oiThrowing(new OiThrow(), 7), oiThrowing(new OiThrow(), 9));
+# each receiver with a value of the type of the parameter before and after the one that the call refuses
+out += sprintf("no-int:%s", (map (oiCaught($1, True, False) + "/" + oiCaught($1, False, False) + "/"
+    + oiCaught($1, True, False)), receivers).join(","));
+out += sprintf("no-float:%s", (map (oiCaught($1, True, True) + "/" + oiCaught($1, False, True) + "/"
+    + oiCaught($1, True, True)), receivers).join(","));
+out += sprintf("int-for-float:%s", (map oiIntForFloat($1), receivers).join(","));
 OiFinal fo();
 out += sprintf("final:%s:%s", oiFinalParam(fo, fo, 7), oiFinalLocal(new OiFinal(), 7));
 # an object of a class of another Program (a child Program's copy of a class with the same ID) takes the ordinary
@@ -179,8 +219,10 @@ child.importClass("OiA");
 child.parse("%modern\nOiBase sub make() { return new OiA(); }\n", "child");
 out += sprintf("child:%d", oiParam(child.callFunction("make"), 7));
 # a retained receiver of a loop that the first call refuses (an object of a class of another Program) takes the
-# ordinary call in every iteration
-OiBase foreign = child.callFunction("make");
-out += sprintf("child-loop:%d", oiLoop(foreign, foreign, 6));
+# ordinary call in every iteration; the block releases the object before its Program
+{
+    OiBase foreign = child.callFunction("make");
+    out += sprintf("child-loop:%d", oiLoop(foreign, foreign, 6));
+}
 printf("%s\n", out.join("\n"));
 printf("override-inlining: ok\n");
