@@ -727,7 +727,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     the default for its extension, its own parse directives and any <tt>--parse-option</tt> flags, and a source that
     is not \c %%modern is rejected with an error naming the source and the missing parse options.
 
-    The current AOT format is v62. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
+    The current AOT format is v63. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
     executables, if they were produced by a development compiler using v61 or earlier. The linker and runtime refuse
     those images. Version 56 records the civil fields of date literals without an explicit time zone and the values a
     reverse fold releases on an exceptional exit; version 57 adds the instructions of the implicit argument context
@@ -742,7 +742,8 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     @ref sandbox_interrupt_check_points), and it records which untyped constant initializers must
     produce a value at startup; version 61 has class signatures that do not depend on earlier reads of the constants of
     a class (see @ref class_type_identity); version 62 can record the kind of source of the operator that gives a list
-    its type, and the declared type of the values that a \c map of a hash key gives.
+    its type, and the declared type of the values that a \c map of a hash key gives; in version 63, compiled code reads
+    the members of a hash that a weak reference designates as the interpreter does.
 
     Common \c qcc options:
 

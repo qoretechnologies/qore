@@ -909,12 +909,6 @@ constexpr uint16_t QORE_AOT_BATCH_AOT8_VERSION = 59;
 //!        reader would take the points for unknown ones, and refuses a v60 image by its version first (qore#10192)
 //!      - bit 0x04 of the flag byte of a constant (QORE_AOT_CONST_FLAG_UNTYPED_INIT) records that its
 //!        untyped initializer must produce a value even when evaluated again at startup (qore#10189)
-//!      - the inline weak share test of native code leaves out the mark of a pinned container in the word that it
-//!        reads, and CopyCallArg can have a second operand (see v52 above): earlier native code takes a pinned list or
-//!        hash for one that a weak reference designates (qore#9670)
-//!      - native code gives qore_rt_hashdecl_member_peek_slot() and its variants a slot that holds the member's value
-//!        read from a hash that a weak reference designates, and releases the slot at the end of the statement; the
-//!        calls of earlier native code have fewer arguments (qore#9670)
 //! The shared format version for the changes of the AOT9 batch (see v60 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT9_VERSION = 60;
 //! v61 stores class hashes made from the declarations of constants.  The same source in an earlier image
@@ -931,6 +925,14 @@ constexpr uint16_t QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION = 61;
 //!        in place of qore_rt_raise_typed_foreach_nothing(), which the runtime no longer has
 //!        (a v61 reader refuses a v62 image by its version first)
 constexpr uint16_t QORE_AOT_DECLARED_TYPE_CHECKS_VERSION = 62;
+//! v63 (the reader refuses v62 and older images, also those that a qcc executable embeds):
+//!      - the inline weak share test of native code leaves out the mark of a pinned container in the word that it
+//!        reads, and CopyCallArg can have a second operand (see v52 above): earlier native code takes a pinned list or
+//!        hash for one that a weak reference designates (qore#9670)
+//!      - native code gives qore_rt_hashdecl_member_peek_slot() and its variants a slot that holds the member's value
+//!        read from a hash that a weak reference designates, and releases the slot at the end of the statement; the
+//!        calls of earlier native code have fewer arguments (qore#9670)
+constexpr uint16_t QORE_AOT_WEAK_CONTAINER_READ_VERSION = 63;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
@@ -1061,7 +1063,9 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! Old compiled artifacts must be rebuilt (see v62 above): the reader refuses v61 and older images the same way; the
 //! ListSetScannedType instructions of a v62 image can have a third operand and its MapHashKeyValue instructions a
 //! second one, and its native code checks the elements of a typed foreach loop with another helper
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_DECLARED_TYPE_CHECKS_VERSION;
+//! Old compiled artifacts must be rebuilt (see v63 above): the reader refuses v62 and older images the same way; the
+//! native code of a v62 image calls the helpers of member reads with other arguments (qore#9670)
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_WEAK_CONTAINER_READ_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1275,7 +1279,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_DECLARED_TYPE_CHECKS_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_WEAK_CONTAINER_READ_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1303,10 +1307,12 @@ static_assert(QORE_AOT_ELEMENT_LIMITS_VERSION == QORE_AOT_BATCH_AOT9_VERSION
     && QORE_AOT_CONST_UNTYPED_INIT_VERSION == QORE_AOT_BATCH_AOT9_VERSION,
     "the format changes of the AOT9 batch share one format version (v60)");
 static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE_CHECKS_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_DECLARED_TYPE_CHECKS_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_DECLARED_TYPE_CHECKS_VERSION,
-    "rebuild images whose code takes the declared type of a value as proven (v62), and those whose class hashes depend "
-    "on constant initialization order (v61)");
+    && QORE_AOT_DECLARED_TYPE_CHECKS_VERSION < QORE_AOT_WEAK_CONTAINER_READ_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_WEAK_CONTAINER_READ_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_WEAK_CONTAINER_READ_VERSION,
+    "rebuild images whose native code calls the helpers of member reads with their earlier arguments (v63), whose code "
+    "takes the declared type of a value as proven (v62), and those whose class hashes depend on constant "
+    "initialization order (v61)");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
