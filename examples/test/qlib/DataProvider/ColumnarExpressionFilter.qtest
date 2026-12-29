@@ -59,6 +59,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("slices and wildcards of list values", \listValueAccessorFilters());
         addTestCase("the levels of an expression", \levelFilters());
         addTestCase("missing values", \missingValueFilters());
+        addTestCase("columns with and without missing values", \missingValueColumnFilters());
 
         set_return_value(main());
     }
@@ -560,6 +561,51 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             # 127 negations
             assertEq((1, 2), filter(exp), i.key);
             assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "at most 128 expressions", filter, (deeper,), i.key);
+        }
+    }
+
+    #! The records found do not depend on how a column says whether it has missing values
+    missingValueColumnFilters() {
+        # each condition with the records found if no value, the second value or each value is missing
+        list<list<auto>> conditions = (
+            ("@n > 2", (3, 4), (3, 4), ()),
+            ("@n != 3", (1, 2, 4), (1, 4), ()),
+            ("!(@n > 2)", (1, 2), (1,), ()),
+            ("@n == null", (), (2,), (1, 2, 3, 4)),
+            ("nullif(@n, 4) == null", (4,), (2, 4), (1, 2, 3, 4)),
+            # the first condition removes the rows without a value
+            ("@n != null && @n + 1 > 3", (3, 4), (3, 4), ()),
+            ("@n != null && (@id != 4 && @n * @n > 1)", (2, 3), (3,), ()),
+            ("@n > 1 && (@n != 3 && (nullif(@n, 4) == null && @id > 0))", (4,), (4,), ()),
+            # no condition removes them
+            ("@id < 4 && @n + 1 != 4", (1, 2), (1,), ()),
+            ("(@n == null || @n < 3) && (@id > 1 && !(@n == 1))", (2,), (), ()),
+            ("(@n == null || @n < 3) && (@id > 1 && nullif(@n, 1) == null)", (), (2,), (2, 3, 4)),
+        );
+        # each kind of column, and which of the lists of records is expected
+        hash<auto> kinds = {
+            "a buffer without missing values": (new buffer<int64>((1, 2, 3, 4)), 1),
+            "a buffer that can have missing values but has none": (new buffer<*int64>((1, 2, 3, 4)), 1),
+            "a buffer with a missing value": (new buffer<*int64>((1, NOTHING, 3, 4)), 2),
+            "a buffer with only missing values": (new buffer<*int64>((NOTHING, NOTHING, NOTHING, NOTHING)), 3),
+            "a list without missing values": ((1, 2, 3, 4), 1),
+            "a list with a missing value": ((1, NOTHING, 3, 4), 2),
+            "a list with NULL": ((1, NULL, 3, 4), 2),
+            "a list with only missing values": ((NOTHING, NOTHING, NOTHING, NOTHING), 3),
+        };
+        foreach hash<auto> kind in (kinds.pairIterator()) {
+            hash<auto> columns = {"id": new buffer<int64>((1, 2, 3, 4)), "n": kind.value[0]};
+            DataFrame df(columns);
+            ColumnarResult records(columns);
+            foreach list<auto> i in (conditions) {
+                hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(i[0]);
+                list<auto> expected = i[kind.value[1]];
+                string label = kind.key + ": " + i[0];
+                assertEq(expected, ColumnarExpressionFilter::filterDataFrame(df, exp).column("id").values(),
+                    label + ": DataFrame");
+                assertEq(expected, ColumnarExpressionFilter::filterBufferColumns(records, exp).getColumn("id")
+                    .toList(), label + ": ColumnarResult");
+            }
         }
     }
 
