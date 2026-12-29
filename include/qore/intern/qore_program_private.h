@@ -2349,19 +2349,8 @@ public:
     */
     uint64_t release_creator_key = 0;
 
-    //! the manager of the creator's sandbox that the teardown of the Program kept (referenced), or nullptr
-    /** Set by releaseSandboxManagers() with \c keep_creator from \c creator_sandbox_manager, and released by
-        releaseRetiredCreatorSandbox() after del() or by any later releaseSandboxManagers(); read only by
-        getKeptCreatorSandboxRefs() (qore_program_get_creator_sandbox()), so it governs no code.  Written and read
-        under \c sm_lock (qore#7028)
-    */
-    QoreSandboxManager* retired_creator_sandbox = nullptr;
-    //! the policy manager that the teardown kept with \c retired_creator_sandbox (referenced), or nullptr
-    QoreSandboxManager* retired_creator_policy = nullptr;
-
     //! A sandboxed Program can still be a call context after clear(). Keep its governing managers for stack walks
-    //! until the Program is destroyed (or a later full release) (qore#9396). Protected by sm_lock, separate from
-    //! module teardown.
+    //! until the Program is destroyed (or a later full release) (qore#9396). Protected by sm_lock.
     QoreSandboxManager* context_own = nullptr;
     QoreSandboxManager* context_creator = nullptr;
     QoreSandboxManager* context_policy = nullptr;
@@ -2381,8 +2370,9 @@ public:
     QoreSandboxManager* pending_creator_policy = nullptr;
     //! the sandbox of the code that created the Program or added code to it as it will be once the pending code is
     //! committed: \c creator_sandbox_manager combined with \c pending_creator_sandbox (referenced), or nullptr
-    /** Made by pendCreatorSandbox() and returned by getKeptCreatorSandboxRefs() (qore_program_get_creator_sandbox())
-        in the thread that holds the parse lock, so that module code that the parse or the commit of the pending code
+    /** Made by pendCreatorSandbox() and returned by getCreatorSandboxRefsOrPending()
+        (qore_program_get_creator_sandbox()) in the thread that holds the parse lock, so that module code that the
+        parse or the commit of the pending code
         runs (a class handler of a namespace) sees the sandbox of the code that added the pending code, also when
         other code commits it (qore#8243).  Accessed with the parse lock held.
     */
@@ -4102,15 +4092,16 @@ public:
     DLLLOCAL void keepPendingCreatorSandbox(QoreParseCreatorSandbox& pcs) const;
 
     //! Releases every sandbox manager of the Program; when it is cleared, and when it is destroyed without being so
-    /** @param keep_creator keeps the references to the managers of the code that created the Program (\c
-        retired_creator_sandbox and \c retired_creator_policy) for qore_program_get_creator_sandbox() until
-        releaseRetiredCreatorSandbox() releases them, once the data that modules keep in the Program has been released
-        (del()); they govern nothing from now on, as when they are released.  The managers that an earlier call kept
-        are released by a call without it
+    /** @param keep_context keeps the references to the managers for the stack walks that find the Program as a call
+        context after it was cleared (\c context_own, \c context_creator and \c context_policy; qore#9396); a call
+        without it releases those that an earlier call kept as well
+
+        The teardown of the Program calls it last, once the Program's code, its values and the data that modules keep
+        in it are released, as their release can run destructors, which can ask for the sandboxes of the Program
 
         Records the trust of the managers that it releases in \c released_sandbox_trust first (qore#9373)
     */
-    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator = false);
+    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_context = false);
 
     //! Returns the trust of the sandboxes that releaseSandboxManagers() released (a ReleasedSandboxTrust value)
     DLLLOCAL ReleasedSandboxTrust getReleasedSandboxTrust() const {
@@ -4122,18 +4113,14 @@ public:
         return has_context_sandbox.load(std::memory_order_acquire);
     }
 
-    //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)
-    DLLLOCAL void releaseRetiredCreatorSandbox(ExceptionSink* xsink);
-
     //! Returns true if the Program lost its own manager or its creator's (see qore_program_lost_sandbox())
     DLLLOCAL bool lostSandbox();
 
     //! Returns references to both managers of the creator's sandbox for qore_program_get_creator_sandbox()
-    /** As getCreatorSandboxRefs(), and in the teardown of the Program, after its managers were released, the managers
-        that releaseSandboxManagers() kept (qore#7028): a module that asks while its data in the Program is released
-        finds the creator's sandbox of a Program that has one
+    /** As getCreatorSandboxRefs(), and in the thread that parses or commits pending code, the sandbox as it will be
+        once the code is committed (qore#8243)
     */
-    DLLLOCAL void getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy);
+    DLLLOCAL void getCreatorSandboxRefsOrPending(QoreSandboxManager*& creator, QoreSandboxManager*& policy);
 
     //! Attaches the sandbox of the pending code to the Program; called with the parse lock held before the commit
     /** @return 0 for OK, -1 if it could not be attached for lack of memory (an exception is raised in \a xsink): the

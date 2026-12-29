@@ -5087,12 +5087,10 @@ int qore_program_private::pendCreatorSandbox(QoreParseCreatorSandbox& pcs, Excep
     return 0;
 }
 
-void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator) {
+void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool keep_context) {
     QoreSandboxManager* sm;
     QoreSandboxManager* creator_sm;
     QoreSandboxManager* creator_policy;
-    QoreSandboxManager* old_retired_sm = nullptr;
-    QoreSandboxManager* old_retired_policy = nullptr;
     QoreSandboxManager* old_context[3] = {};
     // a sandboxed Program whose managers are gone is restricted (qore#7303)
     QoreRestrictionChangeHelper rch;
@@ -5136,44 +5134,22 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
         // (qore#9396).  Keep every governing manager (including the distinction between all and policy) for stack
         // walks, so deletion leaves the exact restriction and policy state the Program had while alive, without
         // allocating.
-        if (keep_creator && (sm || creator_sm || creator_policy)) {
+        if (keep_context && (sm || creator_sm || creator_policy)) {
             assert(!context_own && !context_creator && !context_policy);
-            context_own = sm;
-            sm = nullptr;
-            context_creator = creator_sm;
-            context_policy = creator_policy;
-            // Module teardown below keeps its own references.
-            if (context_creator) {
-                context_creator->ref();
-            }
-            if (context_policy) {
-                context_policy->ref();
-            }
+            context_own = std::exchange(sm, nullptr);
+            context_creator = std::exchange(creator_sm, nullptr);
+            context_policy = std::exchange(creator_policy, nullptr);
             has_context_sandbox.store(true, std::memory_order_release);
-        } else if (!keep_creator) {
+        } else if (!keep_context) {
             has_context_sandbox.store(false, std::memory_order_release);
             old_context[0] = std::exchange(context_own, nullptr);
             old_context[1] = std::exchange(context_creator, nullptr);
             old_context[2] = std::exchange(context_policy, nullptr);
         }
         any_sandbox_manager.store(false, std::memory_order_release);
-        // the managers that an earlier teardown kept are released in any case; they are replaced if this one keeps
-        // the creator's (qore#7028)
-        old_retired_sm = retired_creator_sandbox;
-        old_retired_policy = retired_creator_policy;
-        if (keep_creator) {
-            retired_creator_sandbox = creator_sm;
-            retired_creator_policy = creator_policy;
-            creator_sm = nullptr;
-            creator_policy = nullptr;
-        } else {
-            retired_creator_sandbox = nullptr;
-            retired_creator_policy = nullptr;
-        }
     }
     // outside the lock: a release can destroy a manager
-    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy, old_retired_sm, old_retired_policy,
-            old_context[0], old_context[1], old_context[2]}) {
+    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy, old_context[0], old_context[1], old_context[2]}) {
         if (m) {
             m->deref(xsink);
         }
@@ -5181,25 +5157,7 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
     dropPendingCreatorSandbox();
 }
 
-void qore_program_private::releaseRetiredCreatorSandbox(ExceptionSink* xsink) {
-    QoreSandboxManager* sm;
-    QoreSandboxManager* policy;
-    {
-        AutoLocker al(sm_lock);
-        sm = retired_creator_sandbox;
-        policy = retired_creator_policy;
-        retired_creator_sandbox = nullptr;
-        retired_creator_policy = nullptr;
-    }
-    // outside the lock: a release can destroy a manager
-    for (QoreSandboxManager* m : {sm, policy}) {
-        if (m) {
-            m->deref(xsink);
-        }
-    }
-}
-
-void qore_program_private::getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
+void qore_program_private::getCreatorSandboxRefsOrPending(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
     // in the thread that parses or commits pending code, the sandbox as it will be once the code is committed: module
     // code that the parse or the commit runs sees the sandbox of the code that added the pending code (qore#8243)
     if (pending_creator_set.load(std::memory_order_acquire) && parsingLocked()) {
@@ -5214,17 +5172,6 @@ void qore_program_private::getKeptCreatorSandboxRefs(QoreSandboxManager*& creato
         return;
     }
     getCreatorSandboxRefs(creator, policy);
-    if (creator || policy) {
-        return;
-    }
-    // in the teardown, the managers that it kept: the live ones are released then (qore#7028)
-    AutoLocker al(sm_lock);
-    if (retired_creator_sandbox && retired_creator_sandbox->optRef()) {
-        creator = retired_creator_sandbox;
-    }
-    if (retired_creator_policy && retired_creator_policy->optRef()) {
-        policy = retired_creator_policy;
-    }
 }
 
 bool qore_program_private::pendingCreatorSandboxIsRestricted() const {
@@ -12778,7 +12725,8 @@ QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm, Qor
     QoreSandboxManager* creator_policy = nullptr;
     if (pgm) {
         // both managers, read together under the Program's lock (qore#7028)
-        qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getKeptCreatorSandboxRefs(creator, creator_policy);
+        qore_program_private::get(*const_cast<QoreProgram*>(pgm))
+            ->getCreatorSandboxRefsOrPending(creator, creator_policy);
     }
     if (policy) {
         *policy = creator_policy;
