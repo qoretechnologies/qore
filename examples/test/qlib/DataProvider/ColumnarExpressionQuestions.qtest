@@ -429,19 +429,20 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
     }
 
     #! The mask of a part is not made again only because another part has none
-    /** A DataFrame has no mask for the comparison with a number, a ColumnarResult has none for a list of strings.
+    /** A DataFrame has no mask for the comparison with a number, a ColumnarResult has none for a column that is
+        not a buffer, as one of numbers.
     */
     private noMaskTest() {
         hash<auto> columns = getColumns();
         DataFrame::DataFrame df(columns);
-        ColumnarResult block = ColumnarResult::fromColumnHash(columns);
+        ColumnarResult block = ColumnarResult::fromColumnHash(columns + {"number": (1n, 2n, 3n)});
         hash<DataProviderExpression> like = e(DP_OP_LIKE, (f("s"), "%b%"));
         # a DataFrame is asked for the whole condition, then as columns, where both parts have a mask
         hash<auto> result = pgm.callFunction("Counting::filter_frame", df, e("&&", (like, e("<", (f("n"), 1n)))));
         assertEq((1,), result.ids, "DataFrame");
         assertEq(2, result.patterns, "DataFrame: masks for the pattern");
         # a ColumnarResult is asked once, and the DataFrame made of it has a mask for the whole condition
-        result = pgm.callFunction("Counting::filter_columns", block, e("&&", (like, e("==", (f("s"), "abc")))));
+        result = pgm.callFunction("Counting::filter_columns", block, e("&&", (like, e("<", (f("number"), 2)))));
         assertEq((1,), result.ids, "ColumnarResult");
         assertEq(2, result.patterns, "ColumnarResult: masks for the pattern");
         # both parts have a mask
