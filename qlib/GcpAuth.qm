@@ -33,7 +33,7 @@
 %requires Util >= 3.13
 
 module GcpAuth {
-    version = "1.5";
+    version = "1.6";
     desc = "GCP service-account JWT-bearer and Application Default Credentials "
         "token broker for Vertex AI, GCP Vision, GCP Document AI, etc.; "
         "credential files are read as FileLocationHandler locations";
@@ -149,6 +149,10 @@ string token = GcpAuth::getAccessTokenFromServiceAccountFile(
     @endcode
 
     @section gcpauthrelnotes Release Notes
+
+    @subsection gcpauth_v1_6 GcpAuth v1.6
+    - if the compute metadata server answers a token request with an error, the argument of \c GCP-AUTH-ERROR has the
+      HTTP status of the answer in \c status_code
 
     @subsection gcpauth_v1_5 GcpAuth v1.5
     - added @ref GcpAuth::getAccessTokenInfoFromServiceAccountKey() "getAccessTokenInfoFromServiceAccountKey()", which
@@ -488,7 +492,8 @@ hash<GcpAccessTokenInfo> sub serviceAccountTextToken(string text, list<string> s
     @throw GCP-AUTH-ERROR metadata server unreachable or returned an error, or no \c metadata_endpoint is given while
     \c QORE_GCP_ADC_DISABLED is set (see @ref gcpauthintro), or the calling code may not receive the host's secrets
     (see @ref GcpAuth::hostCredentialsAllowed() "hostCredentialsAllowed()"): the metadata server's token is the
-    host's identity
+    host's identity; if the metadata server has answered with an error, the argument has the HTTP status in
+    \c status_code
 */
 public string sub getAccessTokenFromMetadataServer(list<string> scopes,
         *hash<auto> opts, *hash<auto> trust) {
@@ -544,7 +549,10 @@ public hash<GcpAccessTokenInfo> sub getAccessTokenInfoFromMetadataServer(list<st
         resp = rest.restGet(MetadataTokenPath, {"Metadata-Flavor": "Google"});
     } catch (hash<ExceptionInfo> ex) {
         rethrowCancellation(ex);
-        throw "GCP-AUTH-ERROR", "GCP metadata-server token fetch failed";
+        # without a status, no metadata server has answered
+        *int status = ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH ? ex.arg.status_code : NOTHING;
+        throw "GCP-AUTH-ERROR", "GCP metadata-server token fetch failed"
+            + (status ? sprintf(": HTTP status %d", status) : ""), (status ? {"status_code": status} : NOTHING);
     }
     string token;
     int expires_in;

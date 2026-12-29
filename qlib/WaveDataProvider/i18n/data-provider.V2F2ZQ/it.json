@@ -684,8 +684,8 @@
           "message": "La data della transazione"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.ZGF0ZQ.desc": {
-          "source": "The date of the transaction (YYYY-MM-DD format)",
-          "message": "La data della transazione (formato AAAA-MM-GG)"
+          "source": "The date of the transaction",
+          "message": "La data della transazione"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -698,6 +698,118 @@
         "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.ZGVzY3JpcHRpb24.desc": {
           "source": "The description of the transaction",
           "message": "La descrizione della transazione"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.display_name": {
+          "source": "Anchor",
+          "message": "Conto di riferimento"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.short_desc": {
+          "source": "The anchor account",
+          "message": "Il conto di riferimento"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.desc": {
+          "source": "The anchor account for the transaction (accountId, amount, direction)",
+          "message": "Il conto di riferimento della transazione (accountId, importo, direzione)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.YWNjb3VudElk.display_name": {
+          "source": "Account ID",
+          "message": "ID account"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.YWNjb3VudElk.short_desc": {
+          "source": "The anchor account ID (required)",
+          "message": "L’ID del conto di riferimento (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.YWNjb3VudElk.desc": {
+          "source": "The ID of the anchor account for the transaction",
+          "message": "L’ID del conto di riferimento della transazione"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "Quantità"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.YW1vdW50.short_desc": {
+          "source": "The anchor amount (required)",
+          "message": "L’importo sul conto di riferimento (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.YW1vdW50.desc": {
+          "source": "The monetary amount for the anchor entry",
+          "message": "L’importo della registrazione sul conto di riferimento"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.ZGlyZWN0aW9u.display_name": {
+          "source": "Direction",
+          "message": "Direzione"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.ZGlyZWN0aW9u.short_desc": {
+          "source": "The anchor direction (required)",
+          "message": "La direzione sul conto di riferimento (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.ZGlyZWN0aW9u.desc": {
+          "source": "The direction of the anchor entry (`DEPOSIT` or `WITHDRAWAL`)",
+          "message": "La direzione della registrazione sul conto di riferimento (`DEPOSIT` o `WITHDRAWAL`)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOkRFUE9TSVQ.desc": {
+          "source": "Deposit entry",
+          "message": "Registrazione di versamento"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.YW5jaG9y.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOldJVEhEUkFXQUw.desc": {
+          "source": "Withdrawal entry",
+          "message": "Registrazione di prelievo"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.display_name": {
+          "source": "Line items",
+          "message": "Voci"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.short_desc": {
+          "source": "The transaction line items",
+          "message": "Le voci della transazione"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.desc": {
+          "source": "The line items for the transaction (accountId, amount, balance type)",
+          "message": "Le voci della transazione (accountId, importo, tipo di saldo)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YWNjb3VudElk.display_name": {
+          "source": "Account ID",
+          "message": "ID account"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YWNjb3VudElk.short_desc": {
+          "source": "The account ID (required)",
+          "message": "L’ID del conto (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YWNjb3VudElk.desc": {
+          "source": "The ID of the account for this line item",
+          "message": "L’ID del conto di questa voce"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "Quantità"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YW1vdW50.short_desc": {
+          "source": "The line item amount (required)",
+          "message": "L’importo della voce (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YW1vdW50.desc": {
+          "source": "The monetary amount for this line item",
+          "message": "L’importo di questa voce"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.display_name": {
+          "source": "Balance",
+          "message": "Saldo"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.short_desc": {
+          "source": "The balance type (required)",
+          "message": "Il tipo di saldo (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.desc": {
+          "source": "The balance type for this line item (`DEBIT` or `CREDIT`)",
+          "message": "Il tipo di saldo di questa voce (`DEBIT` o `CREDIT`)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.allowed-value.c3RyaW5nOkRFQklU.desc": {
+          "source": "Debit entry",
+          "message": "Registrazione in dare"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLXRyYW5zYWN0aW9u.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.allowed-value.c3RyaW5nOkNSRURJVA.desc": {
+          "source": "Credit entry",
+          "message": "Registrazione in avere"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWFjY291bnQ.display_name": {
           "source": "Create account",
@@ -892,8 +1004,8 @@
           "message": "Il tipo di voce"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.desc": {
-          "source": "The type of the entry: income or expense",
-          "message": "Il tipo di voce: entrata o uscita"
+          "source": "The type of the entry: income or expense; it is not sent to Wave, which takes it from the `direction` of the `anchor`",
+          "message": "Il tipo di voce: entrata o uscita; non viene inviato a Wave, che lo ricava da `direction` in `anchor`"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.allowed-value.c3RyaW5nOmluY29tZQ.display_name": {
           "source": "Income",
@@ -910,6 +1022,118 @@
         "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.dHlwZQ.allowed-value.c3RyaW5nOmV4cGVuc2U.desc": {
           "source": "Expense entry",
           "message": "Voce di uscita"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.display_name": {
+          "source": "Anchor",
+          "message": "Conto di riferimento"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.short_desc": {
+          "source": "The anchor account",
+          "message": "Il conto di riferimento"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.desc": {
+          "source": "The anchor account for the transaction (accountId, amount, direction)",
+          "message": "Il conto di riferimento della transazione (accountId, importo, direzione)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.YWNjb3VudElk.display_name": {
+          "source": "Account ID",
+          "message": "ID account"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.YWNjb3VudElk.short_desc": {
+          "source": "The anchor account ID (required)",
+          "message": "L’ID del conto di riferimento (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.YWNjb3VudElk.desc": {
+          "source": "The ID of the anchor account for the transaction",
+          "message": "L’ID del conto di riferimento della transazione"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "Quantità"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.YW1vdW50.short_desc": {
+          "source": "The anchor amount (required)",
+          "message": "L’importo sul conto di riferimento (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.YW1vdW50.desc": {
+          "source": "The monetary amount for the anchor entry",
+          "message": "L’importo della registrazione sul conto di riferimento"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.ZGlyZWN0aW9u.display_name": {
+          "source": "Direction",
+          "message": "Direzione"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.ZGlyZWN0aW9u.short_desc": {
+          "source": "The anchor direction (required)",
+          "message": "La direzione sul conto di riferimento (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.ZGlyZWN0aW9u.desc": {
+          "source": "The direction of the anchor entry (`DEPOSIT` or `WITHDRAWAL`)",
+          "message": "La direzione della registrazione sul conto di riferimento (`DEPOSIT` o `WITHDRAWAL`)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOkRFUE9TSVQ.desc": {
+          "source": "Deposit entry",
+          "message": "Registrazione di versamento"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.YW5jaG9y.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOldJVEhEUkFXQUw.desc": {
+          "source": "Withdrawal entry",
+          "message": "Registrazione di prelievo"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.display_name": {
+          "source": "Line items",
+          "message": "Voci"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.short_desc": {
+          "source": "The transaction line items",
+          "message": "Le voci della transazione"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.desc": {
+          "source": "The line items for the transaction (accountId, amount, balance type)",
+          "message": "Le voci della transazione (accountId, importo, tipo di saldo)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YWNjb3VudElk.display_name": {
+          "source": "Account ID",
+          "message": "ID account"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YWNjb3VudElk.short_desc": {
+          "source": "The account ID (required)",
+          "message": "L’ID del conto (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YWNjb3VudElk.desc": {
+          "source": "The ID of the account for this line item",
+          "message": "L’ID del conto di questa voce"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "Quantità"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YW1vdW50.short_desc": {
+          "source": "The line item amount (required)",
+          "message": "L’importo della voce (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YW1vdW50.desc": {
+          "source": "The monetary amount for this line item",
+          "message": "L’importo di questa voce"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.display_name": {
+          "source": "Balance",
+          "message": "Saldo"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.short_desc": {
+          "source": "The balance type (required)",
+          "message": "Il tipo di saldo (obbligatorio)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.desc": {
+          "source": "The balance type for this line item (`DEBIT` or `CREDIT`)",
+          "message": "Il tipo di saldo di questa voce (`DEBIT` o `CREDIT`)"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.allowed-value.c3RyaW5nOkRFQklU.desc": {
+          "source": "Debit entry",
+          "message": "Registrazione in dare"
+        },
+        "app.V2F2ZQ.action.Y3JlYXRlLWluY29tZS1leHBlbnNl.option.bGluZUl0ZW1z.field.YmFsYW5jZQ.allowed-value.c3RyaW5nOkNSRURJVA.desc": {
+          "source": "Credit entry",
+          "message": "Registrazione in avere"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.display_name": {
           "source": "Create invoice",

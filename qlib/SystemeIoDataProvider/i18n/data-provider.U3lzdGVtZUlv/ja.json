@@ -887,15 +887,15 @@
           "source": "Create a new custom contact field in Systeme.io",
           "message": "Systeme.ioで新しいカスタム連絡先フィールドを作成"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.display_name": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.display_name": {
           "source": "Name",
           "message": "名前"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.short_desc": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.short_desc": {
           "source": "Field display name",
-          "message": "フィールド表示名"
+          "message": "フィールドの表示名"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.desc": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.desc": {
           "source": "The display name of the custom contact field to create",
           "message": "作成するカスタム連絡先フィールドの表示名"
         },
@@ -908,8 +908,8 @@
           "message": "フィールドのスラッグ識別子"
         },
         "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.c2x1Zw.desc": {
-          "source": "The unique slug identifier for the custom contact field",
-          "message": "カスタム連絡先フィールドの一意のスラッグ識別子"
+          "source": "The unique slug identifier for the custom contact field: letters, digits, and `_`",
+          "message": "カスタム連絡先フィールドの一意のスラッグ識別子（英字、数字、`_`）"
         },
         "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.display_name": {
           "source": "Update contact field",
@@ -935,15 +935,15 @@
           "source": "The unique slug identifier of the custom contact field to update",
           "message": "更新するカスタム連絡先フィールドの一意のスラグ識別子"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.display_name": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.display_name": {
           "source": "Name",
           "message": "名前"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.short_desc": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.short_desc": {
           "source": "New field display name",
-          "message": "新しいフィールド表示名"
+          "message": "フィールドの新しい表示名"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.desc": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.desc": {
           "source": "The new display name for the custom contact field",
           "message": "カスタム連絡先フィールドの新しい表示名"
         },

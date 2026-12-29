@@ -42,6 +42,15 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
                 "ref_data": "domains",
             },
         };
+
+        #! The name of the event that Mailgun sends for all delivery failures
+        const FailedEvent = "failed";
+
+        #! The severity of a delivery failure in the events of each event type for failures
+        const FailureSeverities = {
+            EVENT_PERMANENT_FAIL: "permanent",
+            EVENT_TEMPORARY_FAIL: "temporary",
+        };
     }
 
     private {
@@ -53,6 +62,9 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
 
         #! Mailgun webhook name (the event type)
         *string webhook_name;
+
+        #! The REST client that registered the webhook
+        *MailgunRestClient::MailgunRestClientIo webhook_rest;
     }
 
     #! Creates the object with a REST client
@@ -111,6 +123,7 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
                 "url": webhook_info.url,
             };
 
+            webhook_rest = rest;
             hash<auto> response = doPostFormEncoded(sprintf("%s/domains/%s/webhooks", ApiV3, domain), body);
 
             log(LoggerLevel::INFO, "MailgunBaseEventDataProvider: registered webhook %y for %s events on domain %s",
@@ -120,6 +133,12 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
+            }
+            # a trigger that could not stop, such as after a crash, leaves its address there
+            if (ex.err == "REST-RESPONSE-ERROR" && get_exception_arg_hash(ex.arg).status_code == 400) {
+                rethrow ex.err, sprintf("%s; Mailgun takes up to three addresses for an event of a domain: if the "
+                    "domain %y has three for %y already, remove those that are no longer used in Mailgun under "
+                    "\"Webhooks\", and start the trigger again", ex.desc, domain, webhook_name), ex.arg;
             }
             rethrow;
         }
@@ -162,17 +181,33 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
 
     #! Stops the webhook and cleans up
     private stopEventsIntern() {
-        # Delete webhook from Mailgun first
-        if (webhook_name && domain) {
-            try {
-                doDelete(sprintf("%s/domains/%s/webhooks/%s", ApiV3, domain, webhook_name));
-                log(LoggerLevel::INFO, "MailgunBaseEventDataProvider: deleted Mailgun webhook %s for domain %s",
-                    webhook_name, domain);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "MailgunBaseEventDataProvider: error deleting Mailgun webhook: %s",
-                    http_get_masked_exception_string(ex));
+        # Remove this trigger's own address from Mailgun first: a webhook of a domain has up to three addresses, and
+        # the request of version 3 of the API to delete it removes those of other triggers and systems as well
+        if (webhook_name && domain && webhook_info) {
+            string path = sprintf("%s/domains/%s/webhooks?url=%s", ApiV4, domain, encode_url(webhook_info.url, True));
+            # if the connection was changed since the start, the new client can have another account or region, where
+            # the webhook is not known, and the key of the client that registered it can be invalid: try both
+            list<MailgunRestClient::MailgunRestClientIo> clients = (rest,);
+            if (webhook_rest && webhook_rest != rest) {
+                clients += webhook_rest;
+            }
+            list<string> errors = ();
+            foreach MailgunRestClient::MailgunRestClientIo client in (clients) {
+                try {
+                    doDeleteWith(client, path);
+                    errors = ();
+                    log(LoggerLevel::INFO, "MailgunBaseEventDataProvider: deleted the address of this trigger from "
+                        "the Mailgun webhook %s for domain %s", webhook_name, domain);
+                    break;
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += http_get_masked_exception_string(ex);
+                }
+            }
+            foreach string error in (errors) {
+                log(LoggerLevel::ERROR, "MailgunBaseEventDataProvider: error deleting Mailgun webhook: %s", error);
             }
             remove webhook_name;
+            remove webhook_rest;
         }
 
         # Delete local webhook endpoint
@@ -197,10 +232,9 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         hash<auto> event_data = payload."event-data" ?? payload;
 
         # Filter by event type if needed
-        string received_type = event_data.event ?? "";
-        if (received_type && received_type != event_type) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %s (expecting %s)",
-                received_type, event_type);
+        if (!isExpectedEvent(event_data)) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %y with severity %y (expecting %s)",
+                event_data.event, event_data.severity, event_type);
             return;
         }
 
@@ -222,8 +256,26 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         notifyObservers(event_type, transformed);
     }
 
+    #! Returns True if the event is of the type that this provider handles
+    /** Mailgun names the webhooks for delivery failures \c permanent_fail and \c temporary_fail, but the events that it
+        sends to them \c failed, with a \c severity.  An event without a name is expected
+
+        @param event_data the data of the event
+
+        @return True if the event is of the type that this provider handles
+    */
+    private bool isExpectedEvent(hash<auto> event_data) {
+        string event_type = getEventType();
+        if (!event_data.event || event_data.event == event_type) {
+            return True;
+        }
+        *string severity = FailureSeverities{event_type};
+        return severity && event_data.event == FailedEvent && (event_data.severity ?? severity) == severity;
+    }
+
     #! Verifies the Mailgun webhook signature
-    /** Mailgun signs webhooks using HMAC-SHA256 with the webhook signing key (typically the API key).
+    /** Mailgun signs webhooks using HMAC-SHA256 with the webhook signing key of the account, which is another key than
+        the API key in most accounts.
         The signature is computed as: HMAC-SHA256(timestamp + token, signing_key)
 
         @param payload the webhook payload containing the signature block
@@ -247,13 +299,13 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
             return False;
         }
 
-        # Get the webhook signing key; read from the member, as the public getter refuses restricted code, for which
-        # a lent provider verifies the signatures of the webhooks too
+        # the key is read once, as a change of the connection can replace it at any time
         *string signing_key = webhook_signing_key;
         if (!signing_key) {
-            log(LoggerLevel::WARN, "verifyWebhookSignature: no webhook signing key configured, skipping verification");
-            # Allow through if no signing key is configured (for backwards compatibility)
-            return True;
+            # only possible if code set an empty key: a connection and a client always have an API key
+            log(LoggerLevel::ERROR, "verifyWebhookSignature: no webhook signing key is set, so no event can be "
+                "verified");
+            return False;
         }
 
         # Compute the expected signature: HMAC-SHA256 over timestamp + token, keyed with the signing key
@@ -264,7 +316,14 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
             "payload": timestamp + token,
             "signatures": signature,
         })) {
-            log(LoggerLevel::WARN, "verifyWebhookSignature: signature mismatch");
+            if (has_signing_key) {
+                log(LoggerLevel::WARN, "verifyWebhookSignature: signature mismatch with the webhook signing key of the "
+                    "connection");
+            } else {
+                log(LoggerLevel::ERROR, "verifyWebhookSignature: signature mismatch with the API key: the webhook "
+                    "signing key is missing in the connection; copy the HTTP webhook signing key from Settings > API "
+                    "Security in Mailgun to the \"webhook_signing_key\" option of the connection");
+            }
             return False;
         }
 

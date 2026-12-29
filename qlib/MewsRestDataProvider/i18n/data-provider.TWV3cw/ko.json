@@ -348,8 +348,8 @@
           "message": "Mews에서 주문 항목 정보 검색"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.desc": {
-          "source": "Retrieve order item information from Mews",
-          "message": "Mews에서 주문 항목 정보 검색"
+          "source": "Retrieve order item information from Mews. Mews requires the ID of an order item, a service order, a service, or a bill, or a range of the created, updated, or closed date. A date range can have three months at most.",
+          "message": "Mews에서 주문 항목 정보를 검색합니다. Mews에는 주문 항목, 서비스 주문, 서비스 또는 청구서의 ID, 또는 생성, 업데이트 또는 마감 날짜의 범위가 필요합니다. 날짜 범위는 최대 3개월입니다."
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
           "source": "Closed date start",
@@ -380,16 +380,16 @@
           "message": "생성 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "업데이트 날짜의 가장 이른 날짜 및 시간"
+          "source": "The earliest date and time of the created date",
+          "message": "생성 날짜의 가장 이른 날짜 및 시간"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "업데이트 날짜의 가장 이른 날짜 및 시간(예: `CreatedUtc` >= <this date>)"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "생성 날짜의 가장 이른 날짜 및 시간(예: `CreatedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "업데이트 날짜 종료"
+          "source": "Created date end",
+          "message": "생성 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -423,30 +423,6 @@
           "source": "The upper limit of the updated date (and time) range; i.e. `UpdatedUtc` < <this date>",
           "message": "업데이트 날짜(및 시간) 범위의 상한값(예: `UpdatedUtc` < <this date>)"
         },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged date start",
-          "message": "청구 날짜 시작"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the charged date",
-          "message": "청구 날짜의 가장 이른 날짜 및 시간"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the charged date; i.e. `ChargedUtc` >= <this date>",
-          "message": "청구 날짜의 가장 이른 날짜 및 시간(예: `ChargedUtc` >= <this date>)"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged date end",
-          "message": "청구 날짜 종료"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
-          "source": "The upper limit of the charged date (and time) range",
-          "message": "청구 날짜(및 시간) 범위의 상한값"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.desc": {
-          "source": "The upper limit of the charged date (and time) range; i.e. `ChargedUtc` < <this date>",
-          "message": "청구 날짜(및 시간) 범위의 상한값(예: `ChargedUtc` < <this date>)"
-        },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.display_name": {
           "source": "Consumed date start",
           "message": "소비 날짜 시작"
@@ -460,16 +436,16 @@
           "message": "소비 날짜의 가장 이른 날짜 및 시간(예: `ConsumedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated date end",
-          "message": "업데이트 날짜 종료"
+          "source": "Consumed date end",
+          "message": "소비 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
           "source": "The upper limit of the consumed date (and time) range",
           "message": "소비 날짜(및 시간) 범위의 상한값"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.desc": {
-          "source": "The upper limit of the consumed date (and time) range; i.e. `UpdatedUtc` < <this date>",
-          "message": "소비 날짜(및 시간) 범위의 상한값(예: `UpdatedUtc` < <this date>)"
+          "source": "The upper limit of the consumed date (and time) range; i.e. `ConsumedUtc` < <this date>",
+          "message": "소비 날짜(및 시간) 범위의 상한값(예: `ConsumedUtc` < <this date>)"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
           "source": "Canceled date start",
@@ -644,16 +620,16 @@
           "message": "생성 날짜 시작"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "업데이트 날짜의 가장 이른 날짜 및 시간"
+          "source": "The earliest date and time of the created date",
+          "message": "생성 날짜의 가장 이른 날짜 및 시간"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "업데이트 날짜의 가장 이른 날짜 및 시간(예: `CreatedUtc` >= <this date>)"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "생성 날짜의 가장 이른 날짜 및 시간(예: `CreatedUtc` >= <this date>)"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "업데이트 날짜 종료"
+          "source": "Created date end",
+          "message": "생성 날짜 종료"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -812,11 +788,11 @@
           "message": "결제 유형"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
-          "source": "The payment type(s) for the search",
+          "source": "The payment type for the search",
           "message": "검색할 결제 유형"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.desc": {
-          "source": "The payment type(s) for the search",
+          "source": "The payment type for the search",
           "message": "검색할 결제 유형"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {

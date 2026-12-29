@@ -71,6 +71,15 @@ public class MailgunEventsDataProvider inherits MailgunDataProviderBase {
 
     #! Returns a child provider by name
     private *AbstractDataProvider getChildProviderImpl(string name) {
+        *MailgunBaseEventDataProvider rv = createTrigger(name);
+        if (rv) {
+            giveSigningKeyTo(rv);
+        }
+        return rv;
+    }
+
+    #! Creates the provider for the given event, if there is one
+    private *MailgunBaseEventDataProvider createTrigger(string name) {
         switch (name) {
             case EVENT_CLICKED:
                 return new MailgunClickedEventDataProvider(rest, api_domain);

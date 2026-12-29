@@ -432,6 +432,12 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
 
     @section jotformdataproviderrelnotes Release Notes
 
+    @subsection jotformdataproviderv1_5 JotformDataProvider v1.5
+    - the action \c get-submission returns the submission with the given ID; it raised an error, as the search required
+      the ID of a form as well
+    - a search for submissions with neither the ID of a form nor of a submission raises \c JOTFORM-ERROR, and so does a
+      search with an empty ID of a submission, also if it has the ID of a form
+
     @subsection jotformdataproviderv1_4 JotformDataProvider v1.4
     - update and delete operations on @ref JotformDataProvider::JotformSubmissionDataProvider
       "JotformSubmissionDataProvider" now evaluate \c where_cond against the submission before sending a mutation and

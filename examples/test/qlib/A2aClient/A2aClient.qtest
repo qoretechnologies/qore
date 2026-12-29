@@ -198,6 +198,7 @@ class A2aClientTest inherits QUnit::Test {
             \pushNotificationProtocolTest());
         addTestCase("a card that cannot be read does not end the call", \refusedCardTest());
         addTestCase("the version is that of the interface with the address of the client", \interfaceVersionTest());
+        addTestCase("an agent with another version at another address", \otherInterfaceTest());
         addTestCase("an agent below a path has its card there", \cardBelowPathTest());
         addTestCase("the version is read once by concurrent calls", \detectVersionOnceTest());
         addTestCase("a message and its answer as the protocol has them", \messageWireTest());
@@ -1252,6 +1253,98 @@ class A2aClientTest inherits QUnit::Test {
 
             client.getAgentCard();
             assertEq(i[3], client.getProtocolVersion(), label + ": the card is asked for");
+        }
+    }
+
+    #! An agent that has another version at another address: the error of a call names the interfaces of the card
+    otherInterfaceTest() {
+        hash<auto> msg = {"role": "user", "parts": ({"kind": "text", "text": "hi"},)};
+        A2aStandInAgent agent("1.0");
+        on_exit agent.stop();
+        agent.setStrict();
+        string server = "http://" + agent.host;
+        agent.setInterfaces((
+            {"url": server + "/rpc", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"},
+            {"url": "grpc.example.com:443", "protocolBinding": "GRPC", "protocolVersion": "1.0"},
+        ));
+        A2aClient::A2aClient client(server + "/a", {"detect_version": True});
+        on_exit client.close();
+        string err = "Method not found.*version 0\\.3 .*no JSON-RPC interface.*"
+            "/rpc \\(JSONRPC 1\\.0\\), grpc\\.example\\.com:443 \\(GRPC 1\\.0\\)";
+        # also when the card has been read before
+        assertThrows("A2A-ERROR", err, \client.sendMessage(), msg);
+        assertThrows("A2A-ERROR", err, \client.sendMessage(), msg);
+        assertEq(1, agent.getCardCount());
+
+        # the client of the interface needs no such text, and neither does one that was told the version
+        A2aClient::A2aClient right(server + "/rpc", {"detect_version": True});
+        on_exit right.close();
+        assertEq("t7", right.sendMessage(msg).id);
+        client.setProtocolVersion("0.3");
+        assertThrows("A2A-ERROR", "Method not found$", \client.sendMessage(), msg);
+
+        # a card without interfaces takes the place of the one before
+        A2aClient::A2aClient changed(server + "/a", {"detect_version": True});
+        on_exit changed.close();
+        assertThrows("A2A-ERROR", err, \changed.sendMessage(), msg);
+        agent.setCardBody(make_json({
+            "name": "agent", "url": server + "/a", "version": "1", "protocolVersion": "0.3.0",
+        }));
+        changed.getAgentCard();
+        assertThrows("A2A-ERROR", "Method not found$", \changed.sendMessage(), msg);
+        agent.setCardBody();
+
+        # an agent that has nothing at the address of the client answers with an HTTP status; another error has its own
+        # text only
+        A2aClient::A2aClient refused(server + "/a", {"detect_version": True});
+        on_exit refused.close();
+        foreach int status in ((404, 405, 501, 401, 500)) {
+            agent.setCallStatus(status);
+            try {
+                refused.sendMessage(msg);
+                assertTrue(False, sprintf("%d: the call is refused", status));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(("A2A-HTTP-ERROR", {"status_code": status}), (ex.err, ex.arg), status.toString());
+                assertRegex(sprintf("^HTTP %d calling", status), ex.desc);
+                assertEq(inlist(status, (404, 405, 501)), ex.desc =~ /no JSON-RPC interface.*rpc \(JSONRPC 1\.0\)/,
+                    status.toString());
+            }
+        }
+
+        # of each address, the text has the server and the path only
+        agent.setCallStatus();
+        agent.setInterfaces((
+            {"url": "https://user:word1@one.example.com/a2a/?key=word2#word3", "protocolVersion": "1.0"},
+            {"url": "https://two.example.com:8443?key=word4", "protocolVersion": "1.0"},
+            {"url": "https://", "protocolVersion": "1.0"},
+            {"protocolVersion": "1.0"},
+        ));
+        A2aClient::A2aClient short(server + "/a", {"detect_version": True});
+        on_exit short.close();
+        try {
+            short.sendMessage(msg);
+            assertTrue(False, "the agent does not know the method");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("one\\.example\\.com:443/a2a/? \\(JSONRPC 1\\.0\\), two\\.example\\.com:8443/? "
+                "\\(JSONRPC 1\\.0\\), an invalid address \\(JSONRPC 1\\.0\\), no address \\(JSONRPC 1\\.0\\)", ex.desc);
+            assertNRegex("user|word|key", ex.desc);
+        }
+
+        # a card with a great number of interfaces does not make the text long
+        agent.setCallStatus();
+        list<hash<auto>> interfaces = ();
+        foreach int i in (xrange(0, 100)) {
+            interfaces += {"url": sprintf("https://agent-%d.example.com/a2a", i)};
+        }
+        agent.setInterfaces(interfaces);
+        A2aClient::A2aClient many(server + "/a", {"detect_version": True});
+        on_exit many.close();
+        try {
+            many.sendMessage(msg);
+            assertTrue(False, "the agent does not know the method");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("agent-0\\.example\\.com:443/a2a \\(JSONRPC 1\\.0\\).*\\.\\.\\.\\)$", ex.desc);
+            assertTrue(ex.desc.length() < 600, ex.desc.length().toString());
         }
     }
 

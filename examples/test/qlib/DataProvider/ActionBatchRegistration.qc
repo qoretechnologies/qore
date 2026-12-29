@@ -1,51 +1,96 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-%modern
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires DataProvider
-%requires Mime
-%requires json
-
-%exec-class ActionBatchRegistrationTest
+# the cases of the tests ActionBatchRegistration-1.qtest to ActionBatchRegistration-4.qtest
 
 #! Verifies batched DataProviderActionCatalog::registerActions() conversion across qlib provider modules (qore#8974)
 /** 1. Walk-count bound tests for large provider modules (Katana, Instantly, Lemlist eager load; WooCommerce and
        EasyPost lazy init) confirming that batching sequential registerAction() calls bounds publication walks to a
        small constant per app.
     2. Full normalized action-record parity diff against base-captured snapshots (action-batch-snapshots.json,
-       excluding framework-injected "make-api-call") verifying that every converted module registers the exact same
+       excluding framework-injected "make-api-call") verifying that every module registers the exact same
        action registration order and full normalized DataProviderActionInfo records (display_name, short_desc, desc,
        groups, mutates_state, read_only_options, billing, data_provider_info, path, path_vars, output_type, and every
        option attribute such as type, required, preselected, default_value, allowed_values, ref_data, loc, sensitive,
-       has_dependents, on_change, depends_on, desc) as before conversion.
+       has_dependents, on_change, depends_on, desc) as before.  ActionRequestFields-1.qtest checks that each module
+       that registers actions has a snapshot.
     3. Augmented option metadata regression checks on nested-opts actions.
     4. Lazy-callback duplicate action behaviour check: sequential registerAction() inside registerLazyAppActions()
        replaced a same-name action, whereas batched registerActions() rejects duplicates with ACTION-ERROR
        (all-or-nothing, registering neither earlier distinct actions nor the duplicate).
 
+    Each part loads only some of the modules, as all of them in one process need too much memory.
+
     To refresh action-batch-snapshots.json after an intentional action/option change in a covered provider module, run
-    this test with QORE_UPDATE_ACTION_SNAPSHOTS=1.
+    all parts one after the other with QORE_UPDATE_ACTION_SNAPSHOTS=1; each one renews its own modules and keeps the
+    others.  A new module is added to the file with its application and no actions first, ex:
+    "MyDataProvider": {"MyApp": {}}.
 */
-class ActionBatchRegistrationTest inherits QUnit::Test {
+class ActionBatchRegistrationBase inherits QUnit::Test {
+    public {
+        #! The actions of modules that add them to the application of another module, which can be loaded as well
+        const OwnActions = {
+            "FilePoller": ("file-received",),
+            "FtpPoller": ("ftp-file-event",),
+        };
+
+        #! The number of parts; each one has a file ActionBatchRegistration-<number>.qtest
+        const Parts = 4;
+
+        #! The modules that the other cases load as well; they are in part 1, which has these cases
+        const FirstModules = ("BaseLinkerDataProvider", "EasyPostDataProvider", "InstantlyDataProvider",
+            "KatanaDataProvider", "LemlistDataProvider", "WooCommerceDataProvider");
+    }
+
     private {
         string snap_path;
         hash<string, auto> snapshots;
+        int part;
     }
 
-    constructor() : QUnit::Test("ActionBatchRegistrationTest", "1.0", \ARGV) {
+    #! Runs one part of the cases
+    /** @param name the name of the test
+        @param part the part, from 1 to @ref Parts
+    */
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
         snap_path = get_script_dir() + DirSep + "action-batch-snapshots.json";
         snapshots = parse_json(ReadOnlyFile::readTextFile(snap_path));
 
         # Run walk-count bounds BEFORE parityTest() loads the modules into this process
-        addTestCase("walk-count bounds for large batched provider modules", \walkCountBoundsTest());
+        if (part == 1) {
+            addTestCase("walk-count bounds for large batched provider modules", \walkCountBoundsTest());
+        }
+        addTestCase("each module is in one part", \partsTest());
         addTestCase("exact full action records and registration order parity per converted module", \parityTest());
-        addTestCase("augmented option metadata preserved in nested opts blocks", \augmentedOptionsTest());
-        addTestCase("duplicate action inside lazy callback: sequential replaces vs batch throws",
-            \lazyDuplicateBatchActionTest());
+        if (part == 1) {
+            addTestCase("augmented option metadata preserved in nested opts blocks", \augmentedOptionsTest());
+            addTestCase("duplicate action inside lazy callback: sequential replaces vs batch throws",
+                \lazyDuplicateBatchActionTest());
+        }
         set_return_value(main());
+    }
+
+    #! Returns the modules of a part
+    private list<string> getModules(int number) {
+        list<string> others = select sort(keys snapshots), !inlist($1, FirstModules);
+        # part 1 gets one of ten, as its own modules are large; the other parts share the rest
+        if (number == 1) {
+            return sort(FirstModules + (select others, !($# % 10)));
+        }
+        return select others, $# % 10 && $# % 10 % (Parts - 1) == number - 2;
+    }
+
+    partsTest() {
+        list<string> all = ();
+        foreach int number in (xrange(1, Parts + 1)) {
+            list<string> modules = getModules(number);
+            assertGt(15, modules.size(), sprintf("part %d", number));
+            assertTrue(is_file(sprintf("%s%sActionBatchRegistration-%d.qtest", get_script_dir(), DirSep, number)),
+                sprintf("the test of part %d", number));
+            all += modules;
+        }
+        assertEq(sort(keys snapshots), sort(all));
     }
 
     walkCountBoundsTest() {
@@ -201,7 +246,8 @@ class ActionBatchRegistrationTest inherits QUnit::Test {
         hash<auto> actual_actions = {};
         foreach hash<DataProviderActionInfo> a in (actual_list) {
             # Exclude framework-injected generic API call action and optional external sibling actions
-            if (a.action == "make-api-call" || exclude_actions{a.action}) {
+            if (a.action == "make-api-call" || exclude_actions{a.action}
+                || (OwnActions{mod} && !inlist(a.action, OwnActions{mod}))) {
                 continue;
             }
             push order, a.action;
@@ -254,12 +300,13 @@ class ActionBatchRegistrationTest inherits QUnit::Test {
         assertTrue(isUpdateMode("true"), "'true' update flag is True");
 
         bool update = isUpdateMode(ENV.QORE_UPDATE_ACTION_SNAPSHOTS);
-        hash<auto> updated = {};
+        # the modules of the other parts keep their snapshots
+        hash<auto> updated = update ? snapshots : {};
         list<string> mismatches = ();
         int checked_modules = 0;
         int checked_actions = 0;
 
-        foreach string mod in (sort(keys snapshots)) {
+        foreach string mod in (getModules(part)) {
             if (mod == "MongoDbDataProvider") {
                 # mongodb is an optional binary module (built only when libmongoc is installed)
                 try {
@@ -332,7 +379,9 @@ class ActionBatchRegistrationTest inherits QUnit::Test {
         if (!update) {
             assertGt(0, checked_modules, "premise: checked parity for loaded modules");
             assertGt(0, checked_actions, "premise: checked parity for registered actions");
-            assertEq((), mismatches, sprintf("%d parity mismatch(es) across %d module/app entries:\n%s",
+            assertEq((), mismatches, sprintf("%d parity mismatch(es) across %d module/app entries; if they are "
+                "intended, run both parts of this test once with QORE_UPDATE_ACTION_SNAPSHOTS=1, which renews "
+                "action-batch-snapshots.json, and check the changes in the file:\n%s",
                 mismatches.size(), checked_modules, mismatches.join("\n")));
         }
 
