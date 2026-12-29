@@ -11,6 +11,10 @@
 
 %exec-class RecursiveTypeEntryTest
 
+#! hashdecls that do not refer to themselves
+hashdecl TypeEntryPart { string name; }
+hashdecl TypeEntryWhole { int id; *hash<TypeEntryPart> part; list<hash<TypeEntryPart>> parts; }
+
 #! refers to itself
 hashdecl TypeEntryNode {
     int id = 0;
@@ -256,6 +260,11 @@ string sub change(string path, string field) {
         DataProvider::registerType(shared_path + "-members", hashdeclType("TypeEntryNode"));
         foreach string path in (("/next", "/next/next", "/next/id", "/nodes")) {
             assertTrue(SandboxManager::isSharedObject(DataProvider::getTypeEx(shared_path + "-members" + path)), path);
+        }
+        # also in a hashdecl that does not refer to itself
+        DataProvider::registerType(shared_path + "-whole", hashdeclType("TypeEntryWhole"));
+        foreach string path in (("/id", "/part", "/part/name", "/parts")) {
+            assertTrue(SandboxManager::isSharedObject(DataProvider::getTypeEx(shared_path + "-whole" + path)), path);
         }
     }
 

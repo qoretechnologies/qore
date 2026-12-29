@@ -220,8 +220,13 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             # walked, also if trusted code shared it before (qore#8992)
             DataProviderSandboxState::publish("data provider type", path, type, DataProviderSandboxState::TypeClasses,
                 True);
-            # the same for the types of the fields that the entries give
-            map Priv::freeze_for_shared($1), table.getTypes(), !SandboxManager::isSharedObject($1);
+            # the same for the types of the fields that the entries give, if the type does not reach one of them; the
+            # table itself is kept only by the entries of a type that refers to itself
+            list<AbstractDataProviderType> unshared = map $1, table.getTypes(), !SandboxManager::isSharedObject($1);
+            if (!unshared && !table.isCyclic()) {
+                return;
+            }
+            map Priv::freeze_for_shared($1), unshared;
             DataProviderSandboxState::markRegistration("type", path, table);
             DataProviderSandboxState::publish("data provider type", path, table,
                 DataProviderSandboxState::TypeClasses + "DataProvider::DataProviderTypeFieldTable", True);
@@ -960,6 +965,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             shareEntry();
         }
         epheremal_type_id = neg ? -seq.next() : seq.next();
+        if (!field.has_fields) {
+            return;
+        }
         if (stored{field.identity}) {
             field_table = table;
             field_identity = field.identity;
