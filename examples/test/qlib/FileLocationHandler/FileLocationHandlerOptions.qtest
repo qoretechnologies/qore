@@ -124,6 +124,9 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
         #! error
         const NestedLocation = "xoptions://x{a=" + strmul("(1,", 80) + "2" + strmul(")", 80) + ",b=xyz}";
 
+        #! how often the options are read on the way back from the end of the stack after the limit is no longer reached
+        const StackLimitReads = 20;
+
         #! each way to read a location; the result is the text or the error code
         const Code = "%requires FileLocationHandler\n"
             "string sub read(string way, string location) {\n"
@@ -253,6 +256,9 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
     }
 
     #! Calls readNested() on the way back from the end of the stack, first where nothing can be called
+    /** Each step back leaves more of the stack for the next call, so once calls succeed the limit is no longer reached:
+        the calls stop then, as there are thousands of steps, and a debug build would take minutes for all of them
+    */
     private readAtStackEnd(string way) {
         try {
             readAtStackEnd(way);
@@ -261,7 +267,9 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
                 rethrow;
             }
         }
-        readNested(way);
+        if (nested.ok < StackLimitReads) {
+            readNested(way);
+        }
     }
 
     #! Runs the code in a new thread and returns what readNested() counted
@@ -346,6 +354,7 @@ string sub test_read(code<nothing()> cancel, string text) {
                 readAtStackEnd(way);
             });
             assertEq(("STACK-LIMIT-EXCEEDED", "ok"), sort(keys results), way + sprintf(": %y", results));
+            assertEq(StackLimitReads, results.ok, way);
         }
     }
 
