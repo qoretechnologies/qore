@@ -106,6 +106,8 @@ module Util {
     - @ref Util::rpad()
     - @ref Util::same()
     - @ref Util::slice()
+    - @ref Util::substitute_env_vars()
+    - @ref Util::substitute_env_vars_with_escape()
     - @ref Util::tmp_location()
     - @ref Util::uniq()
     - @ref Util::zip()
@@ -119,6 +121,9 @@ module Util {
 
 
     @section util_3_16 Util 3.16
+    - added @ref Util::substitute_env_vars_with_escape() "substitute_env_vars_with_escape()", which accepts <tt>$$</tt>
+      for a literal dollar sign; @ref Util::substitute_env_vars() "substitute_env_vars()" has no escape syntax, as before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9667">issue 9667</a>)
     - @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" masks the login of a URL that is percent-encoded in a path
       in more forms, also if the URL is encoded more than once or if only a part of it is encoded
 
@@ -133,8 +138,6 @@ module Util {
       it is given for these forms
 
     @section util_3_14 Util 3.14
-    - @ref Util::substitute_env_vars() "substitute_env_vars()" accepts <tt>$$</tt> for a literal dollar sign
-      (<a href="https://github.com/qoretechnologies/qore/issues/9667">issue 9667</a>)
     - @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" masks the whole login of a URL if its user name has a
       percent-encoded \c ":", and the values of the options in braces of a file location, except those of options that
       hold no login
@@ -4621,11 +4624,10 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
     - \c ${VAR} - braced variable reference (allows adjacent text without spaces)
     - <tt>\$(VAR)</tt> - parenthesized variable reference
 
-    Since %Util 3.14, each <tt>$$</tt> in the input stands for one literal dollar sign. For example,
-    <tt>price$$usd.csv</tt> gives <tt>price$usd.csv</tt> even when \c usd is defined. Each part between escapes
-    is expanded separately. References in variable values still expand recursively, without interpreting escapes
-    in those values. An undefined variable becomes an empty string. A plain reference is replaced only as a whole
-    name, so \c $A is not replaced in \c $AB.
+    References in the value of a variable are replaced as well.  An undefined variable is replaced with an empty string,
+    and \c $ has no escape syntax: <tt>$$</tt> stays as it is if no name follows, so that a stored value keeps its
+    meaning.  Use @ref substitute_env_vars_with_escape() for a string where <tt>$$</tt> stands for a dollar sign.  A plain
+    reference is replaced only as a whole name: \c $A is not replaced in \c $AB.
 
     The work of one call is limited, so that variables that refer to each other in a cycle, or whose values multiply,
     give an exception:
@@ -4651,10 +4653,36 @@ public string sub substitute_env_vars(string str) {
     # a caller that could not read the environment itself gets no values from it (qore#6844)
     hash<auto> env = SandboxManager::callerMayReadExternalInfo() ? ENV : {};
     int steps = 0;
-    if (str.find("$$") < 0) {
-        return substitute_env_vars_intern(str, env, \steps, 0);
-    }
-    # Keep literal dollars out of recursive expansion. Share both limits across the whole input.
+    return substitute_env_vars_intern(str, env, \steps, 0);
+}
+
+#! Substitutes environment variables in a string where <tt>$$</tt> stands for one literal dollar sign
+/** As @ref substitute_env_vars() "substitute_env_vars(string)", with the same limits for the whole string, but each
+    <tt>$$</tt> in \a str gives one dollar sign that is not a part of a reference: <tt>price$$usd.csv</tt> gives
+    <tt>price$usd.csv</tt> also when \c usd is defined.  Each part of the string between two escapes is replaced by itself,
+    and <tt>$$</tt> in the value of a variable is not an escape.
+
+    @param str the string to process
+
+    @return the string with environment variables substituted; undefined variables are replaced with empty strings
+
+    @throw ENV-SUBSTITUTION-ERROR the replacement exceeded one of the limits of
+    @ref substitute_env_vars() "substitute_env_vars(string)"
+
+    @par Example:
+    @code{.py}
+string s = substitute_env_vars_with_escape("$HOME/price$$usd.csv");  # e.g., "/home/user/price$usd.csv"
+    @endcode
+
+    @note This function is for a string that was written for it.  A value that was made for
+    @ref substitute_env_vars() "substitute_env_vars(string)", or that has been processed before, can change its meaning:
+    a second call replaces the reference that the first one left as text.
+*/
+public string sub substitute_env_vars_with_escape(string str) {
+    # a caller that could not read the environment itself gets no values from it (qore#6844)
+    hash<auto> env = SandboxManager::callerMayReadExternalInfo() ? ENV : {};
+    int steps = 0;
+    # the limits are those of the whole string
     list<string> parts = ();
     int growth = 0;
     foreach string part in (str.split("$$", False, True)) {

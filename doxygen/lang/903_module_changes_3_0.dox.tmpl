@@ -1032,8 +1032,9 @@
 
     @section module_changes_3_0_updated_formats Updated Modules: Files, Text and Data Formats
 
-    - @ref utilintro "Util" 3.14 accepts <tt>$$</tt> for a literal dollar sign in paths and other input to
-      @ref Util::substitute_env_vars() "substitute_env_vars()"
+    - @ref utilintro "Util": new function
+      @ref Util::substitute_env_vars_with_escape() "substitute_env_vars_with_escape()" for strings where <tt>$$</tt>
+      stands for a literal dollar sign
     - @ref utilintro "Util" 3.7 expands unset environment variables in file paths to empty strings
       (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
