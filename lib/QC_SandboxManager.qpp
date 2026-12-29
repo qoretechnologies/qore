@@ -1367,7 +1367,9 @@ int SandboxManager::getMemoryUsage() {
 /** The number counts each \c SANDBOX-MEMORY-LIMIT exception raised for the limit of this sandbox, whether code handled
     it or not, and never decreases.  Sandboxed code can handle the exception of a refused allocation and go on without
     the data, or throw an exception of its own with the same code; the host compares the number before and after a call
-    to see if the limit was reached.
+    to see if the limit was reached.  Only "more than before" has a meaning: code over the limit gets the exception
+    again at each cancellation point until it gives memory back, so the number does not say how often the limit was
+    exceeded.
 
     @par Example:
     @code{.py}

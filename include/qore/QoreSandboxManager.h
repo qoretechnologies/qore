@@ -832,7 +832,8 @@ public:
     //! Returns how many times the memory limit of the sandbox refused an allocation or stopped code (see setMemoryLimit())
     /** The number counts each \c SANDBOX-MEMORY-LIMIT exception raised for this sandbox, whether code handled it or not,
         and never decreases; an exception raised for the limit of another sandbox, such as an enclosing one, is not
-        counted
+        counted; code over the limit gets the exception again at each cancellation point, so the number does not say how
+        often the limit was exceeded
 
         @since Qore 3.0
     */
