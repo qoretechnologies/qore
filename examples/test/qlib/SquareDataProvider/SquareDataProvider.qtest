@@ -146,6 +146,9 @@ class LookSquareNewAppointmentDataProvider inherits SquareDataProvider::SquareNe
 
         #! the number of the request that fails
         *int failing_request;
+
+        #! the time that has passed for the watch
+        date passed = 0s;
     }
 
     constructor(SquareRestClient::SquareRestClientIo rest, *hash<auto> options)
@@ -175,6 +178,10 @@ class LookSquareNewAppointmentDataProvider inherits SquareDataProvider::SquareNe
 
     look() {
         pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return SquareNewAppointmentDataProvider::isOlderThanLook(record, start + passed);
     }
 }
 
@@ -972,7 +979,7 @@ public class SquareDataProviderTest inherits QUnit::Test {
                 "start_at": start.format("YYYY-MM-DDTHH:mm:SSZ"),
             };
         };
-        date now = get_midnight(now_us()) + 12h;
+        date now = get_midnight(now_us()) - 12h;
 
         LookSquareNewAppointmentDataProvider watch(rest);
         WatchObserver obs();
@@ -1021,6 +1028,21 @@ public class SquareDataProviderTest inherits QUnit::Test {
         restarted.bookings = watch.bookings;
         restarted.look();
         assertEq((), obs2.records);
+
+        # an appointment is made for a range that was read already, and a moment later one for a range that is not
+        LookSquareNewAppointmentDataProvider busy(rest, {"start_date": now});
+        WatchObserver obs3();
+        busy.registerObserver(obs3);
+        date moment = now_us();
+        busy.bookings = (booking("before", moment - 2m, moment + 2D), booking("in 10 months", moment, moment + 300D));
+        busy.look();
+        assertEq(("before",), (map $1.id, obs3.records), "the newer one waits for the next look");
+        push busy.bookings, booking("next week", moment - 1s, moment + 7D);
+        busy.passed = 2m;
+        busy.look();
+        assertEq(("before", "next week", "in 10 months"), (map $1.id, obs3.records), "none is lost");
+        busy.look();
+        assertEq(3, obs3.records.size());
     }
 
     #! Requests against a local server

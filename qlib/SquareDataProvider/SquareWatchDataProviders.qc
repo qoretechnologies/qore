@@ -265,11 +265,13 @@ public class SquareNewAppointmentDataProvider inherits SquareWatchDataProviderBa
 
     #! Fetches the bookings that start at or after the given date
     /** The API selects bookings by their start and not by their creation, and it does not document their order.  A new
-        booking can start at any later time, so all of them are read; the base class finds the new ones.
+        booking can start at any later time, so all of them are read; the base class finds the new ones.  This takes
+        several requests, so a booking that is made in the meantime is left to the next look.
     */
     private list<hash<auto>> fetchRecords(date since) {
         list<hash<auto>> rv = ();
-        date end = now_us() + MaxLeadTime;
+        date look = now_us();
+        date end = look + MaxLeadTime;
         for (date start = since; start < end; start += RequestRange) {
             rv += fetchAllPages("bookings", "bookings", {
                 "start_at_min": formatDateTimeSquare(start),
@@ -277,7 +279,7 @@ public class SquareNewAppointmentDataProvider inherits SquareWatchDataProviderBa
                 "limit": DefaultPageSize,
             });
         }
-        return rv;
+        return select rv, isOlderThanLook($1, look);
     }
 
     #! Returns the event name
