@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.68
+%requires(reexport) DataProvider >= 3.70.1
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30
@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.23";
+    version = "2.24";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -550,9 +550,22 @@ mv.doRequest({"concurrent": True});
 
     @section dbdataprovider_relnotes Release Notes
 
-    @subsection dbdataprovider_v2_23 DbDataProvider v2.23
+    @subsection dbdataprovider_v2_24 DbDataProvider v2.24
     - a SqlUtil where clause of a search, an update or a delete has the limits of an expression for levels and places
       (see @ref dpql_levels and @ref dpql_places)
+
+    @subsection dbdataprovider_v2_23 DbDataProvider v2.23
+    - fixed lost changes after a search: a search with an implicit transaction now releases it with the last record
+      that its \c limit allows, or when it raises \c NO-DATA or \c MAX-RECORDS-EXCEEDED.  If the
+      object of the search was kept, the transaction stayed open, so that a following update with the same datasource
+      was not committed, and the end of the object rolled it back.  A search with more records to read still holds its
+      transaction, also one that has returned exactly \c max_records records, until the next read finds no more
+      (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
+    - reading the record type of a search with SQL text after its end no longer starts a new transaction
+    - @ref DbDataProvider::AbstractDbRecordIterator::getBulkApi() "AbstractDbRecordIterator::getBulkApi()" called
+      after records were read returns only the records that are left of \c limit, and none of the records again
+    - @ref DbDataProvider::AbstractDbRecordIterator::getValue() "AbstractDbRecordIterator::getValue()" raises
+      \c INVALID-ITERATOR after the end of the records, as documented, instead of an error of the driver
 
     @subsection dbdataprovider_v2_22 DbDataProvider v2.22
     - malformed condition operators are refused with \c WHERE-ERROR in searches, updates and deletes, also in the

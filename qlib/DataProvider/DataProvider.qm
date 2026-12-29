@@ -2617,6 +2617,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the error for a start date of a trigger that is no absolute date names the kind of the value instead of the value
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
+    @section dataprovider_v3_70_1 DataProvider v3.70.1
+    - a bulk stream ends with the block that reaches its \c limit, also if it is a full block, and when it raises
+      \c NO-DATA or \c MAX-RECORDS-EXCEEDED, and releases then what it holds; it stayed valid until the next read (see
+      @ref DataProvider::AbstractDataProviderBulkRecordInterface::getShapedValue()
+      "AbstractDataProviderBulkRecordInterface::getShapedValue()";
+      <a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
+    - added @ref DataProvider::AbstractDataProviderRecordIterator::lastRecordImpl()
+      "AbstractDataProviderRecordIterator::lastRecordImpl()" for subclasses that release a resource with the last record
+    - a bulk interface made from a record iterator does not raise \c NO-DATA if the iterator has already returned a
+      record
+
     @section dataprovider_v3_70 DataProvider v3.70
     - @ref DataProvider::DataProviderPresentation::buildSourceCatalogs() "DataProviderPresentation::buildSourceCatalogs()"
       gives the messages of all types that the options of an action reach, in whatever order the options are: if types

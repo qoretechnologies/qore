@@ -86,6 +86,15 @@ class DbTableReadHelper {
         }
     }
 
+    #! Returns the description of the columns of a statement, or @ref nothing if the driver cannot give it
+    static *hash<auto> getDescription(AbstractSQLStatement stmt) {
+        try {
+            return stmt.describe();
+        } catch (hash<ExceptionInfo> ex) {
+            # only a later request for the record type needs it, which then gives the error
+        }
+    }
+
     #! Returns the record type of a search with the given search options
     /** @param table the table
         @param search_options the search options; a search with the \c "recursive" search option returns the rows of
@@ -781,8 +790,8 @@ class DbTableReadHelper {
         if (public_options.columns == ("*",)) {
             remove public_options.columns;
         }
-        return new DefaultRecordIterator<hash<auto>>(native_iter, sqlite ? NOTHING : split.client, public_options,
-            DbTableReadHelper::getSearchRecordType(table, public_options), NOTHING, NOTHING);
+        return new DbFilteredRecordIterator(native_iter, sqlite ? NOTHING : split.client, public_options,
+            DbTableReadHelper::getSearchRecordType(table, public_options));
     }
 
     private {

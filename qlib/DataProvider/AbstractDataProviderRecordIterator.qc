@@ -1208,7 +1208,8 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
         @note This base class method returns @ref DefaultBulkRecordInterface by default
     */
     *AbstractDataProviderBulkRecordInterface getBulkApi(int block_size = DefaultBlockSize) {
-        return new DefaultBulkRecordInterface(block_size, self, requires_result, max_records, limit);
+        # a record that was already returned meets "requires_result"
+        return new DefaultBulkRecordInterface(block_size, self, requires_result && !record_count, max_records, limit);
     }
 
     #! Returns the record description, if available
@@ -1230,11 +1231,15 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
         if (rv) {
             ++record_count;
             if ((max_records > 0) && (record_count > max_records)) {
+                lastRecordImpl();
                 throw "MAX-RECORDS-EXCEEDED", sprintf("The maximum number of records (max_records = %d) has been "
                     "exceeded", max_records);
             }
-            if (limit && (record_count > limit)) {
-                rv = False;
+            if (limit && (record_count >= limit)) {
+                if (record_count > limit) {
+                    rv = False;
+                }
+                lastRecordImpl();
             }
         } else if (!record_count && requires_result) {
             throw "NO-DATA", "No records returrned from the search, but at least one record was required "
@@ -1252,6 +1257,17 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
     /** @return @ref True if the iterator was advanced to the next record, @ref False if no more records are available
     */
     abstract private bool nextImpl();
+
+    #! Called by next() with the last record: it reaches \c limit or exceeds \c max_records
+    /** This base class method does nothing.  A subclass that holds a resource for the search, such as a transaction,
+        can release it here, also if next() is not called again; getValue() must still return the current record then.
+
+        An exception raised here replaces a \c MAX-RECORDS-EXCEEDED exception.
+
+        @since DataProvider 3.70.1
+    */
+    private lastRecordImpl() {
+    }
 
     #! Returns the value of the given field in the current record, if the iterator is valid
     /** @param key the name of the field
