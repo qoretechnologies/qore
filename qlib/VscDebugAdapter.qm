@@ -35,7 +35,7 @@
 %allow-weak-references
 
 module VscDebugAdapter {
-    version = "0.4";
+    version = "0.4.1";
     desc = "Implements Visual Studio Code Debug Adapter protocol";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -112,13 +112,15 @@ module VscDebugAdapter {
       reaches it
     - the client is not notified when another debugger client changes a breakpoint
 
-    @subsection vda_v0_4
-    - the errors that the adapter logs are masked, as they can carry credentials
-      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    @subsection vda_v0_4_1
     - a debugging session ends when the last thread of the program has ended, also when a thread ends after the main
       code of the program, and not while a thread runs that the IDE has not asked for
     - a breakpoint is no longer passed over when a request to stop the thread that has been met already stops the
       thread at the same statement
+
+    @subsection vda_v0_4
+    - the errors that the adapter logs are masked, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection vda_v0_3
     - the debug log gives the type, command and sequence number of the protocol messages and events and the size
