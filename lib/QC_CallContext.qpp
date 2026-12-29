@@ -478,7 +478,8 @@ bool CallContext::restricted() [flags=CONSTANT] {
 *int rem_us = ctx.timeLimitRemainingUs();
     @endcode
 
-    @return remaining microseconds (@c >= 0), or @ref nothing if no wall-time limit or CPU-time limit of the whole call applies
+    @return remaining microseconds (@c >= 0), or @ref nothing if no wall-time limit or CPU-time limit of the whole call
+    applies
 
     @since %Qore 3.0
  */

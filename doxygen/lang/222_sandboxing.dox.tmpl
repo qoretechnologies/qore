@@ -6153,8 +6153,10 @@ try {
     the first budget expires, one further budget with the same limit is granted once per outermost call, release, or
     Program deletion.  This second budget is not restricted to cleanup: sandboxed code that catches \c SANDBOX-TIMEOUT
     and calls a host function that calls back into the sandbox can also use it, so the total time remains bounded by
-    two limits.  Once that second budget expires as well (or if it cannot be allocated), creating any new object whose
-    class hierarchy has a destructor and at least one class governed by that sandbox (via construction, \c copy(), or
+    two limits.  This does not apply to a sandbox whose only limit is the CPU time for each period: like a call of such
+    a sandbox, its cleanup is not limited in total and can go on as long as it stays below the limit in each period.
+    Once that second budget expires as well (or if it cannot be allocated), creating any new object whose class
+    hierarchy has a destructor and at least one class governed by that sandbox (via construction, \c copy(), or
     deserialization), starting new threads from code governed by that sandbox, and host-to-sandbox calls all fail with
     \c SANDBOX-TIMEOUT.  Host classes starting threads for their own work continue normally.  \c SANDBOX-TIMEOUT is
     reported once per expired budget.  Host objects do not start

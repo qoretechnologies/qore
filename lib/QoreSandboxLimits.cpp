@@ -2123,7 +2123,8 @@ bool QoreSandboxBudgetStack::attachCleanupOrCheckRefuse(int tid, const QoreSandb
         // outer memory accounts; install a fresh per-entry memory charge on b2's own manager when the sandbox
         // has a memory limit (qore#9788).
         QoreSandboxManager* b2_sm = b2->manager;
-        if (b2->limits.memory_bytes > 0 && b2_sm && charge_floors.empty() && !lost_owner && !hasMemoryChargeFor(b2_sm)) {
+        if (b2->limits.memory_bytes > 0 && b2_sm && charge_floors.empty() && !lost_owner
+                && !hasMemoryChargeFor(b2_sm)) {
             size_t before = frames.size();
             startMemoryBudget(tid, b2_sm, b2->limits.memory_bytes, owner);
             if (lost_owner) {

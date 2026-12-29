@@ -228,7 +228,8 @@ public:
     //! that no other code of the sandbox runs under this one (qore#9751)
     /** Belongs to the budget, as several deletions can share it.  The code that runs under it already is not stopped.
         @param kind the limit kind (@ref QSB_LIMIT_WALL_TIME, @ref QSB_LIMIT_CPU_TIME or @ref QSB_LIMIT_CPU_PERIOD)
-        that expired on the other budget, so raise() can report the right limit if called on a used-up budget (qore#9788)
+        that expired on the other budget, so raise() can report the right limit if called on a used-up budget
+        (qore#9788)
     */
     DLLLOCAL void setUsedUp(unsigned kind) {
         used_up_kind.store(kind, std::memory_order_relaxed);

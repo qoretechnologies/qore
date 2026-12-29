@@ -554,8 +554,8 @@ string sub read_times(SandboxManager sm) {
                 }
                 start = SandboxCpuPeriodLimitTest::theCall(sm).cpu_time_us;
             });
-            # 1.6 times the limit before the end of the period; at a look after it, no more than half of that counts for each
-            # of the two periods
+            # 1.6 times the limit before the end of the period; at a look after it, no more than half of that counts for
+            # each of the two periods
             code work = SandboxManager::createSystemPolicyCall(bool sub () {
                 return SandboxCpuPeriodLimitTest::theCall(sm).cpu_time_us - start >= Short * 1600;
             });
