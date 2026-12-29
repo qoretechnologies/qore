@@ -35,4 +35,7 @@
 
 DLLLOCAL void init_math_functions(QoreNamespace& ns);
 
+DLLLOCAL QoreNumberNode* qore_decimal_op(const QoreNumberNode& lhs, const QoreNumberNode& rhs, char op,
+        ExceptionSink* xsink);
+
 #endif

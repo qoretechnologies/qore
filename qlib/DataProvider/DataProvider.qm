@@ -1323,18 +1323,19 @@ pipeline.append(new QoreFilterRecordsProcessor({
     \c between, \c inRange, \c in, <tt>not in</tt>, \c nullif) or \c toNumber() combines a float with a
     number (an arbitrary-precision field, such as a money amount), the float is converted with
     @ref DataProvider::DataProvider::floatToNumber() "DataProvider::floatToNumber()": to the number that its
-    decimal representation with 15 significant digits gives.  So <tt>\@price * 1.19</tt> for a number field
-    \c price of \c 2125 gives the same number as <tt>2125n * 1.19n</tt> in %Qore (<tt>2528.75</tt>), and
-    <tt>\@rate == 1.19</tt> is \c true for a number field \c rate of <tt>1.19n</tt>.  Without this conversion, the
-    float's binary value would show: <tt>2125n * number(1.19)</tt> is <tt>2528.7499999999997875</tt>.
-    - a float's digits after the 15th significant digit are lost; a double cannot hold them exactly anyway
-    - numbers are binary floating-point values with a larger precision, not decimal values: a number literal such
-      as <tt>1.19n</tt> is itself the binary value nearest to the decimal value, so <tt>2125n * 1.19n</tt> prints as
-      <tt>2528.75</tt> but is not equal to <tt>2528.75n</tt>
+    decimal representation with 15 significant digits gives. For example, <tt>\@rate == 1.19</tt> is
+    \c true for a number field \c rate of <tt>1.19n</tt>.
+    - arithmetic on a number and a number, integer or float uses the
+      @ref Qore::decimal_add() "decimal functions". For a number field \c price of \c 2125,
+      <tt>\@price * 1.19 == 2528.75</tt> is true. Division rounds recurring quotients to 38 significant digits.
+      The remainder is decimal too, so <tt>toNumber(5.5) % 2</tt> gives <tt>1.5</tt>
+    - \c sum(), \c avg(), \c median() and \c percentile() use decimal arithmetic for number values
+    - use <tt>toNumber("0.99999999999999999999")</tt> for a value with more than 15 significant digits.
+      A DataFrame constructed from a hash may convert a number column to floats before filtering
     - in a comparison, a number with a fraction and the digits of the float written with 16 or 17 digits is equal to the
       float too, such as <tt>number(0.1)</tt>, which is \c 0.10000000000000001n; a whole float from \c 1e15 is compared
       with its exact value, also with an integer, and a string with an exponent or more than 15 characters as a number
-    - operations on two floats, on two integers, and on an integer and a number are not affected; NaN and infinity
+    - operations on two floats or two integers keep their usual semantics. NaN and infinity
       are converted as with @ref Qore::number() "number()"
 
     @par Function Calls
@@ -2603,6 +2604,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_71 DataProvider v3.71
+    - generic expressions use decimal arithmetic with a number operand, including sum, average, median and
+      percentile of numbers (see @ref dpql_number_float "Numbers and Floats")
     - an expression or a condition of a search, an update or a delete can have at most
       @ref DataProvider::DpqlMaxPlaces "DpqlMaxPlaces" (1,000,000) values, lists, hashes and expressions; what stands in
       several places counts once for each of them (see @ref dpql_places)

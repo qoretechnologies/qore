@@ -2081,6 +2081,8 @@ class MyProvider {
         Numbers are binary floating-point values with a larger precision, not decimal values, so a number
         literal such as \c 1.19n is itself the binary value nearest to the decimal value.
 
+        See @ref dpql_number_float "Numbers and Floats" for arithmetic in expressions.
+
         @param f the float to convert
 
         @return the number for the float's 15 significant digits; NaN and infinity are converted as with

@@ -1,0 +1,62 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DecimalArithmeticTest
+
+class DecimalArithmeticTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DecimalArithmetic", "1.0", \ARGV) {
+        addTestCase("exact decimal arithmetic", \exact());
+        addTestCase("terminating and recurring quotients", \quotients());
+        addTestCase("remainder and zero divisors", \remainder());
+        addTestCase("nonfinite operands and precision limit", \limits());
+        set_return_value(main());
+    }
+
+    private exact() {
+        assertEq(0.3n, decimal_add(0.1n, 0.2n));
+        assertEq(4n, decimal_multiply(0.01n, 400));
+        assertEq(2528.75n, decimal_multiply(2125, 1.19n));
+        assertEq(1e-20n, decimal_subtract(1, 0.99999999999999999999n));
+        assertEq(1n, decimal_subtract(decimal_add(1e40n, 1), 1e40n));
+        assertEq(9999999999999999999800000000000000000001n,
+            decimal_multiply(99999999999999999999n, 99999999999999999999n));
+        assertEq(-1.001n, decimal_add(-1, -0.001n));
+        assertEq(NT_NUMBER, decimal_add(1, 2).typeCode());
+    }
+
+    private quotients() {
+        assertEq(-400n, decimal_divide(-4, 0.01n));
+        assertEq(0.125n, decimal_divide(-1, -8));
+        assertEq(0.04n, decimal_divide(3, 75));
+        assertEq(0n, decimal_divide(0, 3));
+        assertEq(0.00000000000000000000000082718061255302767487140869206996285356581211090087890625n,
+            decimal_divide(1, 1208925819614629174706176n));
+        assertEq(0.33333333333333333333333333333333333333n, decimal_divide(1, 3));
+        assertEq(-0.66666666666666666666666666666666666667n, decimal_divide(2, -3));
+        assertEq(3.3333333333333333333333333333333333333e49n, decimal_divide(1e50n, 3));
+        assertTrue(decimal_multiply(decimal_divide(1, 3), 3) < 1n);
+    }
+
+    private remainder() {
+        assertEq(-1.5n, decimal_modulus(-5.5n, 2));
+        assertEq(1.5n, decimal_modulus(5.5n, -2));
+        assertEq(0.01n, decimal_modulus(1, 0.03n));
+        assertEq(0n, decimal_modulus(4, 0.01n));
+        assertThrows("DIVISION-BY-ZERO", \decimal_divide(), (1, 0));
+        assertThrows("DIVISION-BY-ZERO", \decimal_modulus(), (1, 0));
+    }
+
+    private limits() {
+        assertTrue(decimal_add(@nan@n, 1).nanp());
+        assertTrue(decimal_multiply(@inf@n, 2).infp());
+        number huge = number("1e1000000");
+        assertEq(huge + 1, decimal_add(huge, 1));
+        assertEq(huge - 1, decimal_subtract(huge, 1));
+    }
+}
