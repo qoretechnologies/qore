@@ -170,6 +170,10 @@ public class PgsqlTableCaseResolutionTest inherits QUnit::Test {
         addTestCase("program-described table survives rollback(), drop(), and dropCommit()",
             \programDescribedRollbackDropTest());
         addTestCase("refused rename preserves exact catalog name state", \refusedRenamePreservesStateTest());
+        addTestCase("DDL mutations after rollback() reach the database (catalog and program tables)",
+            \ddlAfterRollbackReachesDbTest());
+        addTestCase("all 26 statements re-resolve to ledger after rolled-back mixed-case table",
+            \allStatementsAfterRollbackTest());
         addTestCase("sequences, views, indexes, and foreign keys", \otherObjectsTest());
         set_return_value(main());
     }
@@ -821,6 +825,222 @@ public class PgsqlTableCaseResolutionTest inherits QUnit::Test {
             'insert after refused rename lands in "Ledger"');
         assertEq(0, d.selectRow('select count(*) as c from ledger').c,
             'lowercase ledger untouched after refused rename');
+    }
+
+    #! Round 4 Point 1: addColumn, addIndex, modifyColumn, renameColumn, rename reach the DB after rollback()
+    #! for both catalog-described and program-described tables (checked in the database, not at the object)
+    ddlAfterRollbackReachesDbTest() {
+        Datasource d = getDs();
+        const hash<auto> D = {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "note": {"native_type": "text"},
+            },
+        };
+        on_exit cleanupTables(d, (
+            'drop table if exists "Ledger" cascade',
+            'drop table if exists ledger cascade',
+            'drop table if exists plain cascade',
+            'drop table if exists moved cascade',
+        ));
+
+        # Part A: catalog-described "Ledger"
+        code setup_cat = sub () {
+            d.rollback();
+            d.execRaw('drop table if exists "Ledger", ledger, moved cascade');
+            d.execRaw('create table "Ledger" (id int primary key, note text)');
+            d.commit();
+        };
+
+        setup_cat();
+        {
+            Table b(d, "Ledger");
+            b.describe();
+            b.rollback();
+            b.addColumn("c2", {"qore_type": Type::Int});
+            d.commit();
+            list<auto> cols = map $1.column_name, d.selectRows(
+                "select column_name from information_schema.columns where table_schema = %v and table_name = 'Ledger' order by 1",
+                run_schema).iterator();
+            assertTrue(inlist("c2", cols), 'catalog "Ledger": addColumn after rollback() reached DB');
+        }
+
+        setup_cat();
+        {
+            Table b(d, "Ledger");
+            b.describe();
+            b.rollback();
+            b.addIndex("ix1", False, ("note",));
+            d.commit();
+            list<auto> ixs = map $1.indexname, d.selectRows(
+                "select indexname from pg_indexes where schemaname = %v and tablename = 'Ledger'",
+                run_schema).iterator();
+            assertTrue(inlist("ix1", ixs), 'catalog "Ledger": addIndex after rollback() reached DB');
+        }
+
+        setup_cat();
+        {
+            Table b(d, "Ledger");
+            b.describe();
+            b.rollback();
+            b.modifyColumn("note", {"qore_type": Type::String, "size": 40});
+            d.commit();
+            *hash<auto> row = d.selectRow(
+                "select data_type from information_schema.columns where table_schema = %v and table_name = 'Ledger' and column_name = 'note'",
+                run_schema);
+            assertEq("character varying", row.data_type, 'catalog "Ledger": modifyColumn after rollback() reached DB');
+        }
+
+        setup_cat();
+        {
+            Table b(d, "Ledger");
+            b.describe();
+            b.rollback();
+            b.renameColumn("note", "n2");
+            d.commit();
+            list<auto> cols = map $1.column_name, d.selectRows(
+                "select column_name from information_schema.columns where table_schema = %v and table_name = 'Ledger' order by 1",
+                run_schema).iterator();
+            assertTrue(inlist("n2", cols) && !inlist("note", cols),
+                'catalog "Ledger": renameColumn after rollback() reached DB');
+        }
+
+        setup_cat();
+        {
+            Table b(d, "Ledger");
+            b.describe();
+            b.rollback();
+            b.rename("moved");
+            d.commit();
+            list<auto> tbls = map $1.tablename, d.selectRows(
+                "select tablename from pg_tables where schemaname = %v", run_schema).iterator();
+            assertTrue(inlist("moved", tbls) && !inlist("Ledger", tbls),
+                'catalog "Ledger": rename after rollback() reached DB');
+        }
+
+        # Part B: program-described tables ("Ledger", "plain", '"Ledger"')
+        foreach hash<auto> row in ((
+            {"name": "Ledger", "rel": "ledger"},
+            {"name": "plain", "rel": "plain"},
+            {"name": '"Ledger"', "rel": "Ledger"},
+        )) {
+            code setup_prog = Table sub () {
+                d.rollback();
+                d.execRaw('drop table if exists "Ledger", ledger, plain, moved cascade');
+                d.commit();
+                Table tb(d, D, row.name);
+                tb.create();
+                d.commit();
+                tb.rollback();
+                return tb;
+            };
+
+            {
+                Table tb = setup_prog();
+                tb.addColumn("c2", {"qore_type": Type::Int});
+                d.commit();
+                list<auto> cols = map $1.column_name, d.selectRows(
+                    "select column_name from information_schema.columns where table_schema = %v and table_name = %v order by 1",
+                    run_schema, row.rel).iterator();
+                assertTrue(inlist("c2", cols), sprintf("program %s: addColumn after rollback() reached DB", row.name));
+            }
+            {
+                Table tb = setup_prog();
+                tb.addIndex("ix_prog", False, ("note",));
+                d.commit();
+                list<auto> ixs = map $1.indexname, d.selectRows(
+                    "select indexname from pg_indexes where schemaname = %v and tablename = %v",
+                    run_schema, row.rel).iterator();
+                assertTrue(inlist("ix_prog", ixs), sprintf("program %s: addIndex after rollback() reached DB", row.name));
+            }
+            {
+                Table tb = setup_prog();
+                tb.modifyColumn("note", {"qore_type": Type::String, "size": 40});
+                d.commit();
+                *hash<auto> r = d.selectRow(
+                    "select data_type from information_schema.columns where table_schema = %v and table_name = %v and column_name = 'note'",
+                    run_schema, row.rel);
+                assertEq("character varying", r.data_type,
+                    sprintf("program %s: modifyColumn after rollback() reached DB", row.name));
+            }
+            {
+                Table tb = setup_prog();
+                tb.renameColumn("note", "n2");
+                d.commit();
+                list<auto> cols = map $1.column_name, d.selectRows(
+                    "select column_name from information_schema.columns where table_schema = %v and table_name = %v order by 1",
+                    run_schema, row.rel).iterator();
+                assertTrue(inlist("n2", cols) && !inlist("note", cols),
+                    sprintf("program %s: renameColumn after rollback() reached DB", row.name));
+            }
+            {
+                Table tb = setup_prog();
+                tb.rename("moved");
+                d.commit();
+                list<auto> tbls = map $1.tablename, d.selectRows(
+                    "select tablename from pg_tables where schemaname = %v", run_schema).iterator();
+                assertTrue(inlist("moved", tbls) && !inlist(row.rel, tbls),
+                    sprintf("program %s: rename after rollback() reached DB", row.name));
+            }
+        }
+    }
+
+    #! Round 4 Point 2: all 26 statements re-resolve to ledger after rolled-back "Ledger"
+    allStatementsAfterRollbackTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists "Ledger" cascade',
+            'drop table if exists ledger cascade',
+            'drop table if exists other cascade',
+        ));
+
+        list<hash<auto>> cases = (
+            {"name": "selectRows", "fn": auto sub (Table b) { return b.selectRows(); }},
+            {"name": "find", "fn": auto sub (Table b) { return b.find(1); }},
+            {"name": "rowCount", "fn": auto sub (Table b) { return b.rowCount(); }},
+            {"name": "insert", "fn": auto sub (Table b) { string s; b.insert({"id": 2}, \s); return s; }},
+            {"name": "update", "fn": auto sub (Table b) { string s; b.update({"note": "x"}, {"id": 1}, \s); return s; }},
+            {"name": "del", "fn": auto sub (Table b) { string s; b.del({"id": 1}, \s); return s; }},
+            {"name": "joined table", "fn": auto sub (Table b) { Table o(d, "other"); return o.getSelectSql({"join": join_inner(b, "l", {"id": "id"})}); }},
+            {"name": "joined, no alias", "fn": auto sub (Table b) { Table o(d, "other"); return o.getSelectSql({"join": join_inner(b, NOTHING, {"id": "id"})}); }},
+            {"name": "upsert", "fn": auto sub (Table b) { b.upsert({"id": 1, "note": "U"}); return d.selectRow("select note from ledger where id = 1"); }},
+            {"name": "getUpsertClosure", "fn": auto sub (Table b) { code u = b.getUpsertClosure({"id": 1, "note": "U"}); u({"id": 1, "note": "U"}); return d.selectRow("select note from ledger where id = 1"); }},
+            {"name": "insertFromSelect", "fn": auto sub (Table b) { string s; Table o(d, "other"); b.insertFromSelect(("id", "note"), o, {"where": {"id": 5}}, \s); return s; }},
+            {"name": "getAddColumnSql", "fn": auto sub (Table b) { return b.getAddColumnSql("c2", {"qore_type": Type::Int}); }},
+            {"name": "getModifyColumnSql", "fn": auto sub (Table b) { return b.getModifyColumnSql("note", {"qore_type": Type::String, "size": 40}); }},
+            {"name": "getRenameColumnSql", "fn": auto sub (Table b) { return b.getRenameColumnSql("note", "n2"); }},
+            {"name": "getDropColumnSql", "fn": auto sub (Table b) { return b.getDropColumnSql("note"); }},
+            {"name": "getAddIndexSql", "fn": auto sub (Table b) { return b.getAddIndexSql("ix9", False, ("note",)); }},
+            {"name": "getAddUniqueConstraint", "fn": auto sub (Table b) { return b.getAddUniqueConstraintSql("uk9", ("note",)); }},
+            {"name": "getAddCheckConstraint", "fn": auto sub (Table b) { return b.getAddCheckConstraintSql("ck9", "id > 0"); }},
+            {"name": "getAddForeignConstraint", "fn": auto sub (Table b) { return b.getAddForeignConstraintSql("fk9", ("id",), "other", ("id",)); }},
+            {"name": "getDropPrimaryKeySql", "fn": auto sub (Table b) { return b.getDropPrimaryKeySql(); }},
+            {"name": "getDropSql", "fn": auto sub (Table b) { return b.getDropSql(); }},
+            {"name": "getTruncateSql", "fn": auto sub (Table b) { return b.getTruncateSql(); }},
+            {"name": "getRenameSql", "fn": auto sub (Table b) { return b.getRenameSql("zz"); }},
+            {"name": "dropColumn", "fn": auto sub (Table b) { b.dropColumn("note"); return d.selectRows("select column_name from information_schema.columns where table_schema = %v and table_name = 'ledger'", run_schema); }},
+            {"name": "getAlignSql", "fn": auto sub (Table b) { Table n(d, {"columns": {"id": {"native_type": "integer", "notnull": True}, "note": {"native_type": "text"}, "c3": {"qore_type": Type::Int}}}, "Ledger"); return b.getAlignSql(n); }},
+            {"name": "getRowIterator", "fn": auto sub (Table b) { return map $1, b.getRowIterator(); }},
+        );
+
+        foreach hash<auto> tc in (cases) {
+            d.rollback();
+            d.execRaw('drop table if exists "Ledger", ledger, other cascade');
+            d.execRaw('create table ledger (id int primary key, note text)');
+            d.execRaw('create table other (id int primary key, note text)');
+            d.execRaw("insert into ledger values (1, 'small')");
+            d.commit();
+            d.execRaw('create table "Ledger" (id int primary key, note text)');
+            Table b(d, "Ledger");
+            b.describe();
+            b.getPrimaryKey();
+            b.getIndexes();
+            b.getForeignConstraints();
+            b.rollback();
+            auto rv = tc.fn(b);
+            string s = sprintf("%y", rv);
+            assertFalse(s =~ /Ledger/, sprintf("%s: must target ledger, not Ledger (got %s)", tc.name, s.substr(0, 160)));
+        }
     }
 }
 

@@ -8218,6 +8218,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         #! True once (schema, relname) has been resolved against the catalog; reset on drop/rename/rollback/clear
         bool name_resolved = False;
+        #! True if the table description was supplied by the program via setupTable() rather than read from the catalog (qore#10432)
+        bool described_from_program = False;
     }
 
     #! Creates the object from the arguments
@@ -8365,27 +8367,40 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! look (called on drop, rollback, clear; qore#10432)
     private:internal resetResolvedName() {
         name_resolved = False;
-        if (hasFoldableUpper()) {
-            inDb = False;
-        }
     }
 
     #! Rolls back the transaction and marks catalog name resolution open (qore#10432)
+    /** For catalog-described unquoted foldable mixed-case names, clears cached metadata so the next call re-reads
+        the table (name, columns, constraints, and inDb) against the catalog; program-described tables keep their
+        columns and inDb state while leaving the catalog name open for re-resolution.
+    */
     rollback() {
         AbstractTable::rollback();
-        resetResolvedName();
+        if (hasFoldableUpper() && !described_from_program) {
+            clear();
+        } else {
+            resetResolvedName();
+        }
     }
 
     #! Drops the table and marks catalog name resolution open (qore#10432)
     drop(*hash<auto> opt) {
         AbstractTable::drop(opt);
-        resetResolvedName();
+        if (hasFoldableUpper() && !described_from_program) {
+            clear();
+        } else {
+            resetResolvedName();
+        }
     }
 
     #! Drops and commits the table and marks catalog name resolution open (qore#10432)
     dropCommit(*hash<auto> opt) {
         AbstractTable::dropCommit(opt);
-        resetResolvedName();
+        if (hasFoldableUpper() && !described_from_program) {
+            clear();
+        } else {
+            resetResolvedName();
+        }
     }
 
     #! Updates original/resolved catalog name state whenever AbstractTable renames this table (qore#10432)
@@ -12868,6 +12883,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! clears PostgreSQL-specific table information
     private clearImpl() {
         resetResolvedName();
+        described_from_program = False;
         delete triggerFunctions;
         clonedTriggers = {};
         clonedTriggerParents = {};
@@ -12944,6 +12960,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     private setupTableImpl(hash<auto> desc, *hash<auto> opt) {
+        described_from_program = True;
         # add trigger functions to table
         AbstractDatabase::checkDriverOptions(\desc.functions, getDriverOptionKeys());
 

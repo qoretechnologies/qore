@@ -2623,6 +2623,9 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
 
         AbstractColumn c = makeColumn(cname, opt, nullable);
 
+        # resolve catalog name if open before generating ALTER TABLE SQL (qore#10432)
+        prepareCatalogName();
+
         # add column in table if the table is already known to be in the database
         lsql = c.getAddColumnSql(self);
         if (do_exec)
@@ -4365,6 +4368,9 @@ printf("%s;\n", sql);
 
         # get the new constraint object
         AbstractCheckConstraint cc = addCheckConstraintImpl(cname, src, opt);
+
+        # resolve catalog name if open before generating ALTER TABLE SQL (qore#10432)
+        prepareCatalogName();
 
         # get the sql creation string
         sql = cc.getCreateSql(getSqlName());
@@ -14757,8 +14763,10 @@ string sql = table.getCreateTableSql();
         on_exit if (acquire) {
             l.unlock();
         }
-        if (inDb)
+        if (inDb) {
+            prepareCatalogName();
             return True;
+        }
         return checkExistenceImpl();
     }
 
@@ -18493,8 +18501,10 @@ on_exit printf("SQL> %s\n", sql);
     }
 
     private getColumnsUnlocked() {
-        if (columns)
+        if (columns) {
+            prepareCatalogName();
             return;
+        }
         if (manual) {
             columns @= new Columns();
             return;
@@ -18505,6 +18515,7 @@ on_exit printf("SQL> %s\n", sql);
 
     private getPrimaryKeyUnlocked() {
         if (primaryKey) {
+            prepareCatalogName();
             return;
         }
         if (manual) {
