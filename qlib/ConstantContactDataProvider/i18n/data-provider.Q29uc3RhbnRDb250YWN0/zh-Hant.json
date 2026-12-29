@@ -840,8 +840,8 @@
           "message": "更新現有聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list of the contact; custom fields that are not in the list are kept. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
-          "message": "在 Constant Contact 中更新現有聯絡人。\n\n省略的欄位會保留其值，填入空值的欄位則會被清空。填入的電話號碼、地址、聯絡人清單或標籤清單會取代聯絡人的整個清單；不在清單中的自訂欄位會保留。系統會先讀取聯絡人，再連同變更一併送回，因此在兩次請求之間所做的變更可能會遺失"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list of the contact; custom fields that are not in a filled list are kept, and an empty list removes all of them. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "在 Constant Contact 中更新現有聯絡人。\n\n省略的欄位會保留其值，填入空值的欄位則會被清空。填入的電話號碼、地址、聯絡人清單或標籤清單會取代聯絡人的整個清單；不在所填清單中的自訂欄位會保留，而空清單會移除所有自訂欄位。系統會先讀取聯絡人，再連同變更一併送回，因此在兩次請求之間所做的變更可能會遺失"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",

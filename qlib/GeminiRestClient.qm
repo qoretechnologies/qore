@@ -125,7 +125,9 @@ stream.close();
 
     @subsection GeminiRestClientv1_7 GeminiRestClient v1.7
     - a connection to Google's own server that was saved with \c "gemini-2.0-flash-lite" uses
-      \c "gemini-3.5-flash-lite": the replacement of before, \c "gemini-3.1-flash-lite", ends on 7 May 2027
+      \c "gemini-3.5-flash-lite": the replacement of before, \c "gemini-3.1-flash-lite", ends on 7 May 2027.  The new
+      model costs more: 0.30 instead of 0.25 US dollars for a million tokens of input, and 2.50 instead of 1.50 for a
+      million tokens of output
 
     @subsection GeminiRestClientv1_6 GeminiRestClient v1.6
     - the default chat model is \c "gemini-3.5-flash-lite", also of the \c chat-model connection option; Google ended

@@ -204,7 +204,8 @@ module ConstantContactDataProvider {
             "desc": "Update an existing contact in Constant Contact.\n\n"
                 "Fields that are left out keep their values, and a field that is filled in as empty is emptied. "
                 "A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list "
-                "of the contact; custom fields that are not in the list are kept. "
+                "of the contact; custom fields that are not in a filled list are kept, and an empty list removes all of "
+                "them. "
                 "The contact is read first and then sent back with the changes, so a change that is made to it "
                 "between the two requests can be lost",
             "action_code": DPAT_API,

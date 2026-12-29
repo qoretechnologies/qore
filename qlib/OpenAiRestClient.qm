@@ -145,8 +145,9 @@ stream.close();
     @section OpenAiRestClientRelnotes Release Notes
 
     @subsection OpenAiRestClientv1_15 OpenAiRestClient v1.15
-    - requests that turn reasoning off use the Responses API for \c gpt-5.3-codex and the other Codex models, which
-      OpenAI offers only there; before, they went to Chat Completions and were refused
+    - requests that turn reasoning off use the Responses API for \c gpt-5.3-codex, which OpenAI offers only there, and
+      for each other model whose name says that it is a Codex model; before, they went to Chat Completions and were
+      refused
     - the same requests turn reasoning off for \c gpt-6.1-terra; before, they had no reasoning effort, and the model
       reasoned with its own.  They use the Responses API as well, as the model calls functions only there
 

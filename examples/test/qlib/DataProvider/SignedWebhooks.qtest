@@ -360,12 +360,12 @@ class SignedWebhooksTest inherits QUnit::Test {
             trigger.log.text = "";
         }
         # a time that is none is refused in the same way, not with an exception
-        foreach string time in (("12345678901234567890", "-1", "1e9", "now")) {
+        foreach string time in (("12345678901234567890", "123456789012", "-1", "1e9", "now")) {
             hash<string, string> hdr = map {$1.key: regex_subst($1.value, "(ts?)=[0-9]+", "$1=" + time)},
                 trigger.sign(trigger.body).pairIterator();
             deliver(trigger.body, hdr);
             assertEq((), trigger.observer.events, time);
-            assertRegex("dropping a delivery whose .* header has no ", trigger.log.text, time);
+            assertRegex("dropping a delivery whose .* header has no valid ", trigger.log.text, time);
             trigger.log.text = "";
         }
         # four minutes are within the limit

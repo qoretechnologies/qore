@@ -721,7 +721,8 @@ module TallyDataProvider {
 
     @subsection tallydataproviderv1_5 TallyDataProvider v1.5
     - the trigger "New form submission" also reports a submission that moved to a page that was read before, because
-      another one was deleted while more than 500 submissions were read
+      another one was deleted while more than 500 submissions were read; one from before the start of the trigger is
+      not reported
     - a list of submissions without an end ends a poll of the trigger with an error
 
     @subsection tallydataproviderv1_4 TallyDataProvider v1.4
