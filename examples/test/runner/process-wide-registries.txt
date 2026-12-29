@@ -741,6 +741,8 @@ gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoCo
 gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::handleHttp3Request  # whether the connection is sandboxed: decides only with whose authority its reading resumes (qore#9767)
 gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::registerServerBodyQueue  # decides only whether the server registers its own body queue directly or through its system-policy call (qore#9767)
 gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::resumeMultiplexedReadingWithServerAuthority  # decides only with whose authority the reading of a connection resumes (qore#9767)
+unchecked never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpTargetRegistry::add  # internal registry (private:internal members in namespace Priv); callbacks hold their controller weakly and ignore exceptions (qore#8116)
+unchecked never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpTargetRegistry::del  # internal registry (private:internal members in namespace Priv); callbacks hold their controller weakly and ignore exceptions (qore#8116)
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::claimHostDispatch
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::filtersRequestsFor
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::getRequestFilterOptionsFor

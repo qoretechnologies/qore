@@ -295,6 +295,12 @@ class HttpServerSandboxedBodyStreamingTest inherits QUnit::Test {
             \testServerResumeNotifierRecovery());
         addTestCase("sandboxed listener first streamed requests over HTTP/2 and HTTP/3 keep listener sandbox",
             \testSandboxedListenerFirstStreamedRequests());
+        addTestCase("mixed trusted and sandboxed listeners over HTTP/2 and HTTP/3 preserve each listener context",
+            \testMixedTrustedAndSandboxedListeners());
+        addTestCase("two distinct sandboxes A (listener) and B (handler) preserve sandbox identity",
+            \testTwoSandboxesAB());
+        addTestCase("drainServerResumes drains leftover entries when re-arming fails",
+            \testDrainFallbackOnRearmFailure());
         set_return_value(main());
     }
 
@@ -988,6 +994,359 @@ string sub report_body_in_listener_sandbox(*data body) {
                 "H3 connection still runs in its listener sandbox after streamed bodies");
         }
     }
+
+    testMixedTrustedAndSandboxedListeners() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
+
+        Program listener_pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        listener_pgm.setSandboxManager(sm);
+        listener_pgm.parse("
+%modern
+int sub add_tls_listener(object server, hash<auto> info) {
+    return server.addListener(info).port;
+}
+string sub report_body_in_listener_sandbox(*data body) {
+    int sz = exists body ? body.size() : 0;
+    return sprintf(\"sandbox:%d:sandboxed=%y\", sz, SandboxManager::isSandboxed());
+}
+", "mixed-listener-9767");
+
+        code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, *data)> handle_req =
+            hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, *data body) {
+                hash<auto> ct = {"Content-Type": "text/plain"};
+                if (cx.raw_path == "/sandbox-stream") {
+                    string res = listener_pgm.callFunction("report_body_in_listener_sandbox", body);
+                    return <HttpResponseInfo>{"code": 200, "body": res, "hdr": ct};
+                }
+                if (cx.raw_path == "/trusted-stream") {
+                    int sz = exists body ? body.size() : 0;
+                    return <HttpResponseInfo>{
+                        "code": 200,
+                        "body": sprintf("trusted:%d:sandboxed=%y", sz, SandboxManager::isSandboxed()),
+                        "hdr": ct,
+                    };
+                }
+                return <HttpResponseInfo>{"code": 404, "body": "not found", "hdr": ct};
+            };
+
+        foreach string proto in (("h2", "h3")) {
+            HttpServer server(<HttpServerOptionInfo>{
+                "logger": new Logger("test-mixed-" + proto, LoggerLevel::getLevelError()),
+                "debug": True,
+            });
+            on_exit server.stop();
+            server.setDefaultHandler("stream", new DelegatingStreamHandler(handle_req));
+            hash<HttpListenerOptionInfo> li = <HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+            };
+            int trusted_port = server.addListener(li).port;
+            int sandbox_port = listener_pgm.callFunction("add_tls_listener", server, li);
+            server.waitForAsyncIo();
+
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": proto,
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mgr.closeAll();
+            binary p16 = binary(strmul("c", 16 * 1024));
+            for (int n = 0; n < 3; ++n) {
+                foreach string path in (("/sandbox-stream", "/trusted-stream")) {
+                    foreach int port in ((trusted_port, sandbox_port)) {
+                        hash<auto> r = mgr.request(sprintf("https://127.0.0.1:%d", port), "POST", path,
+                            {"Content-Type": "application/octet-stream"}, p16);
+                        bool sb = port == sandbox_port || path == "/sandbox-stream";
+                        assertEq(200, r.status_code,
+                            sprintf("%s %s %s round %d returned 200", proto, path,
+                                port == sandbox_port ? "sandboxed listener" : "trusted listener", n));
+                        assertEq(sprintf("%s:16384:sandboxed=%y", path == "/sandbox-stream" ? "sandbox" : "trusted", sb),
+                            r.body,
+                            sprintf("%s %s %s round %d kept expected sandbox state", proto, path,
+                                port == sandbox_port ? "sandboxed listener" : "trusted listener", n));
+                    }
+                }
+            }
+        }
+    }
+
+    testTwoSandboxesAB() {
+        # Identify the governing sandbox by distinct denied IPv4 addresses:
+        # sandbox A denies 203.0.113.1/32, sandbox B denies 203.0.113.2/32
+        code<Program(string, string)> make_sb_pgm = Program sub (string deny, string src) {
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            sm.setNetworkBindDefaultPolicy(True);
+            sm.addNetworkDeniedIPRange(deny);
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(sm);
+            p.parse("%modern\n" + src, "ab-9767-" + deny);
+            return p;
+        };
+
+        Program pgm_a = make_sb_pgm("203.0.113.1/32", "
+sub add_listener(object ctrl, object l, object t, string c, string k) {
+    ctrl.addListener(l, t, True, c, k, HttpVersionMode::Auto);
+}
+");
+        Program pgm_b = make_sb_pgm("203.0.113.2/32", "
+string sub drain_q(Queue q, string tag) {
+    int n = 0;
+    while (exists (auto d = q.get(20s))) {
+        if (!(d instanceof binary)) {
+            break;
+        }
+        n += d.size();
+    }
+    return tag + n;
+}
+string sub read_open(hash<auto> h) { return drain_q(h.open_body_queue(), 'b:'); }
+string sub read_custom(hash<auto> h) {
+    Queue q();
+    h.register_body_queue(q);
+    return drain_q(q, 'bc:');
+}
+sub read_error(hash<auto> h) {
+    h.open_body_queue();
+    throw 'B-ERROR', 'injected handler failure';
+}
+");
+
+        code<int(HttpAsyncSocketIoController, TwoSandboxABTarget, bool)> add_l =
+            int sub (HttpAsyncSocketIoController ctrl, TwoSandboxABTarget t, bool in_a) {
+                Socket l();
+                l.bind("127.0.0.1:0");
+                l.listen();
+                int port = l.getSocketInfo().port;
+                if (in_a) {
+                    pgm_a.callFunction("add_listener", ctrl, l, t, TestCertificates::CertPem, TestCertificates::KeyPem);
+                } else {
+                    ctrl.addListener(l, t, True, TestCertificates::CertPem, TestCertificates::KeyPem,
+                        HttpVersionMode::Auto);
+                }
+                return port;
+            };
+
+        binary p32 = binary(strmul("z", 32 * 1024));
+        code<string(HttpClientIo::HttpClientConnectionManager, int, string)> do_req =
+            string sub (HttpClientIo::HttpClientConnectionManager m, int port, string path) {
+                hash<auto> r = m.request(sprintf("https://127.0.0.1:%d", port), "POST", path,
+                    {"Content-Type": "application/octet-stream"}, p32, HangGuard);
+                return sprintf("%d %s", r.status_code,
+                    r.body.typeCode() == NT_BINARY ? r.body.toString() : string(r.body));
+            };
+
+        # 1. Listener in sandbox A, handler in sandbox B: after B reads via open_body_queue, register_body_queue,
+        #    never reads, or throws, the next request on the SAME connection is still governed by A
+        foreach string path in (("/t-open", "/b-open", "/b-custom", "/b-never", "/b-error")) {
+            AsyncSocketIoController io();
+            HttpAsyncSocketIoController ctrl(io);
+            on_exit ctrl.stop();
+            on_exit io.stopClear();
+            TwoSandboxABTarget t(pgm_b);
+            int port = add_l(ctrl, t, True);
+            HttpClientIo::HttpClientConnectionManager m(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit m.closeAll();
+            assertRegex("^200 A/sandboxed t:32768", do_req(m, port, "/t-open"), "initial A/sandboxed before " + path);
+            do_req(m, port, path);
+            assertRegex("^200 AB?/sandboxed t:32768", do_req(m, port, "/t-open"),
+                "connection stays governed by A after " + path);
+        }
+
+        # 2. Mixed controller with host listener and sandbox A listener: alternating requests keep host /free even
+        #    after sandbox B reads on it, and keep sandbox A listener in A/sandboxed
+        {
+            AsyncSocketIoController io();
+            HttpAsyncSocketIoController ctrl(io);
+            on_exit ctrl.stop();
+            on_exit io.stopClear();
+            TwoSandboxABTarget t(pgm_b);
+            int host_port = add_l(ctrl, t, False);
+            int tenant_port = add_l(ctrl, t, True);
+            HttpClientIo::HttpClientConnectionManager mh(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mh.closeAll();
+            HttpClientIo::HttpClientConnectionManager mt(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mt.closeAll();
+            for (int i = 0; i < 3; ++i) {
+                assertRegex("^200 /free b:32768", do_req(mh, host_port, "/b-open"),
+                    sprintf("mixed round %d host /b-open", i));
+                assertRegex("^200 A/sandboxed t:32768", do_req(mt, tenant_port, "/t-open"),
+                    sprintf("mixed round %d tenant /t-open 1", i));
+                assertRegex("^200 /free t:32768", do_req(mh, host_port, "/t-open"),
+                    sprintf("mixed round %d host /t-open stays free", i));
+                assertRegex("^200 A/sandboxed t:32768", do_req(mt, tenant_port, "/t-open"),
+                    sprintf("mixed round %d tenant /t-open 2", i));
+            }
+        }
+    }
+
+    testDrainFallbackOnRearmFailure() {
+        Shared::tenant = makeTenantProgram();
+
+        # Arm #1 succeeds; re-arm #2 inside drainServerResumes() fails; arm #3 recovers.
+        # Concurrent sandboxed requests on two connections ensure any entry enqueued around the failing re-arm is
+        # drained directly by drainServerResumes() on the host thread instead of hanging.
+        FailingResumeSubmitController io_ctrl((2,));
+        HttpAsyncSocketIoController ctrl(io_ctrl);
+        on_exit ctrl.stop();
+        on_exit io_ctrl.stopClear();
+
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        DirectSandboxTarget target();
+        ctrl.addListener(listener, target, True, TestCertificates::CertPem, TestCertificates::KeyPem,
+            HttpVersionMode::Auto);
+        SandboxManager::checkProcessWideRegistrationOf("test-ctrl-drain-fallback-9767", ctrl);
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        binary payload = binary(strmul("d", 32 * 1024));
+
+        Queue results();
+        for (int i = 0; i < 2; ++i) {
+            background sub () {
+                try {
+                    HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                        "protocol": "h2",
+                        "ssl_verify_mode": SSL_VERIFY_NONE,
+                    });
+                    on_exit mgr.closeAll();
+                    hash<auto> r = mgr.request(url, "POST", "/sandbox-resume",
+                        {"Content-Type": "application/octet-stream"}, payload, HangGuard);
+                    results.push({"ok": True, "code": r.status_code, "body": r.body});
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            }();
+        }
+        for (int i = 0; i < 2; ++i) {
+            hash<auto> rv = results.get(HangGuard);
+            assertTrue(rv.ok, sprintf("concurrent request %d completed without timeout: %y", i, rv));
+            # Either the request was enqueued before failed re-arm #2 (and drained directly by drainServerResumes ->
+            # 200) or it arrived after failed re-arm #2 cleared resume_notifier (-> 500 HTTP-SERVER-RESUME-ERROR);
+            # it must never hang waiting for an undrained resume
+            if (rv.code == 200) {
+                assertTrue(rv.body =~ /^sandbox:32768:max=64:same=True:/,
+                    sprintf("concurrent request %d received full 32 KB body", i));
+            } else {
+                assertEq(500, rv.code, sprintf("concurrent request %d failed fast (body=%y)", i, rv.body));
+                assertTrue(rv.body =~ /HTTP-SERVER-RESUME-ERROR/,
+                    sprintf("concurrent request %d reported HTTP-SERVER-RESUME-ERROR (body=%y)", i, rv.body));
+            }
+        }
+
+        # Follow-up request after failed re-arm #2 recovers cleanly via arm #3
+        {
+            HttpClientIo::HttpClientConnectionManager mgr3(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr3.closeAll();
+            hash<auto> r3 = mgr3.request(url, "POST", "/sandbox-resume",
+                {"Content-Type": "application/octet-stream"}, payload, HangGuard);
+            assertEq(200, r3.status_code, sprintf("recovery request after failed re-arm returned 200 (body=%y)", r3.body));
+            assertTrue(r3.body =~ /^sandbox:32768:max=64:same=True:/, "recovery request received full 32 KB body");
+        }
+        assertTrue(io_ctrl.getResumeSubmitCount() >= 3,
+            sprintf("notifier attempted at least 3 submissions including failed re-arm #2 (actual=%d)",
+                io_ctrl.getResumeSubmitCount()));
+    }
+}
+
+#! Helper returning which distinct test sandbox(es) (A/B) govern the calling thread
+string sub ab_sandbox_identity() {
+    string rv = "";
+    foreach hash<auto> i in (({"n": "A", "h": "203.0.113.1"}, {"n": "B", "h": "203.0.113.2"})) {
+        try {
+            SandboxManager::checkNetworkConnect(i.h, 80);
+        } catch (hash<ExceptionInfo> ex) {
+            rv += i.n;
+        }
+    }
+    return sprintf("%s/%s", rv, SandboxManager::isSandboxed() ? "sandboxed" : "free");
+}
+
+#! Direct HttpAsyncTarget exercising listener sandbox A vs handler sandbox B
+class TwoSandboxABTarget inherits HttpAsyncTarget {
+    private {
+        Program pgm_b;
+    }
+
+    constructor(Program pgm_b) {
+        self.pgm_b = pgm_b;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        string start = ab_sandbox_identity();
+        string path = info.hdr.path;
+        string res = "";
+        int code = 200;
+        try {
+            switch (path) {
+                case "/b-open": res = pgm_b.callFunction("read_open", info.header_info); break;
+                case "/b-custom": res = pgm_b.callFunction("read_custom", info.header_info); break;
+                case "/b-error": pgm_b.callFunction("read_error", info.header_info); break;
+                case "/b-never": break;
+                case "/t-open": {
+                    Queue q = info.header_info.open_body_queue();
+                    int n = 0;
+                    while (exists (auto d = q.get(HangGuard))) {
+                        if (!(d instanceof binary)) {
+                            break;
+                        }
+                        n += d.size();
+                    }
+                    res = "t:" + n;
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (path == "/b-error") {
+                rethrow;
+            }
+            code = 500;
+            res = ex.err + ": " + ex.desc;
+        }
+        return <HttpRequestResultInfo>{
+            "code": code,
+            "hdr": {"Content-Type": "text/plain"},
+            "body": start + " " + res,
+            "return_to_idle": True,
+        };
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        try { sock.close(); } catch () {}
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        try { sock.close(); } catch () {}
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {}
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {}
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {}
 }
 
 #! Simple handler delegating handleRequest to a closure
