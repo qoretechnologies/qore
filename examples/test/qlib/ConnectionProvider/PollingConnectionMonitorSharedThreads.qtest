@@ -20,6 +20,34 @@ class ProbeController inherits AsyncSocketIo::AsyncSocketIoController {
         Queue errors();
         #! one event for each call of waitForProcessing()
         Queue waits();
+        #! the error that the handling of each result of a submitted operation ended with, or "none"
+        Queue results();
+        #! called before a result is given to the monitor
+        *code before_result;
+        #! called in the same thread once the monitor has handled a result
+        *code after_result;
+    }
+
+    *object<Queue<hash<SocketPollResultInfo>>> submit(hash<SocketPollOperationInfo> info, *bool replace) {
+        AbstractPollOperation op = info.spop;
+        Queue res = results;
+        *code before = before_result;
+        *code after = after_result;
+        info.spop = new DelegatingPollOperation(op, sub (hash<SocketPollResultInfo> result) {
+            if (before) {
+                before();
+            }
+            try {
+                on_exit if (after) {
+                    after();
+                }
+                op.onComplete(result);
+                res.push("none");
+            } catch (hash<ExceptionInfo> ex) {
+                res.push(ex.err + ": " + ex.desc);
+            }
+        });
+        return AsyncSocketIoController::submit(info, replace);
     }
 
     bool waitForProcessing(*timeout to) {
@@ -195,6 +223,61 @@ class IoMonitor inherits ConnectionProvider::PollingConnectionMonitor {
     }
 }
 
+#! A lock that another thread than the one that made it takes only when it is let go, once the lock is armed
+class GateLock inherits Qore::Thread::Mutex {
+    public {
+        bool armed = False;
+    }
+
+    private {
+        Events ev;
+        int creator = gettid();
+    }
+
+    constructor(Events ev) {
+        self.ev = ev;
+    }
+
+    nothing lock() {
+        if (armed && gettid() != creator) {
+            Events e = ev;
+            e.entered.push("lock");
+            e.gate.get();
+        }
+        Mutex::lock();
+    }
+}
+
+#! An operation that ends when data arrive
+class ReadOnceOperation inherits ReadOperation {
+    private {
+        int steps = 0;
+    }
+
+    constructor(Queue polls, Queue aborts, Socket sock) : ReadOperation(polls, aborts, sock) {
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        # the steps of the task and of the controller wait for data, and the third one follows their arrival
+        if (++steps > 2) {
+            return;
+        }
+        return ReadOperation::continuePoll();
+    }
+}
+
+#! A monitor that can be destroyed while the result of a ping waits for its lock
+class ResultMonitor inherits IoMonitor {
+    constructor(ProbeController ctl, Events ev, Socket sock, GateLock lock) : IoMonitor(ctl, ev, sock) {
+        m = lock;
+    }
+
+    private AbstractPollOperation startPollConnect(string name, AbstractConnection conn,
+            hash<PollingConnectionMonitorPingStartInfo> info) {
+        return new ReadOnceOperation(ev.polls, ev.aborts, sock);
+    }
+}
+
 #! Records the messages of a logger
 class RecordingAppender inherits Logger::LoggerAppenderWithLayout {
     public {
@@ -274,6 +357,7 @@ class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
         addTestCase("a ping stops its own monitor", \testOwnMonitor());
         addTestCase("a monitor started again pings once", \testRestart());
         addTestCase("a ping whose monitor is destroyed before it aborts its operation", \testDestroyedBeforeAbort());
+        addTestCase("a monitor destroyed while the result of a ping is handled", \testDestroyedInResult());
         addTestCase("the messages of a destroyed monitor are not logged by another one", \testQueuedMessages());
         addTestCase("all callback workers end monitors with a ping in its I/O", \testPingIo());
         set_return_value(main());
@@ -487,6 +571,56 @@ class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
             passTaskPool();
             assertEq(0, ev.aborts.size(), place + ": it is aborted once");
             assertEq(0, ctl.errors.size(), place + ": the task of the ping ends without an error");
+        }
+    }
+
+    testDestroyedInResult() {
+        Socket listener();
+        assertEq(0, listener.bind("127.0.0.1:0"));
+        assertEq(0, listener.listen());
+        string target = "127.0.0.1:" + listener.getSocketInfo().port;
+        # where the result of the ping is when the monitor is destroyed: not given to it yet, or waiting for its lock,
+        # for a ping that a stop cancelled and for one that ended
+        foreach string how in ("not given", "cancelled", "ended") {
+            Socket sock();
+            sock.connect(target);
+            Socket peer = listener.accept(EventWait);
+            Events ev();
+            ProbeController ctl();
+            if (how == "not given") {
+                ctl.before_result = sub () {
+                    ev.entered.push("result");
+                    ev.gate.get();
+                };
+            }
+            GateLock lock(ev);
+            Queue free();
+            # on the thread that handled the result, as a thread that ends releases its locks
+            ctl.after_result = sub () {
+                int rc = lock.trylock();
+                if (!rc) {
+                    lock.unlock();
+                }
+                free.push(!rc);
+            };
+            ResultMonitor mon(ctl, ev, sock, lock);
+            {
+                on_exit ev.gate.push(True);
+                mon.add(PollingConnectionMonitorSharedThreadsTest::conn("result"));
+                # the first step is that of the task, and the second one that of the controller
+                assertTrue(ev.polls.get(EventWait) && ev.polls.get(EventWait), how + ": the ping is in its I/O");
+                # only the handling of the result is left
+                lock.armed = how != "not given";
+                if (how == "ended") {
+                    peer.send("x");
+                } else {
+                    mon.stop();
+                }
+                assertEq(lock.armed ? "lock" : "result", ev.entered.get(EventWait), how + ": the result waits");
+                delete mon;
+            }
+            assertEq("none", ctl.results.get(EventWait), how + ": the result is handled without an error");
+            assertTrue(free.get(EventWait), how + ": the lock is free");
         }
     }
 
