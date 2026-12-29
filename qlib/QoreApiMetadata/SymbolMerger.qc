@@ -162,10 +162,11 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
         foreach hash<ClassInfo> c in (ns.classes) {
             classes{c.full_name} = c;
             # also index methods
-            foreach hash<MethodInfo> m in (c.instance_methods) {
-                methods{m.full_name} = m;
-            }
-            foreach hash<MethodInfo> m in (c.static_methods) {
+            foreach hash<MethodInfo> m in (c.instance_methods + c.static_methods) {
+                if (exists methods{m.full_name}) {
+                    # the methods are indexed by name, so the line of one of several variants is not known
+                    remove m.source_line;
+                }
                 methods{m.full_name} = m;
             }
         }
@@ -333,6 +334,9 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
             }
             if (!exists result.see_also && exists ast.see_also) {
                 result.see_also = cast<list<string>>(ast.see_also);
+            }
+            if (!exists result.source_line && exists ast.source_line) {
+                result.source_line = ast.source_line;
             }
             if (!result.is_const_method && exists ast.is_const_method) {
                 result.is_const_method = ast.is_const_method ? True : False;
@@ -521,6 +525,12 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
             if (!exists result.description && exists ast.description) {
                 result.description = string(ast.description);
             }
+            hash<string, string> descriptions = map {$1.name: $1.description}, ast.members, $1.description;
+            foreach hash<MemberInfo> m in (\result.members) {
+                if (!exists m.description) {
+                    m.description = descriptions{m.name};
+                }
+            }
         }
 
         # try doc_index as fallback — try full name and base name
@@ -654,6 +664,12 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
             hash<auto> ast = ast_enums{ei.full_name};
             if (!exists result.description && exists ast.description) {
                 result.description = string(ast.description);
+            }
+            hash<string, string> descriptions = map {$1.name: $1.description}, ast.values, $1.description;
+            foreach hash<EnumValueInfo> v in (\result.values) {
+                if (!exists v.description) {
+                    v.description = descriptions{v.name};
+                }
             }
         }
 

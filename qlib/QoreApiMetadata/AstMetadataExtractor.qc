@@ -39,7 +39,28 @@ const ASYK_Variable = 13;
 const ASYK_Constant = 14;
 const ASYK_TypeAlias = 19;  # used for typedef
 
+#! Comment kind constants from astparser (ASTCommentKind enum)
+const ACK_Line = 0;
+const ACK_Block = 1;
+const ACK_DocLine = 2;
+const ACK_DocBlock = 3;
+
+#! The source text of a file with its comments, for finding the documentation comments of declarations
+hashdecl AstSourceInfo {
+    #! The lines of the source
+    list<string> lines = ();
+    #! The comments that are alone on their lines, by the zero-based number of the last line of each
+    hash<string, hash<auto>> comments = {};
+}
+
 #! Extracts structured metadata from Qore source files using the astparser module
+/** The description of a declaration comes from the documentation comments before it (<tt>#!</tt> lines and
+    <tt>/&#42;&#42;</tt> blocks), for all kinds of declarations: classes, methods, members, class constants, hashdecls
+    and their fields, enums and their values, constants, and functions.  As in the generated documentation, blank
+    lines, other <tt>#</tt> comments and parse directives between the comment and the declaration do not matter; any
+    code between them does, so that one comment describes one declaration.  A comment at the end of a line of code,
+    such as <tt>#!&lt;</tt>, is not used, and in particular does not describe the next declaration.
+*/
 public class AstMetadataExtractor {
     #! Extract metadata from a source file
     /** @param path file path to parse
@@ -56,7 +77,7 @@ public class AstMetadataExtractor {
         }
         string source_text = ReadOnlyFile::readTextFile(path);
         return AstMetadataExtractor::extractFromTree(parser, tree, path, options,
-            AstMetadataExtractor::sourceLines(source_text));
+            AstMetadataExtractor::getSourceInfo(tree, source_text));
     }
 
     #! Extract metadata from a source string
@@ -75,7 +96,7 @@ public class AstMetadataExtractor {
         }
         string uri = options.uri ?? "string.q";
         return AstMetadataExtractor::extractFromTree(parser, tree, uri, options,
-            AstMetadataExtractor::sourceLines(source));
+            AstMetadataExtractor::getSourceInfo(tree, source));
     }
 
     #! Apply options to the parser
@@ -89,7 +110,7 @@ public class AstMetadataExtractor {
 
     #! Extract metadata from a parsed tree
     private static hash<NamespaceInfo> extractFromTree(AstParser parser, AstTree tree,
-            string uri, *hash<auto> options, *list<string> source_lines) {
+            string uri, *hash<auto> options, hash<AstSourceInfo> src) {
         AstTreeSearcher searcher();
 
         # get all symbols
@@ -110,49 +131,36 @@ public class AstMetadataExtractor {
             src_file = string(options.source_file);
         }
 
-        # detect enums via getNodesInfo (findSymbols reports them as ASYK_Constant)
-        # store enum name → node info for extraction in the symbol loop
-        hash<string, hash<auto>> enum_nodes;
-        hash<string, hash<auto>> class_nodes;
-        hash<string, hash<auto>> hashdecl_nodes;
-        *list<auto> nodes = tree.getNodesInfo();
-        if (exists nodes) {
-            foreach hash<auto> n in (nodes) {
-                *string decl_name = AstMetadataExtractor::extractNodeName(n);
-                if (!exists decl_name) {
-                    continue;
-                }
-                switch (string(n.type)) {
-                    case "enum_declaration":
-                        enum_nodes{decl_name} = n;
-                        break;
-                    case "class_declaration":
-                        class_nodes{decl_name} = n;
-                        break;
-                    case "hashdecl_declaration":
-                        hashdecl_nodes{decl_name} = n;
-                        break;
-                }
+        # the CST nodes of the type declarations by their positions; findSymbols() reports enums as ASYK_Constant
+        hash<string, hash<auto>> type_nodes = {};
+        AstMetadataExtractor::collectTypeNodes(\type_nodes, tree.getNodesInfo());
+
+        # findTypeMembers() finds a type by its unqualified name, so the members of types with the same unqualified
+        # name in different namespaces must be read from the declaration of each
+        hash<string, int> type_names = {};
+        foreach hash<auto> sym in (symbols) {
+            if (sym.kind == ASYK_Namespace || sym.kind == ASYK_Class || sym.kind == ASYK_Interface
+                    || exists type_nodes{AstMetadataExtractor::positionKey(sym.location.range.start)}) {
+                ++type_names{AstMetadataExtractor::baseName(string(sym.name))};
             }
         }
 
         foreach hash<auto> sym in (symbols) {
             int kind = int(sym.kind);
-            string name = string(sym.name);
-            *string doc;
-            if (exists sym.docComment) {
-                doc = string(sym.docComment);
+            # methods and members are extracted with their classes
+            if (kind == ASYK_Method || kind == ASYK_Constructor || kind == ASYK_Field) {
+                continue;
             }
-
-            int line = int(sym.location.range.start.line);
+            string name = string(sym.name);
+            hash<auto> range = sym.location.range;
+            int line = int(range.start.line);
 
             # A declaration wrapped in namespace blocks does not receive the doc
             # comment written above it -- the parser gives it to the outermost
             # NAMESPACE -- so recover it from the source.  See
             # findDeferredDocComment().
-            if (!exists doc || !doc.length()) {
-                doc = AstMetadataExtractor::findDeferredDocComment(source_lines, line);
-            }
+            *string doc = AstMetadataExtractor::findDocComment(src, range.start)
+                ?? AstMetadataExtractor::findDeferredDocComment(src.lines, line);
 
             *hash<auto> parsed_doc;
             if (exists doc && doc.length()) {
@@ -161,14 +169,17 @@ public class AstMetadataExtractor {
 
             *string ns_path = AstMetadataExtractor::namespacePath(name);
             string ns_key = ns_path ?? "";
+            *hash<auto> type_node = type_nodes{AstMetadataExtractor::positionKey(range.start)};
+            *list<auto> members;
+            if (exists type_node) {
+                members = AstMetadataExtractor::getTypeMembers(searcher, tree, uri, name, range, options, src,
+                    type_names{AstMetadataExtractor::baseName(name)} > 1);
+            }
 
             switch (kind) {
                 case ASYK_Class: {
-                    *hash<auto> class_node =
-                        class_nodes{AstMetadataExtractor::baseName(name)};
                     hash<ClassInfo> ci = AstMetadataExtractor::extractClassInfo(
-                        searcher, tree, uri, name, doc, parsed_doc, src_file,
-                        class_node, source_lines);
+                        name, parsed_doc, src_file, type_node, members, src);
                     if (!exists ns_classes{ns_key}) {
                         ns_classes{ns_key} = ();
                     }
@@ -201,26 +212,9 @@ public class AstMetadataExtractor {
                     break;
                 }
                 case ASYK_Constant: {
-                    # check if this is actually an enum
-                    string base_name =
-                        AstMetadataExtractor::baseName(name);
-                    if (exists enum_nodes{base_name}) {
-                        # build enum info from CST node + symbol doc
-                        hash<EnumInfo> ei =
-                            AstMetadataExtractor::extractEnumFromNode(
-                                enum_nodes{base_name}, src_file);
-                        # overlay doc from findSymbols
-                        if (exists parsed_doc) {
-                            ei.description =
-                                string(parsed_doc.description);
-                        }
-                        ei.full_name = name;
-                        ei.namespace_path =
-                            AstMetadataExtractor::namespacePath(name);
-                        if (!exists ns_enums{ns_key}) {
-                            ns_enums{ns_key} = ();
-                        }
-                        ns_enums{ns_key} += ei;
+                    if (exists type_node) {
+                        ns_enums{ns_key} += AstMetadataExtractor::extractEnumInfo(name, parsed_doc, src_file,
+                            members, src);
                         break;
                     }
                     hash<ConstantInfo> ci =
@@ -233,12 +227,9 @@ public class AstMetadataExtractor {
                     break;
                 }
                 case ASYK_Interface: {
-                    *hash<auto> hashdecl_node =
-                        hashdecl_nodes{AstMetadataExtractor::baseName(name)};
                     hash<HashdeclInfo> hi =
                         AstMetadataExtractor::extractHashdeclInfo(
-                            searcher, tree, uri, name, doc, parsed_doc,
-                            src_file, hashdecl_node, source_lines);
+                            name, parsed_doc, src_file, type_node, members, src);
                     if (!exists ns_hashdecls{ns_key}) {
                         ns_hashdecls{ns_key} = ();
                     }
@@ -246,12 +237,8 @@ public class AstMetadataExtractor {
                     break;
                 }
                 case ASYK_Enum: {
-                    hash<EnumInfo> ei = AstMetadataExtractor::extractEnumInfo(
-                        searcher, tree, uri, name, doc, parsed_doc, src_file);
-                    if (!exists ns_enums{ns_key}) {
-                        ns_enums{ns_key} = ();
-                    }
-                    ns_enums{ns_key} += ei;
+                    ns_enums{ns_key} += AstMetadataExtractor::extractEnumInfo(name, parsed_doc, src_file,
+                        members, src);
                     break;
                 }
             }
@@ -392,10 +379,8 @@ public class AstMetadataExtractor {
     }
 
     #! Extract class info including members
-    private static hash<ClassInfo> extractClassInfo(AstTreeSearcher searcher,
-            AstTree tree, string uri, string name, *string doc,
-            *hash<auto> parsed_doc, *string source_file,
-            *hash<auto> class_node, *list<string> source_lines) {
+    private static hash<ClassInfo> extractClassInfo(string name, *hash<auto> parsed_doc, *string source_file,
+            *hash<auto> class_node, *list<auto> members, hash<AstSourceInfo> src) {
         string base = AstMetadataExtractor::baseName(name);
 
         *string class_desc;
@@ -412,7 +397,7 @@ public class AstMetadataExtractor {
 
         if (exists class_node) {
             hash<auto> type_info =
-                AstMetadataExtractor::extractTypeParameterInfo(class_node, source_lines);
+                AstMetadataExtractor::extractTypeParameterInfo(class_node, src.lines);
             ci.type_parameters = cast<list<string>>(type_info.type_parameters);
             ci.type_parameter_defaults =
                 cast<hash<string, string>>(type_info.type_parameter_defaults);
@@ -421,16 +406,15 @@ public class AstMetadataExtractor {
             AstMetadataExtractor::applyClassCompatibilityInfo(\ci, class_node);
         }
 
-        # get class members via findTypeMembers
-        *list<auto> members = searcher.findTypeMembers(tree, uri, base, False);
         if (exists members) {
             foreach hash<auto> m in (members) {
                 int mkind = int(m.kind);
                 switch (mkind) {
                     case ASYK_Method:
-                    case ASYK_Constructor: {
-                        hash<MethodInfo> mi = AstMetadataExtractor::buildMethodInfo(
-                            m, name, parsed_doc);
+                    case ASYK_Constructor:
+                    # destructors
+                    case ASYK_Function: {
+                        hash<MethodInfo> mi = AstMetadataExtractor::buildMethodInfo(m, name, src);
                         if (m.isStatic) {
                             ci.static_methods += mi;
                         } else {
@@ -453,6 +437,7 @@ public class AstMetadataExtractor {
                             "access": f_access,
                             "is_static": m.isStatic ? True : False,
                         });
+                        AstMetadataExtractor::setMemberDescription(\fi.description, m, src);
                         ci.members += TypeMetadata::enrichMember(fi);
                         break;
                     }
@@ -461,6 +446,7 @@ public class AstMetadataExtractor {
                             "name": string(m.name),
                             "full_name": name + "::" + string(m.name),
                         });
+                        AstMetadataExtractor::setMemberDescription(\cst.description, m, src);
                         ci.constants += cst;
                         break;
                     }
@@ -473,7 +459,7 @@ public class AstMetadataExtractor {
 
     #! Build a MethodInfo from a type member detail hash
     private static hash<MethodInfo> buildMethodInfo(hash<auto> m, string class_name,
-            *hash<auto> class_doc) {
+            hash<AstSourceInfo> src) {
         string method_name = string(m.name);
         string full_name = class_name + "::" + method_name;
 
@@ -501,8 +487,8 @@ public class AstMetadataExtractor {
 
         # parse method doc comment if available
         *hash<auto> method_doc;
-        if (exists m.docComment && string(m.docComment).length()) {
-            method_doc = DocCommentParser::parse(string(m.docComment));
+        if (*string doc = AstMetadataExtractor::findDocComment(src, m.location.range.start)) {
+            method_doc = DocCommentParser::parse(doc);
             # match param descriptions
             foreach hash<ParameterInfo> p in (\params) {
                 if (exists method_doc.params{p.name}) {
@@ -576,6 +562,7 @@ public class AstMetadataExtractor {
             "deprecated_reason": meth_depr_reason,
             "since": meth_since,
             "see_also": meth_see,
+            "source_line": int(m.location.range.start.line),
         });
         return TypeMetadata::enrichMethod(info);
     }
@@ -682,10 +669,8 @@ public class AstMetadataExtractor {
     }
 
     #! Extract hashdecl info including members
-    private static hash<HashdeclInfo> extractHashdeclInfo(AstTreeSearcher searcher,
-            AstTree tree, string uri, string name, *string doc,
-            *hash<auto> parsed_doc, *string source_file,
-            *hash<auto> hashdecl_node, *list<string> source_lines) {
+    private static hash<HashdeclInfo> extractHashdeclInfo(string name, *hash<auto> parsed_doc, *string source_file,
+            *hash<auto> hashdecl_node, *list<auto> members, hash<AstSourceInfo> src) {
         string base = AstMetadataExtractor::baseName(name);
 
         *string hd_desc;
@@ -702,7 +687,7 @@ public class AstMetadataExtractor {
 
         if (exists hashdecl_node) {
             hash<auto> type_info =
-                AstMetadataExtractor::extractTypeParameterInfo(hashdecl_node, source_lines);
+                AstMetadataExtractor::extractTypeParameterInfo(hashdecl_node, src.lines);
             hi.type_parameters = cast<list<string>>(type_info.type_parameters);
             hi.type_parameter_defaults =
                 cast<hash<string, string>>(type_info.type_parameter_defaults);
@@ -714,12 +699,11 @@ public class AstMetadataExtractor {
                 *hash<auto> superclass =
                     AstMetadataExtractor::findChildByType(superclass_list, "superclass");
                 if (exists superclass) {
-                    hi.parent_name = AstMetadataExtractor::nodeText(superclass, source_lines);
+                    hi.parent_name = AstMetadataExtractor::nodeText(superclass, src.lines);
                 }
             }
         }
 
-        *list<auto> members = searcher.findTypeMembers(tree, uri, base, False);
         if (exists members) {
             foreach hash<auto> m in (members) {
                 string m_type = "auto";
@@ -730,6 +714,7 @@ public class AstMetadataExtractor {
                     "name": string(m.name),
                     "type_name": m_type,
                 });
+                AstMetadataExtractor::setMemberDescription(\mi.description, m, src);
                 hi.members += TypeMetadata::enrichMember(mi);
             }
         }
@@ -852,7 +837,147 @@ public class AstMetadataExtractor {
         return source_text.split("\n");
     }
 
-    #! Extract exact source text for a CST node location
+    #! Returns the source text and its comments
+    private static hash<AstSourceInfo> getSourceInfo(AstTree tree, string source_text) {
+        hash<AstSourceInfo> src({"lines": AstMetadataExtractor::sourceLines(source_text)});
+        foreach hash<auto> comment in (tree.getComments()) {
+            # the comment positions start at 1
+            int first = comment.loc.firstLine - 1;
+            int last = comment.loc.lastLine - 1;
+            # a comment that has code before or after it on its lines does not describe the next declaration
+            list<string> comment_lines = comment.text.split("\n");
+            if (trim(src.lines[first]).equalPartial(trim(comment_lines[0]))
+                    && trim(src.lines[last]) == trim(comment_lines.last())) {
+                src.comments{last} = {"first": first, "kind": comment.kind, "text": comment.text};
+            }
+        }
+        return src;
+    }
+
+    #! Returns the documentation comment of a declaration
+    /** This finds the comments of all kinds of declarations; see
+        @ref QoreApiMetadata::AstMetadataExtractor "AstMetadataExtractor" for the rules, which are those of \c qdx.
+        A comment above the namespace blocks around a declaration is found by findDeferredDocComment().
+
+        @param src the source of the declaration
+        @param start the zero-based start position of the declaration
+
+        @return the documentation comments immediately before the declaration, joined with line breaks, or
+        @ref nothing if there are none
+    */
+    private static *string findDocComment(hash<AstSourceInfo> src, hash<auto> start) {
+        # only the first declaration on a line is described by the comment on the lines above it; the start column is
+        # a byte offset
+        string line = src.lines[start.line];
+        string prefix = trim(binary_to_string(binary(line).substr(0, start.character), line.encoding()));
+        if (prefix && prefix !~ /^((public|private(:internal|:hierarchy)?|static)\s*)+$/) {
+            # a block comment directly before the declaration on its line
+            return (prefix =~ x/(\/\*\*(?!<)(?:(?!\*\/).)*\*\/)$/)[0];
+        }
+
+        list<string> docs = ();
+        for (int i = start.line - 1; i >= 0; --i) {
+            string text = trim(src.lines[i]);
+            # blank lines and parse directives are skipped
+            if (!text || text[0] == "%") {
+                continue;
+            }
+            *hash<auto> comment = src.comments{i};
+            if (!comment || comment.kind == ACK_Block) {
+                break;
+            }
+            i = comment.first;
+            if (comment.kind == ACK_Line) {
+                continue;
+            }
+            # "#!<" describes the declaration before the comment
+            if (comment.text =~ /^(#!|\/\*\*)</) {
+                break;
+            }
+            # the text of another subject, such as the file or a group of declarations
+            if (comment.text =~
+                    /^(#!|\/\*\*)\s*[@\\](file|mainpage|page|subpage|defgroup|addtogroup|name|[{}])(\W|$)/) {
+                break;
+            }
+            # the markers of a conditional section are not documentation
+            if (comment.text =~ /^#!\s*[@\\](cond|endcond)\b/) {
+                continue;
+            }
+            unshift docs, comment.text;
+        }
+        return docs ? docs.join("\n") : NOTHING;
+    }
+
+    #! Sets the description of a member of a type from its documentation comment, if any
+    private static setMemberDescription(reference<*string> result, hash<auto> member, hash<AstSourceInfo> src) {
+        if (*string doc = AstMetadataExtractor::findDocComment(src, member.location.range.start)) {
+            string description = DocCommentParser::parse(doc).description;
+            if (description) {
+                result = description;
+            }
+        }
+    }
+
+    #! Returns the hash key for a zero-based source position
+    private static string positionKey(hash<auto> start) {
+        return start.line + ":" + start.character;
+    }
+
+    #! Collects the CST nodes of all type declarations, in namespaces and classes also, by their positions
+    private static collectTypeNodes(reference<hash<string, hash<auto>>> type_nodes, *list<auto> nodes) {
+        foreach hash<auto> n in (nodes) {
+            switch (n.type) {
+                case "class_declaration":
+                case "hashdecl_declaration":
+                case "enum_declaration":
+                    type_nodes{n.loc.start_line + ":" + n.loc.start_column} = n;
+                    break;
+                case "namespace_declaration":
+                case "member_group":
+                    break;
+                default:
+                    continue;
+            }
+            AstMetadataExtractor::collectTypeNodes(\type_nodes, n.children);
+        }
+    }
+
+    #! Returns the members of a type
+    /** @param searcher the searcher for the tree
+        @param tree the tree of the source
+        @param uri the URI of the source
+        @param name the name of the type
+        @param range the range of the declaration of the type in the source
+        @param options the extraction options
+        @param src the source
+        @param ambiguous if other types or namespaces in the source have the same unqualified name
+
+        @return the members, with their positions in the source
+    */
+    private static *list<auto> getTypeMembers(AstTreeSearcher searcher, AstTree tree, string uri, string name,
+            hash<auto> range, *hash<auto> options, hash<AstSourceInfo> src, bool ambiguous) {
+        string base = AstMetadataExtractor::baseName(name);
+        if (ambiguous) {
+            # parse the declaration alone, at its position in the source
+            string source = strmul("\n", range.start.line) + strmul(" ", range.start.character)
+                + AstMetadataExtractor::sourceText({
+                    "loc": {
+                        "start_line": range.start.line,
+                        "start_column": range.start.character,
+                        "end_line": range.end.line,
+                        "end_column": range.end.character,
+                    },
+                }, src.lines);
+            AstParser parser();
+            AstMetadataExtractor::applyOptions(parser, options);
+            *AstTree type_tree = parser.parseString(source);
+            if (type_tree) {
+                tree = type_tree;
+            }
+        }
+        return searcher.findTypeMembers(tree, uri, base, False);
+    }
+
     #! A doc comment separated from its declaration only by namespace declarations
     /** Qore's own convention wraps a documented declaration in one or more namespace
         blocks, with the comment written above the whole group:
@@ -946,6 +1071,7 @@ public class AstMetadataExtractor {
         return rv;
     }
 
+    #! Extract exact source text for a CST node location
     private static *string sourceText(hash<auto> node, *list<string> source_lines) {
         if (!exists source_lines || !exists node.loc) {
             return NOTHING;
@@ -1013,9 +1139,8 @@ public class AstMetadataExtractor {
     }
 
     #! Extract enum info including values
-    private static hash<EnumInfo> extractEnumInfo(AstTreeSearcher searcher,
-            AstTree tree, string uri, string name, *string doc,
-            *hash<auto> parsed_doc, *string source_file) {
+    private static hash<EnumInfo> extractEnumInfo(string name, *hash<auto> parsed_doc, *string source_file,
+            *list<auto> members, hash<AstSourceInfo> src) {
         string base = AstMetadataExtractor::baseName(name);
 
         *string enum_desc;
@@ -1030,67 +1155,17 @@ public class AstMetadataExtractor {
             "source_file": source_file,
         });
 
-        *list<auto> members = searcher.findTypeMembers(tree, uri, base, False);
         if (exists members) {
             foreach hash<auto> m in (members) {
                 hash<EnumValueInfo> vi({
                     "name": string(m.name),
                 });
+                AstMetadataExtractor::setMemberDescription(\vi.description, m, src);
                 ei.values += vi;
             }
         }
 
         return ei;
-    }
-
-    #! Extract the name from a CST node (looks for child with field "name")
-    private static *string extractNodeName(hash<auto> node) {
-        if (exists node.children) {
-            foreach hash<auto> child in (node.children) {
-                if (exists child.field && string(child.field) == "name"
-                        && exists child.text) {
-                    return string(child.text);
-                }
-            }
-        }
-        return NOTHING;
-    }
-
-    #! Extract enum info directly from an enum_declaration CST node
-    /** @param node the CST node for the enum_declaration
-        @param source_file optional source file path
-        @return EnumInfo with values extracted from enum_member children
-    */
-    private static hash<EnumInfo> extractEnumFromNode(hash<auto> node,
-            *string source_file) {
-        *string name = AstMetadataExtractor::extractNodeName(node);
-        if (!exists name) {
-            name = "unknown";
-        }
-
-        list<hash<EnumValueInfo>> values = ();
-        if (exists node.children) {
-            foreach hash<auto> child in (node.children) {
-                if (exists child.type
-                        && string(child.type) == "enum_member") {
-                    *string val_name =
-                        AstMetadataExtractor::extractNodeName(child);
-                    if (exists val_name) {
-                        hash<EnumValueInfo> vi({
-                            "name": val_name,
-                        });
-                        values += vi;
-                    }
-                }
-            }
-        }
-
-        return <EnumInfo>{
-            "name": name,
-            "full_name": name,
-            "values": values,
-            "source_file": source_file,
-        };
     }
 
     #! Build a human-readable signature string

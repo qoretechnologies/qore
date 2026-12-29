@@ -37,7 +37,7 @@
 %requires Util
 
 module QoreApiMetadata {
-    version = "1.0.1";
+    version = "1.0.2";
     desc = "structured API metadata extraction for Qore";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -85,6 +85,15 @@ module QoreApiMetadata {
     main entry points for metadata extraction, merging, search, and serialization.
 
     @section qoreapimetadata_relnotes Release Notes
+
+    @subsection qoreapimetadata_v1_0_2 v1.0.2
+    - @ref QoreApiMetadata::AstMetadataExtractor "AstMetadataExtractor" returns the documentation comments of hashdecl
+      fields, class members, class constants, and enum values as their descriptions, finds the comments of all
+      declarations as \c qdx does, sets the source line of methods, and returns destructors with the methods
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
+    - enums, generic types, and types with the same name in different namespaces are extracted with their own values,
+      type parameters, and members, and enums in namespaces are no longer returned as constants
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
 
     @subsection qoreapimetadata_v1_0_1 v1.0.1
     - \c * and \c ? in the pattern of
@@ -257,7 +266,7 @@ public namespace QoreApiMetadata {
         *list<string> see_also;
         #! Source file path, if known
         *string source_file;
-        #! Source line number, if known
+        #! Zero-based source line number, if known
         *int source_line;
         #! Module that provides this method
         *string module_name;
@@ -361,7 +370,7 @@ public namespace QoreApiMetadata {
         *list<string> see_also;
         #! Source file path, if known
         *string source_file;
-        #! Source line number, if known
+        #! Zero-based source line number, if known
         *int source_line;
         #! Module that provides this function
         *string module_name;

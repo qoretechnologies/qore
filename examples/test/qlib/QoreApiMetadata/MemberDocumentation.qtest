@@ -1,0 +1,619 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  MemberDocumentation.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+# the documentation comments of the parts of types and the source lines of methods in the metadata that
+# AstMetadataExtractor gets from source code (#10421)
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires astparser
+%requires Qdx
+%requires QoreApiMetadata
+
+%exec-class MemberDocumentationTest
+
+class MemberDocumentationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MemberDocumentation", "1.0", \ARGV) {
+        addTestCase("hashdecl fields", \hashdeclFieldTest());
+        addTestCase("class members", \classMemberTest());
+        addTestCase("class constants", \classConstantTest());
+        addTestCase("enum values", \enumValueTest());
+        addTestCase("method lines", \methodLineTest());
+        addTestCase("text between comment and declaration", \separationTest());
+        addTestCase("comments at the end of a line", \trailingCommentTest());
+        addTestCase("declarations on one line", \sameLineTest());
+        addTestCase("comments about something else", \otherSubjectTest());
+        addTestCase("declarations outside types", \topLevelTest());
+        addTestCase("same type names in different namespaces", \sameNameTest());
+        addTestCase("generic and derived types in namespaces", \genericTest());
+        addTestCase("line ends and non-ASCII text", \encodingTest());
+        addTestCase("same text as qdx", \qdxTest());
+        addTestCase("merge with runtime metadata", \mergeTest());
+        addTestCase("serialization", \serializationTest());
+        set_return_value(main());
+    }
+
+    hashdeclFieldTest() {
+        hash<HashdeclInfo> h = getMetadata("#! An order
+public hashdecl Order {
+    #! The order number
+    string number;
+    /** The amount
+
+        In the currency of the \\b customer
+    */
+    float amount = 0.0;
+    #! The state
+    /** One of the constants */
+    *string state;
+    string plain;
+    # not a documentation comment
+    string remark;
+    /* not a documentation comment */
+    string block;
+}
+").hashdecls[0];
+        assertEq("An order", h.description);
+        assertEq({
+            "number": "The order number",
+            "amount": "The amount\n\nIn the currency of the **customer**",
+            "state": "The state\n\nOne of the constants",
+            "plain": NOTHING,
+            "remark": NOTHING,
+            "block": NOTHING,
+        }, descriptions(h.members));
+    }
+
+    classMemberTest() {
+        hash<ClassInfo> c = getMetadata("#! A class
+class Store {
+    public {
+        #! A public member
+        int a;
+        int b;
+    }
+    private {
+        /** A private member */
+        *hash<string, int> c;
+    }
+    private:internal {
+        #! An internal member
+        list<string> d = ();
+        #! A static member
+        static int e = 1;
+    }
+    #! The constructor
+    constructor() {
+    }
+}
+").classes[0];
+        assertEq("A class", c.description);
+        assertEq({
+            "a": "A public member",
+            "b": NOTHING,
+            "c": "A private member",
+            "d": "An internal member",
+            "e": "A static member",
+        }, descriptions(c.members));
+        assertEq(("public", "public", "private", "private:internal", "private:internal"),
+            (map $1.access, c.members));
+        assertEq({"constructor": "The constructor"}, descriptions(c.instance_methods));
+    }
+
+    classConstantTest() {
+        hash<ClassInfo> c = getMetadata("class Limits {
+    #! The upper limit
+    const Max = 10;
+    const Min = 1;
+    /** The internal limit */
+    private:internal const Internal = 5;
+    public {
+        #! A constant in a group
+        const Grouped = 2;
+    }
+}
+").classes[0];
+        assertEq({
+            "Max": "The upper limit",
+            "Min": NOTHING,
+            "Internal": "The internal limit",
+            "Grouped": "A constant in a group",
+        }, descriptions(c.constants));
+    }
+
+    enumValueTest() {
+        string code = "#! Colors
+public enum Color {
+    #! Like fire
+    Red = 0,
+    /** Like grass */
+    Green = 1,
+    Blue,
+    #! The last value
+    White
+}
+";
+        hash<string, auto> expected = {
+            "Red": "Like fire",
+            "Green": "Like grass",
+            "Blue": NOTHING,
+            "White": "The last value",
+        };
+        hash<EnumInfo> e = getMetadata(code).enums[0];
+        assertEq(("Color", "Color", NOTHING, "Colors"), (e.name, e.full_name, e.namespace_path, e.description));
+        assertEq(expected, descriptions(e.values));
+
+        # an enum in a namespace is not a constant
+        hash<NamespaceInfo> ns = getMetadata("namespace Outer {\nnamespace Inner {\n" + code + "}\n}\n")
+            .namespaces[0];
+        assertEq((), ns.constants);
+        assertEq(1, ns.enums.size());
+        e = ns.enums[0];
+        assertEq(("Color", "Outer::Inner::Color", "Outer::Inner", "Colors"),
+            (e.name, e.full_name, e.namespace_path, e.description));
+        assertEq(expected, descriptions(e.values));
+    }
+
+    methodLineTest() {
+        # the lines start at 0, as for functions
+        hash<NamespaceInfo> ns = getMetadata("class Lines {
+    constructor() {
+    }
+
+    #! With documentation
+    /** in two parts */
+    constructor(int i) {
+    }
+    #! The destructor
+    destructor() {
+    }
+    # copy methods are not returned by astparser
+    copy() {
+    }
+    private int get(
+        string name) {
+        return 1;
+    }
+    int get() { return 1; }
+    static string text() { return \"\"; }
+    abstract nothing later();
+}
+int sub f() { return 1; }
+");
+        hash<ClassInfo> c = ns.classes[0];
+        assertEq((
+            ("constructor", 1),
+            ("constructor", 6),
+            ("destructor", 9),
+            ("get", 14),
+            ("get", 18),
+            ("later", 20),
+        ), (map ($1.name, $1.source_line), c.instance_methods));
+        assertEq((("text", 19),), (map ($1.name, $1.source_line), c.static_methods));
+        assertEq((NOTHING, "With documentation\n\nin two parts", "The destructor"),
+            (map $1.description ? $1.description : NOTHING, c.instance_methods[0..2]));
+        assertEq(22, ns.functions[0].source_line);
+    }
+
+    separationTest() {
+        hash<ClassInfo> c = getMetadata("class Gaps {
+    public {
+        #! After a blank line
+
+        int blank;
+        #! After a comment
+        # remark
+        int comment;
+        #! After a directive
+%ifndef Unknown
+        int directive;
+%endif
+        #! First part
+
+        /** Second part */
+
+        int parts;
+        #! One comment
+        int one;
+        int two;
+        /** Before code */
+        int three; /* remark */
+        int four;
+    }
+    #! A method after a blank line
+
+    get() {
+    }
+    set() {
+    }
+}
+").classes[0];
+        assertEq({
+            "blank": "After a blank line",
+            "comment": "After a comment",
+            "directive": "After a directive",
+            "parts": "First part\n\nSecond part",
+            "one": "One comment",
+            "two": NOTHING,
+            "three": "Before code",
+            "four": NOTHING,
+        }, descriptions(c.members));
+        assertEq({"get": "A method after a blank line", "set": NOTHING}, descriptions(c.instance_methods));
+    }
+
+    trailingCommentTest() {
+        # a comment at the end of a line never describes the next declaration
+        hash<NamespaceInfo> ns = getMetadata("hashdecl Trailing {
+    string a; #!< about a
+    string b; #! about b
+    #! about c
+    string c; /**< about c */
+    string d; #!< about d
+    #! about e
+    string e;
+    #!< also about e
+    string f;
+    /**< also about f */
+    string g;
+    string h; /** about h
+        on two lines */
+    string i;
+}
+class TrailingClass {
+    const A = 1; #!< about A
+    const B = 2;
+    int get() { return 1; } #!< about get
+    int put() { return 1; }
+}
+enum TrailingEnum {
+    X, #!< about X
+    Y,
+    Z
+}
+const First = 1; #!< about First
+const Second = 2;
+");
+        assertEq({
+            "a": NOTHING,
+            "b": NOTHING,
+            "c": "about c",
+            "d": NOTHING,
+            "e": "about e",
+            "f": NOTHING,
+            "g": NOTHING,
+            "h": NOTHING,
+            "i": NOTHING,
+        }, descriptions(ns.hashdecls[0].members));
+        assertEq({"A": NOTHING, "B": NOTHING}, descriptions(ns.classes[0].constants));
+        assertEq({"get": NOTHING, "put": NOTHING}, descriptions(ns.classes[0].instance_methods));
+        assertEq({"X": NOTHING, "Y": NOTHING, "Z": NOTHING}, descriptions(ns.enums[0].values));
+        assertEq({"First": NOTHING, "Second": NOTHING}, descriptions(ns.constants));
+    }
+
+    sameLineTest() {
+        # the comment of a type does not describe its members, and the comment of a declaration only the first one
+        hash<NamespaceInfo> ns = getMetadata("#! A point
+hashdecl Point { int x; int y; }
+#! Sides
+enum Side { Left, Right }
+hashdecl Pair {
+    #! The first one
+    int a; int b;
+    /** Inline */ int c; /** Inline too */ int d; int e;
+}
+#! Small
+class Small { const One = 1; int get() { return 1; } }
+");
+        assertEq(("A point", NOTHING), (map $1.description, ns.hashdecls));
+        assertEq({"x": NOTHING, "y": NOTHING}, descriptions(ns.hashdecls[0].members));
+        assertEq("Sides", ns.enums[0].description);
+        assertEq({"Left": NOTHING, "Right": NOTHING}, descriptions(ns.enums[0].values));
+        assertEq({"a": "The first one", "b": NOTHING, "c": "Inline", "d": "Inline too", "e": NOTHING},
+            descriptions(ns.hashdecls[1].members));
+        assertEq("Small", ns.classes[0].description);
+        assertEq({"One": NOTHING}, descriptions(ns.classes[0].constants));
+        assertEq({"get": NOTHING}, descriptions(ns.classes[0].instance_methods));
+    }
+
+    otherSubjectTest() {
+        hash<NamespaceInfo> ns = getMetadata("#! @file Test.qm a file
+
+class AfterFile {
+    #! @name Limits
+    const A = 1;
+    #!@{
+    const B = 1;
+    #! about C
+    const C = 1;
+    #!@}
+
+    const D = 1;
+    #! @cond nodoc
+    #! about E
+    const E = 1;
+    #! @endcond
+
+    const F = 1;
+    #! about G
+    #! @endcond
+    const G = 1;
+    #! the @name of H
+    const H = 1;
+}
+");
+        assertNothing(ns.classes[0].description);
+        assertEq({
+            "A": NOTHING,
+            "B": NOTHING,
+            "C": "about C",
+            "D": NOTHING,
+            "E": "about E",
+            "F": NOTHING,
+            "G": "about G",
+            "H": "the @name of H",
+        }, descriptions(ns.classes[0].constants));
+    }
+
+    topLevelTest() {
+        hash<NamespaceInfo> ns = getMetadata("#! A constant
+
+const A = 1;
+#! A function
+
+int sub f() { return 1; }
+#! A class
+/** behind a namespace */
+namespace Space {
+class Deferred {
+}
+}
+");
+        assertEq({"A": "A constant"}, descriptions(ns.constants));
+        assertEq({"f": "A function"}, descriptions(ns.functions));
+        assertEq({"Deferred": "A class\n\nbehind a namespace"}, descriptions(ns.namespaces[0].classes));
+    }
+
+    sameNameTest() {
+        hash<NamespaceInfo> ns = getMetadata("namespace One {
+    class Item {
+        public {
+            #! first a
+            int a;
+        }
+        #! first get
+        get() {}
+    }
+    hashdecl Info {
+        #! first x
+        int x;
+    }
+    enum Kind {
+        #! first K
+        K
+    }
+}
+namespace Two {
+    #! second
+    class Item {
+        public {
+            #! second b
+            string b;
+        }
+        #! second put
+        put() {}
+    }
+    hashdecl Info {
+        #! second y
+        int y;
+    }
+    enum Kind {
+        #! second L
+        L
+    }
+}
+namespace Three {
+    class Item {
+    }
+}
+");
+        hash<string, hash<NamespaceInfo>> spaces = map {$1.name: $1}, ns.namespaces;
+        assertEq(("One", "Three", "Two"), sort(keys spaces));
+        hash<NamespaceInfo> one = spaces.One;
+        assertEq({"a": "first a"}, descriptions(one.classes[0].members));
+        assertEq({"get": "first get"}, descriptions(one.classes[0].instance_methods));
+        assertEq(7, one.classes[0].instance_methods[0].source_line);
+        assertEq({"x": "first x"}, descriptions(one.hashdecls[0].members));
+        assertEq({"K": "first K"}, descriptions(one.enums[0].values));
+
+        hash<NamespaceInfo> two = spaces.Two;
+        assertEq("second", two.classes[0].description);
+        assertEq({"b": "second b"}, descriptions(two.classes[0].members));
+        assertEq({"put": "second put"}, descriptions(two.classes[0].instance_methods));
+        assertEq(26, two.classes[0].instance_methods[0].source_line);
+        assertEq("Two::Item::put", two.classes[0].instance_methods[0].full_name);
+        assertEq({"y": "second y"}, descriptions(two.hashdecls[0].members));
+        assertEq({"L": "second L"}, descriptions(two.enums[0].values));
+
+        assertEq((), spaces.Three.classes[0].members);
+    }
+
+    genericTest() {
+        hash<NamespaceInfo> ns = getMetadata("namespace Generic {
+    hashdecl Base {
+        #! The key
+        string key;
+    }
+    hashdecl Entry<T> inherits Base {
+        #! The value
+        *T value;
+    }
+    class Box<T: string = string> {
+        private {
+            #! The content
+            *T content;
+        }
+    }
+}
+").namespaces[0];
+        assertEq({"key": "The key"}, descriptions(ns.hashdecls[0].members));
+        assertEq("Base", ns.hashdecls[1].parent_name);
+        assertEq(("T",), ns.hashdecls[1].type_parameters);
+        # only the hashdecl's own fields
+        assertEq({"value": "The value"}, descriptions(ns.hashdecls[1].members));
+        assertEq(("T",), ns.classes[0].type_parameters);
+        assertEq({"T": "string"}, ns.classes[0].type_parameter_bounds);
+        assertEq({"T": "string"}, ns.classes[0].type_parameter_defaults);
+        assertEq({"content": "The content"}, descriptions(ns.classes[0].members));
+    }
+
+    encodingTest() {
+        string code = "hashdecl Text {
+    #! Größe in €
+
+    int size;
+    /** žluťoučký kůň */ int inline; int next;
+}
+";
+        hash<string, auto> expected = {"size": "Größe in €", "inline": "žluťoučký kůň", "next": NOTHING};
+        assertEq(expected, descriptions(getMetadata(code).hashdecls[0].members));
+        assertEq(expected, descriptions(getMetadata(replace(code, "\n", "\r\n")).hashdecls[0].members));
+    }
+
+    #! \c qdx associates the same comments with the same declarations
+    qdxTest() {
+        string code = "hashdecl Same {
+    #! text one
+    int f1;
+    #! text two
+
+    int f2;
+    int f3; #!< text three
+    int f4;
+    #! text five
+    # remark
+    int f5;
+    int f6;
+    /** text seven */
+    int f7;
+    #! text eight
+
+    #! more
+    int f8;
+}
+";
+        AstParser parser();
+        string output = new AstProcessor(parser.parseString(code).getNodesInfo(), {"source": code}).process();
+        hash<string, auto> qdx_docs = {};
+        *string doc;
+        foreach string line in (output.split("\n")) {
+            if (*string text = (line =~ x/^\s*(?:\/\/!|\/\*\*)\s*(.*?)\s*(?:\*\/)?$/)[0]) {
+                doc = doc ? doc + " " + text : text;
+            } else if (*string name = (line =~ x/int (f\d);/)[0]) {
+                qdx_docs{name} = doc;
+                delete doc;
+            }
+        }
+        assertEq(8, qdx_docs.size());
+        assertEq("text one", qdx_docs.f1);
+        assertEq(qdx_docs, descriptions(getMetadata(code).hashdecls[0].members));
+    }
+
+    mergeTest() {
+        hash<NamespaceInfo> source = getMetadata("namespace Merge {
+    hashdecl Info {
+        #! from the source
+        int a;
+        #! not used
+        int b;
+        int c;
+    }
+    enum Kind {
+        #! from the source
+        K,
+        L
+    }
+    class Item {
+        one() {}
+        two() {}
+        two(int i) {}
+        static three() {}
+    }
+}
+");
+        hash<NamespaceInfo> runtime = source;
+        foreach hash<NamespaceInfo> ns in (\runtime.namespaces) {
+            foreach hash<MemberInfo> m in (\ns.hashdecls[0].members) {
+                m.description = m.name == "b" ? "from the runtime" : NOTHING;
+            }
+            foreach hash<EnumValueInfo> v in (\ns.enums[0].values) {
+                v.description = NOTHING;
+            }
+            foreach hash<MethodInfo> m in (\ns.classes[0].instance_methods) {
+                remove m.source_line;
+            }
+            foreach hash<MethodInfo> m in (\ns.classes[0].static_methods) {
+                remove m.source_line;
+            }
+        }
+        assertEq({"a": NOTHING, "b": "from the runtime", "c": NOTHING},
+            descriptions(runtime.namespaces[0].hashdecls[0].members));
+
+        hash<NamespaceInfo> merged = SymbolMerger::merge(runtime, source).namespaces[0];
+        assertEq({"a": "from the source", "b": "from the runtime", "c": NOTHING},
+            descriptions(merged.hashdecls[0].members));
+        assertEq({"K": "from the source", "L": NOTHING}, descriptions(merged.enums[0].values));
+        # the line of a method with several variants is not known, as the variants are not matched
+        assertEq((("one", 14), ("two", NOTHING), ("two", NOTHING)),
+            (map ($1.name, $1.source_line), merged.classes[0].instance_methods));
+        assertEq((("three", 17),), (map ($1.name, $1.source_line), merged.classes[0].static_methods));
+    }
+
+    serializationTest() {
+        hash<NamespaceInfo> ns = getMetadata("hashdecl Info {
+    #! The field
+    int a;
+}
+class Item {
+    #! The method
+    get() {}
+}
+");
+        foreach hash<auto> copy in (
+            QoreApiMetadata::QoreApiMetadata::fromJson(QoreApiMetadata::QoreApiMetadata::toJson(ns)),
+            QoreApiMetadata::QoreApiMetadata::fromYaml(QoreApiMetadata::QoreApiMetadata::toYaml(ns)),
+        ) {
+            assertEq({"a": "The field"}, descriptions(copy.hashdecls[0].members));
+            assertEq(6, copy.classes[0].instance_methods[0].source_line);
+        }
+    }
+
+    private static hash<NamespaceInfo> getMetadata(string source) {
+        return AstMetadataExtractor::extractFromString(source);
+    }
+
+    #! Returns the descriptions by name; an empty description is the same as none
+    private static hash<string, auto> descriptions(list<auto> items) {
+        return map {$1.name: $1.description ? $1.description : NOTHING}, items;
+    }
+}

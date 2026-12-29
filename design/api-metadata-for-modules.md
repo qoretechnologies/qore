@@ -452,6 +452,26 @@ This means external modules get QM metadata automatically just by using the exis
 The `qore-extract-qm-metadata` script (installed to `$PREFIX/bin/`) performs the
 actual extraction using `QoreApiMetadata::fromSourceFile()`.
 
+### Documentation Comments in QM/QC Sources
+
+`AstMetadataExtractor::findDocComment()` associates a comment with a declaration, for all types and for their methods,
+members, class constants, fields and enum values. It takes the comments and their positions from
+`AstTree::getComments()`, and not the `docComment` of the astparser symbols, which ends at a blank line and contains a
+comment at the end of the previous line. Only a comment above the `namespace` blocks around a top-level declaration is
+found by `findDeferredDocComment()`, if there is none directly before the declaration. The rules are those of `qdx`
+(`Qdx::AstProcessor::getDocCommentsBeforeLine()`), so that the metadata and the generated documentation have the same
+text:
+
+- all `#!` and `/** */` comments before the declaration count, also with blank lines, `#` comments and parse
+  directives between them;
+- code or a plain block comment ends the search, so a comment describes one declaration, and a comment at the end of a
+  line of code (`#!<`) is not used;
+- unlike `qdx`, only the first declaration on a line gets the comment above the line, and comments about another
+  subject (`@file`, `@mainpage`, `@name`, `@{` and similar) and `@cond` markers are not part of a description.
+
+`source_line` is zero-based for functions and methods. `SymbolMerger` sets it on a method from reflection only when the
+method has one variant in the source.
+
 ### QLS Discovery
 
 `QppDocIndex::buildFromDirectory()` recursively scans the metadata directory and
