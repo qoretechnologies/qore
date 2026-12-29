@@ -50,7 +50,8 @@ class ColumnarExpressionQuestionsTest inherits QUnit::Test {
         #! What makes one level of each kind of expression
         const Kinds = ("+", "-", "concat", "nullif", "coalesce", "compare", "ternary-value", "ternary-condition",
             "and", "or", "not", "between", "in", "contains", "regex", "list-contains", "constant", "and chain",
-            "or chain", "not chain", "predicate branch", "mixed");
+            "or chain", "not chain", "and chain, calculation", "or chain, calculation", "not chain, calculation",
+            "predicate branch", "mixed");
 
         #! The largest number of questions for each argument of an expression
         /** This is a measured limit with room to spare: an argument is asked by each argument around it that needs to
@@ -70,6 +71,7 @@ class ColumnarExpressionQuestionsTest inherits QUnit::Test {
         const OneLevelKinds = {
             "+": True, "-": True, "concat": True, "nullif": True, "coalesce": True, "ternary-value": True,
             "ternary-condition": True, "constant": True, "and chain": True, "or chain": True, "not chain": True,
+            "and chain, calculation": True, "or chain, calculation": True, "not chain, calculation": True,
             "predicate branch": True,
         };
 
@@ -205,6 +207,10 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
             case "not chain":
             case "predicate branch":
                 return e(">", (f("n"), 2));
+            case "and chain, calculation":
+            case "or chain, calculation":
+            case "not chain, calculation":
+                return e(">", (e("+", (f("n"), 0)), 2));
         }
         return f("n");
     }
@@ -244,10 +250,13 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
             case "list-contains":
                 return e(DP_OP_TERNARY, (e(DP_OP_LIST_CONTAINS, (f("l"), arg)), 3, 1));
             case "and chain":
+            case "and chain, calculation":
                 return e(DP_OP_AND, (arg, e("<", (f("n"), 100))));
             case "or chain":
+            case "or chain, calculation":
                 return e(DP_OP_OR, (arg, e(">", (f("n"), 100))));
             case "not chain":
+            case "not chain, calculation":
             case "predicate branch":
                 return e(DP_SEARCH_OP_NOT, (arg,));
             case "mixed":
@@ -268,6 +277,9 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
             case "and chain":
             case "or chain":
             case "not chain":
+            case "and chain, calculation":
+            case "or chain, calculation":
+            case "not chain, calculation":
                 return arg;
             case "constant":
                 return e("==", (f("n"), e("+", (arg, 8 - levels))));

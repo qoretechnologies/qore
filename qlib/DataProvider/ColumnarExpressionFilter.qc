@@ -73,11 +73,6 @@ class ColumnarArgument {
     buffer of a ColumnarResult tells if it can have missing values; the values of any other column are looked at.
 */
 class ColumnarMissingValues {
-    public {
-        #! Is the block a ColumnarResult?  Otherwise it is a DataFrame
-        bool columnar;
-    }
-
     private:internal {
         #! The DataFrame or ColumnarResult block
         auto block;
@@ -93,7 +88,6 @@ class ColumnarMissingValues {
     constructor(auto block) {
         self.block = block;
         rows = block.numRows();
-        columnar = AbstractDataProcessor::isColumnarResult(block);
     }
 
     #! Returns @ref True if the column has a row without a value
@@ -125,7 +119,7 @@ class ColumnarMissingValues {
 
     #! Finds out if the column has a row without a value
     private:internal bool ask(string field) {
-        if (!columnar) {
+        if (!AbstractDataProcessor::isColumnarResult(block)) {
             return block.hasMissingValue(field);
         }
         auto column = block.getColumn(field);
@@ -214,7 +208,7 @@ public class ColumnarExpressionFilter {
     static auto filterBufferColumns(auto records, hash<DataProviderExpression> expr) {
         DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", expr);
         ColumnarMissingValues columns(records);
-        *auto mask = buildPlainMask(records, expr, columns);
+        *auto mask = buildPlainMask(records, expr, columns, True);
         if (exists mask) {
             return records.filter(mask);
         }
@@ -236,7 +230,7 @@ public class ColumnarExpressionFilter {
     #! Filters a DataFrame block by one condition of a filter
     private static auto filterDataFrameCondition(auto df, hash<DataProviderExpression> expr,
             ColumnarMissingValues columns) {
-        *auto mask = buildPlainMask(df, expr, columns);
+        *auto mask = buildPlainMask(df, expr, columns, False);
         if (exists mask) {
             return df.filter(mask);
         }
@@ -252,11 +246,12 @@ public class ColumnarExpressionFilter {
         @param block the DataFrame or ColumnarResult block
         @param expr the expression
         @param columns the columns with missing values
+        @param columnar @ref True if the block is a ColumnarResult
 
         @return the mask, or @ref nothing if the expression has any other part; this does not mean that it has no mask
     */
     private static *auto buildPlainMask(auto block, hash<DataProviderExpression> expr,
-            ColumnarMissingValues columns) {
+            ColumnarMissingValues columns, bool columnar) {
         string op = OperatorAliasMap{expr.exp} ?? expr.exp;
         switch (op) {
             case DP_OP_AND:
@@ -266,13 +261,13 @@ public class ColumnarExpressionFilter {
                     if (!(arg instanceof hash<DataProviderExpression>)) {
                         return;
                     }
-                    *auto mask = buildPlainMask(block, arg, columns);
+                    *auto mask = buildPlainMask(block, arg, columns, columnar);
                     if (!exists mask) {
                         return;
                     }
                     if (!exists combined) {
                         combined = mask;
-                    } else if (columns.columnar) {
+                    } else if (columnar) {
                         combined = block.combineMasks(combined, mask, op);
                     } else {
                         combined = op == DP_OP_AND ? combined.intersect(mask) : combined.unionWith(mask);
@@ -285,11 +280,11 @@ public class ColumnarExpressionFilter {
                 if (expr.args.size() != 1 || !(expr.args[0] instanceof hash<DataProviderExpression>)) {
                     return;
                 }
-                *auto mask = buildPlainMask(block, expr.args[0], columns);
+                *auto mask = buildPlainMask(block, expr.args[0], columns, columnar);
                 if (!exists mask) {
                     return;
                 }
-                return columns.columnar ? block.invertMask(mask) : mask.invert();
+                return columnar ? block.invertMask(mask) : mask.invert();
             }
 
             case DP_SEARCH_OP_EQ:
@@ -324,7 +319,7 @@ public class ColumnarExpressionFilter {
         if (!isTopLevelFieldReference(ref) || columns.has(ref.field)) {
             return;
         }
-        return columns.columnar
+        return columnar
             ? buildBufferComparisonMask(block, ref.field, op, value)
             : buildDataFrameComparisonMask(block, ref.field, op, value);
     }

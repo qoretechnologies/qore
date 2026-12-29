@@ -62,6 +62,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("columns with and without missing values", \missingValueColumnFilters());
         addTestCase("one condition for several blocks", \severalBlocksFilters());
         addTestCase("one condition in two threads", \threadFilters());
+        addTestCase("comparisons with constants of each type", \constantTypeFilters());
 
         set_return_value(main());
     }
@@ -682,6 +683,70 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
                 \ColumnarExpressionFilter::filterBufferColumns(),
                 (new ColumnarResult({"id": new buffer<int64>(ids)}), deep));
         }
+    }
+
+    #! Returns the IDs of the records found, or the code and the text of the error
+    private auto idsOrError(code filter) {
+        try {
+            return filter();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! A comparison finds the same records, or raises the same error, however its constant is written
+    /** A constant in a hash with the key "value" is compared after all other kinds of conditions have been ruled out; a
+        constant without it is compared at once
+    */
+    constantTypeFilters() {
+        hash<auto> columns = {
+            "id": (1, 2, 3),
+            "int": (0, 1, 2),
+            "float": (0.5, 1.0, 2.5),
+            "text": ("1", "b", ""),
+            "bool": (True, False, True),
+            "date": (2026-01-01Z, 2026-02-01Z, 2026-03-01Z),
+            "list": ((1, 2), (1,), ()),
+        };
+        DataFrame df(columns);
+        ColumnarResult records = df.toColumnarResult();
+        list<auto> constants = (1, 1.0, 1n, "1", "b", "", True, False, 2026-02-01Z, 1D, <01>);
+        # the number of comparisons that found some records but not all, and of those that raised an error
+        int found = 0;
+        int errors = 0;
+        foreach string field in ((keys columns) + "none") {
+            hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": field};
+            foreach auto constant in (constants) {
+                foreach string op in (("==", "!=", "<", "<=", ">", ">=")) {
+                    foreach bool field_first in ((True, False)) {
+                        hash<DataProviderExpression> plain = <DataProviderExpression>{"exp": op,
+                            "args": field_first ? (ref, constant) : (constant, ref)};
+                        auto written = {"value": constant};
+                        hash<DataProviderExpression> other = <DataProviderExpression>{"exp": op,
+                            "args": field_first ? (ref, written) : (written, ref)};
+                        string label = sprintf("%s %s %y, field first: %y", field, op, constant, field_first);
+                        code frame = auto sub (hash<DataProviderExpression> e) {
+                            return dataframeIds(ColumnarExpressionFilter::filterDataFrame(df, e));
+                        };
+                        code block = auto sub (hash<DataProviderExpression> e) {
+                            return columnarIds(ColumnarExpressionFilter::filterBufferColumns(records, e));
+                        };
+                        foreach code filter in ((frame, block)) {
+                            auto expected = idsOrError(auto sub () { return filter(other); });
+                            assertEq(expected, idsOrError(auto sub () { return filter(plain); }),
+                                label + ($# ? ": ColumnarResult" : ": DataFrame"));
+                            if (expected.typeCode() == NT_STRING) {
+                                ++errors;
+                            } else if (expected && expected.size() < 3) {
+                                ++found;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertGt(0, found, "some comparisons found some of the records");
+        assertGt(0, errors, "some comparisons raised an error");
     }
 
     #! Two threads use the same processor for blocks with and without missing values
