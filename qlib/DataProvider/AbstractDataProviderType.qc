@@ -865,7 +865,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         Set \a allow_float_error to True to apply the same bounded rounding allowance for calculated
         floats as the \c multiple_of data type constraint. The default is False.
 
-        @since DataProvider 3.69
+        @since DataProvider 3.70
     */
     static bool isMultipleOf(auto value, auto divisor, bool allow_float_error = False) {
         if (!inlist(value.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))
