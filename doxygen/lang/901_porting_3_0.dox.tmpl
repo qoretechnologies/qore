@@ -2706,4 +2706,10 @@
     instead of silently doing nothing as in %Qore 2.2; for same-sign-in token renewals, use
     @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()".
 
+    @par RestClient::setToken() Preserves an Explicit Constructor Authorization Header
+    @ref RestClient::RestClient::setToken() "RestClient::setToken()" now preserves an explicit \c Authorization
+    header given to the constructor (while updating token state and placing tokens in \c token_api_key_header when
+    configured), instead of replacing that header as in %RestClient 2.x; a live OAuth2 login response still replaces
+    the header (see @ref restclientv2_51 "RestClient v2.51").
+
 */

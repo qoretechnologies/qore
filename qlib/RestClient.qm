@@ -9527,13 +9527,17 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         self.token_type = token_type;
         self.token = token;
         if (token_api_key_header.val()) {
+            hash<auto> new_headers = headers;
             if (!custom_auth_header) {
-                removeAuthorizationHeader(\headers);
+                removeAuthorizationHeader(\new_headers);
             }
-            addDefaultHeaders({token_api_key_header: token});
+            new_headers{token_api_key_header} = token;
+            headers = new_headers;
         } else if (!custom_auth_header) {
-            removeAuthorizationHeader(\headers);
-            addDefaultHeaders({"Authorization": sprintf("%s %s", token_type, token)});
+            hash<auto> new_headers = headers;
+            removeAuthorizationHeader(\new_headers);
+            new_headers.Authorization = sprintf("%s %s", token_type, token);
+            headers = new_headers;
         }
         if (refresh_token) {
             self.refresh_token = refresh_token;

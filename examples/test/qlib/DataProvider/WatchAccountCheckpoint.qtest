@@ -31,7 +31,7 @@ class CapturingAppender inherits Logger::LoggerAppenderWithLayout {
         Mutex m();
         list<hash<auto>> entries = ();
     }
-    constructor() : LoggerAppenderWithLayout("cap", new LoggerLayoutPattern("%m")) {}
+    constructor() : LoggerAppenderWithLayout("cap", new LoggerLayoutPattern("%p %m")) {}
     processEventImpl(int type, auto params) {
         if (type == EVENT_LOG) {
             AutoLock al(m);
@@ -74,6 +74,18 @@ class RecordingObserver inherits DataProvider::Observer {
     }
     update(string event_id, hash<auto> data_) {
         q.push({"event_id": event_id, "data": data_});
+    }
+}
+
+class FlakyObserver inherits DataProvider::Observer {
+    private {
+        code cb;
+    }
+    constructor(code cb) {
+        self.cb = cb;
+    }
+    update(string event_id, hash<auto> data_) {
+        cb(event_id, data_);
     }
 }
 
@@ -260,6 +272,8 @@ public class WatchAccountCheckpointTest inherits QUnit::Test {
         addTestCase("account digest: same resumes, missing upgrades, different resets, transient retries",
             \testAccountDigestLifecycle());
         addTestCase("Dropbox 409 reset vs 401/429/500 and consecutive refusal guard", \testDropboxRefusedPosition());
+        addTestCase("Dropbox 409 reset retries comparison after 500, second-page failure, and observer error",
+            \testDropboxResetRetryAndPagination());
         addTestCase("GoogleDrive 410 and 400 pageToken vs 401/429/500", \testGoogleDriveRefusedPosition());
         addTestCase("OneDrive and SharePoint 410/resyncRequired vs 401/429/500", \testGraphRefusedPosition());
         addTestCase("SmartSheet 410/1262 vs 401/429/500", \testSmartSheetRefusedPosition());
@@ -475,18 +489,24 @@ string sub try_set(object w) {
             hash<auto> cp_new = cp_q.get(10s);
             assertEq("onedrive:drive-acct-B-secret-id".toSHA256(), cp_new.account_digest);
 
-            # Neither raw account ID nor its digest appears in any log message!
+            # Neither raw account ID nor its digest appears in any log message, and account change logs one INFO line
             string raw_id = "drive-acct-B-secret-id";
             string dig = "onedrive:drive-acct-B-secret-id".toSHA256();
-            bool saw_warn = False;
+            int restart_info_lines = 0;
+            int restart_warn_lines = 0;
             foreach string msg in (cap.messages()) {
                 assertEq(-1, msg.find(raw_id), "raw account id must not be logged");
                 assertEq(-1, msg.find(dig), "account digest must not be logged");
                 if (msg =~ /restarted from a fresh position/) {
-                    saw_warn = True;
+                    if (msg =~ /^INFO /) {
+                        ++restart_info_lines;
+                    } else if (msg =~ /^WARN /) {
+                        ++restart_warn_lines;
+                    }
                 }
             }
-            assertTrue(saw_warn, "account change must log a restart warning");
+            assertEq(1, restart_info_lines, "account change must log exactly one INFO line");
+            assertEq(0, restart_warn_lines, "account change must not log at WARN level");
         }
 
         # 4. Transient account-lookup failure (500): keeps position, does NOT poll, retries and resumes!
@@ -614,6 +634,221 @@ string sub try_set(object w) {
         assertTrue(saw_second_409.get(10s));
         assertTrue(saw_second_409.get(10s));
         assertTrue(restart_q.empty(), "consecutive 409 directly after reset must not fire restart again");
+    }
+
+    private static hash<auto> makeDropboxFile(string id) {
+        return {
+            ".tag": "file",
+            "id": id,
+            "name": id + ".txt",
+            "path_display": "/docs/" + id + ".txt",
+            "path_lower": "/docs/" + id + ".txt",
+            "size": 10,
+        };
+    }
+
+    testDropboxResetRetryAndPagination() {
+        # 1. 409 reset -> 500 on list_folder -> next poll retries comparison (NOT seedCursor):
+        #    r3 is reported once, r0..r2 are not!
+        {
+            Mutex dm();
+            int list_calls = 0;
+            Queue cp_q();
+            Queue saw_500();
+            Queue restart_q();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path =~ /get_current_account/) {
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"account_id": "dbid:ACCT-R1"})};
+                }
+                if (hdr.path =~ /list_folder\/continue/) {
+                    hash<auto> req = parse_json(string(body));
+                    if (req.cursor == "db-old") {
+                        return {"code": 409, "hdr": {"Content-Type": "application/json"},
+                            "body": make_json({"error": {".tag": "reset"}, "error_summary": "reset/."})};
+                    }
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"entries": (), "cursor": req.cursor, "has_more": False})};
+                }
+                int lc;
+                {
+                    AutoLock al(dm);
+                    lc = ++list_calls;
+                }
+                if (lc == 1) {
+                    saw_500.push(True);
+                    return {"code": 500, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"error_summary": "internal_error"})};
+                }
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "entries": (makeDropboxFile("r0"), makeDropboxFile("r1"), makeDropboxFile("r2"),
+                            makeDropboxFile("r3")),
+                        "cursor": "db-after-500",
+                        "has_more": False,
+                    })};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            DropboxRestClient::DropboxRestClientIo db({"url": s.url, "token": "db-tok"});
+            FastDropboxWatch w(db, {"path": "/docs"});
+            RecordingObserver obs();
+            w.registerObserver(obs);
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "cursor": "db-old",
+                "seen": ("r0", "r1", "r2"),
+                "account_digest": "dropbox:dbid:ACCT-R1".toSHA256(),
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            assertEq(WRR_REFUSED, restart_q.get(10s).reason);
+            assertTrue(saw_500.get(10s));
+            hash<auto> ev = obs.q.get(10s);
+            assertEq("r3", ev.data.id, "r3 must be reported once after 500 retry");
+            hash<auto> cp = cp_q.get(10s);
+            assertEq("db-after-500", cp.cursor);
+            assertTrue(obs.q.empty(), "r0..r2 must not be reported and r3 must not be duplicated");
+        }
+
+        # 2. 409 reset -> page 1 succeeds (r0, r1), page 2 fails with 500 -> next poll repeats comparison
+        #    across both pages: r3 is reported once, r0..r2 are not!
+        {
+            Mutex dm();
+            int page2_calls = 0;
+            Queue cp_q();
+            Queue saw_page2_500();
+            Queue restart_q();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path =~ /get_current_account/) {
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"account_id": "dbid:ACCT-R2"})};
+                }
+                if (hdr.path =~ /list_folder\/continue/) {
+                    hash<auto> req = parse_json(string(body));
+                    if (req.cursor == "db-old-p") {
+                        return {"code": 409, "hdr": {"Content-Type": "application/json"},
+                            "body": make_json({"error": {".tag": "reset"}, "error_summary": "reset/."})};
+                    }
+                    if (req.cursor == "page-1-cur") {
+                        int pc;
+                        {
+                            AutoLock al(dm);
+                            pc = ++page2_calls;
+                        }
+                        if (pc == 1) {
+                            saw_page2_500.push(True);
+                            return {"code": 500, "hdr": {"Content-Type": "application/json"},
+                                "body": make_json({"error_summary": "page2_boom"})};
+                        }
+                        return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                            "body": make_json({
+                                "entries": (makeDropboxFile("r2"), makeDropboxFile("r3")),
+                                "cursor": "db-after-page2",
+                                "has_more": False,
+                            })};
+                    }
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"entries": (), "cursor": req.cursor, "has_more": False})};
+                }
+                # list_folder page 1
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "entries": (makeDropboxFile("r0"), makeDropboxFile("r1")),
+                        "cursor": "page-1-cur",
+                        "has_more": True,
+                    })};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            DropboxRestClient::DropboxRestClientIo db({"url": s.url, "token": "db-tok"});
+            FastDropboxWatch w(db, {"path": "/docs"});
+            RecordingObserver obs();
+            w.registerObserver(obs);
+            w.setWatchRestartedHandler(sub (hash<WatchRestartInfo> info) { restart_q.push(info); });
+            w.setCheckpointPersistence({
+                "version": 1,
+                "cursor": "db-old-p",
+                "seen": ("r0", "r1", "r2"),
+                "account_digest": "dropbox:dbid:ACCT-R2".toSHA256(),
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            assertEq(WRR_REFUSED, restart_q.get(10s).reason);
+            assertTrue(saw_page2_500.get(10s));
+            hash<auto> ev = obs.q.get(10s);
+            assertEq("r3", ev.data.id, "r3 must be reported once after second-page 500 retry");
+            hash<auto> cp = cp_q.get(10s);
+            assertEq("db-after-page2", cp.cursor);
+            assertTrue(obs.q.empty(), "r0..r2 must not be reported after second-page retry");
+        }
+
+        # 3. 409 reset -> observer fails once during walk -> next poll repeats comparison and delivers r3!
+        {
+            Queue cp_q();
+            Queue failed_obs();
+            Queue delivered();
+            int obs_calls = 0;
+            Mutex om();
+            MockHandler h(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                if (hdr.path =~ /get_current_account/) {
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"account_id": "dbid:ACCT-R3"})};
+                }
+                if (hdr.path =~ /list_folder\/continue/) {
+                    hash<auto> req = parse_json(string(body));
+                    if (req.cursor == "db-old-o") {
+                        return {"code": 409, "hdr": {"Content-Type": "application/json"},
+                            "body": make_json({"error": {".tag": "reset"}, "error_summary": "reset/."})};
+                    }
+                    return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"entries": (), "cursor": req.cursor, "has_more": False})};
+                }
+                return {"code": 200, "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "entries": (makeDropboxFile("r0"), makeDropboxFile("r1"), makeDropboxFile("r2"),
+                            makeDropboxFile("r3")),
+                        "cursor": "db-after-obs",
+                        "has_more": False,
+                    })};
+            });
+            hash<auto> s = startServer(h);
+            on_exit s.srv.stop();
+
+            DropboxRestClient::DropboxRestClientIo db({"url": s.url, "token": "db-tok"});
+            FastDropboxWatch w(db, {"path": "/docs"});
+            w.registerObserver(new FlakyObserver(sub (string eid, hash<auto> d) {
+                int c;
+                {
+                    AutoLock al(om);
+                    c = ++obs_calls;
+                }
+                if (c == 1) {
+                    failed_obs.push(d.id);
+                    throw "OBSERVER-BOOM", "transient observer error";
+                }
+                delivered.push(d.id);
+            }));
+            w.setCheckpointPersistence({
+                "version": 1,
+                "cursor": "db-old-o",
+                "seen": ("r0", "r1", "r2"),
+                "account_digest": "dropbox:dbid:ACCT-R3".toSHA256(),
+            }, sub (hash<auto> cp) { cp_q.push(cp); });
+            w.observersReady();
+            on_exit w.stopEvents();
+
+            assertEq("r3", failed_obs.get(10s));
+            assertEq("r3", delivered.get(10s), "r3 must be delivered once observer recovers");
+            hash<auto> cp = cp_q.get(10s);
+            assertEq("db-after-obs", cp.cursor);
+            assertTrue(delivered.empty(), "r0..r2 must not be delivered after observer failure");
+        }
     }
 
     testGoogleDriveRefusedPosition() {

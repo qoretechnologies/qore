@@ -625,6 +625,9 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
 
         If querying the service fails transiently (network error, 5xx, 429, etc.), this method must throw so
         the polling loop retries on the next cycle without dropping the stored position or reporting events.
+        If the service refuses the account query permanently (for example, a Dropbox app lacking the
+        \c account_info.read scope), the watch likewise keeps its stored position and does not poll until the
+        connection permissions are fixed.
 
         @since %DataProvider 3.69
     */
@@ -677,8 +680,8 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
                 date restart_time = now_us();
                 resetWatchPositionImpl();
                 remove restored_position_time;
-                logWatchRestartWarning(sprintf("watch provider %y restarted from a fresh position: connection "
-                    "account changed", self.className()));
+                logWatchRestart(LoggerLevel::INFO, sprintf("watch provider %y restarted from a fresh position: "
+                    "connection account changed", self.className()));
                 callRestartedHandler(<WatchRestartInfo>{
                     "reason": WRR_ACCOUNT,
                     "previous_position_time": prev_time,
@@ -705,8 +708,8 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         date restart_time = now_us();
         resetWatchPositionImpl();
         remove restored_position_time;
-        logWatchRestartWarning(sprintf("watch provider %y restarted from a fresh position: stored position was "
-            "refused by the service (%s)", self.className(), detail));
+        logWatchRestart(LoggerLevel::WARN, sprintf("watch provider %y restarted from a fresh position: stored "
+            "position was refused by the service (%s)", self.className(), detail));
         callRestartedHandler(<WatchRestartInfo>{
             "reason": WRR_REFUSED,
             "previous_position_time": prev_time,
@@ -718,8 +721,8 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     #! Notifies the restart handler for a position reset already performed by the subclass (e.g. IMAP UIDVALIDITY)
     private notifyWatchPositionReset(string reason, string detail, *date prev_time) {
         date restart_time = now_us();
-        logWatchRestartWarning(sprintf("watch provider %y restarted from a fresh position: %s",
-            self.className(), detail));
+        logWatchRestart(reason == WRR_ACCOUNT ? LoggerLevel::INFO : LoggerLevel::WARN,
+            sprintf("watch provider %y restarted from a fresh position: %s", self.className(), detail));
         callRestartedHandler(<WatchRestartInfo>{
             "reason": reason,
             "previous_position_time": prev_time,
@@ -737,10 +740,10 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         refused_reset_pending = False;
     }
 
-    #! Logs a watch restart at WARNING level (never logs tokens, credentials, or digests)
-    private:internal logWatchRestartWarning(string msg) {
+    #! Logs a watch restart at the given logger level (never logs tokens, credentials, or digests)
+    private:internal logWatchRestart(int level, string msg) {
         if (self instanceof Logger::LoggerWrapper) {
-            cast<Logger::LoggerWrapper>(self).log(LoggerLevel::WARN, "%s", msg);
+            cast<Logger::LoggerWrapper>(self).log(level, "%s", msg);
         }
     }
 

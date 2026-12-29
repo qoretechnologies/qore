@@ -206,10 +206,10 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
 
             if (first_poll) {
                 # On first poll, seed the cursor without firing events
-                first_poll = False;
                 if (next_delta_link.val()) {
                     commitCheckpoint(next_delta_link);
                 }
+                first_poll = False;
                 noteWatchPositionSucceeded();
                 return;
             }
@@ -233,10 +233,10 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
                     && handleRefusedWatchPosition("OneDrive delta token expired or resync required")) {
                 try {
                     hash<auto> resp = doRestCommand("GET", getDriveBasePath() + "/root/delta?token=latest");
-                    first_poll = False;
                     if (resp.body."@odata.deltaLink".val()) {
                         commitCheckpoint(resp.body."@odata.deltaLink");
                     }
+                    first_poll = False;
                     return;
                 } catch (hash<ExceptionInfo> seed_ex) {
                     LoggerWrapper::error("Error re-seeding %s watch after delta reset: %s", EVENT_FILE_CHANGE,

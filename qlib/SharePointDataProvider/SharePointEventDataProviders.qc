@@ -240,10 +240,10 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
             if (first_poll) {
                 # on the first poll the cursor is seeded without firing events, so that turning a
                 # trigger on does not replay the entire history of the library or list
-                first_poll = False;
                 if (next_delta_link.val()) {
                     commitCheckpoint(next_delta_link);
                 }
+                first_poll = False;
                 noteWatchPositionSucceeded();
                 return;
             }
@@ -307,10 +307,10 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
                             break;
                         }
                     }
-                    first_poll = False;
                     if (fresh_delta.val()) {
                         commitCheckpoint(fresh_delta);
                     }
+                    first_poll = False;
                     return;
                 } catch (hash<ExceptionInfo> seed_ex) {
                     LoggerWrapper::error("Error re-seeding %s watch after delta reset: %s", getEventName(),

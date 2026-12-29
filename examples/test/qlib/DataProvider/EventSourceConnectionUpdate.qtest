@@ -806,6 +806,38 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         # A newly derived client created AFTER renewal also inherits the renewed token
         RestClientIo::RestClientIo sc_sp = scp.makeDerived("http://127.0.0.1:1/servicepoints");
         assertEq("sc-1", sc_sp.getToken(), "newly derived SendCloud base_url_client must inherit renewed token");
+
+        # 6. RestClient::setToken() replaces Authorization / token_api_key_header atomically (no header-less window)
+        foreach hash<auto> cfg in ((
+            {"opts": {"url": "http://127.0.0.1:1", "token": "init-0", "connect_timeout": 1000},
+                "hdr": "Authorization"},
+            {"opts": {"url": "http://127.0.0.1:1", "token": "init-0", "token_api_key_header": "X-Api-Key",
+                "connect_timeout": 1000}, "hdr": "X-Api-Key"},
+        )) {
+            RestClient::RestClient rc(cfg.opts, True);
+            bool stop_reader = False;
+            int missing_count = 0;
+            int reads = 0;
+            Counter reader_done(1);
+            string expected_hdr = cfg.hdr;
+            background sub () {
+                on_exit reader_done.dec();
+                while (!stop_reader) {
+                    hash<auto> dh = rc.getDefaultHeaders();
+                    ++reads;
+                    if (!dh{expected_hdr}.val()) {
+                        ++missing_count;
+                    }
+                }
+            }();
+            for (int k = 0; k < 500; ++k) {
+                rc.updateToken("Bearer", sprintf("tok-%d", k), NOTHING, now_us() + seconds(k + 60));
+            }
+            stop_reader = True;
+            reader_done.waitForZero(10s);
+            assertEq(0, missing_count, sprintf("RestClient::setToken() must never leave %y unset", expected_hdr));
+            assertTrue(reads > 0, "reader thread observed default headers");
+        }
     }
 
     testConcurrentSwaps() {
