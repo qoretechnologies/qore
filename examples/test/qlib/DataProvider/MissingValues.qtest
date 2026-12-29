@@ -132,6 +132,7 @@ public class MissingValuesTest inherits QUnit::Test {
     constructor() : QUnit::Test("MissingValuesTest", "1.0", \ARGV) {
         addTestCase("truth tables", \truthTables());
         addTestCase("comparisons with a missing value", \comparisons());
+        addTestCase("a missing value is not 0, False or empty text", \notFalseOrEmpty());
         addTestCase("written no value", \writtenNoValue());
         addTestCase("nullif() with a missing value", \nullIf());
         addTestCase("comparisons of the type as well", \strictComparisons());
@@ -245,6 +246,58 @@ public class MissingValuesTest inherits QUnit::Test {
         # the result of a condition that is compared can be unknown
         checkDpql("U", "(@n == 5) == false");
         checkDpql("T", "(@five == 6) == false");
+    }
+
+    #! The conditions of issue 10434, in expressions and in hashes of fields
+    notFalseOrEmpty() {
+        hash<DataProviderFieldReference> n({"field": "n"});
+        # the condition, and a value that fits it
+        list<list<auto>> rows = (
+            (DP_SEARCH_OP_EQ, 0, 0), (DP_SEARCH_OP_EQ, False, False), (DP_SEARCH_OP_EQ, "", ""),
+            (DP_SEARCH_OP_IN, (0,), 0), (DP_SEARCH_OP_IN, (False,), False), (DP_SEARCH_OP_IN, ("",), ""),
+            (DP_SEARCH_OP_NE, 0, 5), (DP_SEARCH_OP_NE, False, True), (DP_SEARCH_OP_NE, "", "a"),
+            (DP_SEARCH_OP_LT, 1, 0), (DP_SEARCH_OP_LE, 0, 0), (DP_SEARCH_OP_GT, -1, 0), (DP_SEARCH_OP_GE, 0, 0),
+            (DP_SEARCH_OP_LT, "m", "a"), (DP_SEARCH_OP_LE, "", ""), (DP_SEARCH_OP_GE, "", ""),
+            (DP_SEARCH_OP_LT, 2026-01-01Z, 2025-12-01Z), (DP_SEARCH_OP_GT, 1960-01-01Z, 2025-12-01Z),
+        );
+        foreach list<auto> row in (rows) {
+            hash<DataProviderExpression> cond = op(row[0], (n, row[1]));
+            hash<DataProviderExpression> negated = op(DP_SEARCH_OP_NOT, (cond,));
+            hash<auto> fields = {"n": dp_make_op(row[0], row[1])};
+            hash<auto> negated_fields = {"n": dp_op_not(dp_make_op(row[0], row[1]))};
+            foreach hash<auto> m in (MissingValues.pairIterator()) {
+                string label = sprintf("%s %s %y", m.key, row[0], row[1]);
+                hash<auto> rec = {"n": m.value};
+                check("U", rec, cond, label);
+                assertTrue(AbstractDataProvider::evalGenericExpressionValue(rec, cond) === False, label + ": value");
+                assertTrue(AbstractDataProvider::evalGenericExpressionValue(rec, negated) === False,
+                    label + ": value, not");
+                assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, fields), label + ": fields");
+                assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec, negated_fields),
+                    label + ": fields, not");
+            }
+            string label = sprintf("%y %s %y", row[2], row[0], row[1]);
+            hash<auto> rec = {"n": row[2]};
+            check("T", rec, cond, label);
+            assertTrue(AbstractDataProvider::evalGenericExpressionValue(rec, cond) === True, label + ": value");
+            assertTrue(AbstractDataProviderRecordIterator::matchGeneric(rec, fields), label + ": fields");
+        }
+        # only "no value" that is written finds a missing value, and its negation finds exactly the other records
+        foreach hash<auto> w in (MissingValues.pairIterator()) {
+            hash<DataProviderExpression> eq = op(DP_SEARCH_OP_EQ, (n, w.value));
+            hash<DataProviderExpression> ne = op(DP_SEARCH_OP_NE, (n, w.value));
+            foreach auto value in ((0, False, "", 5, NOTHING, NULL)) {
+                bool missing = !exists value || value === NULL;
+                string label = sprintf("%y, written %s", value, w.key);
+                hash<auto> rec = {"n": value};
+                assertTrue(AbstractDataProvider::evalGenericExpressionValue(rec, eq) === missing, label);
+                assertTrue(AbstractDataProvider::evalGenericExpressionValue(rec, ne) === !missing, label + ", unequal");
+                assertTrue(AbstractDataProvider::evalGenericExpressionValue(rec, op(DP_SEARCH_OP_NOT, (eq,)))
+                    === !missing, label + ", not");
+                assertTrue(AbstractDataProvider::evalGenericExpressionValue(rec, op(DP_SEARCH_OP_NOT, (ne,)))
+                    === missing, label + ", not unequal");
+            }
+        }
     }
 
     writtenNoValue() {
