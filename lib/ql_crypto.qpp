@@ -789,7 +789,7 @@ const CipherMap = qore(init_cipher_map_hash());
 ///@}
 
 /** @defgroup cryptographic_functions Cryptographic Functions
-    %Qore's cryptography support is provided by the OpenSSL library. Each of the encryption and decryption functions in this section accept an optional initialization vector, which is data used as initial input for the first block in chained encryption algorithms. Subsequent blocks take input from the last block encrypted/decrypted. If an initialization vector is not supplied, a default value of 8 zero bytes will be used (see @ref Qore::DefaultIV).
+    %Qore's cryptography support is provided by the OpenSSL library. Each of the encryption and decryption functions in this section accept an optional initialization vector, which is data used as initial input for the first block in chained encryption algorithms. Subsequent blocks take input from the last block encrypted/decrypted. If an initialization vector is not supplied, a default value of 8 zero bytes will be used (see @ref Qore::DefaultIV), which is too short for some algorithms (see @ref initialization_vectors).
 
     See also:
         - @ref digest_functions
@@ -814,6 +814,28 @@ binary sub get_key(int size) {
     return f.readBinary(size);
 }
     @endcode
+
+    @section initialization_vectors Initialization Vectors
+
+    The \c iv_len key of @ref Qore::get_cipher_info() "get_cipher_info()" is the number of bytes that an algorithm
+    without authentication requires.  A shorter initialization vector raises an exception, also the default value of
+    8 bytes (@ref Qore::DefaultIV) if no vector is given; the excess bytes of a longer one are ignored:
+
+    |!Algorithms|!Example|!Bytes|!Default value
+    |AES, ARIA, Camellia, SEED and SM4 in the CBC, CFB, OFB and CTR modes that each has, also AES and Camellia with ciphertext stealing|\c "aes-256-cbc"|16|refused
+    |XTS|\c "aes-256-xts"|16|refused
+    |ChaCha20 without authentication|\c "chacha20"|16|refused
+    |Blowfish, CAST5, DES, Triple DES, DESX, IDEA, RC2 and RC5 in CBC, CFB and OFB mode|\c "bf-cbc"|8|accepted
+    |AES key wrapping (<a href="https://www.rfc-editor.org/rfc/rfc3394">RFC 3394</a>)|\c "aes-256-wrap"|8|accepted
+    |AES key wrapping with padding (<a href="https://www.rfc-editor.org/rfc/rfc5649">RFC 5649</a>)|\c "aes-256-wrap-pad"|4|accepted
+    |ECB, RC4 and Triple DES key wrapping|\c "aes-256-ecb"|none|ignored
+
+    Algorithms with authentication take a nonce (see @ref authenticated_encryption).
+
+    The default value is always the same.  Give a new random vector for each encryption with a chained or a stream mode,
+    and a different one for each unit of data (ex: the number of the sector) with XTS.  Key wrapping
+    uses the vector to check the key: give the initial value of the RFC (ex: 8 bytes \c 0xa6 for RFC 3394) if other
+    software unwraps the key.
 
     @section authenticated_encryption Authenticated Encryption
 
@@ -3316,7 +3338,8 @@ Qore::TransformOutputStream ts(of, get_encryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
 
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param key the encryption key
-    @param iv the initialization vector
+    @param iv the initialization vector; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac a reference to a @ref binary_type "binary" lvalue that will store the <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when all data has been encrypted; required together with \a mac_size for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param mac_size the size of the MAC in bytes; the sizes depend on the algorithm (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
@@ -3382,7 +3405,8 @@ Qore::TransformOutputStream ts(of, get_decryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
 
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param key the encryption key
-    @param iv the initialization vector
+    @param iv the initialization vector; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac the tag (MAC) made when the data was encrypted; required for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
 
@@ -3447,7 +3471,8 @@ binary bin = encrypt(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param data the data to encrypt
     @param key the encryption key
-    @param iv the initialization vector or cryptographic nonce
+    @param iv the initialization vector or cryptographic nonce; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac a reference to a @ref binary_type "binary" lvalue that will store the <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when all data has been encrypted; required together with \a mac_size for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param mac_size the size of the MAC in bytes; the sizes depend on the algorithm (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
@@ -3521,7 +3546,8 @@ binary bin = decrypt_to_binary(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param data the data to decrypt
     @param key the encryption key
-    @param iv the initialization vector or cryptographic nonce
+    @param iv the initialization vector or cryptographic nonce; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac the tag (MAC) made when the data was encrypted; required for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
 
@@ -3592,7 +3618,8 @@ string str = decrypt_to_string(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param data the data to decrypt
     @param key the encryption key
-    @param iv the initialization vector or cryptographic nonce
+    @param iv the initialization vector or cryptographic nonce; the default value has 8 bytes, which is too short for
+    some algorithms (see @ref initialization_vectors)
     @param mac the tag (MAC) made when the data was encrypted; required for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
     @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
     @param encoding the character encoding tag for the string return value; if not present, the @ref default_encoding "default character encoding" is assumed
@@ -3673,9 +3700,9 @@ hash<auto> h = get_crypto_info();
     are algorithm names, values are hashes with the following keys:
     - \c key_len: the minimum required length of the cryptographic key; if 0 it means that the cipher takes a variable
       key length
-    - \c iv_len: the minimum required length of the initialization vector; -1 means that the algorithm has no
-      initialization vector or a nonce of its own length (see @ref authenticated_encryption for the algorithms with
-      authentication)
+    - \c iv_len: the minimum required length of the initialization vector (see @ref initialization_vectors); -1 means
+      that the algorithm has no initialization vector, or that it has authentication and a nonce of its own length
+      (see @ref authenticated_encryption)
     - \c type: the mode of the algorithm, such as \c "GCM" for
       <a href="https://en.wikipedia.org/wiki/Galois/Counter_Mode">Galois Counter Mode</a>, \c "CBC" for
       <a href="http://en.wikipedia.org/wiki/Cipher_block_chaining#Cipher-block_chaining_.28CBC.29">Cipher Block Chaining</a>

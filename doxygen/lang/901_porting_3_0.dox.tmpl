@@ -610,6 +610,11 @@
     records.  Data that a stream of an earlier version wrote in several parts with an XTS or a key wrapping cipher is
     decrypted part by part (see @ref encryption_streams_parts).
 
+    @par XTS Ciphers Require an Initialization Vector of 16 Bytes
+    An XTS cipher (ex: \c "aes-256-xts") without an initialization vector of 16 bytes raises an exception, and a key
+    wrapping cipher with less than 8 bytes, or 4 with padding (see @ref initialization_vectors).  Before the upgrade,
+    decrypt data that was encrypted with less, and encrypt it again: it may not be possible to decrypt it later.
+
     @par Authenticated Ciphers Require a Tag
     An authenticated cipher requires the \a mac and \a mac_size arguments to encrypt data and the tag to decrypt it.
     Before the upgrade, decrypt data of such a cipher other than GCM, which has no tag, and GCM data with a tag of
