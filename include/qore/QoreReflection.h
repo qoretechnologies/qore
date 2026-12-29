@@ -941,8 +941,9 @@ public:
     //! Classifies access by whether it can expose values or execute target code
     enum class Access {
         Structural,     //!< Declaration inspection only; explicitly-allowed domains are not compared
-        Value,          //!< Full Program access, with a class-specific permission for checkClassCallAccess()
-        MemberDefault,  //!< Full access, retaining the trusted user-module exception for initializers
+        Value,          //!< Read access to Program values (applies only to sandbox-governed code)
+        MemberDefault,  //!< Full read access, retaining the trusted user-module exception for initializers
+        Write,          //!< Write, call, object creation and typed-hash cast access (also enforced for PO-restricted callers)
     };
 
     //! Captures the Program, runtime parse options and governing sandbox manager of the current thread
@@ -996,14 +997,19 @@ public:
     */
     DLLEXPORT void getCallRestrictionOverride(QoreParseOptions& mask, QoreParseOptions& value) const;
 
-    //! Checks that the caller may navigate and read or write values in the target Program
-    /** Allowed when the caller runs in the target Program, when the caller's Program created the target (directly
-        or through Programs it created), or when the caller is at least as privileged as the target: its runtime
-        parse options restrict no functional domain that the target allows, allow every domain that the target
-        allows explicitly, and no sandbox manager governs the caller other than the target's own.  A caller
-        restricted with PO_NO_EMBEDDED_LOGIC is never privileged for another Program that it did not create, except
-        for Access::Structural (the declarations), unless the target is the Program of a module or the caller is
-        library module code that reflects into its own caller.
+    //! Checks that the caller may navigate and read values in the target Program (Access::Value)
+    /** For read and navigation access (Access::Structural, Access::Value, Access::MemberDefault), applies only to
+        code that a sandbox governs (including restricted code whose sandbox manager is masked or absent; fails
+        closed) (qore#7938); unsandboxed code is not refused cross-Program navigation or read access here (functional
+        domain checks still apply via allowsDomain(), allowsClassDomain() and getCallRestrictionOverride()).  For
+        writes, calls, object creation and typed-hash casts (Access::Write), applies to parse-option-restricted code
+        without a sandbox as well (the base condition).  When checked, allowed when the caller runs in the target
+        Program, when the caller's Program created the target (directly or through Programs it created), or when the
+        caller is at least as privileged as the target: its runtime parse options restrict no functional domain that
+        the target allows, allow every domain that the target allows explicitly, and no sandbox manager governs the
+        caller other than the target's own.  A caller restricted with PO_NO_EMBEDDED_LOGIC is never privileged for
+        another Program that it did not create, except for Access::Structural (the declarations), unless the target is
+        the Program of a module or the caller is library module code that reflects into its own caller.
 
         @param target the Program to navigate; nullptr is always allowed
         @param what a description of the access for the error message, e.g. "navigate the namespaces of"
@@ -1051,22 +1057,31 @@ public:
     */
     DLLEXPORT int checkClassCallAccess(const QoreClass* cls, const QoreProgram* target, ExceptionSink* xsink) const;
 
-    //! Returns true if the language's member access applies to the caller's use of reflection
-    /** It applies to restricted code: code that a sandbox that refuses uncontrolled APIs governs (a restricting
-        sandbox), also through a policy barrier or in a system-policy capability, and code of a Program that
-        restricted code created, and to code whose runtime parse options restrict a functional domain; other code,
-        also code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs), may use every member
-        of a class through reflection, whatever its access
+    //! Returns true if the language's member access applies to the caller's read and navigation reflection operations
+    /** It applies only to restricted code that a sandbox governs: code that a sandbox refusing uncontrolled APIs
+        governs (a restricting sandbox), also through a policy barrier or in a system-policy capability, and code of a
+        Program that restricted code created (fails closed); other code — including code governed by a trusted
+        (governed) sandbox (one that allows uncontrolled APIs, with or without restricting parse options) and code
+        restricted only by parse options without a sandbox (qore#7938) — may read every member of a class through
+        reflection, whatever its access.  Writes, calls and object creation use appliesWriteMemberAccess().
 
         @since %Qore 3.0
     */
     DLLEXPORT bool appliesMemberAccess() const;
 
-    //! Checks that the caller may use an element of a class that is not public
-    /** For callers to which the language's member access applies (appliesMemberAccess()), the same rules as in the
+    //! Returns true if the language's member access applies to the caller's write, call and object-creation reflection operations
+    /** Applies whenever appliesMemberAccess() is true, or whenever the caller's runtime parse options restrict any
+        functional domain (other than \c QDOM_IN_MODULE) (qore#7938).
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool appliesWriteMemberAccess() const;
+
+    //! Checks that the caller may read an element of a class that is not public
+    /** For callers to which read member access applies (appliesMemberAccess()), the same rules as in the
         language: a \c private element can be used from the class that declares it and the classes in its hierarchy
         (its subclasses, and the classes it inherits), and a \c private:internal element only from the class that
-        declares it; the class context is the one of the code that called the reflection API.  Other callers may use
+        declares it; the class context is the one of the code that called the reflection API.  Other callers may read
         any element.
 
         @par Example
@@ -1089,7 +1104,16 @@ public:
     DLLEXPORT int checkClassElementAccess(const QoreClass* cls, ClassAccess access, const char* kind,
             const char* name, ExceptionSink* xsink) const;
 
-    //! Returns true if an element (a method or a member) of a class can be used on an object through reflection
+    //! Checks that the caller may write, call or construct a non-public element of a class
+    /** As checkClassElementAccess(), using appliesWriteMemberAccess() so code restricted by functional-domain parse
+        options without a sandbox cannot mutate non-public members or invoke non-public methods (qore#7938).
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int checkClassElementWriteAccess(const QoreClass* cls, ClassAccess access, const char* kind,
+            const char* name, ExceptionSink* xsink) const;
+
+    //! Returns true if an element (a method or a member) of a class can be read on an object through reflection
     /** The object must be valid and have \a cls in its class hierarchy.  An element of a class that the object's
         class reaches only through a class inherited with \c private:internal below the object's own class is
         reachable as the language makes it reachable: for callers to which the language's member access applies
@@ -1107,8 +1131,13 @@ public:
     */
     DLLEXPORT bool canUseObjectElementClass(const QoreObject& obj, const QoreClass& cls) const;
 
-    //! Returns true if the export boundary of a user module limits the caller's reflection on a target Program
-    /** It applies to callers to which the language's member access applies (appliesMemberAccess()), for a target
+    //! As canUseObjectElementClass(), for writes and method calls (uses appliesWriteMemberAccess()) (qore#7938)
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT bool canUseObjectElementClassForWrite(const QoreObject& obj, const QoreClass& cls) const;
+
+    //! Returns true if the export boundary of a user module limits the caller's read/navigation reflection on a target Program
+    /** It applies to callers to which read member access applies (appliesMemberAccess()), for a target
         that is a user module Program (\c PO_IN_MODULE) other than the caller's own Program: such a caller sees only
         what the module exports to the Programs that import it.  Other callers see every declaration.
 
@@ -1117,6 +1146,11 @@ public:
         @since %Qore 3.0
     */
     DLLEXPORT bool appliesModuleExports(const QoreProgram* target) const;
+
+    //! As appliesModuleExports(), for writes, calls and object creation (uses appliesWriteMemberAccess()) (qore#7938)
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT bool appliesWriteModuleExports(const QoreProgram* target) const;
 
     //! Returns true if the caller may see a namespace of a target Program
     /** When the export boundary applies (appliesModuleExports()), every namespace from \a ns to the root namespace
@@ -1129,6 +1163,11 @@ public:
         @since %Qore 3.0
     */
     DLLEXPORT bool canSeeNamespace(const QoreProgram* target, const QoreNamespace* ns) const;
+
+    //! As canSeeNamespace(), for writes, calls and object creation (qore#7938)
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT bool canSeeNamespaceForWrite(const QoreProgram* target, const QoreNamespace* ns) const;
 
     //! Returns true if the caller may see a declaration in a namespace of a target Program
     /** When the export boundary applies (appliesModuleExports()), the declaration must be exported (\c public or
@@ -1148,6 +1187,11 @@ public:
     */
     DLLEXPORT bool canSeeDeclaration(const QoreProgram* target, const QoreNamespace* ns, bool exported) const;
 
+    //! As canSeeDeclaration(), for writes, calls and object creation (qore#7938)
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT bool canSeeDeclarationForWrite(const QoreProgram* target, const QoreNamespace* ns, bool exported) const;
+
     //! Returns true if the caller may see a class
     /** The class is checked against the Program that declares it (a class imported into another Program keeps
         its declaring Program and namespace), or against \a target if it has none; builtin classes are always
@@ -1163,6 +1207,11 @@ public:
     */
     DLLEXPORT bool canSeeClass(const QoreProgram* target, const QoreClass* cls) const;
 
+    //! As canSeeClass(), for writes, calls and object creation (qore#7938)
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT bool canSeeClassForWrite(const QoreProgram* target, const QoreClass* cls) const;
+
     //! Returns true if the caller may see a variant of a function of a target Program
     /** When the export boundary applies (appliesModuleExports()), a user variant must be \c public: a function
         that a module declares with \c public and private variants exports only its public ones, which are all that
@@ -1175,6 +1224,11 @@ public:
     */
     DLLEXPORT bool canSeeVariant(const QoreProgram* target, const QoreExternalVariant* v) const;
 
+    //! As canSeeVariant(), for calls (qore#7938)
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT bool canSeeVariantForWrite(const QoreProgram* target, const QoreExternalVariant* v) const;
+
     //! Raises \c REFLECTION-ACCESS-ERROR for a declaration that a module does not export to the caller
     /** @param visible the result of canSeeDeclaration() or canSeeClass(); no exception is raised if true
         @param kind the kind of declaration for the error message, e.g. \c "function" or \c "class"
@@ -1184,7 +1238,7 @@ public:
         @return 0 if \a visible, -1 if an exception was raised
 
         @throw REFLECTION-ACCESS-ERROR the declaration belongs to a user module that does not export it, and the
-        caller is a Program that a sandbox governs or whose functional domains are restricted
+        caller is a Program that a sandbox governs
 
         @since %Qore 3.0
     */
@@ -1214,6 +1268,11 @@ public:
 private:
     int checkProgramAccess(const QoreProgram* target, const char* what, Access access, ExceptionSink* xsink,
         const QoreClass* cls) const;
+    int checkClassElementAccessImpl(const QoreClass* cls, ClassAccess access, const char* kind, const char* name,
+        bool enforce, ExceptionSink* xsink) const;
+    bool canUseObjectElementClassImpl(const QoreObject& obj, const QoreClass& cls, bool enforce) const;
+    bool appliesModuleExportsImpl(const QoreProgram* target, bool enforce) const;
+    bool canSeeClassImpl(const QoreProgram* target, const QoreClass* cls, bool enforce) const;
 
     QoreProgram* pgm;
     qore_program_id_t pgm_id;
@@ -1222,8 +1281,10 @@ private:
     class QoreSandboxManager* sm;
     //! the class context of the calling code, or nullptr
     const class qore_class_private* caller_class;
-    //! true if the language's member access applies to the caller (see appliesMemberAccess())
+    //! true if the language's member access applies to reads and navigation (see appliesMemberAccess())
     bool member_access;
+    //! true if the language's member access applies to writes, calls and object creation (see appliesWriteMemberAccess())
+    bool write_member_access;
 
     QoreReflectionCaller(const QoreReflectionCaller&) = delete;
     QoreReflectionCaller& operator=(const QoreReflectionCaller&) = delete;

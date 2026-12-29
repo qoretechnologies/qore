@@ -743,14 +743,15 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
     }
     RuntimeConfig& rc = rc_get_current_ref();
     // a function that a user module does not export, or that is in a namespace that it does not export, cannot be
-    // called by a caller its export boundary applies to
-    if (caller.checkModuleExport(caller.canSeeDeclaration(pgm, ns, external.isModulePublic() || external.isBuiltin()),
+    // called by a caller its write/call export boundary applies to (qore#7938)
+    if (caller.checkModuleExport(caller.canSeeDeclarationForWrite(pgm, ns,
+            external.isModulePublic() || external.isBuiltin()),
             "function", external.getName(), xsink)) {
         return QoreValue();
     }
     // nor can a variant that the module does not export (a function can have public and private variants)
-    bool limited = caller.appliesModuleExports(pgm);
-    if (variant && limited && caller.checkModuleExport(caller.canSeeVariant(pgm, variant), "function variant",
+    bool limited = caller.appliesWriteModuleExports(pgm);
+    if (variant && limited && caller.checkModuleExport(caller.canSeeVariantForWrite(pgm, variant), "function variant",
             external.getName(), xsink)) {
         return QoreValue();
     }
@@ -804,7 +805,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
     }
     // Builtins can enter user code or construct Programs as well (for example create_object()), so every call
     // needs full access to the context in which it will execute, even if the variant itself has no user body.
-    if (caller.checkProgramAccess(pgm, "execute code in", xsink)) {
+    if (caller.checkProgramAccess(pgm, "execute code in", QoreReflectionCaller::Access::Write, xsink)) {
         return QoreValue();
     }
     // a caller that the boundary applies to can be given a public variant whose arguments only another variant
@@ -1146,14 +1147,13 @@ QoreReflectionCaller::QoreReflectionCaller() : pgm(::getProgram()),
     pgm_id = pgm ? pgm->getProgramId() : 0;
     // module Programs carry the in-module domain, which restricts nothing that the caller asks for here
     QoreParseOptions restricting = po & (qore_restricting_domains & ~QoreParseOptions(QDOM_IN_MODULE));
-    if (!restricting) {
-        // restricted code (rule B of qore#7635): also through a policy barrier, which masks the sandbox's filesystem
-        // and network policy, not the sandbox; code that a trusted (governed) sandbox governs may use every member, as
-        // other trusted code may (qore#7737); fails closed
-        member_access = qore_caller_is_restricted();
-    } else {
-        member_access = true;
-    }
+    // restricted code (rule B of qore#7635): also through a policy barrier, which masks the sandbox's filesystem
+    // and network policy, not the sandbox; code that a trusted (governed) sandbox governs may read every member, as
+    // other trusted code may (qore#7737); code restricted only by parse options without a sandbox is not subject to
+    // member access or module-export restrictions for reads and navigation (qore#7938), while writes, calls and object
+    // creation keep the base condition (any restricting functional domain or restricted sandbox); fails closed
+    member_access = qore_caller_is_restricted();
+    write_member_access = restricting ? true : member_access;
 }
 
 QoreReflectionCaller::~QoreReflectionCaller() {
@@ -1265,13 +1265,23 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
 
 int QoreReflectionCaller::checkClassCallAccess(const QoreClass* cls, const QoreProgram* target,
         ExceptionSink* xsink) const {
-    return checkProgramAccess(target, "execute code in", Access::Value, xsink, cls);
+    return checkProgramAccess(target, "execute code in", Access::Write, xsink, cls);
 }
 
 int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const char* what, Access access,
         ExceptionSink* xsink, const QoreClass* cls) const {
     assert(xsink);
     if (!target || target == pgm) {
+        return 0;
+    }
+    // Cross-Program navigation and read access restrictions apply only to code that a sandbox governs (qore#7938);
+    // writes, calls, object creation and typed-hash casts (Access::Write) keep the base condition and apply to
+    // parse-option-restricted code without a sandbox too.  Functional domain checks (allowsDomain(),
+    // allowsClassDomain(), getCallRestrictionOverride()) always apply to parse-option-restricted code as well.
+    // Checking !member_access alongside !sm is defensive fail-closed for restricted code when no manager is resolved
+    // (e.g. a policy barrier or OOM during manager lookup; nothing reachable in normal execution sets member_access
+    // without sm)
+    if (access != Access::Write && !sm && !member_access) {
         return 0;
     }
     // a Program that created the target (directly or through Programs it created) controls it
@@ -1375,10 +1385,24 @@ bool QoreReflectionCaller::appliesMemberAccess() const {
     return member_access;
 }
 
+bool QoreReflectionCaller::appliesWriteMemberAccess() const {
+    return write_member_access;
+}
+
 int QoreReflectionCaller::checkClassElementAccess(const QoreClass* cls, ClassAccess access, const char* kind,
         const char* name, ExceptionSink* xsink) const {
+    return checkClassElementAccessImpl(cls, access, kind, name, member_access, xsink);
+}
+
+int QoreReflectionCaller::checkClassElementWriteAccess(const QoreClass* cls, ClassAccess access, const char* kind,
+        const char* name, ExceptionSink* xsink) const {
+    return checkClassElementAccessImpl(cls, access, kind, name, write_member_access, xsink);
+}
+
+int QoreReflectionCaller::checkClassElementAccessImpl(const QoreClass* cls, ClassAccess access, const char* kind,
+        const char* name, bool enforce, ExceptionSink* xsink) const {
     assert(xsink);
-    if (access == Public || !member_access || !cls) {
+    if (access == Public || !enforce || !cls) {
         return 0;
     }
     const qore_class_private* qc = qore_class_private::get(*cls);
@@ -1402,19 +1426,28 @@ int QoreReflectionCaller::checkClassElementAccess(const QoreClass* cls, ClassAcc
     if (allowed) {
         return 0;
     }
+    const char* who = member_access ? "code that a sandbox governs"
+        : "code whose functional domains are restricted";
     if (caller_class) {
-        xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s '%s::%s' is %s and cannot be used from class '%s' by "
-            "code that a sandbox governs or whose functional domains are restricted", kind, cls->getName(), name,
-            privpub(access), caller_class->name.c_str());
+        xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s '%s::%s' is %s and cannot be used from class '%s' by %s",
+            kind, cls->getName(), name, privpub(access), caller_class->name.c_str(), who);
     } else {
-        xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s '%s::%s' is %s and cannot be used outside a class by "
-            "code that a sandbox governs or whose functional domains are restricted", kind, cls->getName(), name,
-            privpub(access));
+        xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s '%s::%s' is %s and cannot be used outside a class by %s",
+            kind, cls->getName(), name, privpub(access), who);
     }
     return -1;
 }
 
 bool QoreReflectionCaller::canUseObjectElementClass(const QoreObject& obj, const QoreClass& cls) const {
+    return canUseObjectElementClassImpl(obj, cls, member_access);
+}
+
+bool QoreReflectionCaller::canUseObjectElementClassForWrite(const QoreObject& obj, const QoreClass& cls) const {
+    return canUseObjectElementClassImpl(obj, cls, write_member_access);
+}
+
+bool QoreReflectionCaller::canUseObjectElementClassImpl(const QoreObject& obj, const QoreClass& cls,
+        bool enforce) const {
     if (!obj.isValid()) {
         return false;
     }
@@ -1430,7 +1463,7 @@ bool QoreReflectionCaller::canUseObjectElementClass(const QoreObject& obj, const
             // a class that it inherits: for a caller that the language's rules govern, only from a class context in
             // the object's hierarchy, as the language refuses its methods and members outside it
             // (BASE-CLASS-IS-PRIVATE; qore#6613); other callers may use every class of the hierarchy
-            if (access == Public || !member_access) {
+            if (access == Public || !enforce) {
                 return true;
             }
             if (!oc->runtimeCheckPrivateClassAccess(caller_class)) {
@@ -1444,7 +1477,7 @@ bool QoreReflectionCaller::canUseObjectElementClass(const QoreObject& obj, const
             return !(caller_class->sandbox_ctx && oc->sandboxPathAccess(*decl, false) == 1);
         }
     }
-    if (!member_access) {
+    if (!enforce) {
         // a caller that may use every element of a class may use every class of the object's hierarchy, by identity
         ClassAccess access = Public;
         return oc->inAccessHierarchy(*decl, access);
@@ -1461,7 +1494,15 @@ bool QoreReflectionCaller::canUseObjectElementClass(const QoreObject& obj, const
 }
 
 bool QoreReflectionCaller::appliesModuleExports(const QoreProgram* target) const {
-    if (!member_access || !target || target == pgm) {
+    return appliesModuleExportsImpl(target, member_access);
+}
+
+bool QoreReflectionCaller::appliesWriteModuleExports(const QoreProgram* target) const {
+    return appliesModuleExportsImpl(target, write_member_access);
+}
+
+bool QoreReflectionCaller::appliesModuleExportsImpl(const QoreProgram* target, bool enforce) const {
+    if (!enforce || !target || target == pgm) {
         return false;
     }
     // only a user module has an export boundary; user code cannot set PO_IN_MODULE
@@ -1494,12 +1535,27 @@ bool QoreReflectionCaller::canSeeNamespace(const QoreProgram* target, const Qore
     return qore_reflection_ns_exported(*ns);
 }
 
+bool QoreReflectionCaller::canSeeNamespaceForWrite(const QoreProgram* target, const QoreNamespace* ns) const {
+    if (!ns || !appliesWriteModuleExports(target)) {
+        return true;
+    }
+    return qore_reflection_ns_exported(*ns);
+}
+
 bool QoreReflectionCaller::canSeeDeclaration(const QoreProgram* target, const QoreNamespace* ns,
         bool exported) const {
     if (!appliesModuleExports(target)) {
         return true;
     }
     return exported && canSeeNamespace(target, ns);
+}
+
+bool QoreReflectionCaller::canSeeDeclarationForWrite(const QoreProgram* target, const QoreNamespace* ns,
+        bool exported) const {
+    if (!appliesWriteModuleExports(target)) {
+        return true;
+    }
+    return exported && canSeeNamespaceForWrite(target, ns);
 }
 
 bool QoreReflectionCaller::canSeeVariant(const QoreProgram* target, const QoreExternalVariant* v) const {
@@ -1511,7 +1567,24 @@ bool QoreReflectionCaller::canSeeVariant(const QoreProgram* target, const QoreEx
         reinterpret_cast<const AbstractQoreFunctionVariant*>(v));
 }
 
+bool QoreReflectionCaller::canSeeVariantForWrite(const QoreProgram* target, const QoreExternalVariant* v) const {
+    assert(v);
+    if (!appliesWriteModuleExports(target)) {
+        return true;
+    }
+    return !QoreFunction::skipFilteredVariant(QRFV_EXPORTED_ONLY,
+        reinterpret_cast<const AbstractQoreFunctionVariant*>(v));
+}
+
 bool QoreReflectionCaller::canSeeClass(const QoreProgram* target, const QoreClass* cls) const {
+    return canSeeClassImpl(target, cls, member_access);
+}
+
+bool QoreReflectionCaller::canSeeClassForWrite(const QoreProgram* target, const QoreClass* cls) const {
+    return canSeeClassImpl(target, cls, write_member_access);
+}
+
+bool QoreReflectionCaller::canSeeClassImpl(const QoreProgram* target, const QoreClass* cls, bool enforce) const {
     if (!cls || cls->isSystem()) {
         return true;
     }
@@ -1523,12 +1596,12 @@ bool QoreReflectionCaller::canSeeClass(const QoreProgram* target, const QoreClas
     // for a live one (qore#8591); for sandboxed code, a class that another Program has released keeps the boundary of
     // the module that it was declared in (qore#9252), as its exported state and that of its namespace are kept with
     // it; otherwise a released source Program, or none, leaves it to the target
-    const bool sandboxed = member_access && qore_caller_is_sandboxed();
+    const bool sandboxed = enforce && qore_caller_is_sandboxed();
     bool applies;
     {
         std::lock_guard<std::mutex> al(priv->dataLock());
         const QoreProgram* src = priv->spgm.load(std::memory_order_acquire);
-        applies = appliesModuleExports(src ? src : target);
+        applies = appliesModuleExportsImpl(src ? src : target, enforce);
         if (!applies && !src && sandboxed) {
             const qore_program_id_t released_id = priv->released_spgm_id.load();
             // nor does it apply to the Programs that created the Program, as for a live one

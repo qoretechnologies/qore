@@ -123,10 +123,24 @@ access (below), because the value belongs to that object.
 
 ### 2a. Member access of sandboxed and restricted callers
 
-The language's member access applies to reflection used by code that a sandbox governs (resolved as
-`QoreSandboxManagerHelper::All`, so a policy barrier or a system-policy capability does not hide the sandbox) or whose
-runtime parse options restrict a functional domain (other than the in-module domain that every module Program
-carries): `QoreReflectionCaller::appliesMemberAccess()`. For such callers, `QoreReflectionCaller::checkClassElementAccess()`
+The language's member access is split into a read/navigation side and a write/call/creation side (`qore#7938`):
+
+- **Reads and navigation** (`QoreReflectionCaller::appliesMemberAccess()`, `appliesModuleExports()`): apply only to
+  restricted code that a sandbox governs (resolved as `QoreSandboxManagerHelper::All`, so a policy barrier or a
+  system-policy capability does not hide the sandbox, and excluding code governed only by a trusted sandbox that allows
+  uncontrolled APIs, `qore#7737` — including a trusted sandbox with restricting parse options). Code restricted only by
+  parse options without a sandbox is not refused read or navigation access; likewise, a library module loaded by
+  sandboxed code passes its initialization when reflecting on module declarations.
+- **Writes, calls and object/typed-hash creation** (`QoreReflectionCaller::appliesWriteMemberAccess()`,
+  `appliesWriteModuleExports()`): keep the base condition — enforced for both restricted sandboxed code and any code
+  whose runtime parse options restrict a functional domain (other than `QDOM_IN_MODULE`). This covers `setValue()` on
+  static members, normal members and global variables, all method/variant/function calls, object construction/copy/
+  destruction, and `TypedHash::doCast*()`. Functional domain checks (`allowsDomain()`, `allowsClassDomain()`,
+  `getCallRestrictionOverride()`) and trusted-module state write restrictions (`MODULE-VARIABLE-READ-ONLY`) still apply
+  to all restricted callers.
+
+For callers subject to the applicable check, `QoreReflectionCaller::checkClassElementAccess()` /
+`checkClassElementWriteAccess()`
 allows a `private` element from the class context of the caller when the declaring class and that context are in one
 hierarchy, either way (`qore_class_private::runtimeCheckPrivateClassAccess()`, as in the language, so a base class
 reads a member that a subclass declares `private`, as `AbstractDataProvider::readGenericApiCallMember()` does),
@@ -263,8 +277,16 @@ of a module being loaded; `examples/test/qore/misc/reflection-typed-hash-module-
 
 ### 3. Access is classified per operation
 
-`QoreReflectionCaller::Access` distinguishes structural navigation, value access and member-default evaluation.
-Every checked operation first permits access from the target itself or from its creator chain (including independent
+`QoreReflectionCaller::Access` distinguishes structural navigation (`Access::Structural`), read value access
+(`Access::Value`), member-default evaluation (`Access::MemberDefault`), and write/call/creation access
+(`Access::Write`).
+Cross-Program navigation and read access checks (`Access::Structural`, `Access::Value`, `Access::MemberDefault`) apply
+only to code that a sandbox governs (including restricted code whose sandbox manager is masked or absent, failing
+closed; `qore#7938`); unsandboxed code is not refused cross-Program navigation or read access, while functional domain
+checks still apply. Write, call, object creation and typed-hash cast checks (`Access::Write`) keep the base condition
+and apply to parse-option-restricted code without a sandbox as well (preventing a less-privileged Program from writing
+values or executing code through handles of a more privileged Program, even for public elements). When checked,
+every operation first permits access from the target itself or from its creator chain (including independent
 Programs). A child Program has its parent's chain; one that the code of another Program creates for a Program
 (`ProgramControl::createEvalProgram()`, as a debugger does for the Program that it debugs) also has the chain of the
 creating Program. Other callers must restrict no functional domain the target allows and must have no governing sandbox

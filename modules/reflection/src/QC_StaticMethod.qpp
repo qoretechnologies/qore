@@ -50,7 +50,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue StaticMethod_call_VV_impl(Lexica
         return QoreValue();
     }
     // a class that a user module does not export cannot be used by a caller its export boundary applies to
-    if (reflection_check_class_export(caller, m->m->getClass(), m->pgm, xsink)) {
+    if (reflection_check_class_export(caller, m->m->getClass(), m->pgm, xsink, true)) {
         return QoreValue();
     }
     // the access of the method's variants, for code that a sandbox governs or that is restricted
@@ -85,7 +85,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue StaticMethod_callArgs_C15_softli
         return QoreValue();
     }
     // a class that a user module does not export cannot be used by a caller its export boundary applies to
-    if (reflection_check_class_export(caller, m->m->getClass(), m->pgm, xsink)) {
+    if (reflection_check_class_export(caller, m->m->getClass(), m->pgm, xsink, true)) {
         return QoreValue();
     }
     // the access of the method's variants, for code that a sandbox governs or that is restricted

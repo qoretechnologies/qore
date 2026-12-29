@@ -466,6 +466,8 @@ string sub chk(object d, string m) {
     on_exit dbg.removeProgram(rp.getProgram());
     printf("restricted, public member: %s\n", rp.callFunction("chk", dbg, "pub"));
     printf("restricted, private member: %s\n", rp.callFunction("chk", dbg, "priv"));
+    rp.setSandboxManager(new SandboxManager());
+    printf("sandboxed, private member: %s\n", rp.callFunction("chk", dbg, "priv"));
     hash<DataBreakpointInfo> i = dbg.checkDataBreakpoint(rp.getProgram(), <DataBreakpointTarget>{
         "var": "ro",
         "path": ("priv",),

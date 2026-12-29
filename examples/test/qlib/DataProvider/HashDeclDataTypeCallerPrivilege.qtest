@@ -109,13 +109,32 @@ auto sub read(TypedHashMember m) {
     nonModuleRefused() {
         Program pgm = userProgram(PO_ALLOW_DEBUGGER);
         TypedHashMember m = pgm.callFunction("member");
+        # Program-navigation checks apply only to code that a sandbox governs (qore#7938): an unsandboxed reader
+        # without PO_ALLOW_DEBUGGER is not refused
         Program reader(BaseOptions);
         reader.parse(ReaderSource, "reader");
-        # the reader is not module code, did not create the Program, and does not allow the debugger
-        assertEq("REFLECTION-ACCESS-ERROR", reader.callFunction("read", m));
-        # with the debugger allowed, it is as privileged as the Program
+        assertEq(7, reader.callFunction("read", m));
+        # under a SandboxManager, a non-module reader without PO_ALLOW_DEBUGGER is refused (both with another manager
+        # and with the same manager)
+        Program sb_reader(BaseOptions);
+        sb_reader.parse(ReaderSource, "sb_reader");
+        sb_reader.setSandboxManager(new SandboxManager());
+        assertEq("REFLECTION-ACCESS-ERROR", sb_reader.callFunction("read", m));
+        # with a governed SandboxManager, checkProgramAccess() still refuses a non-module reader without
+        # PO_ALLOW_DEBUGGER while allowing one with PO_ALLOW_DEBUGGER
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program sb_pgm = userProgram(PO_ALLOW_DEBUGGER);
+        sb_pgm.setSandboxManager(sm);
+        TypedHashMember sb_m = sb_pgm.callFunction("member");
+        Program sb_same(BaseOptions);
+        sb_same.parse(ReaderSource, "sb_same");
+        sb_same.setSandboxManager(sm);
+        assertEq("REFLECTION-ACCESS-ERROR", sb_same.callFunction("read", sb_m));
+        # with the debugger allowed and the same manager, it is as privileged as the Program
         Program privileged_reader(BaseOptions | PO_ALLOW_DEBUGGER);
         privileged_reader.parse(ReaderSource, "privileged_reader");
-        assertEq(7, privileged_reader.callFunction("read", m));
+        privileged_reader.setSandboxManager(sm);
+        assertEq(7, privileged_reader.callFunction("read", sb_m));
     }
 }

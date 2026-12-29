@@ -49,6 +49,8 @@ Model::changed = 0;
         addTestCase("object methods, copy and destruction check the object's Program", \objectCalls());
         addTestCase("trusted modules have an exception only for member initializers", \moduleAccess());
         addTestCase("modules can call back into their active application caller", \moduleCallbacks());
+        addTestCase("public elements of a more privileged Program: reads vs writes/calls/newObject (qore#7938)",
+            \crossProgramPublicReadWriteSplit());
         set_return_value(main());
     }
 
@@ -98,43 +100,56 @@ Model::changed = 0;
     restrictedStructure() {
         Program pgm = target(PO_ALLOW_DEBUGGER);
         string expression = "Namespace::forName(pgm, 'Model').getClasses().size()";
-        assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, expression, NOTHING, PO_NO_NETWORK));
+        # bare PO_NO_NETWORK without a SandboxManager is not refused Program navigation (qore#7938)
+        assertEq(1, probe(pgm, expression, NOTHING, PO_NO_NETWORK));
         assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, expression, NOTHING, 0, new SandboxManager()));
-        # Equal restrictions and the same manager still allow sibling structural access.
+        # Equal restrictions and the same manager still allow sibling structural access, while a restricting domain
+        # mismatch under the same manager is refused.
         SandboxManager sm();
         pgm.setSandboxManager(sm);
         assertEq(1, probe(pgm, expression, NOTHING, 0, sm));
+        assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, expression, NOTHING, PO_NO_NETWORK, sm));
     }
 
     values() {
         foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
             Program pgm = target(options);
             GlobalVar var = GlobalVar::forName(pgm, "Model::changed");
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.getValue()", var));
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.setValue(99)", var));
+            # without a SandboxManager, Program-navigation refusal does not apply (qore#7938)
+            assertEq(0, probe(pgm, "handle.getValue()", var));
+            # under a SandboxManager (same manager as target), value access without the target's positive options
+            # is refused
+            SandboxManager sm();
+            pgm.setSandboxManager(sm);
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.getValue()", var, 0, sm));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.setValue(99)", var, 0, sm));
             assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.getValue()",
-                Constant::forName(pgm, "Model::Label")));
+                Constant::forName(pgm, "Model::Label"), 0, sm));
             StaticMember member = Class::forName(pgm, "Model::Record").getStaticMember("total");
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.getValue()", member));
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.setValue(99)", member));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.getValue()", member, 0, sm));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.setValue(99)", member, 0, sm));
             assertEq(0, var.getValue());
-            assertEq(0, probe(pgm, "handle.getValue()", var, options));
+            assertEq(0, probe(pgm, "handle.getValue()", var, options, sm));
             assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.getDefaultArgs()",
-                Function::forName(pgm, "Model::update").getVariants()[0]));
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.clearFallbackSites()", PluginRegistry::get(pgm)));
+                Function::forName(pgm, "Model::update").getVariants()[0], 0, sm));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.clearFallbackSites()", PluginRegistry::get(pgm),
+                0, sm));
         }
     }
 
     casts() {
         foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
             Program pgm = target(options);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            pgm.setSandboxManager(sm);
             TypedHash th = TypedHash::forName(pgm, "Model::Order");
             foreach string expression in ("handle.doCast({})", "handle.doCastWithOverrides({}, {})",
                     "handle.doCastValues({'one': {}})", "handle.doCastValuesWithOverrides({'one': {}}, {})") {
-                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, expression, th));
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, expression, th, 0, sm));
             }
             assertEq(0, GlobalVar::forName(pgm, "Model::changed").getValue());
-            assertEq(7, probe(pgm, "handle.doCast({}).count", th, options));
+            assertEq(7, probe(pgm, "handle.doCast({}).count", th, options, sm));
             assertEq(1, GlobalVar::forName(pgm, "Model::changed").getValue());
         }
     }
@@ -142,9 +157,11 @@ Model::changed = 0;
     defaults() {
         foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
             Program pgm = target(options);
+            SandboxManager sm();
+            pgm.setSandboxManager(sm);
             foreach auto member in (TypedHash::forName(pgm, "Model::Order").getMember("count"),
                     Class::forName(pgm, "Model::Record").getMember("count")) {
-                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.getDefaultValue()", member));
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.getDefaultValue()", member, 0, sm));
             }
             assertEq(0, GlobalVar::forName(pgm, "Model::changed").getValue());
         }
@@ -153,42 +170,47 @@ Model::changed = 0;
     calls() {
         foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
             Program pgm = target(options);
+            SandboxManager sm();
+            pgm.setSandboxManager(sm);
             Function func = Function::forName(pgm, "Model::update");
             foreach auto handle in (func, func.getVariants()[0]) {
-                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.call()", handle));
-                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.callArgs(())", handle));
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.call()", handle, 0, sm));
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.callArgs(())", handle, 0, sm));
             }
             Class cls = Class::forName(pgm, "Model::Record");
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.newObject()", cls));
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.newObjectArgs(())", cls));
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.callConstructor((), NOTHING)", cls));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.newObject()", cls, 0, sm));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.newObjectArgs(())", cls, 0, sm));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.callConstructor((), NOTHING)", cls, 0, sm));
             foreach auto handle in (cls.getConstructorMethod(), cls.getConstructorVariant(),
                     cls.getStaticMethod("updateStatic"), cls.getStaticVariant("updateStatic")) {
-                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.call()", handle));
-                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.callArgs(())", handle));
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.call()", handle, 0, sm));
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.callArgs(())", handle, 0, sm));
             }
             assertEq(0, GlobalVar::forName(pgm, "Model::changed").getValue());
-            assertEq(1, probe(pgm, "handle.call()", func, options));
+            assertEq(1, probe(pgm, "handle.call()", func, options, sm));
         }
     }
 
     objectCalls() {
         foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
             Program pgm = target(options);
+            SandboxManager sm();
+            pgm.setSandboxManager(sm);
             Class cls = Class::forName(pgm, "Model::Record");
             object obj = cls.newObject();
             GlobalVar changed = GlobalVar::forName(pgm, "Model::changed");
             int before = changed.getValue();
             foreach auto method in (cls.getNormalMethod("update"), cls.getNormalVariant("update"),
                     cls.getCopyMethod(), cls.getCopyVariant(), cls.getDestructorMethod(), cls.getDestructorVariant()) {
-                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle[0].call(handle[1])", (method, obj)));
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle[0].call(handle[1])", (method, obj), 0, sm));
             }
             foreach auto method in (cls.getNormalMethod("update"), cls.getNormalVariant("update")) {
-                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle[0].callArgs(handle[1], ())", (method, obj)));
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle[0].callArgs(handle[1], ())", (method, obj),
+                    0, sm));
             }
             NormalMember member = cls.getNormalMember("count");
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle[0].getValue(handle[1])", (member, obj)));
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle[0].setValue(handle[1], 99)", (member, obj)));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle[0].getValue(handle[1])", (member, obj), 0, sm));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle[0].setValue(handle[1], 99)", (member, obj), 0, sm));
             assertEq(before, changed.getValue());
             assertEq(7, obj.count);
         }
@@ -197,14 +219,17 @@ Model::changed = 0;
     builtinCalls() {
         foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
             Program pgm = target(options);
+            SandboxManager sm();
+            pgm.setSandboxManager(sm);
             Class program_class = Class::forName(pgm, "Program");
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.newObject(" + options + ")", program_class));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.newObject(" + options + ")", program_class,
+                0, sm));
             assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.call(" + options + ")",
-                program_class.getConstructorVariants()[0]));
+                program_class.getConstructorVariants()[0], 0, sm));
             Function factory = Function::forName(pgm, "create_object");
-            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.call('Model::Record')", factory));
+            assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.call('Model::Record')", factory, 0, sm));
             assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.call('Model::Record')",
-                factory.getVariants()[0]));
+                factory.getVariants()[0], 0, sm));
             assertEq(0, GlobalVar::forName(pgm, "Model::changed").getValue());
         }
     }
@@ -212,13 +237,24 @@ Model::changed = 0;
     moduleAccess() {
         foreach int options in (PO_ALLOW_INJECTION, PO_ALLOW_DEBUGGER) {
             Program pgm = target(options);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            pgm.setSandboxManager(sm);
             GlobalVar changed = GlobalVar::forName(pgm, "Model::changed");
-            assertThrows("REFLECTION-ACCESS-ERROR", \ReflectionAccessProbe::read(), (changed,));
-            assertThrows("REFLECTION-ACCESS-ERROR", \ReflectionAccessProbe::write(), (changed,));
-            assertThrows("REFLECTION-ACCESS-ERROR", \ReflectionAccessProbe::call(),
-                (Function::forName(pgm, "Model::update"),));
+            Program caller(BaseOptions, True);
+            caller.parse("%modern\n%requires reflection\n%requires ReflectionAccessProbe\n"
+                "auto sub r(GlobalVar v) { return ReflectionAccessProbe::read(v); }\n"
+                "auto sub w(GlobalVar v) { return ReflectionAccessProbe::write(v); }\n"
+                "auto sub c(Function f) { return ReflectionAccessProbe::call(f); }\n"
+                "auto sub d(AbstractMember m) { return ReflectionAccessProbe::defaultValue(m); }\n",
+                "reflection-module-access-sb");
+            caller.setSandboxManager(sm);
+            assertThrows("REFLECTION-ACCESS-ERROR", \caller.callFunction(), ("r", changed));
+            assertThrows("REFLECTION-ACCESS-ERROR", \caller.callFunction(), ("w", changed));
+            assertThrows("REFLECTION-ACCESS-ERROR", \caller.callFunction(),
+                ("c", Function::forName(pgm, "Model::update")));
             assertEq(0, changed.getValue());
-            assertEq(7, ReflectionAccessProbe::defaultValue(TypedHash::forName(pgm, "Model::Order").getMember("count")));
+            assertEq(7, caller.callFunction("d", TypedHash::forName(pgm, "Model::Order").getMember("count")));
             assertEq(1, changed.getValue());
         }
     }
@@ -232,17 +268,101 @@ Model::changed = 0;
                 "auto sub indirect(Program reader, Function func) { return reader.callFunction(\"relay\", func); }",
                 "reflection-module-callback");
             pgm.run();
+            SandboxManager sm();
+            pgm.setSandboxManager(sm);
             assertEq(1, pgm.callFunction("callback"));
             assertEq(1, pgm.callFunction("readback"));
 
-            # An intervening application Program must not borrow an outer caller's authority through a module.
+            # An intervening sandboxed application Program must not borrow an outer caller's authority through a module.
             Program reader(BaseOptions, True);
             reader.parse("%modern\n%requires reflection\n%requires ReflectionAccessProbe\n"
                 "auto sub relay(Function func) { try { return ReflectionAccessProbe::call(func); } "
                 "catch (hash<ExceptionInfo> ex) { return ex.err; } }", "reflection-module-intervening-program");
+            reader.setSandboxManager(sm);
             assertEq("REFLECTION-ACCESS-ERROR", pgm.callFunction("indirect", reader,
                 Function::forName(pgm, "Model::update")));
             assertEq(1, GlobalVar::forName(pgm, "Model::changed").getValue());
+        }
+    }
+
+    #! Cross-Program public elements of a more privileged Program (qore#7938):
+    #! - unrestricted caller ("none"): all 10 accesses succeed
+    #! - PO-only callers without a sandbox ("no-database", "no-filesystem", "no-process-control"):
+    #!   reads succeed ("done"); writes, calls and newObject throw REFLECTION-ACCESS-ERROR and leave values unchanged
+    #! - sandboxed caller ("sandboxed"): all 10 accesses throw REFLECTION-ACCESS-ERROR and leave values unchanged
+    crossProgramPublicReadWriteSplit() {
+        list<hash<auto>> callers = (
+            {"name": "none", "po": 0, "sandboxed": False},
+            {"name": "no-database", "po": PO_NO_DATABASE, "sandboxed": False},
+            {"name": "no-filesystem", "po": PO_NO_FILESYSTEM, "sandboxed": False},
+            {"name": "no-process-control", "po": PO_NO_PROCESS_CONTROL, "sandboxed": False},
+            {"name": "sandboxed", "po": 0, "sandboxed": True},
+        );
+        list<hash<auto>> ops = (
+            {"name": "global read", "write": False,
+                "expr": "string sub() { handle.gvar.getValue(); return 'done'; }()"},
+            {"name": "global write", "write": True,
+                "expr": "string sub() { handle.gvar.setValue(99); return 'done'; }()"},
+            {"name": "static read", "write": False,
+                "expr": "string sub() { handle.smem.getValue(); return 'done'; }()"},
+            {"name": "static write", "write": True,
+                "expr": "string sub() { handle.smem.setValue(99); return 'done'; }()"},
+            {"name": "member read", "write": False,
+                "expr": "string sub() { handle.nmem.getValue(handle.obj); return 'done'; }()"},
+            {"name": "member write", "write": True,
+                "expr": "string sub() { handle.nmem.setValue(handle.obj, 99); return 'done'; }()"},
+            {"name": "method call", "write": True,
+                "expr": "string sub() { handle.nmeth.call(handle.obj); return 'done'; }()"},
+            {"name": "static method call", "write": True,
+                "expr": "string sub() { handle.smeth.call(); return 'done'; }()"},
+            {"name": "function call", "write": True,
+                "expr": "string sub() { handle.func.call(); return 'done'; }()"},
+            {"name": "new object", "write": True,
+                "expr": "string sub() { handle.cls.newObject(); return 'done'; }()"},
+        );
+
+        foreach hash<auto> caller in (callers) {
+            foreach hash<auto> op in (ops) {
+                Program pgm = target(0);
+                Class cls = Class::forName(pgm, "Model::Record");
+                object obj = cls.newObject();
+                GlobalVar gvar = GlobalVar::forName(pgm, "Model::changed");
+                StaticMember smem = cls.getStaticMember("total");
+                NormalMember nmem = cls.getNormalMember("count");
+                gvar.setValue(10);
+                smem.setValue(20);
+                nmem.setValue(obj, 30);
+
+                hash<auto> handles = {
+                    "cls": cls,
+                    "obj": obj,
+                    "gvar": gvar,
+                    "smem": smem,
+                    "nmem": nmem,
+                    "nmeth": cls.getNormalMethod("update"),
+                    "smeth": cls.getStaticMethod("updateStatic"),
+                    "func": Function::forName(pgm, "Model::update"),
+                };
+                *SandboxManager sm = caller.sandboxed ? new SandboxManager() : NOTHING;
+                auto res = probe(pgm, op.expr, handles, caller.po, sm);
+
+                string expected;
+                if (caller.sandboxed) {
+                    expected = "REFLECTION-ACCESS-ERROR";
+                } else if (caller.po != 0 && op.write) {
+                    expected = "REFLECTION-ACCESS-ERROR";
+                } else {
+                    expected = "done";
+                }
+                string label = sprintf("%s / %s", caller.name, op.name);
+                assertEq(expected, res, label);
+
+                if (expected == "REFLECTION-ACCESS-ERROR") {
+                    assertEq(10, gvar.getValue(), label + ": global unchanged");
+                    assertEq(20, smem.getValue(), label + ": static unchanged");
+                    assertEq(30, nmem.getValue(obj), label + ": member unchanged");
+                }
+            }
         }
     }
 }

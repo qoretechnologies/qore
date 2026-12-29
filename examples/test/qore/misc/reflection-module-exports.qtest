@@ -213,7 +213,45 @@ class ReflectionModuleExportsTest inherits QUnit::Test {
         foreach string caller in (Callers) {
             hash<string, string> expected;
             foreach list<string> op in (Ops) {
-                expected{op[0]} = caller == "trusted" ? op[1] : op[2];
+                # the export boundary for reads and navigation applies to code that a sandbox governs, while writes,
+                # calls and object/typed-hash creation keep the export boundary for bare restricting parse options too
+                # (qore#7938)
+                if (caller == "sandbox") {
+                    expected{op[0]} = op[2];
+                } else if (caller == "restricted") {
+                    if (inlist(op[0], (
+                            "func-hidden", "func-args-hidden", "variant-hidden", "variant-args-hidden",
+                            "var-set-hidden", "ns-func-hidden",
+                            "static-method-hidden", "static-method-args-hidden",
+                            "static-variant-hidden", "static-variant-args-hidden",
+                            "static-set-hidden",
+                            "new-object-hidden", "new-object-args-hidden", "call-constructor-hidden",
+                            "constructor-method-hidden", "constructor-method-args-hidden",
+                            "constructor-variant-hidden", "constructor-variant-args-hidden",
+                            "handle-func-hidden", "handle-func-args-hidden", "handle-variant-hidden",
+                            "handle-var-set-hidden",
+                            "handle-cast-hidden", "handle-cast-values-hidden",
+                            "mixed-func-variant-call", "mixed-get-variant", "mixed-get-variant-args",
+                            "mixed-get-variant-hash", "mixed-handle-variant",
+                            "handle-variant-hidden-ns", "handle-variant-function-hidden-ns",
+                            "ref-handle-func-hidden", "ref-type-hash-cast",
+                            "type-hash-cast", "type-hash-cast-values",
+                            "handle-func-hidden-ns"))) {
+                        expected{op[0]} = "REFLECTION-ACCESS-ERROR";
+                    } else if (inlist(op[0], ("mixed-resolve", "mixed-resolve-args", "mixed-unmatched",
+                            "mixed-unmatched-desc", "opt-variant-fallback", "opt-get-variant-fallback",
+                            "mixed-variant-fallback", "ref-mixed-call", "state"))) {
+                        expected{op[0]} = op[2];
+                    } else if (op[0] == "var-get-hidden") {
+                        expected{op[0]} = "NOTHING";
+                    } else if (op[0] == "static-get-hidden") {
+                        expected{op[0]} = "1";
+                    } else {
+                        expected{op[0]} = op[1];
+                    }
+                } else {
+                    expected{op[0]} = op[1];
+                }
             }
             foreach string mode in (ExecModes) {
                 string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s "
@@ -525,8 +563,8 @@ foreach string op in (Ops) {
         auto v = p.callFunction(\"run\", op);
         printf(\"%s=%s\\n\", op, exists v ? v.toString() : \"NOTHING\");
     } catch (hash<ExceptionInfo> ex) {
-        bool code_only = ex.err == \"REFLECTION-ACCESS-ERROR\" || ex.err =~ /^UNKNOWN-/
-            || ex.err == \"RUNTIME-OVERLOAD-ERROR\" || ex.err == \"VARIANT-MATCH-ERROR\";
+        bool code_only = ex.err == \"REFLECTION-ACCESS-ERROR\" || ex.err == \"MODULE-VARIABLE-READ-ONLY\"
+            || ex.err =~ /^UNKNOWN-/ || ex.err == \"RUNTIME-OVERLOAD-ERROR\" || ex.err == \"VARIANT-MATCH-ERROR\";
         printf(\"%s=%s\\n\", op, code_only ? ex.err : ex.err + \": \" + ex.desc);
     }
 }

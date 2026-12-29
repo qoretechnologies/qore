@@ -154,29 +154,35 @@
 
     @subsection reflection_member_access Member Access of Sandboxed and Restricted Callers
 
-    Code that a @ref Qore::SandboxManager "SandboxManager" governs, also through a policy barrier
+    Code that a restricting @ref Qore::SandboxManager "SandboxManager" governs, also through a policy barrier
     (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()") or in a system-policy
-    capability (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"), and
-    code whose parse options restrict a functional domain (for example
-    @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM"), uses the elements of a class through reflection as it could use
-    them in source code: a \c private element only from the class that declares it and the classes in its hierarchy,
-    and a @ref private_members "private:internal" element only from the class that declares it, the class context
-    being the one of the code that calls the reflection API.  The rule applies when reading or writing a member or a
-    static member, reading a constant or a member's default value, and calling a method, a method variant, a
-    constructor, a copy method, a destructor or a pseudo-method; a call that selects a method's variant for its
-    arguments requires every variant of the method to be accessible.  Otherwise \c REFLECTION-ACCESS-ERROR is
-    raised.  Inspecting declarations, such as listing members and methods with their access, is not affected.
+    capability (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"), uses
+    the elements of a class through reflection as it could use them in source code: a \c private element only from the
+    class that declares it and the classes in its hierarchy, and a @ref private_members "private:internal" element only
+    from the class that declares it, the class context being the one of the code that calls the reflection API.  The
+    rule applies when reading or writing a member or a static member, reading a constant or a member's default value,
+    and calling a method, a method variant, a constructor, a copy method, a destructor or a pseudo-method; a call that
+    selects a method's variant for its arguments requires every variant of the method to be accessible.  Otherwise
+    \c REFLECTION-ACCESS-ERROR is raised.  Inspecting declarations, such as listing members and methods with their
+    access, is not affected.
 
-    Other code may use any element of a class through reflection, whatever its access, as before: debuggers and
-    serializers rely on it.  Trusted code must therefore not rely on @ref private_members "private:internal" alone
-    to keep a capability or other state from code that is itself trusted.
+    Code restricted only by functional-domain parse options without a restricting @ref Qore::SandboxManager
+    "SandboxManager" (for example @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM") may read members, constants and
+    default values and navigate declarations freely, while writes (\c setValue()), calls to methods or functions, and
+    object or typed-hash creation remain subject to the member-access, export, and cross-%Program privilege rules (and
+    functional domain checks still apply).
+
+    Other trusted code may use any element of a class through reflection, whatever its access, as before: debuggers and
+    serializers rely on it.  Trusted code must therefore not rely on @ref private_members "private:internal" alone to
+    keep a capability or other state from code that is itself trusted.
 
     @subsection reflection_module_exports The Export Boundary of User Modules
 
-    The same callers (code that a @ref Qore::SandboxManager "SandboxManager" governs, or whose parse options restrict
-    a functional domain) reach through reflection only what a @ref user_modules "user module" exports, that is, what
-    it declares \c public, and builtin declarations, also when they reflect on the module's own %Program (for example
-    through <tt>Class::getClass(obj).getNamespace()</tt> for an object that module code created):
+    Code that a restricting @ref Qore::SandboxManager "SandboxManager" governs reaches through reflection only what a
+    @ref user_modules "user module" exports (and code restricted by functional-domain parse options without a sandbox is
+    subject to the same export boundary for writes, calls and object/typed-hash creation), that is, what it declares
+    \c public, and builtin declarations, also when reflecting on the module's own %Program (for example through
+    <tt>Class::getClass(obj).getNamespace()</tt> for an object that module code created):
     - a lookup by name in a namespace of the module, such as
       @ref Qore::Reflection::Namespace::getFunction() "Namespace::getFunction()", or by path or pattern in the
       module's %Program, does not find a declaration that the module does not export, nor anything in a namespace that
