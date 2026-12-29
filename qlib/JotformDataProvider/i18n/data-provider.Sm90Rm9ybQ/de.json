@@ -636,8 +636,8 @@
           "message": "Auslösen, wenn eine Zahlung empfangen wird"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.desc": {
-          "source": "Fires when a payment is completed on a form with payment integration.\n\n**Note:** This trigger only works for payments made through the form UI. The service does not sign its deliveries; the address that receives them is random and new at each start.",
-          "message": "Wird ausgelöst, wenn eine Zahlung auf einem Formular mit Zahlungsintegration abgeschlossen wird.\n\n**Hinweis:** Dieser Trigger funktioniert nur für Zahlungen, die über die Formular-Benutzeroberfläche getätigt wurden. Der Dienst signiert seine Zustellungen nicht; die Adresse, die sie empfängt, ist zufällig und bei jedem Start neu."
+          "source": "Fires when a form with payment integration is submitted with a payment.\n\n**Note:** This trigger only works for payments made through the form UI. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Wird ausgelöst, wenn ein Formular mit Zahlungsintegration mit einer Zahlung abgeschickt wird.\n\n**Hinweis:** Dieser Trigger funktioniert nur für Zahlungen, die über die Formular-Benutzeroberfläche getätigt wurden. Der Dienst signiert seine Zustellungen nicht; die Adresse, die sie empfängt, ist zufällig und bei jedem Start neu."
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.option.Zm9ybUlE.display_name": {
           "source": "Form",

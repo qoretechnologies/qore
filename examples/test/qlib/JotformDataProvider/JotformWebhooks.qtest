@@ -616,7 +616,7 @@ class JotformWebhooksTest inherits QUnit::Test {
     #! JotForm gets an error for the delivery, unless the error stays the same
     temporaryErrorTest() {
         makeTrigger(EVENT_NEW_SUBMISSION);
-        foreach list<int> error in (((500, 500), (503, 503), (200, 500), (200, 429))) {
+        foreach list<int> error in (((500, 500), (503, 503), (503, 200), (200, 500), (200, 429))) {
             api.submission_error = error;
             log.text = "";
             try {
@@ -1041,6 +1041,19 @@ class JotformWebhooksTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertEq(502, ex.arg.status_code);
             assertEq(-1, ex.desc.find("may be left"), ex.desc);
+        }
+        assertNothing(webhook.config);
+        # the status of the answer goes first
+        api.on_form = hash<HttpResponseInfo> sub () {
+            hash<HttpResponseInfo> reply = getReply({"responseCode": 200, "content": {"title": "a form"}});
+            reply.code = 503;
+            return reply;
+        };
+        try {
+            provider.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(503, ex.arg.status_code);
         }
         assertNothing(webhook.config);
         # the status is a text, or none
