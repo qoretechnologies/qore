@@ -200,11 +200,14 @@ public class DbViewDataProvider inherits DbDataProviderBase {
         @return the search condition to give to the view
 
         @throw INVALID-FIELD a key of a SqlUtil where clause names no field of the view
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
+        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.23)
 
         @since DbDataProvider 2.5
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
         if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {
+            DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
             return DbTableReadHelper::processSqlUtilWhere(getName(), table.getRecordType(), where_cond);
         }
         return AbstractDataProvider::getSearchExpression(where_cond, search_options);

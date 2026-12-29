@@ -2594,12 +2594,15 @@ string dpql = DataProvider::serializeDpqlExpression(exp);
         @ref DataProviderExpression with all nested nodes typed.
 
         @param h the untyped expression hash; must contain an \c exp string key
+        @param max_places the number of places that the caller accepts, if lower than @ref DpqlMaxPlaces (see
+        @ref dpql_places_lower)
+
         @return the typed DataProviderExpression
 
         @throw EXPRESSION-DESERIALIZE-ERROR if \c exp is missing or not a string
         @throw EXPRESSION-ARG-ERROR if an argument hash has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.51)
+        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.71)
 
         @par Example:
         @code{.py}
@@ -2612,9 +2615,10 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         @endcode
 
         @since DataProvider 3.3
+        @since %DataProvider 3.71 \a max_places
     */
-    static hash<DataProviderExpression> deserializeExpressionFromJson(hash<auto> h) {
-        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", h);
+    static hash<DataProviderExpression> deserializeExpressionFromJson(hash<auto> h, *int max_places) {
+        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", h, max_places);
         return DataProvider::deserializeExpressionIntern(h);
     }
 
@@ -2644,16 +2648,20 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         - Unknown hash: throws \c EXPRESSION-ARG-ERROR
 
         @param arg the argument to deserialize
+        @param max_places the number of places that the caller accepts, if lower than @ref DpqlMaxPlaces (see
+        @ref dpql_places_lower)
+
         @return the typed argument
 
         @throw EXPRESSION-ARG-ERROR if a hash argument has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the argument has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.51)
+        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.71)
 
         @since DataProvider 3.3
+        @since %DataProvider 3.71 \a max_places
     */
-    static auto deserializeExpressionArgFromJson(auto arg) {
-        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", arg);
+    static auto deserializeExpressionArgFromJson(auto arg, *int max_places) {
+        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", arg, max_places);
         return DataProvider::deserializeExpressionArgIntern(arg);
     }
 

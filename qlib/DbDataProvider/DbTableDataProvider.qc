@@ -557,11 +557,14 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         @return the search condition to give to the table
 
         @throw INVALID-FIELD a key of a SqlUtil where clause names no field of the table
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
+        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.23)
 
         @since DbDataProvider 2.5
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
         if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {
+            DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
             return DbTableReadHelper::processSqlUtilWhere(getName(),
                 DbTableReadHelper::getSearchRecordType(table, search_options), where_cond);
         }
@@ -575,9 +578,12 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         @param search_options the search options after processing by validateSearchOptions()
 
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
+        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.23)
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
         if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {
+            DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
             DbTableReadHelper::checkSqlUtilMutationWhere(
                 DbTableReadHelper::getSearchRecordType(table, search_options), where_cond, table);
             return;
