@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.38";
+    version = "1.39";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,9 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_39 HttpServer 1.39
+    - a connection is closed when a request's body was not read
 
     @section http1_38 HttpServer 1.38
     - the messages of WebSocket connections over HTTP/2 and HTTP/3 are processed on the threads of the handler pool
@@ -8532,18 +8535,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             || s.pendingHttpChunkedBody();
     }
 
-    #! Returns True if an HTTP/1.x request has a body of which the server has read nothing
-    /** The connection must be closed after the response then, as the body cannot be told apart from the next request
-    */
-    private:internal static bool requestBodyUnread(Socket s, hash<auto> cx, hash<auto> hdr) {
-        if (cx."header-info".http2 || cx."header-info".http3 || exists cx."header-info".body) {
-            return False;
-        }
-        auto content_length = http_get_field(hdr, "content-length");
-        return s.pendingHttpChunkedBody()
-            || (exists content_length && http_parse_content_length(content_length) !== 0);
-    }
-
     #! Settles a chunked HTTP/1.1 body that nobody has read, before the response is sent
     /** The body of a request that is refused, or whose connection is closed anyway, is not read: the response is sent
         and the connection closed.  Otherwise the rest of a small body is read, so that the connection can be used for
@@ -9220,7 +9211,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             if (!response_filter) {
                 rv.hdr = getErrorContextFields(cx);
             }
-            if (requestBodyUnread(s, cx, hdr)) {
+            if (http_request_body_unread(s, cx, hdr)) {
                 cx.close = True;
             }
         } else {
@@ -9465,7 +9456,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 return True;
             }
             # Handler rejected the request (non-100 response): the client can send the body all the same
-            if (requestBodyUnread(s, cx, hdr)) {
+            if (http_request_body_unread(s, cx, hdr)) {
                 cx.close = True;
             }
             sendReply(request_helper, listener, s, handler, resp, \cx, hdr, head, \async_response_out);
@@ -9681,7 +9672,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 ah.body = "Authentication is required to access this server";
             }
             # the body is not read
-            if (received_hdr && requestBodyUnread(s, cx, received_hdr)) {
+            if (received_hdr && http_request_body_unread(s, cx, received_hdr)) {
                 cx.close = True;
             }
             return ah;
@@ -17124,9 +17115,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 (quic || conn_info.header_info.http2)
                     ? http_handler_socket(s, conn_info.header_info) : NOTHING);
             end_cx.close = conn_info.header_info.close;
+            # a body of the request is not read: the connection is closed after the response then
+            bool body_unread = http_request_body_unread(s, end_cx, req_hdr);
+            if (body_unread) {
+                end_cx.close = True;
+            }
             hash<HttpAsyncResponseInfo> end_response = <HttpAsyncResponseInfo>{
                 "code": 200,
-                "hdr": {"content-type": "text/plain"},
+                "hdr": {"content-type": "text/plain"} + (body_unread ? {"Connection": "close"} : {}),
                 "body": "OK",
                 "cx": end_cx,
             };
@@ -17597,6 +17593,22 @@ hash<auto> sub http_merge_handler_changes(hash<auto> raw, hash<auto> filtered, h
         }
     }
     return rv;
+}
+
+#! Returns True if an HTTP/1.x request has a body that the server has not read, or of which it has read only a part
+/** The connection must be closed after the response then, as the body cannot be told apart from the next request
+
+    @param s the socket of the connection
+    @param cx the context of the request, with the server's header information
+    @param hdr the header of the request
+*/
+bool sub http_request_body_unread(Socket s, hash<auto> cx, hash<auto> hdr) {
+    if (cx."header-info".http2 || cx."header-info".http3 || exists cx."header-info".body) {
+        return False;
+    }
+    auto content_length = http_get_field(hdr, "content-length");
+    return s.pendingHttpChunkedBody()
+        || (exists content_length && http_parse_content_length(content_length) !== 0);
 }
 
 #! Returns the socket of a connection that handler code gets: the connection socket for the server's alias of it
