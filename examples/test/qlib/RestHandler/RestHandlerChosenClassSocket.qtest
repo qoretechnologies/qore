@@ -1,0 +1,488 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  A REST class gets the same socket whether it is registered at the handler or chosen during the request: while the
+    server has a response filter, a class of a restricted Program gives its response as the return value, which the
+    filter sees, and the socket of the request sends none.  The same applies to a stream handler that a REST class
+    returns and to a stream request that a handler creates.  A class of the host is not restricted.
+
+    Each test case can be run alone with --include=<name>; the names end with the protocol.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires RestHandler
+%requires ../../TestCertificates.qm
+
+%exec-class RestHandlerChosenClassSocketTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the body of a response that code sends through the socket of its request
+const OwnBody = "sent through the socket";
+
+#! the body of the response of a class that sends none itself
+const PlainBody = "the returned response";
+
+#! code that sends a response through the socket of its request, or returns what the socket answered
+const SendSource = "
+hash<HttpHandlerResponseInfo> sub send_own(*Socket s, hash<auto> cx) {
+    if (!s) {
+        return <HttpHandlerResponseInfo>{'code': 200, 'body': 'no socket', 'raw_response': True};
+    }
+    bool stream = (cx.'header-info'.http2 ?? False) || (cx.'header-info'.http3 ?? False);
+    try {
+        if (stream) {
+            call_object_method(s, 'sendErrorResponse', 418, {'content-type': 'text/plain'},
+                'sent through the socket');
+        } else {
+            s.sendHTTPResponse(418, 'OK', '1.1', {'content-type': 'text/plain', 'connection': 'close'},
+                'sent through the socket');
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return <HttpHandlerResponseInfo>{'code': 200, 'body': ex.err + ': ' + ex.desc, 'raw_response': True};
+    }
+    return <HttpHandlerResponseInfo>{'code': 200, 'reply_sent': True};
+}
+";
+
+#! the REST classes, for a Program of the host and a restricted one
+const ClassSource = "%modern
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestHandler
+" + SendSource + "
+class NameClass inherits AbstractRestClass {
+    private:internal {
+        string class_name;
+    }
+
+    constructor(string class_name) {
+        self.class_name = class_name;
+    }
+
+    string name() {
+        return class_name;
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return send_own(cx.socketobject, cx);
+    }
+
+    hash<HttpHandlerResponseInfo> getPlain(hash<auto> cx, *hash<auto> ah) {
+        return <HttpHandlerResponseInfo>{'code': 200, 'body': 'the returned response', 'raw_response': True};
+    }
+}
+
+class SendStream inherits AbstractRestStreamRequestHandler {
+    private:internal {
+        hash<auto> own_cx;
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractRestStreamRequestHandler(cx, ah) {
+        own_cx = cx;
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+    }
+
+    private auto sendImpl() {
+    }
+
+    private hash<HttpHandlerResponseInfo> getResponseHeaderMessageImpl() {
+        return send_own(own_cx.socketobject, own_cx);
+    }
+}
+
+class SendRequest inherits AbstractStreamRequest {
+    private:internal {
+        Socket own_socket;
+        hash<auto> own_cx;
+    }
+
+    constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body) : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+        own_socket = s;
+        own_cx = cx;
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+    }
+
+    private hash<HttpResponseInfo> getResponseHeaderMessageImpl() {
+        hash<HttpHandlerResponseInfo> r = send_own(own_socket, own_cx);
+        return r.reply_sent
+            ? <HttpResponseInfo>{'code': r.code, 'reply_sent': True}
+            : <HttpResponseInfo>{'code': r.code, 'body': r.body};
+    }
+}
+
+AbstractRestClass sub make_class(string class_name) {
+    return new NameClass(class_name);
+}
+
+AbstractRestStreamRequestHandler sub make_stream(hash<auto> cx, *hash<auto> ah) {
+    return new SendStream(cx, ah);
+}
+
+AbstractStreamRequest sub make_request(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s,
+        hash<auto> cx, hash<auto> hdr, auto body) {
+    return new SendRequest(listener, handler, s, cx, hdr, body);
+}
+";
+
+#! a REST class of the host that chooses other classes while it serves a request
+class HostClass inherits AbstractRestClass {
+    public {
+        #! what the socket answered to this class after another class served the request
+        Queue after();
+    }
+
+    private {
+        #! the classes that subClassImpl() gives by their names
+        hash<string, AbstractRestClass> found;
+        *code make_stream;
+        bool send_after;
+    }
+
+    constructor(*hash<string, AbstractRestClass> found, *code make_stream, bool send_after = False) {
+        self.found = found ?? {};
+        self.make_stream = make_stream;
+        self.send_after = send_after;
+    }
+
+    string name() {
+        return "host";
+    }
+
+    *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
+        return found{name};
+    }
+
+    AbstractRestStreamRequestHandler streamGet(hash<auto> cx, *hash<auto> ah) {
+        if (!make_stream) {
+            throw "TEST-ERROR", "no stream handler";
+        }
+        return make_stream(cx, ah);
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        hash<HttpHandlerResponseInfo> rv = AbstractRestClass::handleRequest(listener, rh, s, cl, mn, cx, args);
+        if (send_after) {
+            try {
+                call_object_method(s, "sendErrorResponse", 418, {"content-type": "text/plain"}, OwnBody);
+                after.push("sent");
+            } catch (hash<ExceptionInfo> ex) {
+                after.push(ex.err);
+            }
+        }
+        return rv;
+    }
+}
+
+#! a REST handler of the host that gets a class while it serves a request
+class AddingHandler inherits RestHandler {
+    public {
+        *AbstractRestClass add;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (add) {
+            addClass(add);
+        }
+        return RestHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+#! a stream handler of the host that creates the stream request of another Program
+class RequestHandler inherits AbstractHttpRequestHandler {
+    private {
+        code make;
+    }
+
+    constructor(code make) : AbstractHttpRequestHandler(NOTHING, True) {
+        self.make = make;
+        setFilterRequests(True);
+    }
+
+    private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body) {
+        return make(listener, self, s, cx, hdr, body);
+    }
+}
+
+#! a socket of a request alone of a host that dispatches requests itself (see registerStreamViewClass())
+class ChosenHostSocket inherits Socket {
+    public {
+        int calls = 0;
+        bool fail = False;
+    }
+
+    bool restrictResponseSends() {
+        ++calls;
+        if (fail) {
+            throw "TEST-ERROR", "the socket cannot be prepared";
+        }
+        return False;
+    }
+}
+
+#! a listener for the direct calls of a REST handler
+class DirectListener inherits HttpListenerInterface {
+    log(string fmt, ...) {
+    }
+
+    logError(string fmt, ...) {
+    }
+
+    addUserThreadContext(hash<auto> uctx) {
+    }
+
+    auto removeUserThreadContext(*string k) {
+    }
+}
+
+class RestHandlerChosenClassSocketTest inherits QUnit::Test {
+    private {
+        #! the Programs of the classes and all objects of their classes, which are never deleted
+        Program host;
+        Program owner;
+        list<object> kept();
+    }
+
+    constructor() : Test("RestHandlerChosenClassSocket", "1.0", \ARGV) {
+        host = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        host.parse(ClassSource, "host");
+        owner = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        owner.parse(ClassSource, "owner");
+        owner.setSandboxManager(new SandboxManager());
+
+        foreach string proto in ("h2", "h3", "h1") {
+            addTestCase("registered below a class of the host " + proto, \belowTest(), proto);
+            addTestCase("given by subClassImpl " + proto, \foundTest(), proto);
+            addTestCase("added during the request " + proto, \addedTest(), proto);
+            addTestCase("a returned response " + proto, \plainTest(), proto);
+            addTestCase("a class of the host " + proto, \hostTest(), proto);
+            addTestCase("a stream handler that a class returned " + proto, \streamTest(), proto);
+            addTestCase("a stream request that a handler created " + proto, \requestTest(), proto);
+            addTestCase("without a response filter " + proto, \noFilterTest(), proto);
+        }
+        foreach string proto in ("h2", "h3") {
+            addTestCase("the class of the host that handed the request on " + proto, \afterTest(), proto);
+            addTestCase("the next request " + proto, \nextTest(), proto);
+        }
+        addTestCase("a socket of a class of a host", \hostSocketTest());
+
+        # the threads of a server can still release objects of the owner's class when its test case has ended: exit()
+        # ends the process without deleting the Programs, also after a failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    #! returns a class of a Program, which is kept
+    private AbstractRestClass getClass(Program p, string name) {
+        AbstractRestClass rv = p.callFunction("make_class", name);
+        kept += rv;
+        return rv;
+    }
+
+    #! sends requests to a server with the handler; returns the answers, and the status codes that its filter saw
+    private hash<auto> request(string proto, AbstractHttpRequestHandler handler, softlist<string> paths,
+            bool filter = True) {
+        if (proto == "h1") {
+            # the handler gets a socket of the request alone, as for HTTP/2 and HTTP/3
+            handler.setHandlerSocketView();
+        }
+        kept += handler;
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("chosen-" + proto,
+            LoggerLevel::getLevelFatal())});
+        on_exit server.stop();
+        server.setHandler("rest", "/", NOTHING, handler);
+        server.setDefaultHandler("rest", handler);
+        Queue seen();
+        if (filter) {
+            server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
+                    hash<HttpResponseInfo> rv, *AbstractHttpRequestHandler h) {
+                seen.push(rv."code");
+                return rv;
+            });
+        }
+        hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (proto != "h1") {
+            lopt.cert = new SSLCertificate(TestCertificates::CertPem);
+            lopt.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        int port = (proto == "h3") ? server.addQuicListener(lopt).port : server.addListener(lopt).port;
+        server.waitForAsyncIo();
+
+        list<hash<auto>> answers();
+        if (proto == "h1") {
+            foreach string path in (paths) {
+                HTTPClient c({"url": "http://127.0.0.1:" + port, "timeout": HangGuard, "error_passthru": True});
+                on_exit c.disconnect();
+                hash<auto> r = c.send(NOTHING, "GET", path);
+                push answers, {"code": r.status_code, "body": bodyStr(r.body)};
+            }
+        } else {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "protocol": proto,
+                "logger": new Logger("chosen-client-" + proto, LoggerLevel::getLevelFatal()),
+                "request_timeout": HangGuard,
+                "connect_timeout": HangGuard,
+            });
+            on_exit mgr.closeAll();
+            foreach string path in (paths) {
+                hash<auto> r = mgr.request("https://127.0.0.1:" + port, "GET", path, {"Accept": "*/*"});
+                push answers, {"code": r.status_code, "body": bodyStr(r.body)};
+            }
+        }
+        list<int> codes();
+        while (!seen.empty()) {
+            push codes, seen.get();
+        }
+        return {"answers": answers, "seen": codes};
+    }
+
+    private static string bodyStr(auto body) {
+        return body.typeCode() == NT_BINARY ? body.toString("utf8") : (body ?? "").toString();
+    }
+
+    #! the socket refused the send, and the filter saw the response that the class returned
+    private assertBound(hash<auto> r) {
+        hash<auto> answer = r.answers[0];
+        assertEq(200, answer.code, "the returned response is sent");
+        assertRegex("^HTTP[23]?-HANDLER-SOCKET-ERROR: .*the server has a response filter", answer.body,
+            "the socket sends no response");
+        assertEq((200,), r.seen, "the filter saw the response");
+    }
+
+    #! the response was sent through the socket
+    private assertSent(hash<auto> answer) {
+        assertEq(418, answer.code, "the response of the class is sent");
+        assertEq(OwnBody, answer.body, "the socket sends a response");
+    }
+
+    belowTest(string proto) {
+        HostClass top();
+        top.addClass(getClass(owner, "chosen"));
+        RestHandler handler();
+        handler.addClass(top);
+        assertBound(request(proto, handler, "/host/chosen"));
+    }
+
+    foundTest(string proto) {
+        RestHandler handler();
+        handler.addClass(new HostClass({"chosen": getClass(owner, "chosen")}));
+        assertBound(request(proto, handler, "/host/chosen"));
+    }
+
+    addedTest(string proto) {
+        AddingHandler handler();
+        handler.add = getClass(owner, "chosen");
+        assertBound(request(proto, handler, "/chosen"));
+    }
+
+    plainTest(string proto) {
+        RestHandler handler();
+        handler.addClass(new HostClass({"chosen": getClass(owner, "chosen")}));
+        hash<auto> r = request(proto, handler, "/host/chosen?action=plain");
+        assertEq({"code": 200, "body": PlainBody}, r.answers[0], "the response is sent");
+        assertEq((200,), r.seen, "the filter saw the response");
+    }
+
+    hostTest(string proto) {
+        RestHandler handler();
+        handler.addClass(new HostClass({"chosen": getClass(host, "chosen")}));
+        hash<auto> r = request(proto, handler, "/host/chosen");
+        assertSent(r.answers[0]);
+        assertEq((), r.seen, "the response of a class of the host is its own");
+    }
+
+    streamTest(string proto) {
+        RestHandler handler();
+        handler.addClass(new HostClass(NOTHING, owner.getCallReference("make_stream")));
+        assertBound(request(proto, handler, "/host"));
+    }
+
+    requestTest(string proto) {
+        assertBound(request(proto, new RequestHandler(owner.getCallReference("make_request")), "/"));
+    }
+
+    noFilterTest(string proto) {
+        RestHandler handler();
+        handler.addClass(new HostClass({"chosen": getClass(owner, "chosen")}));
+        assertSent(request(proto, handler, "/host/chosen", False).answers[0]);
+    }
+
+    afterTest(string proto) {
+        HostClass top({"chosen": getClass(owner, "chosen")}, NOTHING, True);
+        RestHandler handler();
+        handler.addClass(top);
+        assertBound(request(proto, handler, "/host/chosen"));
+        assertRegex("-HANDLER-SOCKET-ERROR$", top.after.get(HangGuard),
+            "the class of the host returns its response as well");
+    }
+
+    #! the socket of each request is prepared for this request only
+    nextTest(string proto) {
+        RestHandler handler();
+        handler.addClass(new HostClass({
+            "chosen": getClass(owner, "chosen"),
+            "other": getClass(host, "other"),
+        }));
+        hash<auto> r = request(proto, handler, ("/host/chosen", "/host/other"));
+        assertBound(r);
+        assertSent(r.answers[1]);
+    }
+    #! a socket that a host gives is prepared as well, and the request is refused if that fails
+    hostSocketTest() {
+        RestHandler handler();
+        handler.addClass(new HostClass({
+            "chosen": getClass(owner, "chosen"),
+            "other": getClass(host, "other"),
+        }));
+        kept += handler;
+        object cap = AbstractHttpRequestHandler::claimHostDispatch();
+        cap.registerStreamViewClass("ChosenHostSocket");
+        ChosenHostSocket s();
+        code call = hash<auto> sub (string path) {
+            return handler.handleRequest(new DirectListener(), s, {
+                "id": 1,
+                "url": {"path": path},
+                "orig_path": "/" + path + "?action=plain",
+                "raw_path": "/" + path + "?action=plain",
+            }, {"method": "GET", "path": path + "?action=plain", "accept": "*/*"}, NOTHING);
+        };
+        hash<auto> host_answer = call("host/other");
+        assertEq((200, PlainBody), (host_answer.code, host_answer.body), "a class of the host");
+        assertEq(0, s.calls, "the socket is not changed for a class of the host");
+        hash<auto> owner_answer = call("host/chosen");
+        assertEq((200, PlainBody), (owner_answer.code, owner_answer.body), "a class of the owner");
+        assertGt(0, s.calls, "the socket was prepared");
+        s.fail = True;
+        hash<auto> refusal = call("host/chosen");
+        assertEq(500, refusal.code, "the request is refused");
+        # the refusal is serialized as any other response body of the REST handler
+        assertRegex("the REST request is refused: the socket of the request cannot be prepared", refusal.body);
+        hash<auto> last_answer = call("host/other");
+        assertEq((200, PlainBody), (last_answer.code, last_answer.body), "a class of the host is served");
+    }
+}

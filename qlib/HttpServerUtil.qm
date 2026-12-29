@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.30";
+    version = "1.31";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,12 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_31 HttpServerUtil 1.31
+    - added @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+      "AbstractHttpRequestHandler::restrictRequestSocket()" for a handler that chooses the code that serves a request
+      while the request is served
+    - a stream request of a class of a restricted %Program gets the same socket from every handler
 
     @section httputil1_30 HttpServerUtil 1.30
     - @ref HttpServer::AbstractHttpRequestHandler::servesSession() "AbstractHttpRequestHandler::servesSession()" says
@@ -4940,6 +4946,26 @@ class HttpRawRequestScope {
         return host_view_classes{cls} ?? False;
     }
 
+    #! makes the server's response filter bound a socket of a request alone (see
+    #! AbstractHttpRequestHandler::restrictRequestSocket())
+    /** @throw HTTP-SERVER-ERROR the socket cannot be bound
+    */
+    static restrictStreamView(*Socket s) {
+        if (!s || !HttpRawRequestScope::isStreamView(s)) {
+            return;
+        }
+        try {
+            # each class of the server has the method; a class of a host can have it
+            if (ServerViewClasses{get_class_name(s)} || has_callable_method(s, "restrictResponseSends")) {
+                call_object_method(s, "restrictResponseSends");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed
+            throw "HTTP-SERVER-ERROR", sprintf("the socket of the request cannot be prepared for the code of a "
+                "restricted Program: %s: %s", ex.err, ex.desc);
+        }
+    }
+
     #! returns @ref True if the socket is an open socket that is not a socket of the request alone (see isStreamView())
     /** A socket that is not open is the socket of no connection (a placeholder)
     */
@@ -5555,7 +5581,10 @@ class HttpServerDispatchCapability {
         restricted code gets (see @ref httpserver_handler_socket); a socket of another class than the handler sockets
         of the HTTP server is the socket of a connection otherwise, unless it is not open.  The host registers only a
         class of its own code whose every socket carries the I/O of one request alone, never an operation on another
-        request of the connection.
+        request of the connection.  A class whose sockets send through a socket of the HTTP server also has that
+        socket's method \c restrictResponseSends() and calls it there (see
+        @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+        "AbstractHttpRequestHandler::restrictRequestSocket()").
 
         The registry is a host-only API: it is process-wide (it applies to every dispatch of the process, also of the
         HTTP server), it is keyed by the unqualified name of the class (see
@@ -6001,6 +6030,10 @@ public class AbstractStreamRequest {
             throw "HTTP-SERVER-ERROR", sprintf("a stream request of class %y of a restricted Program cannot be given "
                 "the raw request: the request handler must filter the request for it (see "
                 "AbstractHttpRequestHandler::setFilterRequests() and setHostsCode())", get_class_name(self));
+        }
+        # the handler can choose the class while it serves the request
+        if (restricted) {
+            HttpRawRequestScope::restrictStreamView(self.s);
         }
         # the trailer fields are filtered when the request is filtered for the code that serves it, with the
         # credential fields that the trusted options of the dispatched handler keep (setRequestCredentialHeaders()),
@@ -12282,6 +12315,28 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     */
     static bool isRequestSocket(*Socket s) {
         return HttpRawRequestScope::isStreamView(s);
+    }
+
+    #! Prepares the socket of a request for the code of a restricted %Program that is about to get it
+    /** For trusted code that chooses the code that serves a request while the request is served, such as a handler
+        that hands the request to an object of another class: until the request ends, the socket sends no response
+        while the server has a response filter (see
+        @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"), as the socket that the
+        server gives a handler of such a %Program.  It cannot be undone for the request, and applies to each user of
+        the socket.
+
+        A socket that is not a socket of a request (see isRequestSocket()) is not changed.  Neither is a socket of a
+        class that a host registered (HttpServerDispatchCapability::registerStreamViewClass()) and that has no method
+        \c restrictResponseSends(): the host decides what its own sockets send.
+
+        @param s the socket that the code gets
+
+        @throw HTTP-SERVER-ERROR the socket cannot be prepared: the code must not get the request then
+
+        @since HttpServerUtil 1.31
+    */
+    static restrictRequestSocket(Socket s) {
+        HttpRawRequestScope::restrictStreamView(s);
     }
 
     #! Returns @ref True if the code that serves the request of this handler gets it filtered
