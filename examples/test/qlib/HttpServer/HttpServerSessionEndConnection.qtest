@@ -1,0 +1,234 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The connection after a request that ends a persistent session over HTTP/1.x: it is closed after the response if the
+    body of the request was not read, and used for the next request otherwise.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerSessionEndConnectionTest
+
+#! captures the server's log messages of the closing of connections
+class CloseCapture inherits LoggerAppenderWithLayout {
+    public {
+        #! receives each message
+        Queue messages();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /lingering close of/) {
+            messages.push(params);
+        }
+    }
+}
+
+#! makes the connection persistent with a request ending in "start"; a request ending in "end" ends the session
+class SessionHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! receives the path of each request that the handler gets
+        Queue paths();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        paths.push(hdr.path);
+        if (hdr.path =~ /start$/) {
+            setPersistent(True);
+        }
+        return makeResponse(200, isPersistent() ? "persistent" : "not persistent", {"Content-Type": "text/plain"});
+    }
+
+    bool isPersistentSessionEndRequest(hash<auto> hdr) {
+        return hdr.path =~ /end$/;
+    }
+}
+
+class HttpServerSessionEndConnectionTest inherits QUnit::Test {
+    private {
+        CloseCapture capture();
+        SessionHandler handler();
+        HttpServer server;
+        int port;
+        #! the port of a listener that takes only bodies of up to 3 bytes
+        int limit_port;
+        #! the port of a listener that waits for a body without a limit
+        int wait_port;
+
+        #! a hang guard only, never a timing assertion
+        const Guard = 60s;
+    }
+
+    constructor() : Test("HttpServerSessionEndConnection", "1.0", \ARGV) {
+        addTestCase("a body above the size that is read ahead", \closedTest(),
+            (sprintf("Content-Length: %d\r\n", DefaultBodyStreamThreshold + 1), strmul("x", 1000)));
+        addTestCase("a small body above the limit of the listener", \closedTest(),
+            ("Content-Length: 5\r\n", "hello", True));
+        addTestCase("a chunked body", \closedTest(),
+            ("Transfer-Encoding: chunked\r\n", "5\r\nhello\r\n0\r\n\r\n"));
+        addTestCase("a body that the client sends after 100 Continue", \closedTest(),
+            ("Content-Length: 5\r\nExpect: 100-continue\r\n", ""));
+        addTestCase("no body", \openTest(), ("", ""));
+        addTestCase("an empty body", \openTest(), ("Content-Length: 0\r\n", ""));
+        addTestCase("a body that was read before", \openTest(), ("Content-Length: 5\r\n", "hello"));
+        # last, as it takes the memory for the bodies of the server
+        addTestCase("a small body of which only a part was read", \partTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("session-end-test", LoggerLevel::getLevelDebug());
+        logger.addAppender(capture);
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "enable_h3": False,
+        });
+        server.setHandler("session", "/session", NOTHING, handler, NOTHING, False);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        limit_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "max_request_body_size": 3,
+        }).port;
+        wait_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "request_body_min_rate": 0,
+            "request_body_timeout": 0,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! the connection is closed after the response
+    closedTest(string fields, string body, *bool limited) {
+        Socket s = startSession(limited ? limit_port : port);
+        on_exit s.close();
+        checkClosed(s, fields, body, body.size());
+    }
+
+    #! other requests have all the memory for bodies: a body that is not complete with its first part is not collected
+    partTest() {
+        Socket s = startSession(port);
+        on_exit s.close();
+
+        list<Socket> others();
+        on_exit map $1.close(), others;
+        for (int i = 0; i < PendingRequestBodies::MaxSize / DefaultBodyStreamThreshold; ++i) {
+            Socket o = connect(wait_port);
+            others += o;
+            o.send(sprintf("POST /session/other HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %d\r\n\r\nx",
+                DefaultBodyStreamThreshold));
+        }
+        waitForBodies(PendingRequestBodies::MaxSize);
+
+        # the part was read with the request: there is nothing else to discard
+        checkClosed(s, "Content-Length: 5\r\n", "he", 0);
+    }
+
+    #! ends the session of a connection, which the server then closes
+    private checkClosed(Socket s, string fields, string body, int discarded) {
+        s.send("POST /session/end HTTP/1.1\r\nHost: 127.0.0.1\r\n" + fields + "\r\n" + body);
+        hash<auto> resp = readResponse(s);
+        assertEq(200, resp.status_code, "the request is answered");
+        assertEq("OK", resp.body, "the server answers it");
+        assertEq("close", resp.connection, "the response announces the end of the connection");
+        assertThrows("SOCKET-CLOSED", \s.recv(), (1, 10s), "the response is followed by the end of the stream");
+        s.close();
+
+        string msg = capture.messages.get(Guard);
+        assertRegex(sprintf("complete: discarded %d bytes?; peer closed: True", discarded), msg,
+            "what was not read is discarded");
+        assertEq(0, handler.paths.size(), "the handler got no other request");
+    }
+
+    #! waits until the server has reserved the given memory for bodies
+    private waitForBodies(int size) {
+        date end = now_us() + Guard;
+        # returns after 10 ms, as the memory is not released
+        while (server.getHttpAsyncIo().getPendingBodySize(10ms) < size) {
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", "the bodies have not arrived";
+            }
+        }
+    }
+
+    #! the connection is used for the next request
+    openTest(string fields, string body) {
+        Socket s = startSession(port);
+        on_exit s.close();
+
+        s.send("POST /session/end HTTP/1.1\r\nHost: 127.0.0.1\r\n" + fields + "\r\n" + body);
+        hash<auto> resp = readResponse(s);
+        assertEq(200, resp.status_code, "the request is answered");
+        assertEq("OK", resp.body, "the server answers it");
+        assertNeq("close", resp.connection, "the response does not announce the end of the connection");
+
+        s.send("GET /session/next HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        hash<auto> next = readResponse(s);
+        assertEq(200, next.status_code, "the next request is answered on the connection");
+        assertEq("not persistent", next.body, "the session has ended");
+        assertEq("session/next", handler.paths.get(10s), "the handler got the next request");
+        assertEq(0, handler.paths.size(), "the handler got no other request");
+        assertEq(0, capture.messages.size(), "the server did not close the connection");
+    }
+
+    #! returns a connection with a persistent session
+    private Socket startSession(int p) {
+        Socket s = connect(p);
+        s.send("GET /session/start HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assertEq("persistent", readResponse(s).body, "the session has started");
+        assertEq("session/start", handler.paths.get(10s), "the handler got the first request");
+        return s;
+    }
+
+    private Socket connect(int p) {
+        Socket s();
+        s.connect(sprintf("127.0.0.1:%d", p), 10s);
+        return s;
+    }
+
+    #! reads a response with a Content-Length
+    private hash<auto> readResponse(Socket s) {
+        hash<auto> hdr = s.readHTTPHeader(10s);
+        int len = hdr."content-length".toInt();
+        return {
+            "status_code": hdr.status_code,
+            "connection": hdr.connection,
+            "body": len ? s.recv(len, 10s) : "",
+        };
+    }
+}
