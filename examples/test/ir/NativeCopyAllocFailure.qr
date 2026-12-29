@@ -1,0 +1,41 @@
+%modern
+%ifdef QoreDebug
+class FirstBase {
+    public {
+        int fail_at;
+    }
+    copy(FirstBase old) {
+        # The next list growth prepares the argument for SecondBase::copy().
+        dbg_fail_allocation(old.fail_at, 1);
+    }
+}
+class SecondBase {
+    public {
+        static int called;
+    }
+    copy(SecondBase old) {
+        ++called;
+    }
+}
+class Both inherits FirstBase, SecondBase {
+}
+sub make_copy(object source) {
+    source.copy();
+}
+sub check_copy() {
+    Both source();
+    foreach int n in ((0, 1, 0)) {
+        source.fail_at = n;
+        try {
+            make_copy(source);
+            dbg_fail_allocation(0, 1);
+            printf("ok ");
+        } catch (hash<ExceptionInfo> ex) {
+            dbg_fail_allocation(0, 1);
+            printf("%s ", ex.err);
+        }
+        printf("%d %d\n", source.fail_at, SecondBase::called);
+    }
+}
+check_copy();
+%endif

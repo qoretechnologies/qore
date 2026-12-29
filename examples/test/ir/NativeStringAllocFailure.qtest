@@ -23,6 +23,7 @@ class NativeStringAllocFailureTest inherits QUnit::Test {
         addTestCase("native list, date, formatting, type name and number helpers", \numberResults());
         addTestCase("native list growth and hash reservation", \growthResults());
         addTestCase("failure to build a catch parameter, also inside another catch", \catchResults());
+        addTestCase("failure to prepare the second base copy argument", \copyResults());
         set_return_value(main());
     }
 
@@ -135,6 +136,19 @@ class NativeStringAllocFailureTest inherits QUnit::Test {
             assertEq(expected, run((qore, "--exec-mode=" + mode, fixture)), mode);
         }
         TmpDir dir("qore-native-catch-");
+        assertEq(expected, run((compile(dir, "-O3", fixture),)), "qcc -O3");
+    }
+
+    private copyResults() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        string fixture = get_script_dir() + "/NativeCopyAllocFailure.qr";
+        string expected = "ok 0 1\nMEMORY-ALLOCATION-ERROR 1 1\nok 0 2\n";
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(expected, run((qore, "--exec-mode=" + mode, fixture)), mode);
+        }
+        TmpDir dir("qore-native-copy-");
         assertEq(expected, run((compile(dir, "-O3", fixture),)), "qcc -O3");
     }
 }
