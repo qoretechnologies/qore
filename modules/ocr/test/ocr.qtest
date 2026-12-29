@@ -755,18 +755,30 @@ string sub extract_text(binary img) {
     #! The memory of an image is free after the call
     memoryAfterCallTest() {
         checkEnglishData();
-        if (!is_file("/proc/self/statm")) {
+        if (!is_file("/proc/self/status")) {
             testSkip("this needs /proc");
         }
-        Ocr::TesseractEngine engine("", "eng");
-        engine.extractText(TestImage::png(100, 100));
+        # The library that manages the memory can keep some of it for the next call, on Alpine more than half of the
+        # picture.  This is no picture that an engine keeps: it does not grow with the number of engines.  So several
+        # engines read the same picture, and only what comes after the first one counts.
+        list<Ocr::TesseractEngine> engines = map new Ocr::TesseractEngine("", "eng"), xrange(5);
+        # what a first call loads belongs to no picture
+        map $1.extractText(TestImage::tiff(("ONE",))), engines;
         code used = int sub () {
-            return File::readTextFile("/proc/self/statm").split(" ")[1].toInt() * 4096;
+            return (File::readTextFile("/proc/self/status") =~ x/RssAnon:\s+(\d+) kB/)[0].toInt() * 1024;
         };
+        # a pixel of a kept picture has at least one byte
+        int pixels = 6000 * 6000;
         binary data = TestImage::png(6000, 6000);
-        int before = used();
-        engine.extractText(data);
-        assertLt(16 * 1024 * 1024, used() - before, "36 million pixels are not kept");
+        int before;
+        foreach Ocr::TesseractEngine engine in (engines) {
+            engine.extractText(data);
+            if (!$#) {
+                before = used();
+            }
+        }
+        # four pictures would be kept: half of them is the limit
+        assertLt(2 * pixels, used() - before, "the engines do not keep their pictures");
     }
 
     #! If the system has no memory, the answer is an exception
