@@ -114,6 +114,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "*": "login",
             },
             "Grok": {
+                # RegisteredActionRequests.qtest sends its request to a server
                 "create-response": "server",
                 "stream-response": "server",
             },

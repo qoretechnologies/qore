@@ -70,8 +70,8 @@ class ServiceHandler inherits AbstractHttpRequestHandler {
         if (address =~ /^token\/?$/) {
             return answer({"access_token": "invented-token", "expires_in": 3600, "token_type": "Bearer"});
         }
-        # the description of the service
-        if (hdr.method == "GET" && address =~ /^\.well-known\/|^fhir\/metadata$/) {
+        # the description of the service, and its list of models
+        if (hdr.method == "GET" && address =~ /^\.well-known\/|^fhir\/metadata$|^v1\/models$/) {
             return answers{address} ? answer(answers{address}) : <HttpResponseInfo>{"code": 404};
         }
         if (rpc =~ /^(initialize|notifications\/initialized|server\/discover)$/) {
@@ -126,6 +126,7 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             # users run these servers themselves: the type for HTTPS is another one of the same connection
             "ElasticSearch": {"scheme": "esrests", "opts": {"username": "ada", "password": "invented"}},
             "FHIR": {"scheme": "fhirs", "path": "/fhir", "opts": {}},
+            "Grok": {"opts": {"apikey": "invented"}},
             "Lemlist": {"path": "/api", "opts": {"apikey": "invented"}},
             # the location of the key file is added in createConnection()
             "VertexAI": {"opts": {"gcp_project_id": "p7", "gcp_region": "europe-west3"}},
@@ -205,6 +206,39 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                 },
                 "method": "POST", "path": "fhir/Patient",
                 "body": {"resourceType": "Patient", "name": ({"family": "Lovelace"},)},
+            },
+            {
+                # the model is in the path, and the service gets it in the request
+                "app": "Grok", "action": "create-response",
+                "options": {"model": "grok-4.3", "input": ({"text": "Hello"},)},
+                "answers": {
+                    "v1/models": {"data": ({"id": "grok-4.7"}, {"id": "grok-4.3"})},
+                    "v1/responses": {"id": "r7", "status": "completed", "model": "grok-4.3"},
+                },
+                "method": "POST", "path": "v1/responses",
+                "authorization": "Bearer invented",
+                "body": {
+                    "model": "grok-4.3", "input": ({"role": "user", "content": "Hello"},),
+                    "text": {"format": {"type": "text"}},
+                },
+            },
+            {
+                # the key of the conversation is not for the service
+                "app": "Grok", "action": "create-response", "name": "with a context key",
+                "options": {
+                    "model": "grok-4.3", "input": ({"role": "user", "text": "Hello"},), "instructions": "Be brief",
+                    "temperature": 0.5, "max_output_tokens": 100, "previous_response_id": "r6", "context_key": "k7",
+                },
+                "answers": {
+                    "v1/models": {"data": ({"id": "grok-4.3"},)},
+                    "v1/responses": {"id": "r7", "status": "completed", "model": "grok-4.3"},
+                },
+                "method": "POST", "path": "v1/responses",
+                "body": {
+                    "model": "grok-4.3", "input": ({"role": "user", "content": "Hello"},), "instructions": "Be brief",
+                    "temperature": 0.5, "max_output_tokens": 100, "previous_response_id": "r6",
+                    "text": {"format": {"type": "text"}},
+                },
             },
             {
                 "app": "VertexAI", "action": "generate-content",
@@ -331,15 +365,22 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(c.app, c.action);
         # the form has every option; it is made from the request type if it depends on the values
         if (!action.data_dependent_options) {
-            assertEq((), keys (c.options - keys action.options), "options that the form does not have");
+            assertEq((), keys (c.options - keys ({} + action.options + action.path_vars)),
+                "options that the form does not have");
         }
 
         AbstractConnection conn = createConnection(c.app, c.key_text);
         assertTrue(conn.hasDataProvider(), "the connection has a data provider");
         handler.requests = ();
         handler.answers = c.answers ?? {};
-        AbstractDataProvider prov = conn.getDataProvider(action.subtype).getChildProviderPath(action.path);
-        auto result = run(prov, action, c.options);
+        # the options in the path are no part of the request
+        hash<auto> options = c.options;
+        string path = action.path;
+        foreach string name in (path =~ x/\{([^\}]+)\}/g) {
+            path = replace(path, "{" + name + "}", remove options{name});
+        }
+        AbstractDataProvider prov = conn.getDataProvider(action.subtype).getChildProviderPath(path);
+        auto result = run(prov, action, options);
 
         assertEq(1, handler.requests.size(), "one request");
         hash<auto> request = handler.requests[0];
