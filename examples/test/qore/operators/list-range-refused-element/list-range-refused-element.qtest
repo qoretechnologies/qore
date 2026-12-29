@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ListRangeRefusedElementTest
+
+#! Tests the ranges of lists whose elements are references, values with complex types and typed values
+/** A range of a list pushes each element of the range to a new list; an element that the new list refuses ends the
+    range, and the new list is released with the exception (qore#9987).  Before, the range went on and returned the
+    new list beside the exception: a debug build failed an assertion, and the list was lost in the compiled modes.
+
+    The list literal of the issue, whose first element is a reference to an untyped global variable, had a wrong
+    element type (qore#9951), so that the new list refused the reference; with that fixed, these ranges check that
+    they still give the right lists.  A list<Base> made in a class that inherits Base privately can hold an object of
+    that class, which is not a Base outside it: the new list of a range there refuses the object.  Both are checked in
+    every execution mode and as a qcc-compiled executable.
+*/
+class ListRangeRefusedElementTest inherits QUnit::Test {
+    public {
+        #! the output of the worker in every mode
+        const Expected = "refused: 0\n"
+            "list<auto> [reference expression, 5]\n"
+            "list<auto> [5, reference expression]\n"
+            "list<auto> [{a: 1, b: 2}, 2]\n"
+            "list<auto> [2, {a: 1, b: 2}]\n"
+            "list<int> [1, 2]\n"
+            "list<int> [2, 1]\n"
+            "private base: refused 100 100, objects left 0\n";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("ListRangeRefusedElement", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "list-range-refused-element-worker.qr";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executable", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(Expected, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, worker)), mode);
+        }
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-list-range-refused-element-");
+        string exe = tmp.path + DirSep + "range";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
+        assertTrue(is_file(exe), "compiled the executable: " + out);
+        assertEq(Expected, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe)),
+            "executable");
+    }
+}
