@@ -69,6 +69,7 @@
 #include "qore/intern/ReturnStatement.h"
 #include "qore/intern/ScopedObjectCallNode.h"
 #include "qore/intern/SwitchStatement.h"
+#include "qore/intern/CaseNodeWithOperator.h"
 #include "qore/intern/ThrowStatement.h"
 #include "qore/intern/WhileStatement.h"
 #include "qore/intern/VarRefNode.h"
@@ -3795,7 +3796,12 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
         std::lock_guard<std::mutex> lg(dset_lock);
         // fork() waits for the change (see recordLock())
         std::lock_guard<std::mutex> rl(threadContainerLock());
-        deferred_switches.erase(deferred_switches.lower_bound({commit_serial, 0}), deferred_switches.end());
+        deferred_switch_map_t::iterator i = deferred_switches.lower_bound({commit_serial, 0});
+        while (i != deferred_switches.end()) {
+            // the statement can exist longer than the Program
+            i->second->forgetCommit();
+            i = deferred_switches.erase(i);
+        }
     }
 
     // no code is pending any more (qore#9230)
@@ -4043,6 +4049,14 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
             qore_release_stored_objects(xsink);
         }
 
+        // an object that a switch case and a variable held is held only by the case now: it is deleted while its
+        // destructor can still read the constants, and before clearConstants() deletes the initializers that are kept
+        // for compiled code, which can contain such a switch statement in a closure
+        if (!ns_const && hasCaseValues()) {
+            while (deleteConstantOnlyObjects(xsink)) {
+            }
+        }
+
         // the constants are cleared after the variables, whose destructors can read them, also through a reference
         // to a constant compiled into the code (qore#8590); the values are released outside the lock, as releasing
         // one can run a destructor. Keep the entries and their names until thread data is released too: its
@@ -4077,6 +4091,10 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         freeFamilyThreadData(false, xsink);
 
         clearProgramThreadData(xsink);
+
+        // the values of the switch cases, also those with an object that the data released since then held too; before
+        // the entries of the constants are deleted, which a destructor run here can read
+        releaseCaseValues(xsink);
         constants.reset();
 
         {
@@ -4495,6 +4513,9 @@ bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
         // the values are visited without references, as in collectOwnedConstantObjects()
         std::vector<QoreValue> vals;
         qore_root_ns_private::collectConstantValues(*RootNS, vals);
+        // a switch case holds its value as a constant does: once, and never changed; its code is deleted when no
+        // destructor can run any more
+        collectCaseValues(vals);
         QoreConstantOnlyObjectFinder f;
         for (QoreValue v : vals) {
             f.visitConstant(v);
@@ -6715,6 +6736,68 @@ int qore_program_private::initDeferredCode() {
         }
     }
     return err;
+}
+
+bool qore_program_private::addCaseValue(const QoreDeferredCaseValueNode* n) {
+    std::lock_guard<std::mutex> lg(dset_lock);
+    if (case_values_released) {
+        return false;
+    }
+    // code of the evaluation or another thread can have computed the value too
+    if (!n->value_key) {
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        case_values.emplace(case_value_count + 1, n);
+        n->value_key = ++case_value_count;
+    }
+    return true;
+}
+
+void qore_program_private::removeCaseValue(const QoreDeferredCaseValueNode* n) {
+    std::lock_guard<std::mutex> lg(dset_lock);
+    // fork() waits for the change (see recordLock())
+    std::lock_guard<std::mutex> rl(threadContainerLock());
+    case_values.erase(n->value_key);
+    n->value_key = 0;
+}
+
+bool qore_program_private::hasCaseValues() {
+    std::lock_guard<std::mutex> lg(dset_lock);
+    return !case_values.empty();
+}
+
+void qore_program_private::collectCaseValues(std::vector<QoreValue>& l) {
+    std::lock_guard<std::mutex> lg(dset_lock);
+    for (auto& i : case_values) {
+        // a node is recorded before its value is published
+        if (i.second->hasValue()) {
+            l.push_back(i.second->getValueOrExp());
+        }
+    }
+}
+
+void qore_program_private::releaseCaseValues(ExceptionSink* xsink) {
+    while (true) {
+        // one at a time and outside of the lock, as a destructor can run code that matches a case
+        QoreValue v;
+        {
+            std::lock_guard<std::mutex> lg(dset_lock);
+            case_value_map_t::iterator i = case_values.begin();
+            if (i == case_values.end()) {
+                case_values_released = true;
+                break;
+            }
+            const QoreDeferredCaseValueNode* n = i->second;
+            {
+                // fork() waits for the change (see recordLock())
+                std::lock_guard<std::mutex> rl(threadContainerLock());
+                case_values.erase(i);
+            }
+            n->value_key = 0;
+            v = n->takeValue();
+        }
+        v.discard(xsink);
+    }
 }
 
 void qore_program_private::commitDeferredSwitches(uint64_t serial) {

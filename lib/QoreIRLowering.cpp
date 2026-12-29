@@ -4700,7 +4700,8 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             }
             match_value = inst->result;
         } else if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node);
-                op_case && (!node->hasPendingValue() || qore_aot_is_compiler_process())) {
+                op_case && (qore_aot_is_compiler_process()
+                    || (!node->hasPendingValue() && !node->isValueReleasedByProgram()))) {
             // the case matches when value OP x is true as the condition of an if statement: its comparison is
             // lowered as the condition of an if statement, with the switch value as its left operand (qore#6252)
             const QoreValue& cmp = op_case->getComparison();
@@ -4742,8 +4743,9 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
         } else {
             // Use SwitchCaseMatch which calls CaseNode::matches(),
             // matching the AST switch statement behavior.  This is also a case with an operator in code that is
-            // lowered before the commit has computed the value of the case: matches() computes it once.  The code
-            // that qcc writes has no case node, so it has the comparison with the expression
+            // lowered before the commit has computed the value of the case: matches() computes it once; or if the
+            // value can hold an object, which the code must not hold longer than the case.  The code that qcc writes
+            // has no case node, so it has the comparison with the expression
             auto* inst = builder.createSwitchCaseMatch(node, switch_val, node->loc);
             if (!exception_stack.empty()) {
                 inst->exception_target = exception_stack.back();

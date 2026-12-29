@@ -66,6 +66,7 @@ extern QoreHashNode* ENV;
 class QoreSandboxManager;
 class ConstantReleaseList;
 class CaseNode;
+class QoreDeferredCaseValueNode;
 
 // Update the process-wide fast path for prelinked AOT calls when a Program gains or loses its debugger.
 DLLLOCAL void qore_aot_debug_program_change(bool attached);
@@ -1620,7 +1621,8 @@ public:
 
     //! the switch cases of the pending code whose values the commit has computed and a rollback must release
     /** Set while \ref commit_initializing is set; cleared when the code is committed.  A rollback releases the values
-        (releasePendingCaseValues()) before it deletes the code
+        (releasePendingCaseValues()) before it deletes the code.  The values that commitDeferredSwitches() computes are
+        not here: they are computed once the code is committed, and are in \ref case_values if they can hold an object
     */
     std::vector<CaseNode*> pending_case_values;
 
@@ -10514,6 +10516,24 @@ public:
         deferred_switches.erase(key);
     }
 
+    //! Records a switch case whose value can hold an object; false if the Program has released the case values
+    /** The Program deletes the objects that only its constants and its switch cases hold (deleteConstantOnlyObjects()),
+        and releases the value (releaseCaseValues()), while its code can still run
+    */
+    DLLLOCAL bool addCaseValue(const QoreDeferredCaseValueNode* n);
+
+    //! Forgets a switch case that is deleted
+    DLLLOCAL void removeCaseValue(const QoreDeferredCaseValueNode* n);
+
+    //! Returns true if there are recorded case values
+    DLLLOCAL bool hasCaseValues();
+
+    //! Appends the recorded case values to \a l, without references
+    DLLLOCAL void collectCaseValues(std::vector<QoreValue>& l);
+
+    //! Releases the recorded case values, in the order in which they were recorded
+    DLLLOCAL void releaseCaseValues(ExceptionSink* xsink);
+
     //! computes the case values of the switch statements that were added with the given commit serial
     DLLLOCAL void commitDeferredSwitches(uint64_t serial);
 
@@ -10616,7 +10636,14 @@ private:
     deferred_switch_map_t deferred_switches;
     //! the second part of the next key of deferred_switches
     uint64_t deferred_switch_count = 0;
-    //! the lock of dset and deferred_switches
+    //! the switch cases whose values can hold an object, in the order in which they were recorded (addCaseValue())
+    typedef std::map<uint64_t, const QoreDeferredCaseValueNode*> case_value_map_t;
+    case_value_map_t case_values;
+    //! the last key of case_values
+    uint64_t case_value_count = 0;
+    //! true once the case values have been released: none is recorded any more
+    bool case_values_released = false;
+    //! the lock of dset, deferred_switches and case_values
     std::mutex dset_lock;
 
     //! the missing return checks of the code that the parse is initializing (issue #5940)
