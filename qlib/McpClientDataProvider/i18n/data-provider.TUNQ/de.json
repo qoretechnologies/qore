@@ -27,6 +27,30 @@
           "source": "Execute an MCP tool with the provided arguments and return the result",
           "message": "Ein MCP-Tool mit den angegebenen Argumenten ausführen und das Ergebnis zurückgeben"
         },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.display_name": {
+          "source": "Tool name",
+          "message": "Tool-Name"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.short_desc": {
+          "source": "Name of the tool to call",
+          "message": "Name des aufzurufenden Tools"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.desc": {
+          "source": "The name of the MCP tool to execute",
+          "message": "Der Name des auszuführenden MCP-Tools"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.display_name": {
+          "source": "Arguments",
+          "message": "Argumente"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.short_desc": {
+          "source": "Tool arguments",
+          "message": "Tool-Argumente"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.desc": {
+          "source": "Arguments to pass to the tool (structure depends on the tool's `inputSchema`)",
+          "message": "Argumente, die an das Tool übergeben werden (die Struktur hängt vom `inputSchema` des Tools ab)"
+        },
         "app.TUNQ.action.bGlzdC10b29scw.display_name": {
           "source": "List tools",
           "message": "Tools auflisten"
@@ -50,6 +74,18 @@
         "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.desc": {
           "source": "Read content from an MCP resource by URI",
           "message": "Inhalt einer MCP-Ressource nach URI lesen"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.display_name": {
+          "source": "URI",
+          "message": "URI"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.short_desc": {
+          "source": "Resource URI",
+          "message": "Ressourcen-URI"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.desc": {
+          "source": "The URI of the resource to read",
+          "message": "Die URI der zu lesenden Ressource"
         },
         "app.TUNQ.action.bGlzdC1yZXNvdXJjZXM.display_name": {
           "source": "List resources",
@@ -75,6 +111,30 @@
           "source": "Get a prompt template from the MCP server with arguments",
           "message": "Eine Prompt-Vorlage vom MCP-Server mit Argumenten abrufen"
         },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.display_name": {
+          "source": "Prompt name",
+          "message": "Prompt-Name"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.short_desc": {
+          "source": "Name of the prompt",
+          "message": "Name des Prompts"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.desc": {
+          "source": "The name of the prompt to retrieve",
+          "message": "Der Name des abzurufenden Prompts"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.display_name": {
+          "source": "Arguments",
+          "message": "Argumente"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.short_desc": {
+          "source": "Prompt arguments",
+          "message": "Prompt-Argumente"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.desc": {
+          "source": "Arguments to pass to the prompt template",
+          "message": "Argumente, die an die Prompt-Vorlage übergeben werden"
+        },
         "app.TUNQ.action.bGlzdC1wcm9tcHRz.display_name": {
           "source": "List prompts",
           "message": "Prompts auflisten"
@@ -99,6 +159,78 @@
           "source": "Get autocompletion suggestions for prompts or resources",
           "message": "Vorschläge zur automatischen Vervollständigung für Prompts oder Ressourcen abrufen"
         },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.display_name": {
+          "source": "Reference type",
+          "message": "Referenztyp"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.short_desc": {
+          "source": "Type of completion reference",
+          "message": "Typ der Vervollständigungsreferenz"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.desc": {
+          "source": "The type of completion reference: `ref/prompt` or `ref/resource`",
+          "message": "Der Typ der Vervollständigungsreferenz: `ref/prompt` oder `ref/resource`"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.display_name": {
+          "source": "Prompt",
+          "message": "Prompt"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.short_desc": {
+          "source": "Prompt reference",
+          "message": "Prompt-Referenz"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.desc": {
+          "source": "Use a prompt name as the reference",
+          "message": "Einen Prompt-Namen als Referenz verwenden"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.display_name": {
+          "source": "Resource",
+          "message": "Ressource"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.short_desc": {
+          "source": "Resource reference",
+          "message": "Ressourcenreferenz"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.desc": {
+          "source": "Use a resource URI as the reference",
+          "message": "Eine Ressourcen-URI als Referenz verwenden"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.display_name": {
+          "source": "Reference name",
+          "message": "Referenzname"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.short_desc": {
+          "source": "Name or URI of the reference",
+          "message": "Name oder URI der Referenz"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.desc": {
+          "source": "The name (for prompts) or URI (for resources) to complete",
+          "message": "Der zu vervollständigende Name (für Prompts) oder die zu vervollständigende URI (für Ressourcen)"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.display_name": {
+          "source": "Argument name",
+          "message": "Argumentname"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.short_desc": {
+          "source": "Argument to complete",
+          "message": "Zu vervollständigendes Argument"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.desc": {
+          "source": "The name of the argument to get completions for",
+          "message": "Der Name des Arguments, für das Vervollständigungen abgerufen werden sollen"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.display_name": {
+          "source": "Argument value",
+          "message": "Argumentwert"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.short_desc": {
+          "source": "Partial value",
+          "message": "Teilwert"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.desc": {
+          "source": "The partial value to complete",
+          "message": "Der zu vervollständigende Teilwert"
+        },
         "app.TUNQ.action.cGluZw.display_name": {
           "source": "Ping server",
           "message": "Server pingen"
@@ -108,8 +240,8 @@
           "message": "Serverkonnektivität prüfen"
         },
         "app.TUNQ.action.cGluZw.desc": {
-          "source": "Ping the MCP server to verify connectivity",
-          "message": "Den MCP-Server pingen, um die Konnektivität zu überprüfen"
+          "source": "Ping the MCP server to verify connectivity.\n\nThis works only with servers that use a protocol version before `2026-07-28`; newer versions have no ping",
+          "message": "Den MCP-Server pingen, um die Konnektivität zu überprüfen.\n\nDas funktioniert nur mit Servern, die eine Protokollversion vor `2026-07-28` verwenden; neuere Versionen haben keinen Ping"
         }
       }
     }

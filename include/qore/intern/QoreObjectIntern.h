@@ -3634,6 +3634,24 @@ public:
         return 0;
     }
 
+    //! returns true if a call on this object would be refused with OBJECT-ALREADY-DELETED
+    /** The caller must hold a strong reference to the object taken before calling this method so that its acquire
+        synchronizes with any concurrent customDeref() marking (qore#7509, qore#10126).
+    */
+    DLLLOCAL bool refusesCall() const {
+        int st = status.load(std::memory_order_relaxed);
+        if (st == OS_OK) {
+            return false;
+        }
+        if (st == OS_DELETED) {
+            return true;
+        }
+        if (st == getDestroyingStatus()) {
+            return false;
+        }
+        return refusesCallLocked();
+    }
+
     //! raises the error of a call of the method @a mname of the class @a cls on the object, which has been deleted
     // the error path of startCall() and checkCurrentObjectCall(), kept out of the code that every call runs
     DLLLOCAL QORE_INTERN_NOINLINE void raiseDeletedCall(const qore_class_private* cls, const char* mname, ExceptionSink* xsink) const;

@@ -9,6 +9,55 @@
 
 %exec-class JsonStreamWriterTest
 
+#! a stream written in Qore that keeps what is written and calls a closure for each write
+class HookOutputStream inherits OutputStream {
+    public {
+        #! the number of objects of this class
+        static int objects = 0;
+        #! all that was written to objects of this class since the last reset
+        static string text;
+
+        #! called in each write
+        *code hook;
+        #! any value that the stream refers to
+        auto held;
+    }
+
+    constructor(*code hook) {
+        self.hook = hook;
+        ++objects;
+    }
+
+    destructor() {
+        --objects;
+    }
+
+    write(binary data) {
+        text += data.toString();
+        if (hook) {
+            hook();
+        }
+    }
+
+    close() {
+    }
+
+    static reset() {
+        text = "";
+    }
+}
+
+#! has members with the names that the base class uses or used
+class DerivedWriter inherits JsonStreamWriter {
+    public {
+        auto os = 1;
+        auto stream = 2;
+    }
+
+    constructor(OutputStream s) : JsonStreamWriter(s) {
+    }
+}
+
 class JsonStreamWriterTest inherits QUnit::Test {
     public {}
 
@@ -47,6 +96,12 @@ class JsonStreamWriterTest inherits QUnit::Test {
         addTestCase("object with many keys", \testObjectWithManyKeys());
         addTestCase("array of arrays", \testArrayOfArrays());
         addTestCase("very long strings", \testVeryLongStrings());
+        addTestCase("stream object", \streamObjectTest());
+        addTestCase("deleted stream", \deletedStreamTest());
+        addTestCase("deleted writer", \deletedWriterTest());
+        addTestCase("one call at a time", \oneCallTest());
+        addTestCase("after an error", \afterErrorTest());
+        addTestCase("copy", \copyTest());
         set_return_value(main());
     }
 
@@ -908,5 +963,205 @@ string sub test_depth(int depth) {
         writer3.endObject();
         hash parsed3 = parse_json(sos3.getData());
         assertEq("value", parsed3{long_key});
+    }
+
+    #! the writer keeps the object of its stream
+    streamObjectTest() {
+        HookOutputStream::reset();
+        int before = HookOutputStream::objects;
+        {
+            # nothing else refers to the stream
+            JsonStreamWriter writer(new HookOutputStream());
+            assertEq(before + 1, HookOutputStream::objects);
+            writer.value({"a": (1, 2)});
+        }
+        assertEq("{\"a\":[1,2]}", HookOutputStream::text);
+        assertEq(before, HookOutputStream::objects);
+
+        # members of a derived class are not used
+        HookOutputStream::reset();
+        {
+            DerivedWriter writer(new HookOutputStream());
+            writer.os = NOTHING;
+            remove writer.stream;
+            writer.value((1,));
+        }
+        assertEq("[1]", HookOutputStream::text);
+        assertEq(before, HookOutputStream::objects);
+
+        # a stream that refers to its writer is collected with it
+        {
+            HookOutputStream stream();
+            stream.held = new JsonStreamWriter(stream);
+            stream.held.value(1);
+        }
+        assertEq(before, HookOutputStream::objects);
+    }
+
+    deletedStreamTest() {
+        {
+            HookOutputStream stream();
+            JsonStreamWriter writer(stream);
+            writer.startArray();
+            delete stream;
+            assertThrows("OBJECT-ALREADY-DELETED", \writer.value(), 1);
+            assertThrows("OBJECT-ALREADY-DELETED", \writer.endArray());
+        }
+        {
+            StringOutputStream stream();
+            JsonStreamWriter writer(stream);
+            writer.startArray();
+            delete stream;
+            assertThrows("OBJECT-ALREADY-DELETED", \writer.value(), 1);
+            # nothing is left to write
+            writer.flush();
+        }
+        # deleted while it is written to
+        HookOutputStream::reset();
+        *HookOutputStream s;
+        s = new HookOutputStream(sub () { delete s; });
+        JsonStreamWriter writer(s);
+        assertThrows("OBJECT-ALREADY-DELETED", \writer.value(), ((1, 2),));
+        assertEq("[", HookOutputStream::text);
+    }
+
+    deletedWriterTest() {
+        int before = HookOutputStream::objects;
+        {
+            HookOutputStream::reset();
+            *JsonStreamWriter writer;
+            # only the writer refers to the stream
+            writer = new JsonStreamWriter(new HookOutputStream(sub () { delete writer; }));
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { writer.value((1, (2, 3))); });
+            assertEq("[", HookOutputStream::text);
+            assertEq(before, HookOutputStream::objects);
+        }
+        {
+            HookOutputStream::reset();
+            *JsonStreamWriter writer;
+            # the last reference is given back; the call ends first
+            writer = new JsonStreamWriter(new HookOutputStream(sub () { writer = NOTHING; }));
+            writer.value((1, (2, 3)));
+            assertEq("[1,[2,3]]", HookOutputStream::text);
+            assertEq(NOTHING, writer);
+        }
+        assertEq(before, HookOutputStream::objects);
+    }
+
+    #! while a call runs, no other one is accepted
+    oneCallTest() {
+        hash<string, code> calls = {
+            "startObject": sub (JsonStreamWriter w) { w.startObject(); },
+            "endObject": sub (JsonStreamWriter w) { w.endObject(); },
+            "startArray": sub (JsonStreamWriter w) { w.startArray(); },
+            "endArray": sub (JsonStreamWriter w) { w.endArray(); },
+            "key": sub (JsonStreamWriter w) { w.key("k"); },
+            "stringValue": sub (JsonStreamWriter w) { w.stringValue("s"); },
+            "numberValue(int)": sub (JsonStreamWriter w) { w.numberValue(1); },
+            "numberValue(float)": sub (JsonStreamWriter w) { w.numberValue(1.5); },
+            "boolValue": sub (JsonStreamWriter w) { w.boolValue(True); },
+            "nullValue": sub (JsonStreamWriter w) { w.nullValue(); },
+            "value": sub (JsonStreamWriter w) { w.value((1, 2)); },
+            "flush": sub (JsonStreamWriter w) { w.flush(); },
+        };
+        *JsonStreamWriter writer;
+        list<string> errors = ();
+        code attempt = sub () {
+            foreach hash<auto> i in (calls.pairIterator()) {
+                try {
+                    i.value(writer);
+                    errors += i.key + ": no exception";
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "JSON-STREAM-WRITER-ERROR" || ex.desc !~ /another call of this JsonStreamWriter/) {
+                        errors += i.key + ": " + ex.err + ": " + ex.desc;
+                    }
+                }
+            }
+        };
+
+        # the stream calls its writer
+        HookOutputStream::reset();
+        writer = new JsonStreamWriter(new HookOutputStream(attempt));
+        writer.value({"a": 1});
+        assertEq((), errors);
+        assertEq("{\"a\":1}", HookOutputStream::text);
+
+        # another thread calls the writer
+        HookOutputStream::reset();
+        Counter done();
+        writer = new JsonStreamWriter(new HookOutputStream(sub () {
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                attempt();
+            }();
+            done.waitForZero();
+        }));
+        writer.value({"a": (1,)});
+        assertEq((), errors);
+        assertEq("{\"a\":[1]}", HookOutputStream::text);
+    }
+
+    #! an error ends the call: the writer can be used again
+    afterErrorTest() {
+        HookOutputStream::reset();
+        int count = 0;
+        JsonStreamWriter writer(new HookOutputStream(sub () {
+            if (++count == 2) {
+                throw "TEST-ERROR", "x";
+            }
+        }));
+        writer.startArray();
+        assertThrows("TEST-ERROR", \writer.numberValue(), 1);
+        writer.numberValue(2);
+        assertThrows("JSON-STREAM-WRITER-ERROR", "endObject\\(\\) called without", \writer.endObject());
+        writer.endArray();
+        assertEq("[1,2]", HookOutputStream::text);
+
+        # data nested too deeply for the stack
+        auto deep = 1;
+        for (int i = 0; i < 200000; ++i) {
+            deep = (deep,);
+        }
+        HookOutputStream::reset();
+        JsonStreamWriter other(new HookOutputStream());
+        assertThrows("STACK-LIMIT-EXCEEDED", \other.value(), (deep,));
+        other.value(1);
+        assertRegex("1$", HookOutputStream::text);
+
+        # a cancelled call
+        Counter started(1);
+        Counter never(1);
+        Counter done(1);
+        string err;
+        int tid = background sub () {
+            on_exit done.dec();
+            bool wait = True;
+            JsonStreamWriter w(new HookOutputStream(sub () {
+                if (wait) {
+                    wait = False;
+                    started.dec();
+                    never.waitForZero();
+                }
+            }));
+            try {
+                w.startArray();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            HookOutputStream::reset();
+            w.numberValue(3);
+        }();
+        started.waitForZero();
+        cancel_thread(tid);
+        done.waitForZero();
+        never.dec();
+        assertEq("THREAD-CANCELLED", err);
+        assertEq("3", HookOutputStream::text);
+    }
+
+    copyTest() {
+        JsonStreamWriter writer(new StringOutputStream());
+        assertThrows("COPY-ERROR", "JsonStreamWriter", sub () { JsonStreamWriter other = writer.copy(); });
     }
 }

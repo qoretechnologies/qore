@@ -138,6 +138,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
 
     constructor() : Test("RestSchemaRecordDeclaredTypesTest", "1.0", \ARGV) {
         addTestCase("comparisons with a declared type", \comparisonTest());
+        addTestCase("a declared type with limits", \limitsTest());
         addTestCase("logical operators and fields compared with fields", \expressionTest());
         addTestCase("not in", \notInTest());
         addTestCase("a list with an element without a value", \missingElementTest());
@@ -243,6 +244,21 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         assertEq(1, t.updateRecords({"name": "new"}, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_LT,
             (RestSchemaRecordDeclaredTypesTest::field("created"), Noon))));
         assertEq(("PATCH /api/items/a",), (map $1, client.requests, $1.equalPartial("PATCH ")));
+    }
+
+    #! the text of a field is read as a number also if the type of the field limits the numbers
+    limitsTest() {
+        hash<string, AbstractDataField> old = record_type;
+        on_exit record_type = old;
+        QoreSoftIntOrNothingDataType type({"number.max": 1000});
+        record_type.count = new QoreDataField("count", "a number", type);
+        foreach list<auto> row in (Rows) {
+            if (row[0] != "count") {
+                continue;
+            }
+            assertEq(row[3], search(Good, RestSchemaRecordDeclaredTypesTest::exp(row[1],
+                (RestSchemaRecordDeclaredTypesTest::field(row[0]),) + row[2])), sprintf("%s %y", row[1], row[2]));
+        }
     }
 
     expressionTest() {
@@ -622,8 +638,9 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         list<auto> records = (numbers, base + {"id": "e", "name": "e", "created": NOTHING, "changed": NOTHING});
         foreach list<auto> args in ((created, NOTHING), (created, NULL), (NOTHING, created)) {
             hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, args);
-            string found = search(records, cond);
-            assertEq(found, del(records, cond), sprintf("%y", cond));
+            assertRegex("^ae?$", search(records, cond), sprintf("%y", cond));
+            # a delete also takes nothing and NULL as the same: the record without a value stays
+            assertEq("a", del(records, cond), sprintf("%y: delete", cond));
         }
         assertEq("a", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, (created, NOTHING))));
         assertEq("e", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_EQ, (created, NOTHING))));
@@ -766,7 +783,9 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         foreach auto value in ((NOTHING, NULL)) {
             hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE,
                 (created, value));
-            assertEq(search(records, cond), del(records, cond), sprintf("%y", cond));
+            assertRegex("^a?d$", search(records, cond), sprintf("%y", cond));
+            # a delete also takes nothing and NULL as the same: the record without a value stays
+            assertEq("d", del(records, cond), sprintf("%y: delete", cond));
         }
         assertEq("d", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, (created, NULL))));
         assertEq("a", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_EQ, (created, NULL))));

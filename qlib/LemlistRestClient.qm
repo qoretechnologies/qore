@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module LemlistRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Lemlist REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -84,6 +84,11 @@ printf("Campaigns: %Y\n", result.body);
     @endcode
 
     @section lemlistrestclientrelnotes Release Notes
+
+    @subsection lemlistrestclientv1_2 LemlistRestClient v1.2
+    - a \c lemlist connection returns the data provider for Lemlist, unless it has an API description
+    - the clients add \c version=v2 only to the requests that the API documents it for: reads of the team, of the
+      activities, of the list of campaigns and of leads; it was added to every request
 
     @subsection lemlistrestclientv1_1 LemlistRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -133,6 +138,29 @@ public class LemlistRestClientBase {
         return path + (path =~ /\?/ ? "&" : "?") + "version=v2";
     }
 
+    #! Returns the request path with \c version=v2 appended if the request is one that the API has this argument for
+    /** The API documentation has the argument for reads of the team, of the activities, of the list of campaigns and
+        of leads, whose answers have another form without it, and for no other request
+
+        @param method the HTTP method of the request
+        @param path the path of the request, with or without the path of the client's URL
+
+        @return the path, with \c version=v2 if the request needs it
+
+        @since LemlistRestClient 1.2
+    */
+    static string getVersionedPath(string method, string path) {
+        if (method.upr() != "GET") {
+            return path;
+        }
+        string resource = regex_subst(path, "/*([?#].*)?$", "");
+        # the leads of a campaign are listed without the argument
+        return resource =~ /(^|\/)(team|activities|campaigns|leads|leads\/[^\/]+)$/
+            && resource !~ /(^|\/)campaigns\/[^\/]+\/leads$/
+            ? LemlistRestClientBase::addVersion(path)
+            : path;
+    }
+
     #! returns options for @ref LemlistRestClient::LemlistRestClient::constructor()
     static hash<auto> getOptions(hash<auto> opts) {
         # the options have values of different types, so the hash must not take the narrow type of the
@@ -170,7 +198,8 @@ public class LemlistRestClientBase {
     - Username = empty string
     - Password = API key
 
-    All requests require the \c version=v2 query parameter.
+    The client adds the \c version=v2 query parameter to the requests that the API documents it for; see
+    @ref LemlistRestClient::LemlistRestClientBase::getVersionedPath() "getVersionedPath()".
 
     @par API Information:
     - Base URL: https://api.lemlist.com/api
@@ -199,7 +228,7 @@ LemlistRestClient lemlist({"apikey": "your-api-key"});
         setAssumedEncoding("UTF-8");
     }
 
-    #! Makes a REST request, automatically appending ?version=v2 to the path if not already present
+    #! Makes a REST request; \c version=v2 is appended to the path if the API documents it for the request
     /** @param m the HTTP method to use
         @param path the URI path to use
         @param body the request body to send (if any)
@@ -211,7 +240,8 @@ LemlistRestClient lemlist({"apikey": "your-api-key"});
     */
     hash<auto> doRequest(string m, string path, auto body, *reference<hash<auto>> info, softbool decode_errors = True,
             *hash<auto> hdr) {
-        return RestClient::doRequest(m, LemlistRestClientBase::addVersion(path), body, \info, decode_errors, hdr);
+        return RestClient::doRequest(m, LemlistRestClientBase::getVersionedPath(m, path), body, \info, decode_errors,
+            hdr);
     }
 }
 
@@ -352,6 +382,30 @@ public class LemlistRestConnection inherits RestClient::RestConnection {
         return "Lemlist";
     }
 
+    #! returns a data provider object for this connection
+    /** @param constructor_options any additional constructor options for the data provider
+
+        @return a \c LemlistDataProvider object for this connection; a connection with an API description
+        (options \c swagger, \c openapi3, or \c validator) returns the data provider for this description instead
+    */
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        if (opts.validator || opts.swagger || opts.openapi3) {
+            # the data provider for the API description of the connection
+            return RestConnection::getDataProvider(constructor_options);
+        }
+        # to avoid circular dependencies, this object loads the LemlistDataProvider module and creates the data
+        # provider object dynamically
+        load_module("LemlistDataProvider");
+        return create_object("LemlistDataProvider::LemlistDataProvider", getAsync());
+    }
+
+    #! Sets child data provider capabilities
+    private setChildCapabilities() {
+        children_can_support_apis = True;
+        children_can_support_records = True;
+        children_can_support_observers = True;
+    }
+
     #! Returns connection options with apikey translated to username/password for HTTP Basic Auth
     /** This ensures the polling ping mechanism gets proper Basic Auth credentials.
     */
@@ -396,9 +450,9 @@ public class LemlistRestClientIo inherits RestClientIo::RestClientIo, LemlistRes
             : RestClientIo(LemlistRestClientBase::getOptions(opts), shared_mgr) {
     }
 
-    #! Appends \c version=v2 to the resolved target if not already present
+    #! Appends \c version=v2 to the resolved target if the API documents it for the request
     private string prepareRequestPath(string method, string path) {
-        return LemlistRestClientBase::addVersion(path);
+        return LemlistRestClientBase::getVersionedPath(method, path);
     }
 }
 } # namespace LemlistRestClient

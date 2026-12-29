@@ -281,7 +281,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     int getBaseTypeCode() {
         *int rv;
         foreach AbstractDataProviderType type in (types) {
-            foreach hash<auto> i in (type.getDirectTypeHash().pairIterator()) {
+            foreach hash<auto> i in (type.getValueTypeCodes().pairIterator()) {
                 int code = i.key.toInt();
                 if (code == NT_NOTHING || code == NT_NULL) {
                     continue;
@@ -304,6 +304,17 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         hash<string, bool> rv;
         foreach AbstractDataProviderType type in (types) {
             rv += type.getDirectTypeHash();
+        }
+        return rv;
+    }
+
+    #! Returns the codes of the types of the values that the alternatives have; keys are type codes
+    /** @since DataProvider 3.66
+    */
+    *hash<string, bool> getValueTypeCodes() {
+        hash<string, bool> rv;
+        foreach AbstractDataProviderType type in (types) {
+            rv += type.getValueTypeCodes();
         }
         return rv;
     }
@@ -710,12 +721,12 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         integer is also a number
     */
     private static bool acceptsKind(AbstractDataProviderType type, auto value) {
-        *hash<string, bool> direct = type.getDirectTypeHash();
-        if (!direct || direct{NT_ALL}) {
+        *hash<string, bool> codes = type.getValueTypeCodes();
+        if (!codes || codes{NT_ALL}) {
             return True;
         }
         int tc = value.typeCode();
-        return direct{tc} || (tc == NT_INT && (direct{NT_FLOAT} || direct{NT_NUMBER}));
+        return codes{tc} || (tc == NT_INT && (codes{NT_FLOAT} || codes{NT_NUMBER}));
     }
 
     #! Returns a "soft" type equivalent to the current type

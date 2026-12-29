@@ -120,6 +120,31 @@ public class McpConnection inherits ConnectionProvider::HttpBasedConnection {
         return "mcp";
     }
 
+    #! returns @ref True as this connection returns a data provider with the @ref getDataProvider() method
+    bool hasDataProvider() {
+        return True;
+    }
+
+    #! returns a data provider object for this connection
+    /** No request is made: the client is initialized with the server when the first request needs it
+
+        @param constructor_options any additional constructor options for the data provider
+
+        @return a \c McpClientDataProvider object for this connection
+    */
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # to avoid circular dependencies, this object loads the McpClientDataProvider module and creates the data
+        # provider object dynamically
+        load_module("McpClientDataProvider");
+        return create_object("McpClientDataProvider::McpClientDataProvider", getAsync(False));
+    }
+
+    #! Sets child data provider capabilities
+    private setChildCapabilities() {
+        children_can_support_apis = True;
+        children_can_support_observers = True;
+    }
+
     #! returns a @ref McpClient object
     /** @param connect if \c True, then the connection is returned already initialized
         @param rtopts this connection type does not accept any runtime options, so this parameter is ignored
@@ -137,17 +162,17 @@ public class McpConnection inherits ConnectionProvider::HttpBasedConnection {
 
         hash<auto> client_opts = real_opts - "url";
         client_opts.url = http_url;
+        # also for a client that is initialized later
+        hash<McpClientInfo> client_info = <McpClientInfo>{
+            "name": opts.client_name ?? McpClientName,
+            "version": opts.client_version ?? McpClientVersion,
+        };
+        client_opts.client_info = client_info;
 
         McpClient client(http_url, client_opts);
 
         if (connect) {
-            string client_name = opts.client_name ?? McpClientName;
-            string client_version = opts.client_version ?? McpClientVersion;
-
-            client.initialize(<McpClientInfo>{
-                "name": client_name,
-                "version": client_version,
-            });
+            client.initialize(client_info);
         }
 
         return client;

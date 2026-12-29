@@ -1,0 +1,209 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The code locations in an error that code receives in a trusted build (SandboxManager::createTrustedBuildCall()) while
+# a sandbox that is not the build's governs it: in a governed call and while a QoreSandboxCapture is applied, as a
+# native bridge does.  They are those of the Program whose sandbox it is, whoever calls the build
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class AppliedCaptureReceiverLocationsTest
+
+class AppliedCaptureReceiverLocationsTest inherits QUnit::Test {
+    public {
+        #! the code of the Programs that raise the error, each with a label of its own, and call the build
+        const Source = "%modern
+sub fail() {
+    throw 'TEST-ERROR', 'raised by the Program';
+}
+code sub get_failer() {
+    return sub () { fail(); };
+}
+int sub start() {
+    return background fail();
+}
+auto sub run(code c) {
+    return c();
+}
+code sub make_closure(code c) {
+    return auto sub () { return c(); };
+}
+auto sub in_thread(code c) {
+    Queue q();
+    background sub () { q.push(c()); }();
+    return q.get(60s);
+}
+";
+
+        const Routes = ("caught", "result queue", "exec()", "thread event");
+        const Ways = ("the host", "a call", "a closure", "a thread");
+    }
+
+    private {
+        #! the Program whose sandbox governs the receiver, and the caller of the build
+        hash<string, Program> pgms = {};
+        int key_seq = 0;
+        #! a capture of the sandbox of the governed Program
+        int handle;
+    }
+
+    constructor() : QUnit::Test("locations for a receiver in a trusted build", "1.0", \ARGV) {
+        foreach string name in ("governed", "caller") {
+            Program p(PO_NEW_STYLE);
+            p.parse(Source, name + "-code");
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            p.setSandboxManager(sm);
+            pgms{name} = p;
+        }
+        # host code, created before the calls: a closure that is created in a call is made for the caller
+        code make = Capturer sub () { return new Capturer(); };
+        # an object of the host's class that the Program had made: only the object tells whose sandbox governs its
+        # methods, as no code of the Program runs then
+        Capturer obj = pgms.governed.callFunction("run", make);
+        handle = obj.capture();
+        on_exit {
+            sb_capture_free(handle);
+        }
+
+        addTestCase("the locations in an error in a governed call in a build", \governedCallTest());
+        addTestCase("the locations in an error in a capture that is applied in a build", \captureTest());
+        set_return_value(main());
+    }
+
+    #! returns the error of the given Program's code as the running code receives it
+    private static *hash<auto> receive(string route, Program raiser, code failer, string key) {
+        switch (route) {
+            case "caught":
+                try {
+                    failer();
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex;
+                }
+                break;
+            case "result queue": {
+                EventNotifier n();
+                Queue<hash<SocketPollResultInfo>> q();
+                AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": new FailingOp(failer),
+                    "key": key, "owner": key, "resultQueue": q});
+                return q.get(60s).ex;
+            }
+            case "exec()": {
+                EventNotifier n();
+                return AsyncIoController::exec(<SocketPollOperationInfo>{"sock": n, "spop": new FailingOp(failer),
+                    "key": key, "owner": key}).ex;
+            }
+            case "thread event": {
+                Queue q();
+                raiser.subscribeThreadEvents(q, <ProgramThreadEventOptions>{"events": PTE_FINISHED});
+                int tid = raiser.callFunction("start");
+                while (True) {
+                    hash<auto> e = q.get(60s);
+                    # not the end of a thread that the Program started before
+                    if (e.event == "FINISHED" && e.tid == tid) {
+                        return e.error;
+                    }
+                }
+            }
+        }
+        throw "UNKNOWN-ROUTE", route;
+    }
+
+    #! calls the code the given way
+    private auto call(string way, code c) {
+        switch (way) {
+            case "the host":
+                return c();
+            case "a call":
+                return pgms.caller.callFunction("run", c);
+            case "a closure": {
+                code closure = pgms.caller.callFunction("make_closure", c);
+                return closure();
+            }
+            case "a thread":
+                return pgms.caller.callFunction("in_thread", c);
+        }
+        throw "UNKNOWN-WAY", way;
+    }
+
+    governedCallTest() {
+        checkAll(*hash<auto> sub (code c) { return SandboxManager::callGoverned(c, pgms.governed); });
+    }
+
+    captureTest() {
+        checkAll(*hash<auto> sub (code c) { return sb_capture_applied_call(handle, c); });
+    }
+
+    #! @param govern calls the code that it gets governed by the sandbox of the governed Program
+    private checkAll(code govern) {
+        foreach string name in (keys pgms) {
+            foreach string route in (Routes) {
+                foreach string way in (Ways) {
+                    checkLocations(govern, name, route, way);
+                }
+            }
+        }
+    }
+
+    #! checks the locations in an error that code of the named Program raised
+    private checkLocations(code govern, string name, string route, string way) {
+        string label = sprintf("error of %s, %s, called by %s", name, route, way);
+        Program raiser = pgms{name};
+        code failer = raiser.callFunction("get_failer");
+        string key = sprintf("locations-%d", ++key_seq);
+        # made before the call, as above
+        code get = *hash<auto> sub () {
+            return AppliedCaptureReceiverLocationsTest::receive(route, raiser, failer, key);
+        };
+        code governed = *hash<auto> sub () { return govern(get); };
+        code build = SandboxManager::createTrustedBuildCall(governed);
+        *hash<auto> ex = call(way, *hash<auto> sub () { return call_function(build); });
+        assertEq("TEST-ERROR", ex.err, label + ": the error");
+        string file = name == "governed" ? "governed-code" : "<builtin>";
+        assertEq(file, ex.file, label + ": the location of the error");
+        list<string> files = map $1.file, ex.callstack;
+        assertEq((), (select files, $1 != "<builtin>" && $1 != "governed-code"), label + ": the other locations");
+    }
+}
+
+#! an object of the host with a method that captures the sandbox of the running code
+class Capturer {
+    int capture() {
+        return sb_capture();
+    }
+}
+
+#! an operation with a step that calls code that raises an error
+class FailingOp inherits AbstractPollOperation<auto> {
+    private {
+        code failer;
+    }
+
+    constructor(code failer) {
+        self.failer = failer;
+    }
+
+    string getGoal() {
+        return "fail";
+    }
+
+    string getState() {
+        return "failing";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        failer();
+    }
+}

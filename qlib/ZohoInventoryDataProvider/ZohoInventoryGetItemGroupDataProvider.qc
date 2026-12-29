@@ -100,7 +100,7 @@ public class ZohoInventoryGetItemGroupDataProvider inherits ZohoInventoryDataPro
         string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
         string id = getPathId("group_id", req.group_id ?? request_options.group_id ?? group_id, "get");
         hash<auto> response = doGet(sprintf("/itemgroups/%s", id), NOTHING, org_id);
-        return response.item_group;
+        return getAnsweredItemGroup(response);
     }
 
     #! Returns static provider info

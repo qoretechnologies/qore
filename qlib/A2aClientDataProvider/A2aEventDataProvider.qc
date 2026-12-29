@@ -299,4 +299,55 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         a2a.removeCallback("onTaskMessageUpdate");
     }
 }
+
+#! The data provider of the triggers for A2A task events
+/** An agent sends the events of a task only to a client that streams or resubscribes to this task, and nothing does it
+    with the client of a trigger, so a trigger would wait forever.  It raises an exception when it is started instead.
+
+    Code that makes streaming calls with its own client gets their events with @ref A2aEventDataProvider
+
+    @since A2aClientDataProvider 1.4
+*/
+public class A2aTaskTriggerDataProvider inherits A2aEventDataProvider {
+    public {
+        #! Provider info
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "task-triggers",
+            "desc": "Triggers for events of A2A tasks; they cannot receive events yet",
+            "type": "A2aTaskTriggerDataProvider",
+            "supports_observable": True,
+            "supports_connections": True,
+            "connection_event": EVENT_A2A_CONNECTED,
+            "disconnection_event": EVENT_A2A_DISCONNECTED,
+        };
+    }
+
+    #! Creates the object with the given A2A client
+    constructor(A2aClient a2a) : A2aEventDataProvider(a2a) {
+    }
+
+    #! Returns the data provider name
+    string getName() {
+        return ProviderInfo.name;
+    }
+
+    #! Returns the data provider description
+    *string getDesc() {
+        return ProviderInfo.desc;
+    }
+
+    #! Raises an exception, as the trigger cannot receive events
+    /** @throw A2A-TRIGGER-ERROR this trigger cannot receive events yet
+    */
+    observersReady() {
+        throw "A2A-TRIGGER-ERROR", "this trigger cannot receive events yet: an A2A agent sends the events of a task "
+            "only to the client that sent the message, and no action receives them; the action \"Get task\" returns "
+            "the status of a task";
+    }
+
+    #! Returns data provider static info
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+}
 }

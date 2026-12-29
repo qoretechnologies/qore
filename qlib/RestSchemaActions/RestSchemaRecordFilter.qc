@@ -105,7 +105,40 @@ public hashdecl RestSchemaRecordFilterSplit {
     update or a delete is still refused for a number in a field for a date, but text is compared as it is.  A field
     for a date inside a calculation or a function is not checked if the comparison has no field for a date, a number
     or a boolean value as an operand, and neither is a field that is declared as a date or another type, such as text.
-    A filter that the API evaluates exactly follows the rules of the service.
+    In a search, a filter that the API evaluates exactly follows the rules of the service.
+
+    @section restschemarecordfilter_write Updates and Deletes
+
+    Before anything is written, each record that was found is compared once more with the whole condition, also with the
+    part that the API evaluated, by the rules in @ref DataProvider::DataProviderCondition "DataProviderCondition".
+    Nothing is changed if one of the records or a value of the condition cannot be compared.  If a request fails later,
+    while the records are being changed, there is no rollback; see @ref restschematable_write.
+    - A record without a value in a field does not fit a comparison of the field with a value, except \c != with a
+      value.  It also fits the negation of a comparison with \c not, except the negation of \c in.  On which side of
+      the comparison the field is makes no difference
+    - A search with the same condition can find more records than the update or the delete takes, as it can take a
+      missing value as 0, as @ref False or as empty text.  It can also find a record without a value in the field for
+      \c == with one of these values, for a comparison that 0 fits, such as <tt>&lt; 10</tt>, and for \c != with
+      @ref null in a condition built in %Qore.  The update or the delete does not change such a record.  A record that
+      the search does not find is not changed either, such as one without a value in the field for \c != with \c 0
+    - A comparison of a field with another field or with a calculation is unknown for a record without a value in one of
+      them, so that neither it nor its negation with \c not fits.  This is also so in a part of \c or; only operators
+      and functions that are meant for a missing value, such as \c coalesce, \c is_blank and \c has-value, have a
+      result
+    - A value must have the type of its field.  A field that has an object or a list cannot be compared with a single
+      value; if the option of an API takes one value of an object, such as the title of a milestone, the table declares
+      it in @ref RestSchemaActions::RestSchemaRecordFilterInfo::record_field "record_field", and it is compared if the
+      comparison is the whole condition or is joined with \c and
+    - A word that has a meaning of its own for the API, such as \c "all" for a state, is refused with its field,
+      whatever the operator is and wherever the comparison is in the condition
+    - A boolean field used as a condition is evaluated as described above
+
+    An update or a delete whose condition is only the identity of a record is sent without a search.  If a search option
+    is given too, the record is read and compared with the option; an option that cannot be compared with the record is
+    refused, unless it leaves no record out, such as a sort order.  The record must have the identity that was asked
+    for, or nothing is written; see @ref restschemaactions_records_identity.
+
+    @since RestSchemaActions 1.12 the records are compared once more before an update or a delete
 */
 public class RestSchemaRecordFilter {
     public {
@@ -264,7 +297,7 @@ public class RestSchemaRecordFilter {
 
         @param cond the predicate
     */
-    private list<auto> getConjuncts(hash<DataProviderExpression> cond) {
+    list<auto> getConjuncts(hash<DataProviderExpression> cond) {
         if (cond.exp != DP_OP_AND) {
             return (cond,);
         }
@@ -662,12 +695,17 @@ public class RestSchemaRecordFilter {
     #! Splits a plain search hash, which carries no operators and is therefore all client-side
     private static hash<RestSchemaRecordFilterSplit> plainHashSplit(hash<RestSchemaRecordFilterSplit> rv,
             hash<auto> where_cond) {
+        rv.client = RestSchemaRecordFilter::getHashExpression(where_cond);
+        return rv;
+    }
+
+    #! Returns a plain search hash, which carries no operators, as an expression
+    static hash<DataProviderExpression> getHashExpression(hash<auto> where_cond) {
         list<hash<DataProviderExpression>> args = map <DataProviderExpression>{
             "exp": DP_SEARCH_OP_EQ,
             "args": (<DataProviderFieldReference>{"field": $1.key}, $1.value),
         }, where_cond.pairIterator();
-        rv.client = args.size() == 1 ? args[0] : <DataProviderExpression>{"exp": DP_OP_AND, "args": args};
-        return rv;
+        return args.size() == 1 ? args[0] : <DataProviderExpression>{"exp": DP_OP_AND, "args": args};
     }
 
     #! Returns the expression metadata the table publishes, annotated with what the API evaluates

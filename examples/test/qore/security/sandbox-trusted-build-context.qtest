@@ -1,0 +1,358 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The context that is recorded for what a trusted build (SandboxManager::createTrustedBuildCall()) or the initialization
+# of a library module makes holds only the Programs of the build or the initialization, whatever code called it; without
+# a build it holds those of the calling code.
+#
+# Each thing is made and used by host code, so that only its own record tells for whom it was made.  The rows of the
+# host and of a plain call, and ownerCheckTest(), are controls: there is no frame to hide, or the walk of the managers,
+# which they use, hides it already
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/sandbox-trusted-build-context"
+%requires QUnit
+%requires Util
+%requires RecordedContext
+%requires ../../TestInterpreter.qm
+%include sandbox-trusted-build-context/Caller.qc
+
+%exec-class TrustedBuildContextTest
+
+class TrustedBuildContextTest inherits QUnit::Test {
+    public {
+        #! a host Program with a restriction of its own, for which contexts are recorded also without a sandbox
+        const RestrictedSource = "%modern
+class Maker {
+    private:internal {
+        static code trusted_build = SandboxManager::createTrustedBuildCall(\\Maker::makeIntern());
+        static code nested_build = SandboxManager::createTrustedBuildCall(\\Maker::make());
+        static code calling_build = SandboxManager::createTrustedBuildCall(auto sub (code c) { return c(); });
+    }
+    static object make(string how) {
+        switch (how) {
+            case 'build':
+                return call_function(trusted_build);
+            case 'build in a build':
+                return call_function(nested_build, 'build');
+            case 'policy barrier in a build':
+                return call_function(nested_build, 'policy barrier');
+            case 'policy barrier':
+                return SandboxManager::callWithSystemPolicy(\\Maker::makeIntern());
+        }
+        return Maker::makeIntern();
+    }
+    private:internal static object makeIntern() {
+        return new Queue();
+    }
+    static auto callInBuild(code c) {
+        return call_function(calling_build, c);
+    }
+}
+object sub make(string how) {
+    return Maker::make(how);
+}
+auto sub call_in_build(code c) {
+    return Maker::callInBuild(c);
+}";
+    }
+
+    private {
+        Host host();
+    }
+
+    constructor() : QUnit::Test("recorded contexts of trusted builds", "1.0", \ARGV) {
+        addTestCase("a service that a trusted build makes", \serviceTest());
+        addTestCase("a service of the same isolation domain", \domainTest());
+        addTestCase("a build in a build", \nestedTest());
+        addTestCase("a build and a policy barrier", \policyBarrierTest());
+        addTestCase("an owner check in a build in a build and with a policy barrier", \ownerCheckTest());
+        addTestCase("an object of a restricted host Program", \restrictedHostTest());
+        addTestCase("a build of a Program with a sandbox", \governedBuildTest());
+        addTestCase("a governed call in a build", \governedCallTest());
+        addTestCase("an object that a builtin method creates in a build", \builtinCreationTest());
+        addTestCase("the call context of module code that a build calls", \callContextTest());
+        addTestCase("a method of a thing in a build", \methodTest());
+        addTestCase("a scoped value that is released in a build", \lateReleaseTest());
+        addTestCase("the initialization of a module", \moduleInitTest());
+        set_return_value(main());
+    }
+
+    private static hash<auto> all(bool v) {
+        return map {$1: v}, Caller::Uses;
+    }
+
+    #! what the requests of the caller reach of what is made the given way
+    private hash<auto> getReached(Caller caller, string way, string how, *string domain) {
+        return getReached(caller, hash<Things> sub () {
+            return caller.call(way, hash<Things> sub () { return host.make(how, domain); });
+        });
+    }
+
+    private hash<auto> getReached(Caller caller, code make) {
+        hash<Things> things = make();
+        on_exit {
+            Host::stop(things);
+        }
+        return caller.reachesAll(things);
+    }
+
+    serviceTest() {
+        Caller caller();
+        foreach string way in (Caller::Ways) {
+            assertEq(all(False), getReached(caller, way, "build"), way + ", in a build");
+            assertEq(all(way != "host"), getReached(caller, way, "directly"), way + ", without a build");
+        }
+    }
+
+    domainTest() {
+        Caller caller("tenant");
+        foreach string way in (Caller::Ways) {
+            assertEq(all(False), getReached(caller, way, "build", "tenant"), way + ", in a build");
+            assertEq(all(way != "host"), getReached(caller, way, "directly", "tenant"), way + ", without a build");
+        }
+    }
+
+    nestedTest() {
+        Caller caller();
+        foreach string way in (Caller::Ways) {
+            assertEq(all(False), getReached(caller, way, "build in a build"), way);
+            # the outer build calls code of the caller, which has the host make the service
+            foreach string how in ("build", "directly") {
+                assertEq(all(how == "directly" && way != "host"), getReached(caller, hash<Things> sub () {
+                    return Host::callInBuild(hash<Things> sub () {
+                        return caller.call(way, hash<Things> sub () { return host.make(how); });
+                    });
+                }), sprintf("%s, called by a build, %s", way, how));
+            }
+        }
+    }
+
+    policyBarrierTest() {
+        Caller caller();
+        foreach string way in (Caller::Ways) {
+            assertEq(all(False), getReached(caller, way, "policy barrier in a build"), way + ", barrier in a build");
+            assertEq(all(False), getReached(caller, way, "build in a policy barrier"), way + ", build in a barrier");
+            # a policy barrier hides only the policy
+            assertEq(all(way != "host"), getReached(caller, way, "policy barrier"), way + ", without a build");
+        }
+    }
+
+    #! a check in a build runs for the host, whatever else is around it
+    ownerCheckTest() {
+        Caller caller("tenant");
+        foreach string way in (Caller::Ways) {
+            Checked obj = caller.call(way, Checked sub () { return new Checked(); });
+            foreach string how in ("build in a build", "policy barrier in a build", "build in a policy barrier") {
+                assertEq("ok", caller.check(way, obj, how), way + ", " + how);
+            }
+            foreach string how in ("policy barrier", "directly") {
+                assertEq(way == "host" ? "ok" : "SANDBOX-OBJECT-ACCESS-ERROR", caller.check(way, obj, how),
+                    way + ", " + how);
+            }
+        }
+    }
+
+    #! what a build makes for the host can be registered for the whole process
+    restrictedHostTest() {
+        Program restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        restricted.parse(RestrictedSource, "restricted host");
+        Caller caller("tenant");
+        foreach string way in (Caller::Ways) {
+            foreach string how in ("build", "build in a build", "policy barrier in a build") {
+                object obj = caller.call(way, object sub () { return restricted.callFunction("make", how); });
+                assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(obj), way + ", " + how);
+            }
+            object obj = caller.call(way, object sub () {
+                return restricted.callFunction("make", "policy barrier");
+            });
+            assertEq(way == "host", SandboxManager::isProcessWideRegistrationAllowedFor(obj),
+                way + ", without a build");
+            obj = restricted.callFunction("call_in_build", object sub () {
+                return caller.call(way, object sub () { return restricted.callFunction("make", "directly"); });
+            });
+            assertEq(way == "host", SandboxManager::isProcessWideRegistrationAllowedFor(obj),
+                way + ", by the caller's code in a build");
+        }
+    }
+
+    #! the sandbox of the Program that created the capability governs the build, so its Program is recorded
+    governedBuildTest() {
+        Caller caller();
+        Caller creator();
+        foreach string way in (Caller::Ways) {
+            code make = hash<Things> sub () {
+                return caller.call(way, hash<Things> sub () { return creator.callInOwnBuild(Host::maker); });
+            };
+            assertEq(all(True), getReached(creator, make), way + ", the creator of the build");
+            assertEq(all(False), getReached(caller, make), way + ", the caller of the build");
+        }
+    }
+
+    #! the sandbox of the governed Program governs the call as a continued operation: no frame in the build names it
+    governedCallTest() {
+        Caller caller();
+        Caller governed();
+        code use = hash<Things> sub () { return governed.callGoverned(Host::maker); };
+        foreach string way in (Caller::Ways) {
+            code make = hash<Things> sub () {
+                return caller.call(way, hash<Things> sub () { return Host::callInBuild(use); });
+            };
+            assertEq(all(True), getReached(governed, make), way + ", the governed Program");
+            assertEq(all(False), getReached(caller, make), way + ", the caller of the build");
+        }
+    }
+
+    #! the object is made for the code that calls the method, not for that which made the object of the method
+    builtinCreationTest() {
+        Caller caller();
+        Caller creator();
+        Caller owner();
+        foreach string way in (Caller::Ways) {
+            foreach bool in_build in (True, False) {
+                code reached = bool sub (Caller requester) {
+                    Promise promise = owner.call("plain", Host::promise_maker);
+                    code get = Future sub () { return promise.getFuture(); };
+                    Future future = caller.call(way, Future sub () {
+                        return in_build ? creator.callInOwnBuild(get) : get();
+                    });
+                    return requester.appliesIn(bool sub (code c) { return Host::useFuture(future, c); });
+                };
+                string label = way + (in_build ? ", in a build" : ", without a build");
+                assertEq(in_build, reached(creator), label + ", the creator of the build");
+                assertEq(!in_build && way != "host", reached(caller), label + ", the caller");
+                assertEq(False, reached(owner), label + ", the owner of the promise");
+            }
+        }
+    }
+
+    #! work runs in the call context of module code that the host's code called in the task that the caller submitted
+    callContextTest() {
+        Caller caller();
+        code get = CallContext sub () { return Host::getContext(); };
+        code build = SandboxManager::createTrustedBuildCall(get);
+        foreach hash<auto> h in ({"label": "in a build", "get": auto sub () { return call_function(build); }},
+                {"label": "without a build", "get": get}) {
+            CallContext ctx = caller.call("task", h.get);
+            assertEq("done", Host::runIn(ctx, string sub () { return "done"; }), h.label);
+        }
+    }
+
+    #! what a method of a thing makes is made for the code that the thing was made for, unless a build makes it
+    methodTest() {
+        Caller caller();
+        Caller owner();
+        hash<Things> first = owner.call("plain", Host::maker);
+        on_exit {
+            Host::stop(first);
+        }
+        foreach string way in (Caller::Ways) {
+            foreach string method in ("make", "makeInBuild") {
+                # created before the call: a closure that is created in the call is made for the caller, whose frame it
+                # would then have in the build
+                code use = hash<Things> sub () { return call_object_method(first.object, method); };
+                code make = hash<Things> sub () {
+                    return caller.call(way, hash<Things> sub () { return Host::callInBuild(use); });
+                };
+                string label = way + ", " + method;
+                assertEq(all(True), getReached(owner, make), label + ", the owner of the object");
+                assertEq(all(False), getReached(caller, make), label + ", the caller of the build");
+            }
+        }
+    }
+
+    #! a scoped value that has ended is released at the next use of one in the thread, which can be in a build
+    /** What the destructor of the value makes there is made for the code that made the value, and what the build makes
+        after that for the host
+    */
+    lateReleaseTest() {
+        foreach string way in (Caller::Ways) {
+            foreach bool in_build in (True, False) {
+                string label = way + (in_build ? ", in a build" : ", without a build");
+                bool caller_reached = !in_build && way != "host";
+                assertEq(all(True), getReachedAfterRelease(way, in_build, True, True),
+                    label + ", by the destructor, the owner of the value");
+                # a plain call has no provenance frame, so only the innermost sandboxed Program is recorded: the owner's
+                assertEq(all(caller_reached && way != "plain"), getReachedAfterRelease(way, in_build, True, False),
+                    label + ", by the destructor, the caller");
+                assertEq(all(False), getReachedAfterRelease(way, in_build, False, True),
+                    label + ", after it, the owner of the value");
+                assertEq(all(caller_reached), getReachedAfterRelease(way, in_build, False, False),
+                    label + ", after it, the caller");
+            }
+        }
+    }
+
+    #! what the requests of the owner of the value or of the caller reach of what its destructor made, or the host after
+    private hash<auto> getReachedAfterRelease(string way, bool in_build, bool by_destructor, bool for_owner) {
+        Caller caller();
+        Caller owner();
+        Queue made();
+        on_exit {
+            while (!made.empty()) {
+                Host::stop(made.get());
+            }
+        }
+        # made before the call, so that the value is only the owner's
+        owner.prepare(sub () { made.push(Host::makeThings()); });
+        hash<Things> after = caller.call(way, hash<Things> sub () {
+            owner.leave();
+            return Host::releaseAndMake(in_build, made);
+        });
+        on_exit {
+            Host::stop(after);
+        }
+        # released once, where the host made the service: Host::releaseAndMakeIntern() checks that
+        assertEq(1, made.size(), way + ", values released");
+        hash<Things> left = made.get();
+        on_exit {
+            Host::stop(left);
+        }
+        return (for_owner ? owner : caller).reachesAll(by_destructor ? left : after);
+    }
+
+    #! returns a command prefix that kills the command after it when it still runs after \a secs seconds
+    /** As in qore/operators/weak-hash-access-during-release.qtest; without a command for it, the prefix is empty, and
+        the test runner ends a process that hangs
+    */
+    private static string killAfter(int secs) {
+        string cmd = trim(backquote("command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true"));
+        if (cmd.val()) {
+            return sprintf("%s -s KILL %d ", cmd, secs);
+        }
+        cmd = trim(backquote("command -v perl 2>/dev/null || true"));
+        if (cmd.val()) {
+            return sprintf("%s -e 'my $s = shift; my $p = fork; exit 127 if !defined $p; if (!$p) { exec @ARGV; "
+                "exit 127; } $SIG{ALRM} = sub { kill 9, $p; }; alarm $s; waitpid $p, 0; "
+                "exit($? & 127 ? 128 + ($? & 127) : $? >> 8);' %d ", cmd, secs);
+        }
+        return "";
+    }
+
+    #! in child processes, as a module is initialized once
+    moduleInitTest() {
+        string dir = normalize_dir(get_script_dir());
+        string fixtures = dir + "/sandbox-trusted-build-context";
+        string module_path = (fixtures, normalize_dir(dir + "/../../../../qlib")).join(PathSep);
+        if (*string env_path = ENV.QORE_MODULE_DIR) {
+            module_path += PathSep + env_path;
+        }
+        string kill_after = TrustedBuildContextTest::killAfter(120);
+        foreach string way in (Caller::Ways) {
+            foreach string how in ("module", "module in a module") {
+                # a module that is not library code is governed by the sandbox of the loading code, whose closures are
+                # recorded then (a plain call has none)
+                bool reached = how != "module" && way != "host" && way != "plain";
+                string expected = (map $1 + (reached ? ": reached" : ": not reached"), Caller::Uses).join(", ");
+                string out = backquote(sprintf("{ QORE_MODULE_DIR='%s' %s'%s' %s '%s/module-init.q' '%s' '%s' "
+                    "|| echo \"status $?\"; } 2>&1", module_path, kill_after, TestInterpreter::qore_interpreter(),
+                    TestInterpreter::quoted_child_interpreter_options(), fixtures, way, how));
+                assertEq(expected, trim(out), way + ", " + how);
+            }
+        }
+    }
+}

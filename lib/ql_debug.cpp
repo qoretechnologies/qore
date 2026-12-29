@@ -59851,8 +59851,8 @@ static QoreValue f_dbg_ws_frame_state_stats(const QoreListNode* params, RuntimeC
     later)
 */
 static QoreValue f_dbg_ws_message_cost(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    int64 count = HARD_QORE_VALUE_INT(params, 0);
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+    int64 count = HARD_QORE_VALUE_INT(params, 0);
     if (count < 1) {
         xsink->raiseException("DEBUG-ERROR", "the count must be positive; got " QLLD, count);
         return QoreValue();
@@ -60703,6 +60703,34 @@ static QoreValue f_dbg_fs_swap_on_open(const QoreListNode* params, RuntimeConfig
     dbg_fs_swap_skip = get_param_value(params, 2).getAsBigInt();
     dbg_fs_swap_armed.store(true, std::memory_order_release);
     return QoreValue();
+}
+
+//! how dbg_fs_procfs_mode() changes the answer to the question if a file is on procfs
+static std::atomic<int> dbg_fs_procfs_mode{0};
+
+int qore_dbg_procfs_answer(int answer, bool by_name) {
+    switch (dbg_fs_procfs_mode.load(std::memory_order_acquire)) {
+        case 1:
+            return by_name ? 0 : answer;
+        case 2:
+            return -EPERM;
+    }
+    return answer;
+}
+
+//! Debug-only: changes the answer to the question if a file is on procfs, and returns the previous mode (qore#9106)
+/** - 0: the real answer
+    - 1: the check of a name before the object is opened or pinned finds that it is not, as if the file system at the
+      path had changed after it
+    - 2: the system refuses to tell (EPERM)
+*/
+static QoreValue f_dbg_fs_procfs_mode(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 mode = get_param_value(params, 0).getAsBigInt();
+    if (mode < 0 || mode > 2) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_fs_procfs_mode(): invalid mode " QLLD, mode);
+        return QoreValue();
+    }
+    return (int64)dbg_fs_procfs_mode.exchange((int)mode, std::memory_order_acq_rel);
 }
 
 //! the paths pinned with dbg_pin_path(), by their IDs (qore#8548); protected by dbg_pins_lock; an operation holds a
@@ -70050,6 +70078,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");
+    qns.addBuiltinVariant("dbg_fs_procfs_mode", f_dbg_fs_procfs_mode, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode");
     qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 5,
         stringTypeInfo, QORE_PARAM_NO_ARG, "path", listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "mode", boolTypeInfo,
         QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags", boolTypeInfo, QoreValue(false),

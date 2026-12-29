@@ -37,7 +37,7 @@
 %modern
 
 module A2aClient {
-    version = "1.8";
+    version = "1.9";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,21 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_9 A2aClient v1.9
+    - connections return the A2A data provider, so that the actions of the A2A application can be used with them
+    - added the \c detect_version option: the first call reads the agent card and uses the protocol version of the
+      agent; clients of connections that have not read the card do so, and use version 0.3 for an agent whose card is
+      not there or cannot be read
+    - the protocol version of an agent whose card has more than one interface is the one of the interface with the
+      address of the client
+    - messages to agents that use protocol version 0.3 have the \c kind of the message and of its parts, and the
+      context ID in the message; they had neither
+    - the task that an agent with protocol version 1.0 answers in \c "task" is returned
+    - the calls for the push notification configurations of a task work with every agent of protocol version 0.3: the
+      task ID is sent as the protocol has it when a configuration is set, and the results have the same keys if the
+      agent answers with \c taskId, a list, or \c null
+    - the answer to a message always has its \c kind: \c "task" or \c "message"
 
     @subsection A2aClient_1_8 A2aClient v1.8
     - sandboxed code registers callbacks only with a client that its sandbox created

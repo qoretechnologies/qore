@@ -26,6 +26,28 @@
 public namespace ElasticSearchDataProvider {
 #! ElasticSearch REST connection
 public class ElasticSearchRestConnection inherits RestClient::RestConnection {
+    public {
+        #! Connection entry info
+        /** The options are those of @ref RestClient::RestConnection "RestConnection"
+        */
+        const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ElasticSearchDataProvider",
+            "ElasticSearchRestConnection", "en", <ConnectionSchemeInfo>{
+            "display_name": "ElasticSearch REST connection",
+            "short_desc": "A connection to an ElasticSearch server",
+            "desc": "A connection to an ElasticSearch server",
+            "cls": Class::forName("ElasticSearchRestConnection"),
+            "schemes": {
+                "esrest": True,
+                "esrests": True,
+            },
+            "base_scheme_map": {
+                "https": "esrests",
+                "http": "esrest",
+            },
+            "options": RestConnection::ConnectionScheme.options,
+        });
+    }
+
     #! creates the ElasticSearchRestConnection object
     /** @param name the name of the connection
         @param description connection description
@@ -70,10 +92,22 @@ public class ElasticSearchRestConnection inherits RestClient::RestConnection {
     #! returns a data provider object for this connection
     /** @param constructor_options any additional constructor options for the data provider
 
-        @return a data provider object for this connection; the data provider is @ref ElasticSearchDataProvider
+        @return a data provider object for this connection; the data provider is @ref ElasticSearchDataProvider; a
+        connection with an API description (options \c swagger, \c openapi3, or \c validator) returns the data provider
+        for this description instead
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        if (opts.validator || opts.swagger || opts.openapi3) {
+            # the data provider for the API description of the connection
+            return RestConnection::getDataProvider(constructor_options);
+        }
         return new ElasticSearchDataProvider({"restclient": getAsync()});
+    }
+
+    #! Sets child data provider capabilities
+    private setChildCapabilities() {
+        children_can_support_apis = True;
+        children_can_support_records = True;
     }
 
     #! returns a @ref RestClient::RestClient "RestClient" object
@@ -84,6 +118,11 @@ public class ElasticSearchRestConnection inherits RestClient::RestConnection {
     */
     private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
         return new RestClient(getClientCreationOptions(), !connect);
+    }
+
+    #! Returns the connection scheme info
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return ConnectionScheme;
     }
 }
 }

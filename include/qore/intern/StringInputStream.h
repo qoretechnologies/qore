@@ -52,24 +52,24 @@ public:
 
     DLLLOCAL int64 read(void *ptr, int64 limit, ExceptionSink *xsink) override {
         assert(limit > 0);
-        size_t count = src->size() - offset;
-        if (count == 0) {
+        // the offset is read once, so that it is never higher than the size
+        const size_t start = offset;
+        if (start >= src->size()) {
             return 0;
         }
-        if (count > static_cast<size_t>(limit)) {
-            count = limit;
-        }
-        memcpy(ptr, src->getBuffer() + offset, count);
-        offset += count;
+        size_t count = QORE_MIN(src->size() - start, static_cast<size_t>(limit));
+        memcpy(ptr, src->getBuffer() + start, count);
+        offset = start + count;
         return count;
     }
 
     DLLLOCAL int64 peek(ExceptionSink* xsink) override {
-        if ((src->size() - offset) == 0) { // No more data.
+        const size_t start = offset;
+        if (start >= src->size()) { // No more data.
             return -1;
         }
         // the byte is returned as an unsigned value, so that 0xff is not taken for the end of the stream
-        return static_cast<unsigned char>(src->getBuffer()[offset]);
+        return static_cast<unsigned char>(src->getBuffer()[start]);
     }
 
     DLLLOCAL const QoreEncoding* getEncoding() const {

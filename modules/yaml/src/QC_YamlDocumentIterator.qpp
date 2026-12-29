@@ -132,7 +132,9 @@ while (iter.next()) {
     processDocument(iter.getValue());
 }
     @endcode
-    @note An instance maintains stream position and must be used by one thread at a time.
+    @note An instance maintains stream position and must be used by one call at a time: a call that is made while
+    another one runs, in another thread or by the stream's own methods, raises \c YAML-IN-USE-ERROR. If the stream is
+    deleted explicitly, the next call that reads raises \c OBJECT-ALREADY-DELETED.
     If it is shared, callers must synchronize the complete sequence of operations.
 */
 qclass YamlDocumentIterator [arg=QoreYamlDocumentIterator* iter; ns=Qore::YAML; internal_members=*InputStream stream,auto reader];
@@ -195,7 +197,7 @@ YamlDocumentIterator::constructor(Qore::InputStream[InputStream] stream, *hash<Y
     }
     const QoreEncoding* encoding = QEM.findCreate(enc.c_str());
     // the stream internal member holds the reference to the stream, where the garbage collector can follow it (a
-    // stream referencing the iterator is a cycle); the private data only points to the stream
+    // stream referencing the iterator is a cycle)
     if (self->setMemberValue("stream", QC_YAMLDOCUMENTITERATOR, obj_stream->refSelf(), xsink)) {
         return;
     }
@@ -219,7 +221,8 @@ YamlDocumentIterator::copy() {
     @throw YAML-LIMIT-ERROR a limit in the @ref YamlDocumentIteratorOptions was exceeded
 */
 bool YamlDocumentIterator::next() {
-    return iter->next(xsink);
+    QoreInUseHelper call(iter->mark, "YAML-IN-USE-ERROR", "YamlDocumentIterator", xsink);
+    return call ? iter->next(xsink) : false;
 }
 
 //! Returns the current document value
@@ -228,7 +231,8 @@ bool YamlDocumentIterator::next() {
     @throw ITERATOR-ERROR if the iterator is not valid
 */
 auto YamlDocumentIterator::getValue() [flags=RET_VALUE_ONLY] {
-    return iter->getValue(xsink);
+    QoreInUseHelper call(iter->mark, "YAML-IN-USE-ERROR", "YamlDocumentIterator", xsink);
+    return call ? iter->getValue(xsink) : QoreValue();
 }
 
 //! Returns True if the iterator is positioned on a valid document
@@ -252,5 +256,8 @@ int YamlDocumentIterator::getDocumentNumber() [flags=CONSTANT] {
     @throw ITERATOR-ERROR if the iterator cannot be reset (stream-based)
 */
 nothing YamlDocumentIterator::reset() {
-    iter->reset(xsink);
+    QoreInUseHelper call(iter->mark, "YAML-IN-USE-ERROR", "YamlDocumentIterator", xsink);
+    if (call) {
+        iter->reset(xsink);
+    }
 }

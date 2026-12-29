@@ -48,6 +48,8 @@ class StringTypeCheckTest inherits QUnit::Test {
         addTestCase("strings", \stringTest());
         addTestCase("other values", \otherTest());
         addTestCase("no value and NULL", \noValueTest());
+        addTestCase("scalar acceptance", \scalarTest());
+        addTestCase("integer conversion in nested scopes", \integerScopeTest());
         addTestCase("options", \optionTest());
         addTestCase("constraints", \constraintTest());
         addTestCase("a type with a conversion of its own", \ownConversionTest());
@@ -89,6 +91,7 @@ class StringTypeCheckTest inherits QUnit::Test {
             {
                 FlexibleTypeHandlingHelper fth();
                 assertEq("42", t.acceptsValue(42), name + ": int: flexible");
+                assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (c'x',), name + ": char: flexible");
                 assertEq("0.1234567890123", t.acceptsValue(0.1234567890123), name + ": float: flexible");
                 assertEq("3.25", t.acceptsValue(3.25n), name + ": number: flexible");
                 assertEq("true", t.acceptsValue(True), name + ": bool: flexible");
@@ -126,6 +129,41 @@ class StringTypeCheckTest inherits QUnit::Test {
                 }
             }
         }
+    }
+
+    #! The specialized checks must follow the acceptance map of the wrapped type.
+    private scalarTest() {
+        foreach string name in ("string", "softstring", "*string", "*softstring") {
+            AbstractDataProviderType t = AbstractDataProviderTypeMap{name};
+            hash<string, bool> accepted = t.getAcceptTypeHash(True);
+            foreach auto v in (-42, True, 2.5, 3.25n, c'x', 1970-01-01Z) {
+                string label = name + ": " + v.type();
+                if (accepted{v.type()}) {
+                    assertEq(string(v), t.acceptsValue(v), label);
+                } else {
+                    assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (v,), label);
+                }
+            }
+        }
+    }
+
+    #! Only normal handling applies the output encoding to an integer.
+    private integerScopeTest() {
+        QoreSoftStringDataType t({"string.encoding": "iso-8859-1"});
+        assertEq("ISO-8859-1", t.acceptsValue(-42).encoding());
+        {
+            FlexibleTypeHandlingHelper outer();
+            string expected = SuperSoftStringDataType::getStringValue(-42);
+            assertEq(expected.encoding(), t.acceptsValue(-42).encoding());
+            {
+                FlexibleTypeHandlingHelper inner();
+                assertEq("-42", t.acceptsValue(-42));
+                assertEq(expected.encoding(), t.acceptsValue(-42).encoding());
+            }
+            assertEq(expected.encoding(), t.acceptsValue(-42).encoding());
+        }
+        assertEq("-42", t.acceptsValue(-42));
+        assertEq("ISO-8859-1", t.acceptsValue(-42).encoding());
     }
 
     #! the encoding option applies to strings and to converted values

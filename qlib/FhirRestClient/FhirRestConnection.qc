@@ -111,6 +111,23 @@ public class FhirRestConnection inherits RestClient::RestConnection {
         return "fhir";
     }
 
+    #! Returns a data provider object for this connection
+    /** @param constructor_options any additional constructor options for the data provider
+
+        @return a \c FhirRestDataProvider object for this connection; a connection with an API description
+        (options \c swagger, \c openapi3, or \c validator) returns the data provider for this description instead
+    */
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        if (opts.validator || opts.swagger || opts.openapi3) {
+            # the data provider for the API description of the connection
+            return RestConnection::getDataProvider(constructor_options);
+        }
+        # to avoid circular dependencies, this object loads the FhirRestDataProvider module and creates the data
+        # provider object dynamically
+        load_module("FhirRestDataProvider");
+        return create_object("FhirRestDataProvider::FhirRestDataProvider", getAsync());
+    }
+
     #! Returns connection options
     /** @param rtopts optional runtime option overrides
         @return normalized FHIR REST client options for a concrete connection instance

@@ -365,11 +365,12 @@ class RaggedBulkWritesTest inherits QUnit::Test {
     }
 
     bulkUpsertTest() {
-        # a list of records with different fields is aligned (qore#7980)
+        # a list of records with different fields is grouped by field set so omitted fields are not padded with
+        # NOTHING / NULL (qore#10403)
         RaggedWriteProvider prov();
         assertEq((UpsertResultInserted, UpsertResultInserted, UpsertResultInserted),
             prov.upsertRecordsBulk(MissingLast));
-        assertEq(({"line_no": 1, "amount": 765.0}, {"line_no": 2, "amount": 35.0}, {"line_no": 3, "amount": NOTHING}),
+        assertEq(({"line_no": 1, "amount": 765.0}, {"line_no": 2, "amount": 35.0}, {"line_no": 3}),
             prov.upserted);
         # a value that is not a hash is refused before any record is written
         prov = new RaggedWriteProvider();

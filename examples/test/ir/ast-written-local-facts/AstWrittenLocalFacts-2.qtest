@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a generated program in a child process that sets its own --exec-mode, or
+# an executable made by qcc, or reads the code that qcc generates
+# test-platform: macos - the JIT and AOT code generation of hash member reads after code of the AST interpreter
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%include AstWrittenLocalFacts.qc
+
+%exec-class AstWrittenLocalFactsPart2
+
+#! runs part 2 of 3 of the cases of AstWrittenLocalFactsBase
+/** The output in jit and tiered, and in jit at the first call with and without debugging
+*/
+class AstWrittenLocalFactsPart2 inherits AstWrittenLocalFactsBase {
+    constructor() : AstWrittenLocalFactsBase("hash reads after assignments in code of the AST interpreter, part 2", 2) {
+    }
+}

@@ -40,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.13";
+    version = "1.15";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -302,7 +302,8 @@ list: (2 elements)
       for the format of this string; this is applied to all fields of type \c "number" unless the field has a
       \c "number_format" value that overrides this global setting
     - \c "timezone": an optional string or integer (giving seconds east of UTC) giving the time zone definition for
-      output data (ex: \c "Europe/Prague"), if not set defaults to the current TimeZone (see @ref Qore::TimeZone::get())
+      output data (ex: \c "Europe/Prague"); if not set, dates keep their own time zone; a duration (a relative date) is
+      not changed
 
     @note
     - if the \c "input" option is given, then only those defined fields can be referenced as input fields in the
@@ -310,6 +311,30 @@ list: (2 elements)
     - if the \c "output" option is given, then only those defined fields can be referenced as output fields,
       additionally the types given in the output definition cannot be overridden in the @ref mapperkeys "mapper hash";
       all possible output fields should be defined here if this option is used
+
+    @section mapper_date_fields Date Fields and Time Zones
+
+    Output fields of the types \c "date", \c "*date", \c "softdate" and \c "*softdate" take dates, text and numbers:
+    - text is parsed with \c "date_format" in the zone of \c "input_timezone"; text that is not a date, also empty text,
+      raises \c TYPE-VALUE-ERROR; with \c "empty_strings_to_nothing", empty text gives no value in a field that is not
+      mandatory
+    - a number gives the seconds since 1970-01-01 UTC, also with a fraction
+    - with \c "timezone", the date is given in that zone.  It is still the same point in time, so a database driver that
+      calculates from the point in time stores the same value.  The \c odbc driver writes the local time of the date:
+      a column without a time zone gets the local time in the zone of the option, and a \c DATE or \c TIME column the day
+      or the time there.  The \c sqlite3 driver stores the date as text with the offset of the zone
+    - a duration (a relative date value, such as for an \c INTERVAL column) has no time zone and is not changed; text
+      that describes a duration, such as \c "P1D", is not a date and raises \c TYPE-VALUE-ERROR
+
+    @par Example:
+    @code{.py}
+Mapper m({"created": {"name": "created"}}, {
+    "timezone": "Asia/Tokyo",
+    "output": {"created": {"type": "*date"}},
+});
+# 2026-07-01 21:00:00 +09:00
+date d = m.mapData({"created": 2026-07-01T12:00:00Z}).created;
+    @endcode
 
     @section mapper_runtime_handling Mapper Runtime Options
 
@@ -350,6 +375,15 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
     runtime options duplicate existing functionality and are confusing and error-prone to use.
 */
 /** @page mapperrelnotes Release Notes
+
+    @section mapperv1_15 Mapper v1.15
+    - the \c "timezone" and \c "input_timezone" options can be text or a number of seconds, as documented, and so can
+      \c date.output_timezone and \c date.input_timezone in \c "global_type_options"; only a
+      @ref Qore::TimeZone "TimeZone" object worked, and \c TYPE-OPTION-ERROR was raised otherwise
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - output fields of the types \c "*date", \c "softdate" and \c "*softdate" use the time zone and format options as
+      those of type \c "date" do; the options were ignored for them (see @ref porting_3_0)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
 
     @section mapperv1_13 Mapper v1.13
     - a mapping that gives the input field with the name of the output field in the \c "name" key, or as a string, is
@@ -1217,6 +1251,12 @@ Mapper mapv(DataMap);
         } else {
             type = type.getOrNothingType();
         }
+        # other names of date types, such as "*date", take the same options as "date"
+        if (type.getBaseTypeCode() == NT_DATE) {
+            return type.isOrNothingType()
+                ? new QoreSoftDateOrNothingDataType(field_options)
+                : new QoreSoftDateDataType(field_options);
+        }
         return AbstractDataProviderType::get(type, field_options);
     }
 
@@ -1500,8 +1540,8 @@ Mapper mapv(DataMap);
         global_transform_opts += opts.global_type_options;
 
         if (opts) {
-            checkTimezoneOption("input_timezone");
-            checkTimezoneOption("output_timezone");
+            checkTimezoneOption("date.input_timezone");
+            checkTimezoneOption("date.output_timezone");
         }
 
         # set this before setting the output provider

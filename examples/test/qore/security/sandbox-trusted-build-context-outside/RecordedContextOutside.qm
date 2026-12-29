@@ -1,0 +1,19 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Fixture of sandbox-trusted-build-context.qtest: a module that is loaded by its path from outside of
+# the module path, so it is not library code; its initialization has a service made
+
+%modern
+%requires RecordedContext
+
+module RecordedContextOutside {
+    version = "1.0";
+    desc = "recorded context test fixture";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        RecordedContext::Host::makeForModule();
+    };
+}

@@ -97,11 +97,9 @@ public class ZohoInvoiceGetRecurringExpenseDataProvider inherits ZohoInvoiceData
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.recurring_expense_id ?? request_options.recurring_expense_id ?? recurring_expense_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "recurring_expense_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("recurring_expense_id",
+            req.recurring_expense_id ?? request_options.recurring_expense_id ?? recurring_expense_id, "get");
         hash<auto> response = doGet(sprintf("/recurringexpenses/%s", id), NOTHING, org_id);
         return response.recurring_expense;
     }

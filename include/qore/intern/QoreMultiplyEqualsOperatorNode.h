@@ -47,9 +47,9 @@ DLLLOCAL int qore_date_multiply_equals(LValueHelper& v, const QoreValue& rhs, Ex
 class QoreMultiplyEqualsOperatorNode : public QoreBinaryLValueOperatorNode {
 OP_COMMON
 protected:
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
     //! how the operator treats an lvalue type at parse time
     enum class lvalue_e {
@@ -114,7 +114,7 @@ public:
             : QoreBinaryLValueOperatorNode(loc, left, right) {
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const override {
         return copyBackgroundExplicit<QoreMultiplyEqualsOperatorNode>(xsink);
     }
 

@@ -182,6 +182,76 @@ std::string qore_aot_named_call_arg_prefix(const FunctionCallBase* call, bool wi
     return rv;
 }
 
+std::string qore_aot_list_call_arg_eval_map_prefix(const QoreValue& val) {
+    if (val.getType() != NT_LIST) {
+        return std::string();
+    }
+    const QoreListNode* list = val.get<const QoreListNode>();
+    const qore_list_private* lp = list ? qore_list_private::get(list) : nullptr;
+    if (!lp || !lp->hasCallArgEvalMap()) {
+        return std::string();
+    }
+    std::string rv;
+    rv = QORE_AOT_NAMED_CALL_DELIM;
+    rv += "argmap:";
+    rv += std::to_string(lp->getCallArgEvalResultSize());
+    rv += ":";
+    const std::vector<size_t>& pos_map = *lp->getCallArgEvalMap();
+    for (size_t i = 0, e = pos_map.size(); i < e; ++i) {
+        if (i) {
+            rv += ",";
+        }
+        rv += std::to_string(pos_map[i]);
+    }
+    rv += QORE_AOT_NAMED_CALL_DELIM;
+    return rv;
+}
+
+int qore_aot_apply_list_call_arg_eval_map(QoreValue& arg_val, QoreAOTNamedCallArgs& named, std::string& error) {
+    if (!named.has_map && !named.has_names) {
+        return 0;
+    }
+    if (!named.has_map) {
+        error = "unexpected runtime argnames on serialized list argument";
+        return -1;
+    }
+    for (size_t pos : named.source_to_param) {
+        if (pos >= named.result_size) {
+            error = "invalid CallArgEvalMap parameter index on serialized list argument";
+            return -1;
+        }
+    }
+    if (arg_val.getType() == NT_PARSE_LIST) {
+        QoreParseListNode* pln = arg_val.get<QoreParseListNode>();
+        if (pln->size() != named.source_to_param.size()) {
+            error = "CallArgEvalMap size mismatch on serialized QoreParseListNode";
+            return -1;
+        }
+        QoreListNode* list = qore_list_private::newList(true);
+        qore_list_private* lp = qore_list_private::get(*list);
+        lp->reserve(pln->size());
+        for (size_t i = 0, e = pln->size(); i < e; ++i) {
+            lp->pushIntern(pln->swap(i, QoreValue()));
+        }
+        lp->setCallArgEvalMap(std::move(named.source_to_param), named.result_size);
+        pln->deref();
+        arg_val = list;
+        return 0;
+    }
+    if (arg_val.getType() == NT_LIST) {
+        QoreListNode* list = arg_val.get<QoreListNode>();
+        if (list->size() != named.source_to_param.size()) {
+            error = "CallArgEvalMap size mismatch on serialized QoreListNode";
+            return -1;
+        }
+        qore_list_private::setNeedsEval(*list);
+        qore_list_private::get(*list)->setCallArgEvalMap(std::move(named.source_to_param), named.result_size);
+        return 0;
+    }
+    error = "expected a list argument for serialized CallArgEvalMap";
+    return -1;
+}
+
 // parses a decimal number in [start, end); returns -1 if invalid
 static int qore_aot_parse_size(const std::string& s, size_t start, size_t end, size_t& rv) {
     if (start >= end || end > s.size()) {
@@ -3165,7 +3235,9 @@ static bool write_expr_complex_buffer_new(AOTExprWriteCtx& ctx) {
     if (auto* ncb = dynamic_cast<const NewComplexBufferNode*>(node)) {
         if (ncb->typeInfo) {
             ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::COMPLEX_BUFFER_NEW));
-            ctx.writer.writeStringRef(qore_get_aot_serializable_type_path(ncb->typeInfo).c_str());
+            std::string type_ref = qore_aot_list_call_arg_eval_map_prefix(ncb->args)
+                + qore_get_aot_serializable_type_path(ncb->typeInfo);
+            ctx.writer.writeStringRef(type_ref.c_str());
             ctx.writer.writeU8(static_cast<uint8_t>(ncb->initKind));
             if (ncb->args.hasNode()) {
                 ctx.writer.writeU8(1);
@@ -3180,9 +3252,15 @@ static bool write_expr_complex_buffer_new(AOTExprWriteCtx& ctx) {
 }
 
 static QoreValue read_expr_complex_buffer_new(AOTExprReadCtx& ctx) {
-    const char* type_path = ctx.reader.readStringRef(ctx.ptr);
-    if (!type_path || !*type_path) {
+    const char* raw_type_path = ctx.reader.readStringRef(ctx.ptr);
+    if (!raw_type_path || !*raw_type_path) {
         ctx.error = "a complex buffer constructor has no type";
+        return QoreValue();
+    }
+    std::string type_path(raw_type_path);
+    QoreAOTNamedCallArgs named;
+    if (qore_aot_parse_named_call_arg_prefix(type_path, named) || type_path.empty()) {
+        ctx.error = "invalid named-argument prefix on complex buffer constructor";
         return QoreValue();
     }
     QoreComplexBufferInitKind init_kind = static_cast<QoreComplexBufferInitKind>(
@@ -3201,9 +3279,14 @@ static QoreValue read_expr_complex_buffer_new(AOTExprReadCtx& ctx) {
             return QoreValue();
         }
     }
+    if (qore_aot_apply_list_call_arg_eval_map(arg_val, named, ctx.error)) {
+        arg_val.discard(nullptr);
+        return QoreValue();
+    }
     std::string type_error;
     QoreAOTTypeResolver type_resolver(ctx.pgm);
-    const QoreTypeInfo* ti = type_resolver.resolveForSignature(type_path, type_error, qore_aot_get_type_param_owner());
+    const QoreTypeInfo* ti = type_resolver.resolveForSignature(type_path.c_str(), type_error,
+        qore_aot_get_type_param_owner());
     if (!ti) {
         arg_val.discard(nullptr);
         ctx.error = std::string("cannot resolve the type '") + type_path + "' of a complex buffer constructor";

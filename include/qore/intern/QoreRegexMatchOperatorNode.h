@@ -38,9 +38,9 @@ OP_COMMON
 protected:
     SimpleRefHolder<QoreRegex> regex;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override {
         return parseInitIntern(op_str.c_str(), val, parse_context);
     }
 
@@ -51,7 +51,7 @@ public:
             : QoreSingleExpressionOperatorNode<>(loc, exp), regex(r) {
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return boolTypeInfo;
     }
 
@@ -59,7 +59,7 @@ public:
         return const_cast<QoreRegex*>(*regex);
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         ValueHolder n_exp(copy_value_and_resolve_lvar_refs(exp, xsink), xsink);
         if (*xsink)
             return nullptr;

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.65";
+    version = "3.66";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -952,18 +952,29 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     @subsection dataprovider_bulk_empty_records Bulk Blocks of Records With No Fields or With Different Fields
 
     The bulk APIs give and take the same records as the per-record APIs:
-    - <b>Records with different fields are aligned</b>: a hash-of-lists block built from records that do not all
-      have the same fields has a column for each field of any of its records, with one value for each record; a field
-      that a record does not have is @ref nothing in its row.  This applies to the blocks of
+    - <b>Records with different fields are aligned for creates and reads</b>: a hash-of-lists block built from records
+      that do not all have the same fields has a column for each field of any of its records, with one value for each
+      record; a field that a record does not have is @ref nothing in its row.  This applies to the blocks of
       @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface", to lists of records given to
       @ref DataProvider::AbstractDataProvider::createRecordsBulk() "createRecordsBulk()",
-      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
-      @ref DataProvider::AbstractDataProvider::createRecordsShape() "createRecordsShape()",
-      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" and
-      @ref DataProvider::AbstractDataProviderBulkOperation::queueData() "AbstractDataProviderBulkOperation::queueData()",
+      @ref DataProvider::AbstractDataProvider::createRecordsShape() "createRecordsShape()" and
+      @ref DataProvider::DefaultBulkInserter "DefaultBulkInserter",
       to lists of records submitted to a pipeline and to the results of bulk creates; see
       @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "AbstractDataProcessor::alignedRecordsToHashList()".
       A value that is not a hash is refused.
+    - <b>Records with different fields are grouped for bulk upserts</b>: lists of records given to
+      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" (with
+      @ref DataProvider::DataProviderShape::RowRecords "RowRecords") and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter" are split into neighbouring groups of records with
+      the same set of fields, in order, and each group is upserted with only its own fields; a field omitted from a
+      record is never padded with @ref nothing (which would overwrite stored data with SQL \c NULL), while an explicit
+      @ref nothing or @ref null value is still written as \c NULL.  For database providers, the transaction covers one
+      block of records, not the blocks of a whole stream.  Columnar blocks
+      (@ref DataProvider::DataProviderShape::HashOfLists "HashOfLists",
+      @ref DataProvider::DataProviderShape::BufferColumns "BufferColumns", and
+      @ref DataProvider::DataProviderShape::DataFrameBlock "DataFrameBlock") already have a fixed column schema and
+      are upserted as given.
     - <b>No record is lost</b>: a hash of lists with no columns cannot give the number of its records, so a bulk
       read block whose records all have no fields is a @ref DataProvider::DataProviderShape::RowRecords "RowRecords"
       list of empty hashes, such as <tt>({}, {})</tt>
@@ -2432,6 +2443,40 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_66 DataProvider v3.66
+    - behaviour change: the expression operator \c "like" compares the whole text, as in SQL: \c "%" and \c "_" also
+      match a line end, text with a line end after the end of the pattern does not fit it, and \c "*" is an ordinary character
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - the condition of an update or a delete can have the operators that only expressions had: \c "notIn", \c "isNull",
+      \c "isNotNull", \c "like", \c "startsWith", \c "endsWith" and \c "contains"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - a @ref mapperintro "Mapper" converts a value for a type whose option converts it, however the option was set: the
+      string options \c string.encoding and \c string.empty_to_nothing had no effect there if they were set after the
+      type was created, and the integer options \c number.min and \c number.max had none at all
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - the option \c date.output_timezone of a date type applies to every date that is written to the type; a
+      @ref mapperintro "Mapper" and the date columns of \c SqlUtil kept the time zone of the date, so
+      that a \c TableMapper with a time zone for the output did not use it (see @ref porting_3_0); a duration (a
+      relative date) has no time zone and is not changed, where the type made a date in 1970 of it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - the date types keep the fraction of a second of a \c float or \c number value, to the microsecond; it was dropped
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - added @ref DataProvider::AbstractDataProviderType::getValueTypeCodes()
+      "AbstractDataProviderType::getValueTypeCodes()", the types of the values that a type has, also if its options
+      convert them; a search condition on a string field with the option \c string.encoding is no longer refused, and a
+      union with such a type has the right base type
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - a change of the options of a shared type that is refused also restores which values the type takes
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - fixed bulk upserts (@ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" with
+      @ref DataProvider::DataProviderShape::RowRecords "RowRecords", and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter") not to pad omitted fields with @ref nothing / SQL
+      \c NULL when records have different field sets; neighbouring records with the same field set are now grouped in
+      order and each group is upserted with only its own fields (columnar blocks stay as given; see
+      @ref dataprovider_bulk_empty_records)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
 
     @section dataprovider_v3_65 DataProvider v3.65
     - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"

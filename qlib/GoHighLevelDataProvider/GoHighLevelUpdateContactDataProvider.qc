@@ -139,6 +139,13 @@ public class GoHighLevelUpdateContactRequestDataType inherits HashDataType {
                 "short_desc": "Enable do-not-disturb for the contact",
                 "desc": "Enable do-not-disturb for the contact",
             },
+            "customFields": {
+                "type": new SoftListDataType(new GoHighLevelCustomFieldDataType(), True),
+                "display_name": "Custom fields",
+                "short_desc": "Custom field values for the contact",
+                "desc": "Custom field values for the contact; each entry has an `id` "
+                    "(custom field ID) and `field_value`",
+            },
         };
     }
 

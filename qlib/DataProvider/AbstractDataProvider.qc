@@ -3084,9 +3084,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Upserts the given records in the data provider
     /** @param recs a list of hashes representing input records, where the keys are field names and values are field
-        values; the records may have different fields: they are aligned, so that a field that a record does not have
-        is @ref nothing in its row; a record with no fields is upserted as upsertRecord() upserts it, also by a data
-        provider that supports bulk upserts (see @ref dataprovider_bulk_empty_records)
+        values; records with different fields are split into neighbouring groups with the same set of fields in order,
+        so that a field omitted from a record is not written as @ref nothing (which would overwrite stored data); a
+        record with no fields is upserted as upsertRecord() upserts it, also by a data provider that supports bulk
+        upserts (see @ref dataprovider_bulk_empty_records)
         @param upsert_options the upsert options; will be processed by validateUpsertOptions()
 
         @return an array of upsert results corresponding to each record in order; see UpsertResultInserted and related constants
@@ -3106,8 +3107,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                     rec.fullType());
             }
         }
-        # an empty list is no records, not a single record with no value; records with different fields are aligned
-        # as a RowRecords list is on every other path (qore#7980)
+        # an empty list is no records, not a single record with no value; records with different fields are split into
+        # neighbouring groups with the same field set so omitted fields are not written as NULL (qore#10403)
         return upsertRecordsShape(recs, DataProviderShape::RowRecords, upsert_options);
     }
 
@@ -3119,6 +3120,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         for possible values
 
         @throw INVALID-OPERATION the data provider does not support upsert operations
+
+        @note For transactional providers, any per-call transaction covers one block of records from \a stream, not the
+        blocks of the whole stream.
 
         @since DataProvider 3.3
     */
@@ -6339,18 +6343,51 @@ if (provider.supportsRequestObservation()) {
             if (!recs) {
                 return ();
             }
-            # records with no fields have no hash-of-lists form: each is upserted as upsertRecord() upserts it, also
-            # by a provider that supports bulk upserts (qore#7980)
-            if (AbstractDataProcessor::hasOnlyEmptyRecords(recs)) {
-                return map upsertRecordImpl($1, upsert_options), recs;
+            # Split into neighbouring groups of records with the same field set, in order, so omitted fields are
+            # never padded with NOTHING / NULL (qore#10403).  When all records share the same non-empty field set,
+            # this takes the exact same single bulk-upsert path as before.
+            list<auto> groups = AbstractDataProcessor::groupRecordsByFieldSet(recs);
+            if (groups.size() == 1) {
+                if (groups[0].typeCode() == NT_LIST) {
+                    if (groups[0].size() == 1) {
+                        return (upsertRecordImpl({}, upsert_options),);
+                    }
+                    return upsertRecordsGroupsImpl(groups, upsert_options);
+                }
+                return upsertRecordsBulkIntern(groups[0], upsert_options);
             }
-            return upsertRecordsBulkIntern(shapedRecordsToHashOfLists(recs, shape), upsert_options);
+            return upsertRecordsGroupsImpl(groups, upsert_options);
         }
         AbstractDataProcessor::validateShapeRecordCount(recs, shape);
         if (shape != DataProviderShape::HashOfLists && supportsBulkUpsertShape(shape)) {
             return upsertRecordsShapeImpl(recs, shape, upsert_options);
         }
         return upsertRecordsBulkIntern(shapedRecordsToHashOfLists(recs, shape), upsert_options);
+    }
+
+    #! Upserts neighbouring groups of records with the same field set, in order
+    /** Subclasses that manage per-call transactions (such as @ref DbDataProvider::DbTableDataProvider) override this
+        method to execute all groups inside a single transaction so that a failure in a later group rolls back
+        earlier groups.
+
+        @param groups list of groups: each element is either a hash-of-lists block (for non-empty records) or a list
+        of empty hashes (for empty records)
+        @param upsert_options validated upsert options
+
+        @return an array of upsert results corresponding to each record in order
+
+        @since DataProvider 3.64
+    */
+    private *list<string> upsertRecordsGroupsImpl(list<auto> groups, *hash<auto> upsert_options) {
+        list<string> rv = ();
+        foreach auto group in (groups) {
+            if (group.typeCode() == NT_LIST) {
+                rv += map upsertRecordImpl($1, upsert_options), group;
+            } else {
+                rv += upsertRecordsBulkIntern(group, upsert_options);
+            }
+        }
+        return rv;
     }
 
     #! Upserts the given records in hash-of-lists compatibility bulk format

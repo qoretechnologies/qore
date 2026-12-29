@@ -80,7 +80,7 @@ public class A2aMessageSendDataProvider inherits A2aClientDataProviderBase {
     }
 
     *string getDesc() {
-        return "Sends a message to the A2A agent and returns a task";
+        return "Sends a message to the A2A agent and returns its answer: a task or a message";
     }
 
     private *DataProvider::AbstractDataProviderType getRequestTypeImpl() {
@@ -88,7 +88,7 @@ public class A2aMessageSendDataProvider inherits A2aClientDataProviderBase {
     }
 
     private *DataProvider::AbstractDataProviderType getResponseTypeImpl() {
-        return A2aTaskResultDataType;
+        return A2aMessageSendResultDataType;
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
@@ -103,14 +103,14 @@ public class A2aMessageSendDataProvider inherits A2aClientDataProviderBase {
         if (req.messageId) {
             msg.messageId = req.messageId;
         }
+        if (req.contextId) {
+            msg.contextId = req.contextId;
+        }
         if (req.metadata) {
             msg.metadata = req.metadata;
         }
 
         hash<auto> config;
-        if (req.contextId) {
-            config.contextId = req.contextId;
-        }
         if (req.configuration) {
             config.configuration = req.configuration;
         }

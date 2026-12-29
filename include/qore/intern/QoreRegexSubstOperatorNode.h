@@ -39,20 +39,20 @@ protected:
     const QoreTypeInfo* typeInfo;
     SimpleRefHolder<QoreRegexSubst> regex;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
 public:
     DLLLOCAL QoreRegexSubstOperatorNode(const QoreProgramLocation* loc, QoreValue exp, QoreRegexSubst* r)
             : QoreSingleExpressionOperatorNode<LValueOperatorNode>(loc, exp), typeInfo(nullptr), regex(r) {
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return typeInfo;
     }
 
-    DLLLOCAL virtual bool hasEffect() const {
+    DLLLOCAL virtual bool hasEffect() const override {
         return true;
     }
 
@@ -61,7 +61,7 @@ public:
         return const_cast<QoreRegexSubst*>(*regex);
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         // the operand is an lvalue, whose access path is kept (issue #5723)
         ValueHolder n_exp(copy_lvalue_and_resolve_lvar_refs(exp, xsink), xsink);
         if (*xsink)

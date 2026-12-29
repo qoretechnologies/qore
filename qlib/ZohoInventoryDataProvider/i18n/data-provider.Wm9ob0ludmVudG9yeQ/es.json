@@ -503,6 +503,294 @@
           "source": "Notes about the contact",
           "message": "Notas sobre el contacto"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
+          "source": "Contact persons",
+          "message": "Personas de contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
+          "source": "List of contact persons",
+          "message": "Lista de personas de contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.desc": {
+          "source": "List of contact persons. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de personas de contacto. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.display_name": {
+          "source": "Email",
+          "message": "Correo electrónico"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.short_desc": {
+          "source": "Email address",
+          "message": "Dirección de correo electrónico"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.desc": {
+          "source": "Email address of the contact person",
+          "message": "Dirección de correo electrónico de la persona de contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.display_name": {
+          "source": "First name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.short_desc": {
+          "source": "First name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.desc": {
+          "source": "First name of the contact person",
+          "message": "Nombre de la persona de contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.display_name": {
+          "source": "Primary contact",
+          "message": "Contacto principal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.short_desc": {
+          "source": "Mark as the primary contact person",
+          "message": "Marcar como persona de contacto principal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.desc": {
+          "source": "Mark as the primary contact person",
+          "message": "Marcar como persona de contacto principal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.display_name": {
+          "source": "Last name",
+          "message": "Apellido"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.short_desc": {
+          "source": "Last name",
+          "message": "Apellido"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.desc": {
+          "source": "Last name of the contact person",
+          "message": "Apellido de la persona de contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.display_name": {
+          "source": "Mobile",
+          "message": "Móvil"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.short_desc": {
+          "source": "Mobile phone number",
+          "message": "Número de teléfono móvil"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.desc": {
+          "source": "Mobile phone number of the contact person",
+          "message": "Número de teléfono móvil de la persona de contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "Teléfono"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "Número de teléfono"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.desc": {
+          "source": "Phone number of the contact person",
+          "message": "Número de teléfono de la persona de contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.display_name": {
+          "source": "Salutation",
+          "message": "Tratamiento de cortesía"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.short_desc": {
+          "source": "Salutation",
+          "message": "Tratamiento de cortesía"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.desc": {
+          "source": "Salutation",
+          "message": "Tratamiento de cortesía"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.display_name": {
+          "source": "Billing address",
+          "message": "Dirección de facturación"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.short_desc": {
+          "source": "Billing address",
+          "message": "Dirección de facturación"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.desc": {
+          "source": "Billing address. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Dirección de facturación. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "Nombre de la ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "Nombre de la ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "País"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "Nombre del país"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "Nombre del país"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "Calle 2"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "Línea 2 de la dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "Línea 2 de la dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "Código postal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "Código postal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.display_name": {
+          "source": "Shipping address",
+          "message": "Dirección de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.short_desc": {
+          "source": "Shipping address",
+          "message": "Dirección de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.desc": {
+          "source": "Shipping address. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Dirección de envío. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "Nombre de la ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "Nombre de la ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "País"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "Nombre del país"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "Nombre del país"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "Calle 2"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "Línea 2 de la dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "Línea 2 de la dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "Código postal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "Código postal"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Z2V0LWNvbnRhY3Q.display_name": {
           "source": "Get contact",
           "message": "Obtener contacto"
@@ -540,8 +828,8 @@
           "message": "Actualizar un contacto existente"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Zoho Inventory",
-          "message": "Actualizar un contacto existente en Zoho Inventory"
+          "source": "Update an existing contact in Zoho Inventory. An option without a value is not sent, so an update leaves that field as it is. An empty text and an empty list are sent; an empty number is not. The documentation of the API names the contact name as required.",
+          "message": "Actualizar un contacto existente en Zoho Inventory. Una opción sin valor no se envía, por lo que una actualización deja ese campo como está. Un texto vacío y una lista vacía sí se envían; un número sin valor, no. Según la documentación de la API, el nombre de contacto es obligatorio."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -603,6 +891,14 @@
           "source": "Payment terms in days",
           "message": "Términos de pago en días"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.display_name": {
+          "source": "Currency",
+          "message": "Moneda"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.short_desc": {
+          "source": "Currency for the contact",
+          "message": "Moneda del contacto"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.d2Vic2l0ZQ.display_name": {
           "source": "Website",
           "message": "Sitio web"
@@ -618,6 +914,198 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.bm90ZXM.short_desc": {
           "source": "Notes about the contact",
           "message": "Notas sobre el contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.display_name": {
+          "source": "Billing address",
+          "message": "Dirección de facturación"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.short_desc": {
+          "source": "Billing address",
+          "message": "Dirección de facturación"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.desc": {
+          "source": "Billing address. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Dirección de facturación. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "Nombre de la ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "Nombre de la ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "País"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "Nombre del país"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "Nombre del país"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "Calle 2"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "Línea 2 de la dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "Línea 2 de la dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "Código postal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "Código postal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.display_name": {
+          "source": "Shipping address",
+          "message": "Dirección de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.short_desc": {
+          "source": "Shipping address",
+          "message": "Dirección de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.desc": {
+          "source": "Shipping address. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Dirección de envío. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "Dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "A la atención de"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "Nombre de la ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "Nombre de la ciudad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "País"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "Nombre del país"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "Nombre del país"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "Estado o provincia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "Calle 2"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "Línea 2 de la dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "Línea 2 de la dirección"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "Código postal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "Código postal"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.ZGVsZXRlLWNvbnRhY3Q.display_name": {
           "source": "Delete contact",
@@ -759,6 +1247,14 @@
           "source": "Last name of the contact person",
           "message": "Apellido de la persona de contacto"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3QtcGVyc29u.option.c2FsdXRhdGlvbg.display_name": {
+          "source": "Salutation",
+          "message": "Tratamiento de cortesía"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3QtcGVyc29u.option.c2FsdXRhdGlvbg.short_desc": {
+          "source": "Salutation",
+          "message": "Tratamiento de cortesía"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3QtcGVyc29u.option.ZW1haWw.display_name": {
           "source": "Email",
           "message": "Correo electrónico"
@@ -775,6 +1271,14 @@
           "source": "Phone number",
           "message": "Número de teléfono"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3QtcGVyc29u.option.bW9iaWxl.display_name": {
+          "source": "Mobile",
+          "message": "Móvil"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3QtcGVyc29u.option.bW9iaWxl.short_desc": {
+          "source": "Mobile phone number",
+          "message": "Número de teléfono móvil"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3QtcGVyc29u.option.ZGVzaWduYXRpb24.display_name": {
           "source": "Designation",
           "message": "Cargo"
@@ -782,6 +1286,14 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3QtcGVyc29u.option.ZGVzaWduYXRpb24.short_desc": {
           "source": "Job title or designation",
           "message": "Título del puesto o cargo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3QtcGVyc29u.option.ZGVwYXJ0bWVudA.display_name": {
+          "source": "Department",
+          "message": "Departamento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWNvbnRhY3QtcGVyc29u.option.ZGVwYXJ0bWVudA.short_desc": {
+          "source": "Department",
+          "message": "Departamento"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Z2V0LWNvbnRhY3QtcGVyc29u.display_name": {
           "source": "Get contact person",
@@ -828,8 +1340,8 @@
           "message": "Actualizar una persona de contacto existente"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.desc": {
-          "source": "Update an existing contact person in Zoho Inventory",
-          "message": "Actualizar una persona de contacto existente en Zoho Inventory"
+          "source": "Update an existing contact person in Zoho Inventory. An option without a value is not sent, so an update does not clear a field.",
+          "message": "Actualizar una persona de contacto existente en Zoho Inventory. Una opción sin valor no se envía, por lo que una actualización no borra ningún campo."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -847,6 +1359,14 @@
           "source": "The contact person to update",
           "message": "La persona de contacto a actualizar"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.Y29udGFjdF9pZA.display_name": {
+          "source": "Contact",
+          "message": "Contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.Y29udGFjdF9pZA.short_desc": {
+          "source": "The parent contact",
+          "message": "El contacto principal"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.Zmlyc3RfbmFtZQ.display_name": {
           "source": "First name",
           "message": "Nombre"
@@ -862,6 +1382,14 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.bGFzdF9uYW1l.short_desc": {
           "source": "Last name of the contact person",
           "message": "Apellido de la persona de contacto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.c2FsdXRhdGlvbg.display_name": {
+          "source": "Salutation",
+          "message": "Tratamiento de cortesía"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.c2FsdXRhdGlvbg.short_desc": {
+          "source": "Salutation",
+          "message": "Tratamiento de cortesía"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.ZW1haWw.display_name": {
           "source": "Email",
@@ -879,6 +1407,14 @@
           "source": "Phone number",
           "message": "Número de teléfono"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.bW9iaWxl.display_name": {
+          "source": "Mobile",
+          "message": "Móvil"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.bW9iaWxl.short_desc": {
+          "source": "Mobile phone number",
+          "message": "Número de teléfono móvil"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.ZGVzaWduYXRpb24.display_name": {
           "source": "Designation",
           "message": "Cargo"
@@ -886,6 +1422,14 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.ZGVzaWduYXRpb24.short_desc": {
           "source": "Job title or designation",
           "message": "Título del puesto o cargo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.ZGVwYXJ0bWVudA.display_name": {
+          "source": "Department",
+          "message": "Departamento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWNvbnRhY3QtcGVyc29u.option.ZGVwYXJ0bWVudA.short_desc": {
+          "source": "Department",
+          "message": "Departamento"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.ZGVsZXRlLWNvbnRhY3QtcGVyc29u.display_name": {
           "source": "Delete contact person",
@@ -1099,13 +1643,17 @@
           "source": "Cost price of the item",
           "message": "Precio de coste del artículo"
         },
-        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.YWNjb3VudF9pZA.display_name": {
-          "source": "Sales account",
-          "message": "Cuenta de ventas"
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.cHVyY2hhc2VfZGVzY3JpcHRpb24.display_name": {
+          "source": "Purchase description",
+          "message": "Descripción de compra"
         },
-        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.YWNjb3VudF9pZA.short_desc": {
-          "source": "Sales account",
-          "message": "Cuenta de ventas"
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.cHVyY2hhc2VfZGVzY3JpcHRpb24.short_desc": {
+          "source": "Purchase description",
+          "message": "Descripción de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.cHVyY2hhc2VfZGVzY3JpcHRpb24.desc": {
+          "source": "The purchase description of the item",
+          "message": "La descripción de compra del artículo"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.cHVyY2hhc2VfYWNjb3VudF9pZA.display_name": {
           "source": "Purchase account",
@@ -1122,6 +1670,30 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.aW52ZW50b3J5X2FjY291bnRfaWQ.short_desc": {
           "source": "Inventory account",
           "message": "Cuenta de inventario"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.cmVvcmRlcl9sZXZlbA.display_name": {
+          "source": "Reorder level",
+          "message": "Nivel de reposición"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.cmVvcmRlcl9sZXZlbA.short_desc": {
+          "source": "Reorder level",
+          "message": "Nivel de reposición"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.cmVvcmRlcl9sZXZlbA.desc": {
+          "source": "The reorder level/point for the item",
+          "message": "El nivel o punto de reposición del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.dmVuZG9yX2lk.display_name": {
+          "source": "Vendor",
+          "message": "Proveedor"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.dmVuZG9yX2lk.short_desc": {
+          "source": "Preferred vendor",
+          "message": "Proveedor preferido"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0.option.dmVuZG9yX2lk.desc": {
+          "source": "The preferred vendor for the item",
+          "message": "El proveedor preferido del artículo"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Z2V0LWl0ZW0.display_name": {
           "source": "Get item",
@@ -1160,8 +1732,8 @@
           "message": "Actualizar un artículo existente"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.desc": {
-          "source": "Update an existing item in Zoho Inventory",
-          "message": "Actualizar un artículo existente en Zoho Inventory"
+          "source": "Update an existing item in Zoho Inventory. An option without a value is not sent, so an update leaves that field as it is. An empty text and an empty list are sent; an empty number is not. The documentation of the API names the name as required.",
+          "message": "Actualizar un artículo existente en Zoho Inventory. Una opción sin valor no se envía, por lo que una actualización deja ese campo como está. Un texto vacío y una lista vacía sí se envían; un número sin valor, no. Según la documentación de la API, el nombre es obligatorio."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -1226,6 +1798,42 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.cHVyY2hhc2VfcmF0ZQ.short_desc": {
           "source": "Cost price of the item",
           "message": "Precio de coste del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.cHVyY2hhc2VfZGVzY3JpcHRpb24.display_name": {
+          "source": "Purchase description",
+          "message": "Descripción de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.cHVyY2hhc2VfZGVzY3JpcHRpb24.short_desc": {
+          "source": "Purchase description",
+          "message": "Descripción de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.cHVyY2hhc2VfZGVzY3JpcHRpb24.desc": {
+          "source": "The purchase description of the item",
+          "message": "La descripción de compra del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.cmVvcmRlcl9sZXZlbA.display_name": {
+          "source": "Reorder level",
+          "message": "Nivel de reposición"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.cmVvcmRlcl9sZXZlbA.short_desc": {
+          "source": "Reorder level",
+          "message": "Nivel de reposición"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.cmVvcmRlcl9sZXZlbA.desc": {
+          "source": "The reorder level/point for the item",
+          "message": "El nivel o punto de reposición del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.dmVuZG9yX2lk.display_name": {
+          "source": "Vendor",
+          "message": "Proveedor"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.dmVuZG9yX2lk.short_desc": {
+          "source": "Preferred vendor",
+          "message": "Proveedor preferido"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0.option.dmVuZG9yX2lk.desc": {
+          "source": "The preferred vendor for the item",
+          "message": "El proveedor preferido del artículo"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bWFyay1pdGVtLWFjdGl2ZQ.display_name": {
           "source": "Mark item active/inactive",
@@ -1379,6 +1987,18 @@
           "source": "Brand name",
           "message": "Nombre de la marca"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.YXR0cmlidXRlX25hbWUx.display_name": {
+          "source": "Attribute",
+          "message": "Atributo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.YXR0cmlidXRlX25hbWUx.short_desc": {
+          "source": "The attribute by which the items differ",
+          "message": "El atributo en el que se diferencian los artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.YXR0cmlidXRlX25hbWUx.desc": {
+          "source": "The name of the attribute by which the items differ, ex: `Size`",
+          "message": "El nombre del atributo en el que se diferencian los artículos, p. ej. `Size`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.display_name": {
           "source": "Items",
           "message": "Elementos"
@@ -1388,8 +2008,104 @@
           "message": "Artículos en el grupo"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.desc": {
-          "source": "List of items in the group with attributes",
-          "message": "Lista de artículos en el grupo con atributos"
+          "source": "List of items in the group with attributes. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de artículos en el grupo con atributos. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.YXR0cmlidXRlX29wdGlvbl9uYW1lMQ.display_name": {
+          "source": "Attribute option",
+          "message": "Opción del atributo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.YXR0cmlidXRlX29wdGlvbl9uYW1lMQ.short_desc": {
+          "source": "The option of the attribute that the item has",
+          "message": "La opción del atributo que tiene el artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.YXR0cmlidXRlX29wdGlvbl9uYW1lMQ.desc": {
+          "source": "The option of the attribute that the item has, ex: `Small`",
+          "message": "La opción del atributo que tiene el artículo, p. ej. `Small`"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.aW5pdGlhbF9zdG9jaw.display_name": {
+          "source": "Opening stock",
+          "message": "Existencias iniciales"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.aW5pdGlhbF9zdG9jaw.short_desc": {
+          "source": "The opening stock of the item",
+          "message": "Las existencias iniciales del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.aW5pdGlhbF9zdG9jaw.desc": {
+          "source": "The opening stock of the item",
+          "message": "Las existencias iniciales del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.aW5pdGlhbF9zdG9ja19yYXRl.display_name": {
+          "source": "Opening stock value",
+          "message": "Valor de las existencias iniciales"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.aW5pdGlhbF9zdG9ja19yYXRl.short_desc": {
+          "source": "The opening stock value of the item",
+          "message": "El valor de las existencias iniciales del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.aW5pdGlhbF9zdG9ja19yYXRl.desc": {
+          "source": "The opening stock value of the item",
+          "message": "El valor de las existencias iniciales del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.bmFtZQ.short_desc": {
+          "source": "Item name",
+          "message": "Nombre del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.bmFtZQ.desc": {
+          "source": "Item name",
+          "message": "Nombre del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cHVyY2hhc2VfcmF0ZQ.display_name": {
+          "source": "Purchase rate",
+          "message": "Tarifa de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cHVyY2hhc2VfcmF0ZQ.short_desc": {
+          "source": "Cost price of the item",
+          "message": "Precio de coste del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cHVyY2hhc2VfcmF0ZQ.desc": {
+          "source": "Cost price of the item",
+          "message": "Precio de coste del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "Tarifa"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cmF0ZQ.short_desc": {
+          "source": "Selling price of the item",
+          "message": "Precio de venta del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cmF0ZQ.desc": {
+          "source": "Selling price of the item",
+          "message": "Precio de venta del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cmVvcmRlcl9sZXZlbA.display_name": {
+          "source": "Reorder level",
+          "message": "Nivel de reposición"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cmVvcmRlcl9sZXZlbA.short_desc": {
+          "source": "Reorder level",
+          "message": "Nivel de reposición"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cmVvcmRlcl9sZXZlbA.desc": {
+          "source": "The reorder level/point for the item",
+          "message": "El nivel o punto de reposición del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.c2t1.display_name": {
+          "source": "SKU",
+          "message": "SKU"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.c2t1.short_desc": {
+          "source": "Stock keeping unit",
+          "message": "Unidad de mantenimiento de existencias"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.c2t1.desc": {
+          "source": "Stock keeping unit",
+          "message": "Unidad de mantenimiento de existencias"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Z2V0LWl0ZW0tZ3JvdXA.display_name": {
           "source": "Get item group",
@@ -1428,8 +2144,8 @@
           "message": "Actualizar un grupo de artículos existente"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.desc": {
-          "source": "Update an existing item group in Zoho Inventory",
-          "message": "Actualizar un grupo de artículos existente en Zoho Inventory"
+          "source": "Update an existing item group in Zoho Inventory. An option without a value is not sent, so an update leaves that field as it is. An empty text and an empty list are sent; an empty number is not. The documentation of the API names the group name, the unit, and the name, the rates, and the SKU of an item as required.",
+          "message": "Actualizar un grupo de artículos existente en Zoho Inventory. Una opción sin valor no se envía, por lo que una actualización deja ese campo como está. Un texto vacío y una lista vacía sí se envían; un número sin valor, no. Según la documentación de la API, el nombre del grupo, la unidad y el nombre, los precios y el SKU de un artículo son obligatorios."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -1487,6 +2203,18 @@
           "source": "Brand name",
           "message": "Nombre de la marca"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.YXR0cmlidXRlX25hbWUx.display_name": {
+          "source": "Attribute",
+          "message": "Atributo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.YXR0cmlidXRlX25hbWUx.short_desc": {
+          "source": "The attribute by which the items differ",
+          "message": "El atributo en el que se diferencian los artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.YXR0cmlidXRlX25hbWUx.desc": {
+          "source": "The name of the attribute by which the items differ, ex: `Size`",
+          "message": "El nombre del atributo en el que se diferencian los artículos, p. ej. `Size`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.display_name": {
           "source": "Items",
           "message": "Elementos"
@@ -1494,6 +2222,58 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.short_desc": {
           "source": "Items in the group",
           "message": "Artículos en el grupo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.desc": {
+          "source": "List of items in the group with attributes. The documentation of the API names these fields of an item for an update, but not how the request says which item is meant. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de artículos en el grupo con atributos. La documentación de la API nombra estos campos de un artículo para una actualización, pero no cómo indica la solicitud de qué artículo se trata. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.bmFtZQ.short_desc": {
+          "source": "Item name",
+          "message": "Nombre del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.bmFtZQ.desc": {
+          "source": "Item name",
+          "message": "Nombre del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cHVyY2hhc2VfcmF0ZQ.display_name": {
+          "source": "Purchase rate",
+          "message": "Tarifa de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cHVyY2hhc2VfcmF0ZQ.short_desc": {
+          "source": "Cost price of the item",
+          "message": "Precio de coste del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cHVyY2hhc2VfcmF0ZQ.desc": {
+          "source": "Cost price of the item",
+          "message": "Precio de coste del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "Tarifa"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cmF0ZQ.short_desc": {
+          "source": "Selling price of the item",
+          "message": "Precio de venta del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.cmF0ZQ.desc": {
+          "source": "Selling price of the item",
+          "message": "Precio de venta del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.c2t1.display_name": {
+          "source": "SKU",
+          "message": "SKU"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.c2t1.short_desc": {
+          "source": "Stock keeping unit",
+          "message": "Unidad de mantenimiento de existencias"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWl0ZW0tZ3JvdXA.option.aXRlbXM.field.c2t1.desc": {
+          "source": "Stock keeping unit",
+          "message": "Unidad de mantenimiento de existencias"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.ZGVsZXRlLWl0ZW0tZ3JvdXA.display_name": {
           "source": "Delete item group",
@@ -1571,6 +2351,10 @@
           "source": "Adjustment date",
           "message": "Fecha de ajuste"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.cmVhc29u.display_name": {
           "source": "Reason",
           "message": "Motivo"
@@ -1608,8 +2392,92 @@
           "message": "Elementos de línea del ajuste"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of line items with item_id, quantity_adjusted, etc.",
-          "message": "Lista de elementos de línea con item_id, quantity_adjusted, etc."
+          "source": "List of line items with item_id, quantity_adjusted, etc. The documentation of the API does not say how a line item gives the new value if the adjustment type is `value`. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de elementos de línea con item_id, quantity_adjusted, etc. La documentación de la API no dice cómo indica un elemento de línea el nuevo valor si el tipo de ajuste es `value`. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.YWRqdXN0bWVudF9hY2NvdW50X2lk.display_name": {
+          "source": "Adjustment account ID",
+          "message": "ID de la cuenta de ajuste"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.YWRqdXN0bWVudF9hY2NvdW50X2lk.short_desc": {
+          "source": "The account for the adjustment",
+          "message": "La cuenta para el ajuste"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.YWRqdXN0bWVudF9hY2NvdW50X2lk.desc": {
+          "source": "The ID of the account for the adjustment",
+          "message": "El ID de la cuenta para el ajuste"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "ID del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "Identificador del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "El ID del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.aXRlbV90b3RhbA.display_name": {
+          "source": "Total",
+          "message": "Total"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.aXRlbV90b3RhbA.short_desc": {
+          "source": "Total of the line item",
+          "message": "Total del elemento de línea"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.aXRlbV90b3RhbA.desc": {
+          "source": "The total of the line item",
+          "message": "El total del elemento de línea"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "Nombre del artículo de la línea"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "El nombre de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.cXVhbnRpdHlfYWRqdXN0ZWQ.display_name": {
+          "source": "Adjusted quantity",
+          "message": "Cantidad ajustada"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.cXVhbnRpdHlfYWRqdXN0ZWQ.short_desc": {
+          "source": "The adjusted quantity of the item",
+          "message": "La cantidad ajustada del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.cXVhbnRpdHlfYWRqdXN0ZWQ.desc": {
+          "source": "The adjusted quantity of the item, if the adjustment type is `quantity`",
+          "message": "La cantidad ajustada del artículo, si el tipo de ajuste es `quantity`"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "Unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "Unidad de medida"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "La unidad de medida (por ejemplo, unidades, horas, kg)"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWl0ZW0tYWRqdXN0bWVudA.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -1755,6 +2623,10 @@
           "source": "Package date",
           "message": "Fecha del paquete"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.display_name": {
           "source": "Line items",
           "message": "Líneas de artículos"
@@ -1764,8 +2636,32 @@
           "message": "Elementos de línea del paquete"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of items with so_line_item_id and quantity",
-          "message": "Lista de artículos con so_line_item_id y quantity"
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de artículos con so_line_item_id y quantity. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Cantidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "Cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "La cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.c29fbGluZV9pdGVtX2lk.display_name": {
+          "source": "Sales order item ID",
+          "message": "ID de la línea del pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.c29fbGluZV9pdGVtX2lk.short_desc": {
+          "source": "The line item of the sales order",
+          "message": "La línea de artículo del pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.c29fbGluZV9pdGVtX2lk.desc": {
+          "source": "The ID of the line item of the sales order",
+          "message": "El ID de la línea de artículo del pedido de venta"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXBhY2thZ2U.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -1820,8 +2716,8 @@
           "message": "Actualizar un paquete existente"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.desc": {
-          "source": "Update an existing package in Zoho Inventory",
-          "message": "Actualizar un paquete existente en Zoho Inventory"
+          "source": "Update an existing package in Zoho Inventory. An option without a value is not sent, so an update does not clear a field.",
+          "message": "Actualizar un paquete existente en Zoho Inventory. Una opción sin valor no se envía, por lo que una actualización no borra ningún campo."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -1847,6 +2743,10 @@
           "source": "Package date",
           "message": "Fecha del paquete"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.display_name": {
           "source": "Line items",
           "message": "Líneas de artículos"
@@ -1855,6 +2755,46 @@
           "source": "Package line items",
           "message": "Elementos de línea del paquete"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.desc": {
+          "source": "List of items with so_line_item_id and quantity. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de artículos con so_line_item_id y quantity. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
+          "source": "Line item ID",
+          "message": "ID de línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.short_desc": {
+          "source": "ID of an existing line item to update",
+          "message": "ID de una línea de artículo existente que se actualizará"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.desc": {
+          "source": "ID of an existing line item to update",
+          "message": "ID de una línea de artículo existente que se actualizará"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Cantidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "Cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "La cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.c29fbGluZV9pdGVtX2lk.display_name": {
+          "source": "Sales order item ID",
+          "message": "ID de la línea del pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.c29fbGluZV9pdGVtX2lk.short_desc": {
+          "source": "The line item of the sales order",
+          "message": "La línea de artículo del pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bGluZV9pdGVtcw.field.c29fbGluZV9pdGVtX2lk.desc": {
+          "source": "The ID of the line item of the sales order",
+          "message": "El ID de la línea de artículo del pedido de venta"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bm90ZXM.display_name": {
           "source": "Notes",
           "message": "Notas"
@@ -1862,6 +2802,14 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.bm90ZXM.short_desc": {
           "source": "Package notes",
           "message": "Notas del paquete"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.cGFja2FnZV9udW1iZXI.display_name": {
+          "source": "Package number",
+          "message": "Número de paquete"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXBhY2thZ2U.option.cGFja2FnZV9udW1iZXI.short_desc": {
+          "source": "Custom package number",
+          "message": "Número de paquete personalizado"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.ZGVsZXRlLXBhY2thZ2U.display_name": {
           "source": "Delete package",
@@ -1983,6 +2931,106 @@
           "source": "Purchase order line items",
           "message": "Elementos de línea del pedido de compra"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.desc": {
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de elementos de línea con item_id, rate, quantity, etc. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.display_name": {
+          "source": "Account ID",
+          "message": "ID de la cuenta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.short_desc": {
+          "source": "Account ID",
+          "message": "ID de la cuenta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.desc": {
+          "source": "The account ID for this line item",
+          "message": "El ID de cuenta para este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "ID del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "Identificador del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "El ID del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "Nombre del artículo de la línea"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "El nombre de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Cantidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "Cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "La cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "Tarifa"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "Precio por unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "El precio por unidad para este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "Id. fiscal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "ID de la tasa de impuesto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "El ID de la tasa de impuesto que se debe aplicar"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "Unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "Unidad de medida"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "La unidad de medida (por ejemplo, unidades, horas, kg)"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2VvcmRlcl9udW1iZXI.display_name": {
           "source": "Purchase order number",
           "message": "Número de orden de compra"
@@ -1990,6 +3038,10 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2VvcmRlcl9udW1iZXI.short_desc": {
           "source": "Custom purchase order number",
           "message": "Número personalizado de pedido de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2VvcmRlcl9udW1iZXI.desc": {
+          "source": "The documentation of the API names the number as required",
+          "message": "Según la documentación de la API, el número es obligatorio"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGF0ZQ.display_name": {
           "source": "Date",
@@ -1999,6 +3051,10 @@
           "source": "Purchase order date",
           "message": "Fecha del pedido de compra"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.display_name": {
           "source": "Delivery date",
           "message": "Fecha de entrega"
@@ -2006,6 +3062,10 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.short_desc": {
           "source": "Expected delivery date",
           "message": "Fecha de entrega prevista"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
           "source": "Reference number",
@@ -2022,6 +3082,14 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.bm90ZXM.short_desc": {
           "source": "Purchase order notes",
           "message": "Notas del pedido de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.dGVybXM.display_name": {
+          "source": "Terms",
+          "message": "Condiciones"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.dGVybXM.short_desc": {
+          "source": "Terms and conditions",
+          "message": "Términos y condiciones"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Z2V0LXB1cmNoYXNlLW9yZGVy.display_name": {
           "source": "Get purchase order",
@@ -2060,8 +3128,8 @@
           "message": "Actualizar una orden de compra existente"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.desc": {
-          "source": "Update an existing purchase order in Zoho Inventory",
-          "message": "Actualizar una orden de compra existente en Zoho Inventory"
+          "source": "Update an existing purchase order in Zoho Inventory. An option without a value is not sent, so an update leaves that field as it is. An empty text and an empty list are sent; an empty number is not. To remove a date, empty the field; Zoho decides whether it accepts that. The documentation of the API names the purchase order number, the vendor, and the line items as required.",
+          "message": "Actualizar una orden de compra existente en Zoho Inventory. Una opción sin valor no se envía, por lo que una actualización deja ese campo como está. Un texto vacío y una lista vacía sí se envían; un número sin valor, no. Para quitar una fecha, vacíe el campo; Zoho decide si lo acepta. Según la documentación de la API, el número de orden de compra, el proveedor y las líneas de artículos son obligatorios."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -2095,6 +3163,130 @@
           "source": "Purchase order line items",
           "message": "Elementos de línea del pedido de compra"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.desc": {
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de elementos de línea con item_id, rate, quantity, etc. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.display_name": {
+          "source": "Account ID",
+          "message": "ID de la cuenta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.short_desc": {
+          "source": "Account ID",
+          "message": "ID de la cuenta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.desc": {
+          "source": "The account ID for this line item",
+          "message": "El ID de cuenta para este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "ID del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "Identificador del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "El ID del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
+          "source": "Line item ID",
+          "message": "ID de línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.short_desc": {
+          "source": "ID of an existing line item to update",
+          "message": "ID de una línea de artículo existente que se actualizará"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.desc": {
+          "source": "ID of an existing line item to update",
+          "message": "ID de una línea de artículo existente que se actualizará"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "Nombre del artículo de la línea"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "El nombre de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Cantidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "Cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "La cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "Tarifa"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "Precio por unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "El precio por unidad para este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "Id. fiscal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "ID de la tasa de impuesto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "El ID de la tasa de impuesto que se debe aplicar"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "Unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "Unidad de medida"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "La unidad de medida (por ejemplo, unidades, horas, kg)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2VvcmRlcl9udW1iZXI.display_name": {
+          "source": "Purchase order number",
+          "message": "Número de orden de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2VvcmRlcl9udW1iZXI.short_desc": {
+          "source": "Custom purchase order number",
+          "message": "Número personalizado de pedido de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2VvcmRlcl9udW1iZXI.desc": {
+          "source": "The documentation of the API names the number as required",
+          "message": "Según la documentación de la API, el número es obligatorio"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGF0ZQ.display_name": {
           "source": "Date",
           "message": "Fecha"
@@ -2103,6 +3295,10 @@
           "source": "Purchase order date",
           "message": "Fecha del pedido de compra"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.display_name": {
           "source": "Delivery date",
           "message": "Fecha de entrega"
@@ -2110,6 +3306,22 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.short_desc": {
           "source": "Expected delivery date",
           "message": "Fecha de entrega prevista"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfZGVsaXZlcnlfZGF0ZQ.display_name": {
+          "source": "Expected delivery date",
+          "message": "Fecha de entrega prevista"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfZGVsaXZlcnlfZGF0ZQ.short_desc": {
+          "source": "Expected delivery date",
+          "message": "Fecha de entrega prevista"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfZGVsaXZlcnlfZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format; the documentation of the API names this date for an update",
+          "message": "Fecha en formato `yyyy-mm-dd`; la documentación de la API indica esta fecha para una actualización"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
           "source": "Reference number",
@@ -2126,6 +3338,14 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.bm90ZXM.short_desc": {
           "source": "Purchase order notes",
           "message": "Notas del pedido de compra"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.dGVybXM.display_name": {
+          "source": "Terms",
+          "message": "Condiciones"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.dGVybXM.short_desc": {
+          "source": "Terms and conditions",
+          "message": "Términos y condiciones"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.ZGVsZXRlLXB1cmNoYXNlLW9yZGVy.display_name": {
           "source": "Delete purchase order",
@@ -2243,6 +3463,94 @@
           "source": "Sales order line items",
           "message": "Líneas de artículo del pedido de venta"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.desc": {
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de elementos de línea con item_id, rate, quantity, etc. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "ID del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "Identificador del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "El ID del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "Nombre del artículo de la línea"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "El nombre de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Cantidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "Cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "La cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "Tarifa"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "Precio por unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "El precio por unidad para este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "Id. fiscal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "ID de la tasa de impuesto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "El ID de la tasa de impuesto que se debe aplicar"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "Unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "Unidad de medida"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "La unidad de medida (por ejemplo, unidades, horas, kg)"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNvcmRlcl9udW1iZXI.display_name": {
           "source": "Sales order number",
           "message": "Número de pedido de venta"
@@ -2250,6 +3558,10 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNvcmRlcl9udW1iZXI.short_desc": {
           "source": "Custom sales order number",
           "message": "Número personalizado de pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNvcmRlcl9udW1iZXI.desc": {
+          "source": "The documentation of the API names the number as required",
+          "message": "Según la documentación de la API, el número es obligatorio"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZGF0ZQ.display_name": {
           "source": "Date",
@@ -2259,6 +3571,10 @@
           "source": "Sales order date",
           "message": "Fecha del pedido de venta"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2hpcG1lbnRfZGF0ZQ.display_name": {
           "source": "Shipment date",
           "message": "Fecha de envío"
@@ -2267,6 +3583,10 @@
           "source": "Expected shipment date",
           "message": "Fecha de envío prevista"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2hpcG1lbnRfZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
           "source": "Reference number",
           "message": "Número de referencia"
@@ -2274,6 +3594,22 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
           "source": "Reference number",
           "message": "Número de referencia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "Descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "Importe o porcentaje de descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
+          "source": "Shipping charge",
+          "message": "Gasto de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
+          "source": "Shipping charge amount",
+          "message": "Importe de los gastos de envío"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -2328,8 +3664,8 @@
           "message": "Actualizar un pedido de venta existente"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.desc": {
-          "source": "Update an existing sales order in Zoho Inventory",
-          "message": "Actualizar un pedido de venta existente en Zoho Inventory"
+          "source": "Update an existing sales order in Zoho Inventory. An option without a value is not sent, so an update leaves that field as it is. An empty text and an empty list are sent; an empty number is not. To remove a date, empty the field; Zoho decides whether it accepts that. The documentation of the API names the sales order number, the customer, and the line items as required.",
+          "message": "Actualizar un pedido de venta existente en Zoho Inventory. Una opción sin valor no se envía, por lo que una actualización deja ese campo como está. Un texto vacío y una lista vacía sí se envían; un número sin valor, no. Para quitar una fecha, vacíe el campo; Zoho decide si lo acepta. Según la documentación de la API, el número de pedido de venta, el cliente y las líneas de artículos son obligatorios."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -2363,6 +3699,118 @@
           "source": "Sales order line items",
           "message": "Líneas de artículo del pedido de venta"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.desc": {
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de elementos de línea con item_id, rate, quantity, etc. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "ID del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "Identificador del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "El ID del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
+          "source": "Line item ID",
+          "message": "ID de línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.short_desc": {
+          "source": "ID of an existing line item to update",
+          "message": "ID de una línea de artículo existente que se actualizará"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.desc": {
+          "source": "ID of an existing line item to update",
+          "message": "ID de una línea de artículo existente que se actualizará"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "Nombre del artículo de la línea"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "El nombre de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Cantidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "Cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "La cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "Tarifa"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "Precio por unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "El precio por unidad para este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "Id. fiscal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "ID de la tasa de impuesto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "El ID de la tasa de impuesto que se debe aplicar"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "Unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "Unidad de medida"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "La unidad de medida (por ejemplo, unidades, horas, kg)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNvcmRlcl9udW1iZXI.display_name": {
+          "source": "Sales order number",
+          "message": "Número de pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNvcmRlcl9udW1iZXI.short_desc": {
+          "source": "Custom sales order number",
+          "message": "Número personalizado de pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNvcmRlcl9udW1iZXI.desc": {
+          "source": "The documentation of the API names the number as required",
+          "message": "Según la documentación de la API, el número es obligatorio"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.ZGF0ZQ.display_name": {
           "source": "Date",
           "message": "Fecha"
@@ -2370,6 +3818,10 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.ZGF0ZQ.short_desc": {
           "source": "Sales order date",
           "message": "Fecha del pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c2hpcG1lbnRfZGF0ZQ.display_name": {
           "source": "Shipment date",
@@ -2379,6 +3831,10 @@
           "source": "Expected shipment date",
           "message": "Fecha de envío prevista"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c2hpcG1lbnRfZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
           "source": "Reference number",
           "message": "Número de referencia"
@@ -2386,6 +3842,22 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
           "source": "Reference number",
           "message": "Número de referencia"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "Descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "Importe o porcentaje de descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
+          "source": "Shipping charge",
+          "message": "Gasto de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
+          "source": "Shipping charge amount",
+          "message": "Importe de los gastos de envío"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -2540,8 +4012,116 @@
           "message": "Elementos de línea de la factura"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of line items with item_id, rate, quantity, etc.",
-          "message": "Lista de elementos de línea con item_id, rate, quantity, etc."
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de elementos de línea con item_id, rate, quantity, etc. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "Descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "Importe o porcentaje de descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "Descuento aplicado a este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "ID del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "Identificador del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "El ID del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "Nombre del artículo de la línea"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "El nombre de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Cantidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "Cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "La cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "Tarifa"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "Precio por unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "El precio por unidad para este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.c2FsZXNvcmRlcl9pdGVtX2lk.display_name": {
+          "source": "Sales order item ID",
+          "message": "ID de la línea del pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.c2FsZXNvcmRlcl9pdGVtX2lk.short_desc": {
+          "source": "The line item of the sales order",
+          "message": "La línea de artículo del pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.c2FsZXNvcmRlcl9pdGVtX2lk.desc": {
+          "source": "The ID of the line item of the sales order that the invoice is for",
+          "message": "El ID de la línea de artículo del pedido de venta al que corresponde la factura"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "Id. fiscal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "ID de la tasa de impuesto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "El ID de la tasa de impuesto que se debe aplicar"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "Unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "Unidad de medida"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "La unidad de medida (por ejemplo, unidades, horas, kg)"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.display_name": {
           "source": "Invoice number",
@@ -2559,6 +4139,10 @@
           "source": "Invoice date",
           "message": "Fecha de la factura"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
           "source": "Due date",
           "message": "Fecha de vencimiento"
@@ -2566,6 +4150,10 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
           "source": "Payment due date",
           "message": "Fecha de vencimiento del pago"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
           "source": "Payment terms",
@@ -2582,6 +4170,18 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnQ.short_desc": {
           "source": "Discount amount or percentage",
           "message": "Importe o porcentaje de descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
+          "source": "Shipping charge",
+          "message": "Gasto de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
+          "source": "Shipping charge",
+          "message": "Gasto de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.desc": {
+          "source": "The shipping charge on the invoice",
+          "message": "Los gastos de envío en la factura"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -2606,14 +4206,6 @@
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
           "source": "Reference number",
           "message": "Número de referencia"
-        },
-        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.c2FsZXNvcmRlcl9pZA.display_name": {
-          "source": "Sales order",
-          "message": "Pedido de venta"
-        },
-        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLWludm9pY2U.option.c2FsZXNvcmRlcl9pZA.short_desc": {
-          "source": "Associated sales order",
-          "message": "Pedido de venta asociado"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.Z2V0LWludm9pY2U.display_name": {
           "source": "Get invoice",
@@ -2652,8 +4244,8 @@
           "message": "Actualizar una factura existente"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.desc": {
-          "source": "Update an existing invoice in Zoho Inventory",
-          "message": "Actualizar una factura existente en Zoho Inventory"
+          "source": "Update an existing invoice in Zoho Inventory. An option without a value is not sent, so an update leaves that field as it is. An empty text and an empty list are sent; an empty number is not. To remove a date, empty the field; Zoho decides whether it accepts that. The documentation of the API names the customer and the line items as required.",
+          "message": "Actualizar una factura existente en Zoho Inventory. Una opción sin valor no se envía, por lo que una actualización deja ese campo como está. Un texto vacío y una lista vacía sí se envían; un número sin valor, no. Para quitar una fecha, vacíe el campo; Zoho decide si lo acepta. Según la documentación de la API, el cliente y las líneas de artículos son obligatorios."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -2687,6 +4279,118 @@
           "source": "Invoice line items",
           "message": "Elementos de línea de la factura"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
+          "source": "List of line items with item_id, rate, quantity, etc. Other fields of the API can be given here, too; they are sent without a check.",
+          "message": "Lista de elementos de línea con item_id, rate, quantity, etc. Aquí también se pueden indicar otros campos de la API; se envían sin comprobación."
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "Descripción de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "Descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "Importe o porcentaje de descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "Descuento aplicado a este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "ID del elemento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "Identificador del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "El ID del artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
+          "source": "Line item ID",
+          "message": "ID de línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.short_desc": {
+          "source": "ID of an existing line item to update",
+          "message": "ID de una línea de artículo existente que se actualizará"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.desc": {
+          "source": "ID of an existing line item to update",
+          "message": "ID de una línea de artículo existente que se actualizará"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nombre"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "Nombre del artículo de la línea"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "El nombre de la línea de artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Cantidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "Cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "La cantidad de artículos"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "Tarifa"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "Precio por unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "El precio por unidad para este artículo"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "Id. fiscal"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "ID de la tasa de impuesto"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "El ID de la tasa de impuesto que se debe aplicar"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "Unidad"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "Unidad de medida"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "La unidad de medida (por ejemplo, unidades, horas, kg)"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
           "source": "Date",
           "message": "Fecha"
@@ -2695,6 +4399,10 @@
           "source": "Invoice date",
           "message": "Fecha de la factura"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
           "source": "Due date",
           "message": "Fecha de vencimiento"
@@ -2702,6 +4410,10 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
           "source": "Payment due date",
           "message": "Fecha de vencimiento del pago"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
           "source": "Payment terms",
@@ -2718,6 +4430,18 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnQ.short_desc": {
           "source": "Discount amount or percentage",
           "message": "Importe o porcentaje de descuento"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
+          "source": "Shipping charge",
+          "message": "Gasto de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
+          "source": "Shipping charge",
+          "message": "Gasto de envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.desc": {
+          "source": "The shipping charge on the invoice",
+          "message": "Los gastos de envío en la factura"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLWludm9pY2U.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -2843,6 +4567,10 @@
           "source": "Shipment date",
           "message": "Fecha de envío"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNoaXBtZW50LW9yZGVy.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.Y3JlYXRlLXNoaXBtZW50LW9yZGVy.option.ZGVsaXZlcnlfbWV0aG9k.display_name": {
           "source": "Delivery method",
           "message": "Método de entrega"
@@ -2932,8 +4660,8 @@
           "message": "Actualizar una orden de envío existente"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.desc": {
-          "source": "Update an existing shipment order in Zoho Inventory",
-          "message": "Actualizar una orden de envío existente en Zoho Inventory"
+          "source": "Update an existing shipment order in Zoho Inventory. An option without a value is not sent, so an update does not clear a field. The documentation of the API names the shipment number, the date, the delivery method, the packages, and the sales order as required.",
+          "message": "Actualizar una orden de envío existente en Zoho Inventory. Una opción sin valor no se envía, por lo que una actualización no borra ningún campo. Según la documentación de la API, el número de envío, la fecha, el método de entrega, los paquetes y el pedido de venta son obligatorios."
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -2967,6 +4695,10 @@
           "source": "Shipment date",
           "message": "Fecha de envío"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.ZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "Fecha en formato `yyyy-mm-dd`"
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.ZGVsaXZlcnlfbWV0aG9k.display_name": {
           "source": "Delivery method",
           "message": "Método de entrega"
@@ -2974,6 +4706,26 @@
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.ZGVsaXZlcnlfbWV0aG9k.short_desc": {
           "source": "Method of delivery",
           "message": "Método de entrega"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.c2FsZXNvcmRlcl9pZA.display_name": {
+          "source": "Sales order",
+          "message": "Pedido de venta"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.c2FsZXNvcmRlcl9pZA.short_desc": {
+          "source": "The sales order for this shipment",
+          "message": "El pedido de venta para este envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.cGFja2FnZV9pZHM.display_name": {
+          "source": "Package IDs",
+          "message": "IDs de paquetes"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.cGFja2FnZV9pZHM.short_desc": {
+          "source": "Packages to include in shipment",
+          "message": "Paquetes a incluir en el envío"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.cGFja2FnZV9pZHM.desc": {
+          "source": "List of package IDs to include",
+          "message": "Lista de IDs de paquetes a incluir"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.dXBkYXRlLXNoaXBtZW50LW9yZGVy.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
           "source": "Tracking number",

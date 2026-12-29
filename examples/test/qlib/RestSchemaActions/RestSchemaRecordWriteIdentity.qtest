@@ -1,0 +1,439 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# tests that a record that is read before an update or a delete by its identity is the record that was asked for
+# (qore#10169)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaActions
+%requires RestClientIo
+%requires OpenApi3
+%requires json
+
+%exec-class RestSchemaRecordWriteIdentityTest
+
+#! A REST client that gives the same answer to each read and accepts each write; makes no request
+class AnswerClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the answer to a read
+        auto answer;
+        #! the methods and paths of the requests
+        list<string> requests = ();
+    }
+
+    constructor(auto answer) : RestClientIo({"url": "http://record.example.com/api"}) {
+        self.answer = answer;
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
+        return restDoRawRequest(method, target.path, body, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        requests += method + " " + path;
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": method == "GET" ? answer : {},
+            "headers": {},
+        };
+    }
+
+    #! returns the requests that are not a read
+    list<string> getWrites() {
+        return (map $1, requests, !$1.equalPartial("GET ")) ?? ();
+    }
+}
+
+public class RestSchemaRecordWriteIdentityTest inherits QUnit::Test {
+    private {
+        const Manifest = (
+            <RestSchemaActionInfo>{
+                "action": "list-items", "method": "GET", "path": "/items", "operation_id": "listItems",
+                "display_name": "List Items", "short_desc": "list items", "desc": "lists items",
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-item", "method": "GET", "path": "/items/{item_id}", "operation_id": "getItem",
+                "display_name": "Get Item", "short_desc": "read an item", "desc": "reads an item",
+            },
+            <RestSchemaActionInfo>{
+                "action": "update-item", "method": "PATCH", "path": "/items/{item_id}", "operation_id": "updateItem",
+                "display_name": "Update Item", "short_desc": "update an item", "desc": "updates an item",
+            },
+            <RestSchemaActionInfo>{
+                "action": "delete-item", "method": "DELETE", "path": "/items/{item_id}", "operation_id": "deleteItem",
+                "display_name": "Delete Item", "short_desc": "delete an item", "desc": "deletes an item",
+            },
+            <RestSchemaActionInfo>{
+                "action": "list-notes", "method": "GET", "path": "/all-notes", "operation_id": "listAllNotes",
+                "display_name": "List Notes", "short_desc": "list notes", "desc": "lists notes",
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-note", "method": "GET", "path": "/spaces/{space}/notes/{note_id}",
+                "operation_id": "getNote",
+                "display_name": "Get Note", "short_desc": "read a note", "desc": "reads a note",
+            },
+            <RestSchemaActionInfo>{
+                "action": "update-note", "method": "PATCH", "path": "/spaces/{space}/notes/{note_id}",
+                "operation_id": "updateNote",
+                "display_name": "Update Note", "short_desc": "update a note", "desc": "updates a note",
+            },
+            <RestSchemaActionInfo>{
+                "action": "delete-note", "method": "DELETE", "path": "/spaces/{space}/notes/{note_id}",
+                "operation_id": "deleteNote",
+                "display_name": "Delete Note", "short_desc": "delete a note", "desc": "deletes a note",
+            },
+        );
+
+        #! the values of the template references
+        const TemplateValues = {
+            "id": "a",
+            "null": NULL,
+            "hash": {"a": 1},
+            "list": ("a",),
+        };
+
+        #! the answers of a table with a composite identity and a map: label, map, and if the record is written
+        const CompositeMapRows = (
+            ("both parts", {"s": {"space": {"key": "s"}, "note_id": "n"}}, True),
+            ("no second part", {"s": {"space": {"key": "s"}}}, False),
+            ("NULL as the second part", {"s": {"space": {"key": "s"}, "note_id": NULL}}, False),
+            ("another second part", {"s": {"space": {"key": "s"}, "note_id": "x"}}, False),
+            ("no first part", {"s": {"note_id": "n"}}, True),
+            ("NULL as the first part", {"s": {"space": {"key": NULL}, "note_id": "n"}}, True),
+            ("another first part", {"s": {"space": {"key": "x"}, "note_id": "n"}}, False),
+            ("neither part", {"s": {"status": "open"}}, False),
+            # the key is the first part of the declaration, not of the condition
+            ("the second part as a key", {"n": {"note_id": "x"}, "s": {"note_id": "n"}}, True),
+        );
+
+        RestSchemaActionSet aset;
+        hash<string, AbstractDataField> record_type;
+        hash<string, AbstractDataField> note_type;
+    }
+
+    constructor() : Test("RestSchemaRecordWriteIdentityTest", "1.0", \ARGV) {
+        addTestCase("the record that was asked for and another one", \singleTest());
+        addTestCase("a composite identity", \compositeTest());
+        addTestCase("a list", \listTest());
+        addTestCase("numbers and text", \numberTest());
+        addTestCase("another form of the identity", \otherFormTest());
+        addTestCase("a map keyed by identity", \mapTest());
+        foreach list<auto> row in (CompositeMapRows) {
+            addTestCase("a map and a composite identity, update: " + row[0], \compositeMapTest(), (row, True));
+            addTestCase("a map and a composite identity, delete: " + row[0], \compositeMapTest(), (row, False));
+        }
+        addTestCase("template references", \templateTest());
+        addTestCase("searches", \searchTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        aset = new RestSchemaActionSet(OpenApi3::OpenApi3Loader::fromFile(get_script_dir() + "/record-store.json"),
+            Manifest);
+        record_type = RestSchemaTableDataProvider::makeRecordType((
+            {"name": "id", "desc": "the ID", "type": "auto"},
+            {"name": "name", "desc": "the name", "type": "*string"},
+            {"name": "path", "desc": "the path", "type": "*string"},
+            {"name": "status", "desc": "the status", "type": "*string"},
+        ));
+        HashDataType space();
+        space.addField(new QoreDataField("key", "the key", AbstractDataProviderType::get("*string")));
+        note_type = RestSchemaTableDataProvider::makeRecordType((
+            {"name": "note_id", "desc": "the ID", "type": "*string"},
+            {"name": "title", "desc": "the title", "type": "*string"},
+            {"name": "status", "desc": "the status", "type": "*string"},
+        ));
+        note_type.space = new QoreDataField("space", "an object", space.getOrNothingType());
+    }
+
+    private RestSchemaTableDataProvider table(AnswerClient client, *hash<auto> info) {
+        return new RestSchemaTableDataProvider(aset, cast<hash<RestSchemaRecordTableInfo>>(
+            <RestSchemaRecordTableInfo>{
+                "name": "items",
+                "display_name": "Items",
+                "short_desc": "the items",
+                "desc": "the items",
+                "list_action": "list-items",
+                "get_action": "get-item",
+                "update_action": "update-item",
+                "delete_action": "delete-item",
+                "id_field": "id",
+                "id_option": "item_id",
+                "records_path": ("data",),
+                "record_path": ("data",),
+                "record_type": record_type,
+                "filters": <RestSchemaRecordFilterInfo>{
+                    "field": "status", "operator": DP_SEARCH_OP_EQ, "option": "status", "exact": True,
+                },
+                "search_options": "status",
+                "paging": <RestSchemaRecordPagingInfo>{
+                    "mode": RSRP_PAGE,
+                    "page_option": "page",
+                    "size_option": "per_page",
+                    "max_size": 100,
+                    "has_more_path": ("has_more",),
+                },
+            } + info), client);
+    }
+
+    #! checks an update and a delete, in both ways that lead to a read of the record
+    /** @param target the end of the path that is written to, @ref nothing if there is no such record, or a hash with
+        the regular expression for the error in \c refused
+        @param answer the record in the answer of the service
+        @param cond the condition
+        @param label the label
+        @param info members of the table declaration
+    */
+    private check(auto target, auto answer, auto cond, string label, *hash<auto> info) {
+        foreach bool option in (True, False) {
+            foreach bool update in (True, False) {
+                AnswerClient client({"data": answer});
+                RestSchemaTableDataProvider t = table(client,
+                    info + (option ? NOTHING : {"check_write_identity": True}));
+                *hash<auto> options = option ? {"status": "open"} : NOTHING;
+                string what = sprintf("%s: %s with %s", label, update ? "update" : "delete",
+                    option ? "an option" : "check_write_identity");
+                code act = int sub () {
+                    return update ? t.updateRecords({"name": "new"}, cond, options) : t.deleteRecords(cond, options);
+                };
+                if (target.typeCode() == NT_HASH) {
+                    assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR", target.refused, act,
+                        NOTHING, what);
+                    assertEq((), client.getWrites(), what + ": nothing is written");
+                } else {
+                    assertEq(exists target ? 1 : 0, act(), what + ": count");
+                    assertEq(exists target ? (update ? "PATCH" : "DELETE") + " /api/" + target : NOTHING,
+                        client.getWrites()[0], what + ": write");
+                    # the identity goes out as it was given, for the read and for the write
+                    if (exists target) {
+                        assertEq(client.requests[0].substr(4), client.getWrites()[0].substr(update ? 6 : 7),
+                            what + ": the write has the path of the read");
+                    }
+                }
+                assertEq(1, (map $1, client.requests, $1.equalPartial("GET ")).size(), what + ": one read");
+            }
+        }
+    }
+
+    #! returns the target for a refused write
+    private static hash<auto> refused(string id = "\"id\" \"a\"") {
+        return {"refused": "REST-SCHEMA-RECORD-ERROR: nothing was written.*in place of the one with " + id + "$"};
+    }
+
+    singleTest() {
+        check("items/a", {"id": "a", "status": "open"}, {"id": "a"}, "the record");
+        check(refused(), {"id": "b", "status": "open"}, {"id": "a"}, "another record");
+        check(refused(), {"id": "A", "status": "open"}, {"id": "a"}, "another letter case");
+        check(refused(), {"id": "a ", "status": "open"}, {"id": "a"}, "a space at the end");
+        # the identity decides before the options
+        check(refused(), {"id": "b", "status": "closed"}, {"id": "a"}, "another record that does not fit");
+        # no identity
+        check(refused(), {"status": "open"}, {"id": "a"}, "no field");
+        check(refused(), {"id": NOTHING, "status": "open"}, {"id": "a"}, "no value");
+        check(refused(), {"id": NULL, "status": "open"}, {"id": "a"}, "NULL");
+        check(refused(), {"id": "", "status": "open"}, {"id": "a"}, "empty text");
+        check(refused(), {"id": {"a": 1}, "status": "open"}, {"id": "a"}, "an object");
+        check(refused(), {"id": True, "status": "open"}, {"id": "a"}, "a boolean value");
+        # no record
+        check(NOTHING, NOTHING, {"id": "a"}, "an empty answer");
+        check(NOTHING, {}, {"id": "a"}, "an empty hash");
+
+        # nothing of the other record is in the error
+        AnswerClient client({"data": {"id": "other-id", "name": "other-name", "status": "open"}});
+        RestSchemaTableDataProvider t = table(client);
+        string desc;
+        try {
+            t.deleteRecords({"id": "a"}, {"status": "open"});
+        } catch (hash<ExceptionInfo> ex) {
+            desc = ex.desc;
+        }
+        assertRegex("table \"items\" to delete.*\"id\" \"a\"", desc);
+        assertNothing(desc =~ x/(other-)/);
+    }
+
+    #! returns the declaration of a table with a composite identity
+    private hash<auto> getNoteInfo() {
+        return {
+            "list_action": "list-notes",
+            "get_action": "get-note",
+            "update_action": "update-note",
+            "delete_action": "delete-note",
+            "id_parts": {"space": "space.key", "note_id": "note_id"},
+            "record_type": note_type,
+            "filters": NOTHING,
+            "search_options": NOTHING,
+        };
+    }
+
+    compositeTest() {
+        hash<auto> info = getNoteInfo();
+        hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(
+            '@space.key == "s" && @note_id == "n"');
+        foreach list<auto> row in ((
+            ("both parts", {"space": {"key": "s"}, "note_id": "n"}, True),
+            ("another first part", {"space": {"key": "x"}, "note_id": "n"}, False),
+            ("another second part", {"space": {"key": "s"}, "note_id": "x"}, False),
+            ("parts exchanged", {"space": {"key": "n"}, "note_id": "s"}, False),
+            ("no first part", {"space": "s", "note_id": "n"}, False),
+            ("no second part", {"space": {"key": "s"}}, False),
+        )) {
+            AnswerClient client({"data": row[1]});
+            RestSchemaTableDataProvider t = table(client, info + {"check_write_identity": True});
+            if (row[2]) {
+                assertEq(1, t.deleteRecords(cond), row[0]);
+                assertEq(("DELETE /api/spaces/s/notes/n",), client.getWrites(), row[0]);
+            } else {
+                assertThrows("DELETE-RECORDS-ERROR", "\"space.key\" \"s\" and \"note_id\" \"n\"$", sub () {
+                    t.deleteRecords(cond);
+                }, NOTHING, row[0]);
+                assertEq((), client.getWrites(), row[0]);
+            }
+        }
+    }
+
+    listTest() {
+        hash<auto> a = {"id": "a", "status": "open"};
+        hash<auto> b = {"id": "b", "status": "open"};
+        check("items/a", (a,), {"id": "a"}, "one element");
+        check("items/a", (b, a), {"id": "a"}, "the second element");
+        check("items/a", (12, a), {"id": "a"}, "an element that is no record");
+        check("items/a", ({}, a), {"id": "a"}, "an empty hash and the record");
+        check(NOTHING, ({},), {"id": "a"}, "an empty hash in a list");
+        check(refused(), (b, b), {"id": "a"}, "other records");
+        check(refused(), ({"status": "open"},), {"id": "a"}, "no identity");
+        check({"refused": "nothing was written.*2 records with \"id\" \"a\"$"}, (a, b, a), {"id": "a"}, "two records");
+        check(NOTHING, (), {"id": "a"}, "an empty list");
+
+        # the element with the identity is compared with the option, not the first one
+        AnswerClient client({"data": (b, a + {"status": "closed"})});
+        assertEq(0, table(client).deleteRecords({"id": "a"}, {"status": "open"}));
+        assertEq((), client.getWrites());
+    }
+
+    numberTest() {
+        # each identity with its text in the path, which is the one given
+        foreach list<auto> row in (((5, "5"), ("5", "5"), (5.0, "5.0"), (5n, "5"))) {
+            auto id = row[0];
+            foreach auto value in ((5, "5", 5.0, 5n)) {
+                check("items/" + row[1], {"id": value, "status": "open"}, {"id": id},
+                    sprintf("%s for %s", value.type(), id.type()));
+            }
+            check({"refused": "in place of the one with"}, {"id": 6, "status": "open"}, {"id": id},
+                sprintf("6 for %s", id.type()));
+        }
+        check(refused("\"id\" \"05\""), {"id": 5, "status": "open"}, {"id": "05"}, "a zero before the number");
+        check(refused("\"id\" \"1\""), {"id": True, "status": "open"}, {"id": "1"}, "a boolean value for 1");
+        # whole numbers that a float cannot tell apart
+        check("items/9007199254740993", {"id": 9007199254740993, "status": "open"}, {"id": "9007199254740993"},
+            "a long number");
+        check(refused("\"id\" 9007199254740993"), {"id": 9007199254740992, "status": "open"},
+            {"id": 9007199254740993}, "a long number, one less");
+        check("items/9007199254740991", {"id": 9007199254740991.0, "status": "open"}, {"id": 9007199254740991},
+            "a float below 2**53");
+        check(refused("\"id\" 9007199254740992"), {"id": 9007199254740992.0, "status": "open"},
+            {"id": 9007199254740992}, "a float of 2**53");
+        check(refused("\"id\" 5"), {"id": 5.5, "status": "open"}, {"id": 5}, "a fraction");
+    }
+
+    #! a form of the identity that the record does not have in its identity field
+    otherFormTest() {
+        check(refused("\"id\" \"Group/Item\""), {"id": 7, "path": "Group/Item", "status": "open"},
+            {"id": "Group/Item"}, "a path");
+        check(refused("\"id\" \"AB\""), {"id": "ab", "status": "open"}, {"id": "AB"}, "letter case");
+    }
+
+    mapTest() {
+        hash<auto> info = {"record_is_map": True};
+        check("items/a", {"b": {"id": "b", "status": "open"}, "a": {"id": "a", "status": "open"}}, {"id": "a"},
+            "the record under the key", info);
+        check("items/a", {"a": {"status": "open"}}, {"id": "a"}, "no field", info);
+        check("items/a", {"a": {"id": NULL, "status": "open"}}, {"id": "a"}, "NULL", info);
+        check(refused(), {"a": {"id": "b", "status": "open"}}, {"id": "a"}, "another identity in the field", info);
+        check(NOTHING, {"b": {"id": "b", "status": "open"}}, {"id": "a"}, "no such key", info);
+        check(NOTHING, {"a": {}}, {"id": "a"}, "an empty hash under the key", info);
+    }
+
+    #! a map is keyed by the first part of a composite identity: the record must have each of the other parts
+    compositeMapTest(list<auto> row, bool update) {
+        foreach string str in (('@space.key == "s" && @note_id == "n"', '@note_id == "n" && @space.key == "s"')) {
+            AnswerClient client({"data": row[1]});
+            RestSchemaTableDataProvider t = table(client,
+                getNoteInfo() + {"check_write_identity": True, "record_is_map": True});
+            hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(str);
+            code act = int sub () {
+                return update ? t.updateRecords({"title": "new"}, cond) : t.deleteRecords(cond);
+            };
+            if (row[2]) {
+                assertEq(1, act(), str);
+                assertEq(((update ? "PATCH" : "DELETE") + " /api/spaces/s/notes/n",), client.getWrites(), str);
+            } else {
+                assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR",
+                    "nothing was written.*in place of the one with \"space.key\" \"s\" and \"note_id\" \"n\"$", act,
+                    NOTHING, str);
+                assertEq((), client.getWrites(), str);
+            }
+            assertEq(1, client.requests.size() - client.getWrites().size(), str + ": one read");
+        }
+    }
+
+    templateTest() {
+        AbstractDataProvider::clearTemplateCallbacks();
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        int calls = 0;
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string name, *hash<auto> info) {
+            ++calls;
+            return RestSchemaRecordWriteIdentityTest::TemplateValues{name};
+        });
+        hash<auto> a = {"id": "a", "status": "open"};
+        check("items/a", a, RestSchemaRecordWriteIdentityTest::byTemplate("id"), "a template reference");
+        # once for each of the four writes
+        assertEq(4, calls);
+        # the value is not in the error
+        check({"refused": "in place of the one with \"id\" as given by the template reference$"}, a + {"id": "b"},
+            RestSchemaRecordWriteIdentityTest::byTemplate("id"), "another record");
+
+        # no read and no write
+        foreach string name in (("null", "none", "hash", "list")) {
+            AnswerClient client({"data": a});
+            hash<DataProviderExpression> cond = RestSchemaRecordWriteIdentityTest::byTemplate(name);
+            assertThrows("DELETE-RECORDS-ERROR", sub () {
+                table(client).deleteRecords(cond, {"status": "open"});
+            }, NOTHING, name);
+            assertEq((), client.requests, name);
+        }
+
+        # without a read
+        AnswerClient client({"data": a});
+        assertEq(1, table(client).deleteRecords(RestSchemaRecordWriteIdentityTest::byTemplate("id")));
+        assertEq(("DELETE /api/items/a",), client.requests);
+    }
+
+    #! searches are as before: the first element of a list is taken, and compared with the whole condition
+    searchTest() {
+        hash<auto> a = {"id": "a", "status": "open"};
+        hash<auto> b = {"id": "b", "status": "open"};
+        hash<auto> options = {"columns": ("id",)};
+        assertNothing(table(new AnswerClient({"data": b})).searchSingleRecord({"id": "a"}, options));
+        assertNothing(table(new AnswerClient({"data": (b, a)})).searchSingleRecord({"id": "a"}, options));
+        assertEq("a", table(new AnswerClient({"data": (a, b)})).searchSingleRecord({"id": "a"}, options).id);
+    }
+
+    #! returns a comparison of the identity with a template reference
+    private static hash<DataProviderExpression> byTemplate(string name) {
+        return <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (
+                <DataProviderFieldReference>{"field": "id"},
+                <DataProviderTemplateReference>{"tmpl_context": "static", "tmpl_value": name,
+                    "raw": "$static:" + name},
+            ),
+        };
+    }
+}

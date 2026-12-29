@@ -1,0 +1,194 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The paths that the text of an error of the host's code keeps for code restricted from external information that
+# receives it in a trusted build (SandboxManager::createTrustedBuildCall()): those under the file-system policy and in
+# the temporary directory of the build's own Program, whoever calls the build
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class AioReceiverOwnPathsInBuildTest
+
+class AioReceiverOwnPathsInBuildTest inherits QUnit::Test {
+    public {
+        #! the code of the host's Program: an operation and a thread that raise an error that names a path
+        const HostSource = "%modern
+class HostOp inherits AbstractPollOperation<auto> {
+    private {
+        string path;
+    }
+    constructor(string path) {
+        self.path = path;
+    }
+    string getGoal() { return 'fail'; }
+    string getState() { return 'failing'; }
+    bool goalReached() { return False; }
+    *hash<SocketPollInfo> continuePoll() {
+        throw 'HOST-ERROR', 'cannot open ' + path, path;
+    }
+}
+
+object sub make_op(string path) {
+    return new HostOp(path);
+}
+
+sub fail(string path) {
+    throw 'HOST-ERROR', 'cannot open ' + path, path;
+}
+
+sub start(string path) {
+    background fail(path);
+}
+";
+
+        #! the code of the Program that has the build
+        const BuildSource = "%modern
+our object op;
+our EventNotifier notifier;
+our Program host;
+our string path;
+our string key;
+
+*hash<auto> sub receive(string route) {
+    switch (route) {
+        case 'caught':
+            try {
+                op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+            break;
+        case 'result queue': {
+            Queue<hash<SocketPollResultInfo>> q();
+            AsyncIoController::submit(<SocketPollOperationInfo>{'sock': notifier, 'spop': op, 'key': key, 'owner': key,
+                'resultQueue': q});
+            return q.get(60s).ex;
+        }
+        case 'exec()':
+            return AsyncIoController::exec(<SocketPollOperationInfo>{'sock': notifier, 'spop': op, 'key': key,
+                'owner': key}).ex;
+        case 'thread event': {
+            Queue q();
+            host.subscribeThreadEvents(q, <ProgramThreadEventOptions>{'events': PTE_FINISHED});
+            host.callFunction('start', path);
+            while (True) {
+                hash<auto> e = q.get(60s);
+                if (e.event == 'FINISHED') {
+                    return e.error;
+                }
+            }
+        }
+    }
+}
+
+code sub get_build() {
+    return SandboxManager::createTrustedBuildCall(\\receive());
+}
+
+sub prepare(object new_op, Program new_host, string new_path, string new_key) {
+    op = new_op;
+    host = new_host;
+    path = new_path;
+    key = new_key;
+    notifier = new EventNotifier();
+}
+";
+
+        #! the code of the callers of the build
+        const CallerSource = "%modern
+auto sub run(code c) {
+    return c();
+}
+code sub make_closure(code c) {
+    return auto sub () { return c(); };
+}
+auto sub in_thread(code c) {
+    Queue q();
+    background sub () { q.push(c()); }();
+    return q.get(60s);
+}
+";
+
+        const Routes = ("caught", "result queue", "exec()", "thread event");
+        const Ways = ("the host", "a call", "a closure", "a thread");
+    }
+
+    private {
+        TmpDir tmp("qore-aio-own-paths-build-");
+        int key_seq = 0;
+        #! the directories by their names
+        hash<string, string> dirs = {};
+        Program host(PO_NEW_STYLE);
+        Program builder(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        Program caller(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        code build;
+    }
+
+    constructor() : QUnit::Test("paths of a receiver in a trusted build", "1.0", \ARGV) {
+        foreach string name in ("build root", "build temp", "caller root", "caller temp", "host") {
+            string path = tmp.path + DirSep + replace(name, " ", "-");
+            mkdir(path, 0700);
+            dirs{name} = path;
+        }
+        host.parse(HostSource, "host");
+        builder.parse(BuildSource, "builder");
+        builder.setTempDir(dirs."build temp");
+        build = builder.callFunction("get_build");
+        builder.setSandboxManager(newSandbox(dirs."build root"));
+        caller.parse(CallerSource, "caller");
+        caller.setTempDir(dirs."caller temp");
+        caller.setSandboxManager(newSandbox(dirs."caller root"));
+
+        addTestCase("the paths kept in a build", \inBuildTest());
+        set_return_value(main());
+    }
+
+    private static SandboxManager newSandbox(string root) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setFilesystemSandboxRoot(root);
+        return sm;
+    }
+
+    #! returns the error that names the path as the build receives it
+    private *hash<auto> receive(string way, string route, string path) {
+        builder.callFunction("prepare", host.callFunction("make_op", path), host, path, sprintf("key-%d", ++key_seq));
+        code c = auto sub () { return call_function(build, route); };
+        switch (way) {
+            case "the host":
+                return c();
+            case "a call":
+                return caller.callFunction("run", c);
+            case "a closure": {
+                code closure = caller.callFunction("make_closure", c);
+                return closure();
+            }
+            case "a thread":
+                return caller.callFunction("in_thread", c);
+        }
+        throw "TEST-ERROR", way;
+    }
+
+    inBuildTest() {
+        foreach hash<auto> i in (dirs.pairIterator()) {
+            string path = i.value + "/sub/data.txt";
+            # only the build's own paths are kept
+            string text = i.key =~ /^build/ ? path : "data.txt";
+            foreach string route in (Routes) {
+                foreach string way in (Ways) {
+                    string label = sprintf("%s, %s, called by %s", i.key, route, way);
+                    *hash<auto> ex = receive(way, route, path);
+                    assertEq("HOST-ERROR", ex.err, label);
+                    assertEq("cannot open " + text, ex.desc, label);
+                    assertEq(text, ex.arg, label);
+                }
+            }
+        }
+    }
+}

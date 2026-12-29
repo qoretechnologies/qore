@@ -77,7 +77,7 @@ public class ZohoInventoryUpdatePurchaseOrderDataProvider inherits ZohoInventory
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryPurchaseOrderUpdateDataType();
+        return new ZohoInventoryUpdatePurchaseOrderRequestDataType();
     }
 
     #! Returns the response type
@@ -88,12 +88,15 @@ public class ZohoInventoryUpdatePurchaseOrderDataProvider inherits ZohoInventory
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         *string org_id = getOrganizationIdFromReq(\req);
-        string id = remove req.purchaseorder_id ?? request_options.purchaseorder_id ?? purchaseorder_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "purchaseorder_id is required for update operation";
+        string id = getPathId("purchaseorder_id",
+            (remove req.purchaseorder_id) ?? request_options.purchaseorder_id ?? purchaseorder_id,
+            "update");
+        # the argument switches the automatic numbering of the API off, so that it takes the number that is given
+        string path = "/purchaseorders/" + id;
+        if (req.purchaseorder_number.val()) {
+            path += "?ignore_auto_number_generation=true";
         }
-        hash<auto> body = req - "purchaseorder_id";
-        hash<auto> response = doPut(sprintf("/purchaseorders/%s", id), body, org_id);
+        hash<auto> response = doPut(path, req, org_id);
         return response.purchaseorder;
     }
 

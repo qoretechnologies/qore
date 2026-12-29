@@ -28,6 +28,7 @@
 #include <yaml.h>
 #include <memory>
 
+#include "qore/intern/QoreInUseMark.h"
 #include "YamlStreamReadHandler.h"
 
 #include <string>
@@ -75,6 +76,9 @@ public:
 
     // Reset to beginning (only works for string input)
     DLLLOCAL int reset(ExceptionSink* xsink);
+
+    // Held by each call that uses the parser or the value; the read() method of the stream can call the iterator again
+    QoreInUseMark mark;
 
 private:
     std::string yaml_data;

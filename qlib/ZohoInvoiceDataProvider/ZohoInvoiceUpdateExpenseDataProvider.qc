@@ -77,7 +77,7 @@ public class ZohoInvoiceUpdateExpenseDataProvider inherits ZohoInvoiceDataProvid
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInvoiceCreateExpenseRequestDataType();
+        return new ZohoInvoiceUpdateExpenseRequestDataType();
     }
 
     #! Returns the response type
@@ -87,11 +87,11 @@ public class ZohoInvoiceUpdateExpenseDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = request_options.expense_id ?? expense_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "expense_id is required for update operation";
-        }
-        hash<auto> response = doPut(sprintf("/expenses/%s", id), req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("expense_id",
+            (remove req.expense_id) ?? request_options.expense_id ?? expense_id,
+            "update");
+        hash<auto> response = doPut("/expenses/" + id, req, org_id);
         return response.expense;
     }
 

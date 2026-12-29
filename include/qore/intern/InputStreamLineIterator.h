@@ -34,6 +34,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <string>
 
 #include "qore/InputStream.h"
 #include "qore/intern/BufferedStreamReader.h"
@@ -95,7 +96,10 @@ public:
 
         // update the stream reader's encoding if necessary
         if (enc != sr->getEncoding()) {
-            sr->setEncoding(enc);
+            StreamReader::CallHelper call(*sr, xsink);
+            if (call) {
+                sr->setEncoding(enc);
+            }
         }
     }
 
@@ -108,14 +112,25 @@ public:
             xsink->raiseException("ITERATOR-ERROR", "the line iterator could not be created");
             return false;
         }
+        // the reader can be used by the caller and by other iterators, too
+        StreamReader::CallHelper call(**reader, xsink);
+        if (!call) {
+            return false;
+        }
         // Make sure to use a new string if the iterator was already valid.
         if (validp && line && !line->empty()) {
             line.discard();
         }
+        // the iterator has no value while the next line is read, which can call Qore code
+        validp = false;
         uint64_t consumed = reader->getConsumed();
         validp = getLine(xsink);
         if (validp) {
             ++num;   // Increment line number.
+            if (trim) {
+                // of this line: another iterator or the caller can read the next one from the same reader
+                line_terminator = reader->getLineTerminator();
+            }
         } else if (*xsink) {
             // a line whose bytes were read, all or some, and that raised an exception is counted, so that the lines
             // after it keep their numbers: a line that is not valid in the encoding (INVALID-ENCODING), and a line
@@ -162,7 +177,7 @@ public:
     }
 
     DLLLOCAL const std::string& getRemovedLineTerminator() const override {
-        return validp && trim ? reader->getLineTerminator() : noLineTerminator();
+        return validp && trim ? line_terminator : noLineTerminator();
     }
 
     DLLLOCAL const QoreEncoding* getEncoding() const {
@@ -248,6 +263,8 @@ private:
     int64 num = 0;
     //! the class name given in the exception raised for a line that is not valid in the encoding
     const char* owner_name = "InputStreamLineIterator";
+    //! the end-of-line marker removed from the current line, if they are removed
+    std::string line_terminator;
     bool validp = false;
     bool trim;
 };

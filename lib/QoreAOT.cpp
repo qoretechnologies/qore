@@ -40765,7 +40765,7 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
     // NewComplexBufferNode: complex typed buffer construction (new buffer<int64>(...))
     if (auto* ncb = dynamic_cast<const NewComplexBufferNode*>(node)) {
         id.kind = AOTExprKind::COMPLEX_BUFFER_NEW;
-        id.ref1 = getSlotTypePath(ncb->typeInfo);
+        id.ref1 = qore_aot_list_call_arg_eval_map_prefix(ncb->args) + getSlotTypePath(ncb->typeInfo);
         id.flags = static_cast<uint8_t>(ncb->initKind);
         id.child_expr = ncb->args;
         return id;

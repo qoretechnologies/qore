@@ -43,6 +43,67 @@ printf(\"events: %s %s; next callback: %d\\n\", first, second, next.get());
 remove_signal_handler(SIGUSR1);
 ";
 
+#! a script that installs or removes a signal handler from inside another signal handler and sends the signal before
+#! the outer handler returns; see signalSetInHandlerTest() (qore#10233)
+const SetInHandlerScript = "%modern
+string mode = ARGV[0];
+Queue q();
+if (mode == \"set_self\") {
+    set_signal_handler(SIGUSR1, sub (int sig) {
+        set_signal_handler(SIGUSR2, sub (int s) { q.push(s); });
+        kill(getpid(), SIGUSR2);
+        usleep(50ms);
+    });
+    kill(getpid(), SIGUSR1);
+    printf(\"handled %d\\n\", q.get(15s));
+    remove_signal_handler(SIGUSR1);
+    remove_signal_handler(SIGUSR2);
+} else if (mode == \"set_other_thread\") {
+    Counter ready(1);
+    Counter sent(1);
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        ready.waitForZero();
+        kill(getpid(), SIGUSR2);
+        sent.dec();
+    }();
+    set_signal_handler(SIGUSR1, sub (int sig) {
+        set_signal_handler(SIGUSR2, sub (int s) { q.push(s); });
+        ready.dec();
+        sent.waitForZero();
+        usleep(50ms);
+    });
+    kill(getpid(), SIGUSR1);
+    done.waitForZero();
+    printf(\"handled %d\\n\", q.get(15s));
+    remove_signal_handler(SIGUSR1);
+    remove_signal_handler(SIGUSR2);
+} else if (mode == \"remove_readd\") {
+    set_signal_handler(SIGUSR2, sub (int s) { q.push(-1); });
+    set_signal_handler(SIGUSR1, sub (int sig) {
+        remove_signal_handler(SIGUSR2);
+        set_signal_handler(SIGUSR2, sub (int s) { q.push(s); });
+        kill(getpid(), SIGUSR2);
+        usleep(50ms);
+    });
+    kill(getpid(), SIGUSR1);
+    printf(\"handled %d\\n\", q.get(15s));
+    remove_signal_handler(SIGUSR1);
+    remove_signal_handler(SIGUSR2);
+} else if (mode == \"remove_self\") {
+    set_signal_handler(SIGUSR2, sub (int s) { q.push(s); });
+    set_signal_handler(SIGUSR1, sub (int sig) {
+        remove_signal_handler(SIGUSR2);
+        kill(getpid(), SIGUSR2);
+        usleep(200ms);
+    });
+    kill(getpid(), SIGUSR1);
+    usleep(500ms);
+    printf(\"survived\\n\");
+}
+";
+
 #! a script that sends itself a signal after setting its handler as the mode says; the arguments are the signal and the
 #! mode; see signalDispositionTest()
 const DispositionScript = "%modern
@@ -202,6 +263,8 @@ class SignalTest inherits QUnit::Test {
         addTestCase("a callback that removes its own handler twice", \signalRemoveOwnHandlerTwiceTest());
         addTestCase("an exception releasing a removed callback does not stop the next callback",
             \signalReleaseExceptionTest());
+        addTestCase("setting or removing a handler inside a signal handler updates the signal mask at once",
+            \signalSetInHandlerTest());
         set_return_value(main());
     }
 
@@ -320,6 +383,41 @@ class SignalTest inherits QUnit::Test {
             remove_signal_handler(SIGUSR1);
         });
         checkNextCallback();
+    }
+
+    signalSetInHandlerTest() {
+        if (!HAVE_SIGNAL_HANDLING || startedWithSignalIgnored(SIGUSR1) || startedWithSignalIgnored(SIGUSR2)) {
+            testSkip("requires default SIGUSR1/SIGUSR2 signal handling");
+        }
+
+        TmpFile script("qore-signal-in-handler-", ".q");
+        script.file.write(SetInHandlerScript);
+        script.file.close();
+
+        code run_mode = hash<auto> sub (string mode) {
+            string cmd;
+            foreach string var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") {
+                if (ENV{var}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                    cmd += sprintf("%s='%s' ", var, ENV{var}); # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                }
+            }
+            cmd += sprintf("'%s' '%s' %s 2>/dev/null; echo rc=$?", TestInterpreter::qore_interpreter(), script.path, mode);
+            string out = backquote(cmd);
+            *list<string> m = (out =~ x/rc=([0-9]+)/);
+            return {"out": out, "rc": int(m[0])};
+        };
+
+        foreach string mode in (("set_self", "set_other_thread", "remove_readd")) {
+            hash<auto> r = run_mode(mode);
+            assertEq(0, r.rc, sprintf("mode=%s out=%y", mode, r.out));
+            assertRegex("handled " + SIGUSR2 + "\n", r.out, sprintf("mode=%s", mode));
+        }
+
+        # Removing SIGUSR2's handler inside SIGUSR1's handler unblocks SIGUSR2 immediately so sending SIGUSR2
+        # before the SIGUSR1 handler returns runs SIGUSR2's default action (process terminates with 128 + SIGUSR2)
+        hash<auto> r = run_mode("remove_self");
+        assertEq(128 + SIGUSR2, r.rc, sprintf("mode=remove_self out=%y", r.out));
+        assertEq(-1, r.out.find("survived"), sprintf("mode=remove_self out=%y", r.out));
     }
 
     signalReleaseExceptionTest() {

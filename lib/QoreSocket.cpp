@@ -16438,7 +16438,8 @@ DLLLOCAL int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const 
         return -1;
     }
     int mode = bind ? (QSEC_CREATE | QSEC_WRITE) : (QSEC_READ | QSEC_WRITE);
-    if (canon ? !QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, canon, path, mode, xsink)
+    if (canon ? !QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, canon, path, mode,
+                q_procfs_path(canon), xsink)
             : !sm.checkFilesystemAccess(path, mode, xsink)) {
         return -1;
     }

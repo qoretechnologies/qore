@@ -263,6 +263,14 @@ public class QoreDataType inherits AbstractDataProviderType {
         return base_type_hash;
     }
 
+    #! Returns the codes of the types of the values that the type has, also if its options convert them; keys are type
+    #! codes
+    /** @since DataProvider 3.66
+    */
+    *hash<string, bool> getValueTypeCodes() {
+        return base_type_hash + {type.getBaseTypeCode().toString(): True};
+    }
+
     #/! Returns @ref True if this type has a default value
     /** @par Example:
         @code{.py}
@@ -521,6 +529,41 @@ public class QoreDataType inherits AbstractDataProviderType {
         remove accept_type_hash."null";
         remove accept_type_hash_simple."null";
         blacklist_type_hash{NT_NULL} = True;
+    }
+
+    #! Returns the sets of types that the type takes, which can change with its options
+    private *hash<auto> getOptionState() {
+        return {
+            "base_type_hash": base_type_hash,
+            "accept_type_hash": accept_type_hash,
+            "accept_type_hash_simple": accept_type_hash_simple,
+            "blacklist_type_hash": blacklist_type_hash,
+        };
+    }
+
+    #! Restores the sets of types that the type takes
+    private restoreOptionState(*hash<auto> state) {
+        foreach hash<auto> i in (state.pairIterator()) {
+            if (exists i.value) {
+                self{i.key} = i.value;
+            } else {
+                remove self{i.key};
+            }
+        }
+    }
+
+    #! Sets whether values of the type's base type are taken as they are; see getDirectTypeHash()
+    /** @param direct False if an option of the type converts such values, so that they must go through acceptsValue()
+
+        @since DataProvider 3.66
+    */
+    private setBaseTypeDirect(bool direct) {
+        string code = type.getBaseTypeCode().toString();
+        if (direct) {
+            base_type_hash{code} = True;
+        } else {
+            remove base_type_hash{code};
+        }
     }
 
     #! Returns the type given, made by a conversion of this type; if this type is optional and has the option

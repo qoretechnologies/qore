@@ -67,7 +67,8 @@ public class ZohoInvoiceCreatePaymentDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> response = doPost("/customerpayments", req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/customerpayments", req, org_id);
         return response.payment;
     }
 

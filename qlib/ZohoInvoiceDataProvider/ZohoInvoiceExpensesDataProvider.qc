@@ -49,7 +49,8 @@ public class ZohoInvoiceExpensesDataProvider inherits ZohoInvoiceDataProviderBas
                 "display_name": "Organization",
                 "short_desc": "Zoho Invoice organization",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "The Zoho Invoice organization ID (handled automatically by REST client)",
+                "desc": "The ID of the Zoho Invoice organization whose records are returned; if there is none, that of "
+                    "the REST client is used. A search for one record requires one of them",
             },
             "expense_id": <DataProviderOptionInfo>{
                 "display_name": "Expense ID",
@@ -130,9 +131,12 @@ public class ZohoInvoiceExpensesDataProvider inherits ZohoInvoiceDataProviderBas
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        # If expense_id is provided, fetch single expense (for DPAT_FIND_SINGLE)
-        if (search_options.expense_id) {
-            hash<auto> response = doGet(sprintf("/expenses/%s", search_options.expense_id));
+        # a search with the key of the ID is for one record (DPAT_FIND_SINGLE): an ID without a value is refused, so
+        # that no other record is returned; without the key, it is a search for all records
+        if (search_options.hasKey("expense_id")) {
+            string id = getPathId("expense_id", search_options.expense_id, "get");
+            hash<auto> response = doGet(sprintf("/expenses/%s", id), NOTHING,
+                getRequiredOrganizationId(search_options.organization_id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((response.expense,)), where_cond, search_options);
         }
 
@@ -160,7 +164,7 @@ public class ZohoInvoiceExpensesDataProvider inherits ZohoInvoiceDataProviderBas
             params.per_page = search_options.per_page;
         }
 
-        hash<auto> response = doGet("/expenses", params);
+        hash<auto> response = doGet("/expenses", params, getSearchOrganizationId(search_options));
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.expenses ?? ()), where_cond, search_options);
     }
 

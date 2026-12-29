@@ -17,6 +17,7 @@
 %requires HttpClientIo
 %requires A2aClient
 %requires A2aServerHandler
+%requires ../../A2aStandInAgent.qm
 %requires ../../RefusedQuicPort.qm
 %exec-class A2aClientTest
 
@@ -111,15 +112,17 @@ class FixedBodyHandler inherits AbstractHttpRequestHandler {
     private {
         binary response_body;
         string mime;
+        int code;
     }
 
-    constructor(binary body, string mime_type) {
+    constructor(binary body, string mime_type, int code = 200) {
         response_body = body;
         mime = mime_type;
+        self.code = code;
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        return makeResponse({"Content-Type": mime}, 200, response_body);
+        return makeResponse({"Content-Type": mime}, code, response_body);
     }
 }
 
@@ -189,6 +192,15 @@ class A2aClientTest inherits QUnit::Test {
         addTestCase("v1.0 protocol version detection test", \v10VersionDetectionTest());
         addTestCase("v1.0 explicit version test", \v10ExplicitVersionTest());
         addTestCase("v1.0 method name translation test", \v10MethodNameTest());
+        addTestCase("the version of the agent is read before the first call", \detectVersionTest());
+        addTestCase("an agent without a card is used with version 0.3", \noCardTest());
+        addTestCase("push notification configurations of an agent with version 0.3",
+            \pushNotificationProtocolTest());
+        addTestCase("a card that cannot be read does not end the call", \refusedCardTest());
+        addTestCase("the version is that of the interface with the address of the client", \interfaceVersionTest());
+        addTestCase("an agent below a path has its card there", \cardBelowPathTest());
+        addTestCase("the version is read once by concurrent calls", \detectVersionOnceTest());
+        addTestCase("a message and its answer as the protocol has them", \messageWireTest());
 
         set_return_value(main());
     }
@@ -951,4 +963,404 @@ class A2aClientTest inherits QUnit::Test {
         client.close();
     }
 
+    #! With the option \c detect_version the first call reads the agent card and uses the version of the agent
+    detectVersionTest() {
+        hash<auto> msg = {"role": "user", "parts": ({"kind": "text", "text": "hi"},)};
+        foreach string version in ("0.3", "1.0") {
+            string method = version == "1.0" ? "SendMessage" : "message/send";
+            A2aStandInAgent agent(version);
+            on_exit agent.stop();
+            string url = "http://" + agent.host;
+
+            # without the option a client uses 0.3 until the card is read
+            {
+                A2aClient::A2aClient client(url);
+                on_exit client.close();
+                client.getTask("t7");
+                assertEq(0, agent.getCardCount(), version);
+                assertEq("tasks/get", agent.takeCalls()[0].method, version);
+            }
+
+            A2aClient::A2aClient client(url, {"detect_version": True});
+            on_exit client.close();
+            assertEq(0, agent.getCardCount(), version + ": no request before the first call");
+            client.sendMessage(msg);
+            client.sendMessage(msg);
+            assertEq(1, agent.getCardCount(), version + ": the card is read once");
+            assertEq(version, client.getProtocolVersion());
+            list<hash<auto>> calls = agent.takeCalls();
+            assertEq((method, method), (map $1.method, calls), version);
+            assertEq(version == "1.0" ? "1.0" : NOTHING, calls[0].version, version);
+
+            # a streaming call reads it, too; this agent does not answer with a stream
+            A2aClient::A2aClient streaming(url, {"detect_version": True});
+            on_exit streaming.close();
+            assertThrows("A2A-ERROR", \streaming.sendMessageStream(), (msg,
+                sub (string event_type, hash<auto> data) {}));
+            assertEq(2, agent.getCardCount(), version);
+            assertEq(version == "1.0" ? "SendStreamingMessage" : "message/stream", agent.takeCalls()[0].method,
+                version);
+
+            # nothing is read if the version or the card is there already
+            A2aClient::A2aClient known(url, {"detect_version": True});
+            on_exit known.close();
+            known.setProtocolVersion(version);
+            known.sendMessage(msg);
+            assertEq(2, agent.getCardCount(), version);
+            A2aClient::A2aClient read(url, {"detect_version": True});
+            on_exit read.close();
+            read.getAgentCard();
+            read.sendMessage(msg);
+            assertEq(3, agent.getCardCount(), version);
+        }
+
+        # if the card cannot be read, the call goes on with version 0.3, its error says so, and the next call reads the
+        # card again
+        A2aStandInAgent agent("1.0", 1);
+        on_exit agent.stop();
+        agent.setStrict();
+        A2aClient::A2aClient client("http://" + agent.host, {"detect_version": True});
+        on_exit client.close();
+        assertThrows("A2A-ERROR", "Method not found.*0\\.3.*agent card.*503", \client.sendMessage(), msg);
+        assertEq("message/send", agent.takeCalls()[0].method);
+        client.sendMessage(msg);
+        assertEq("SendMessage", agent.takeCalls()[0].method);
+        assertEq(2, agent.getCardCount());
+    }
+
+    #! The push notification configurations of a task are set, read, and deleted as the protocol has it
+    pushNotificationProtocolTest() {
+        A2aStandInAgent agent("0.3");
+        on_exit agent.stop();
+        A2aClient::A2aClient client("http://" + agent.host);
+        on_exit client.close();
+
+        # the requests and the answers are the ones that the protocol defines
+        hash<auto> config = {"id": "p1", "url": "https://example.com/hook", "token": "t"};
+        hash<auto> answer = {"taskId": "t7", "pushNotificationConfig": config};
+        agent.setResult(answer);
+        hash<auto> expected = answer + {"id": "t7", "pushNotificationConfigId": "p1"};
+        assertEq(expected, client.setPushNotificationConfig("t7", config - "id"));
+        hash<auto> call = agent.takeCalls()[0];
+        assertEq("tasks/pushNotificationConfig/set", call.method);
+        assertEq("t7", call.params.taskId);
+        assertEq(config - "id", call.params.pushNotificationConfig);
+
+        assertEq(expected, client.getPushNotificationConfig("t7"));
+        call = agent.takeCalls()[0];
+        assertEq(("tasks/pushNotificationConfig/get", {"id": "t7"}), (call.method, call.params));
+
+        # an agent does not have to give a configuration an ID
+        agent.setResult({"taskId": "t7", "pushNotificationConfig": config - "id"});
+        assertEq({"id": "t7", "taskId": "t7", "pushNotificationConfig": config - "id"},
+            client.setPushNotificationConfig("t7", config - "id"));
+        agent.takeCalls();
+
+        # the list is the result itself
+        foreach list<auto> configs in ((), (config,), (config, {"id": "p2", "url": "https://example.com/2"})) {
+            agent.setResult((map ("taskId": "t7", "pushNotificationConfig": $1), configs) ?? ());
+            assertEq({"id": "t7", "pushNotificationConfigs": configs}, client.listPushNotificationConfigs("t7"));
+            call = agent.takeCalls()[0];
+            assertEq(("tasks/pushNotificationConfig/list", {"id": "t7"}), (call.method, call.params));
+        }
+
+        # the result is null
+        agent.setResult(NULL);
+        assertEq({"id": "t7"}, client.deletePushNotificationConfig("t7", "p1"));
+        call = agent.takeCalls()[0];
+        assertEq(("tasks/pushNotificationConfig/delete", {"id": "t7", "pushNotificationConfigId": "p1"}),
+            (call.method, call.params));
+    }
+
+    #! An agent that has no card at the addresses of the protocol is called with version 0.3, and not asked again
+    noCardTest() {
+        hash<auto> msg = {"role": "user", "parts": ({"kind": "text", "text": "hi"},)};
+        A2aStandInAgent agent("0.3");
+        on_exit agent.stop();
+        string url = "http://" + agent.host + "/api/v9/ai-endpoints/7b4d9c13/a2a";
+        # the status codes of the two addresses
+        foreach list<int> codes in (((404, 404), (405, 405), (404, 405), (405, 404), (501, 501), (404, 501))) {
+            string label = sprintf("%y", codes);
+            agent.setCardStatus(codes[1], codes[0]);
+            int cards = agent.getCardCount();
+            A2aClient::A2aClient client(url, {"detect_version": True});
+            on_exit client.close();
+            assertEq("t7", client.sendMessage(msg).id, label);
+            client.getTask("t7");
+            assertEq(1, agent.getCardCount() - cards, label + ": the card is asked for once");
+            assertEq("0.3", client.getProtocolVersion(), label);
+            assertEq((
+                ("api/v9/ai-endpoints/7b4d9c13/a2a", "message/send", NOTHING),
+                ("api/v9/ai-endpoints/7b4d9c13/a2a", "tasks/get", NOTHING),
+            ), (map ($1.path, $1.method, $1.version), agent.takeCalls()), label);
+            # the card itself is still an error for the code that asks for it
+            assertThrows("A2A-HTTP-ERROR", string(codes[1]), \client.getAgentCard());
+        }
+
+        # an agent that has its card at an address of its own
+        agent.setCardStatus();
+        agent.setCardPath("api/v9/ai-endpoints/7b4d9c13/agent-card");
+        A2aClient::A2aClient client(url, {"detect_version": True});
+        on_exit client.close();
+        assertEq("t7", client.sendMessage(msg).id);
+        assertEq("message/send", agent.takeCalls()[0].method);
+
+        # the client of a connection, also of one that is not connected
+        A2aConnection conn({"name": "test", "desc": "test",
+            "url": "a2a://" + agent.host + "/api/v9/ai-endpoints/7b4d9c13/a2a"});
+        A2aClient::A2aClient cclient = conn.get(False);
+        on_exit cclient.close();
+        assertEq("t7", cclient.sendMessage(msg).id);
+        cclient.sendMessage(msg);
+        assertEq(("message/send", "message/send"), (map $1.method, agent.takeCalls()));
+        assertThrows("A2A-HTTP-ERROR", "404", \conn.get());
+
+        # a streaming call; this agent does not answer with a stream
+        A2aClient::A2aClient streaming(url, {"detect_version": True});
+        on_exit streaming.close();
+        assertThrows("A2A-ERROR", \streaming.sendMessageStream(), (msg, sub (string type, hash<auto> data) {}));
+        assertEq("message/stream", agent.takeCalls()[0].method);
+    }
+
+    #! After an answer without a card, the call goes on with version 0.3, and the next call asks for the card again
+    refusedCardTest() {
+        hash<auto> msg = {"role": "user", "parts": ({"kind": "text", "text": "hi"},)};
+        A2aStandInAgent agent("0.3");
+        on_exit agent.stop();
+        agent.setStrict();
+        string url = "http://" + agent.host + "/agent";
+        A2aConnection conn({"name": "test", "desc": "test", "url": "a2a://" + agent.host + "/agent"});
+
+        # the status codes of the address of version 1.0 and of 0.3, or the body in place of a card
+        list<auto> answers = ((404, 401), (403, 403), (404, 403), (401, 404), (403, 405), (404, 500), (503, 404),
+            (404, 410), "<html>welcome</html>", "", "[]", "\"text\"", "{");
+        foreach auto answer in (answers) {
+            string label = sprintf("%y", answer);
+            bool status = answer.typeCode() == NT_LIST;
+            if (status) {
+                agent.setCardBody();
+                agent.setCardStatus(answer[1], answer[0]);
+            } else {
+                agent.setCardStatus();
+                agent.setCardBody(answer);
+            }
+            string err = status ? "A2A-HTTP-ERROR" : "A2A-AGENT-CARD-ERROR";
+            foreach A2aClient::A2aClient client in ((new A2aClient::A2aClient(url, {"detect_version": True}),
+                    conn.get(False), conn.getAsync(False))) {
+                on_exit client.close();
+                int cards = agent.getCardCount();
+                assertEq("t7", client.sendMessage(msg).id, label);
+                assertEq("t7", client.getTask("t7").id, label);
+                assertEq((("agent", "message/send"), ("agent", "tasks/get")),
+                    (map ($1.path, $1.method), agent.takeCalls()), label);
+                assertEq(2, agent.getCardCount() - cards, label + ": the card is asked for by each call");
+                # the card itself is an error for the code that asks for it
+                assertThrows(err, \client.getAgentCard(), NOTHING, label);
+
+                # the error of a call names the answer for the card, too
+                agent.setCallStatus(401);
+                string text = "HTTP 401 calling \"message/send\".*0\\.3.*agent card" + (status ? ".*" + answer[1] : "");
+                assertThrows("A2A-HTTP-ERROR", text, \client.sendMessage(), msg, label);
+                assertThrows("A2A-HTTP-ERROR", "message/stream.*agent card", \client.sendMessageStream(), (msg,
+                    sub (string type, hash<auto> data) {}), label);
+                agent.setCallStatus();
+                agent.takeCalls();
+            }
+            assertThrows(err, \conn.get(), NOTHING, label);
+        }
+
+        # the card is used as soon as the agent gives it
+        A2aStandInAgent late("1.0");
+        on_exit late.stop();
+        late.setStrict();
+        late.setCardStatus(403, 403);
+        A2aClient::A2aClient client("http://" + late.host, {"detect_version": True});
+        on_exit client.close();
+        assertThrows("A2A-ERROR", "Method not found.*403", \client.sendMessage(), msg);
+        late.setCardStatus();
+        assertEq("t7", client.sendMessage(msg).id);
+        assertEq(("message/send", "SendMessage"), (map $1.method, late.takeCalls()));
+        # the error of a call has no more than its own text if the card is there
+        late.setCallStatus(401);
+        try {
+            client.sendMessage(msg);
+            fail("no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(("A2A-HTTP-ERROR", "HTTP 401 calling \"message/send\""), (ex.err, ex.desc));
+        }
+
+        # without a connection, nothing is sent
+        A2aStandInAgent stopped("0.3");
+        string stopped_url = "http://" + stopped.host;
+        stopped.stop();
+        A2aClient::A2aClient none(stopped_url, {"detect_version": True, "timeout": 2000});
+        on_exit none.close();
+        assertThrows("A2A-AGENT-CARD-ERROR", \none.sendMessage(), msg);
+    }
+
+    #! Each interface of a card has an address and a version of its own
+    interfaceVersionTest() {
+        hash<auto> msg = {"role": "user", "parts": ({"kind": "text", "text": "hi"},)};
+        A2aStandInAgent agent("1.0");
+        on_exit agent.stop();
+        string server = "http://" + agent.host;
+        code<hash<auto> (string, *string, string)> entry = hash<auto> sub (string url, *string version,
+                string binding = "JSONRPC") {
+            return {"url": url, "protocolBinding": binding} + (version ? {"protocolVersion": version} : NOTHING);
+        };
+        # the path of the client, the interfaces, the version of a call, and the version after getAgentCard()
+        list<list<auto>> cases = (
+            # the interface with the address of the client
+            ("/a", (entry(server + "/a", "0.3"),), "0.3", "0.3"),
+            ("/a", (entry(server + "/a", "0.3.0"),), "0.3", "0.3"),
+            ("/a", (entry(server + "/a", "1.0"),), "1.0", "1.0"),
+            ("/a", (entry(server + "/a", "1.0.0"),), "1.0", "1.0"),
+            ("/a", (entry(server + "/a"),), "1.0", "1.0"),
+            ("/a/", (entry(server + "/a", "0.3"),), "0.3", "0.3"),
+            ("/a", (entry(server + "/b", "1.0"), entry(server + "/a", "0.3")), "0.3", "0.3"),
+            ("/a", (entry(server + "/b", "0.3"), entry(server + "/a", "1.0")), "1.0", "1.0"),
+            # the agent names the one that it prefers first
+            ("/a", (entry(server + "/a", "1.0"), entry(server + "/a", "0.3")), "1.0", "1.0"),
+            # an interface of another binding does not count
+            ("/a", (entry(server + "/a", "1.0", "GRPC"), entry(server + "/a", "0.3")), "0.3", "0.3"),
+            # the server under another name
+            ("/a", (entry("https://agent.example.com/a", "0.3"),), "0.3", "0.3"),
+            ("/a", (entry("https://agent.example.com/a", "1.0"),), "1.0", "1.0"),
+            ("/a", (entry("https://agent.example.com/a", "1.0"), entry(server + "/a", "0.3")), "0.3", "0.3"),
+            # the card at the root of the server belongs to another agent
+            ("/a", (entry(server, "1.0"),), "0.3", "1.0"),
+            ("/a", (entry(server + "/b", "1.0"),), "0.3", "1.0"),
+            ("/a", (entry(server + "/a", "1.0", "GRPC"),), "0.3", "1.0"),
+            ("/a", (entry("no address", "1.0"),), "0.3", "1.0"),
+            # the card at the root of the server belongs to a client with this address
+            ("", (entry(server + "/a", "1.0"),), "1.0", "1.0"),
+            ("/", (entry(server + "/a", "0.3"),), "0.3", "0.3"),
+            ("", (entry(server + "/a", "1.0"), entry(server, "0.3")), "0.3", "0.3"),
+        );
+        foreach list<auto> i in (cases) {
+            string label = sprintf("%y", i);
+            agent.setInterfaces(i[1]);
+            A2aClient::A2aClient client(server + i[0], {"detect_version": True});
+            on_exit client.close();
+            client.sendMessage(msg);
+            assertEq(i[2], client.getProtocolVersion(), label);
+            assertEq(i[2] == "1.0" ? "SendMessage" : "message/send", agent.takeCalls()[0].method, label);
+            int cards = agent.getCardCount();
+            client.sendMessage(msg);
+            assertEq(cards, agent.getCardCount(), label + ": the card is read once");
+            agent.takeCalls();
+
+            client.getAgentCard();
+            assertEq(i[3], client.getProtocolVersion(), label + ": the card is asked for");
+        }
+    }
+
+    #! An agent of the server module below a path has its card below the path, too
+    cardBelowPathTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        server.setHandler("agent", "/agents/echo", MimeTypeJson, new TestA2aServerHandler(logger));
+        server.setDefaultHandler("other", new FixedBodyHandler(binary("not here"), MimeTypeText, 404));
+        int agent_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string url = sprintf("http://127.0.0.1:%d/agents/echo", agent_port);
+        A2aClient::A2aClient client(url, {"detect_version": True});
+        on_exit client.close();
+        hash<auto> answer = client.sendMessage({"role": "user", "parts": ({"type": "text", "text": "hi"},)});
+        assertEq(("task", "completed"), (answer.kind, answer.status.state));
+        assertEq("0.3", client.getProtocolVersion());
+    }
+
+    #! A message is sent as the specification of the agent's version has it, and each answer that it has is returned
+    messageWireTest() {
+        hash<auto> msg = {
+            "role": "user",
+            "messageId": "m7",
+            "parts": ({"kind": "text", "text": "hi"},),
+        };
+        hash<auto> config = {"contextId": "c7", "configuration": {"historyLength": 2}};
+        hash<auto> task = {"kind": "task", "id": "t7", "contextId": "c7", "status": {"state": "completed"}};
+        hash<auto> answer = {"kind": "message", "role": "agent", "messageId": "a7", "contextId": "c7"};
+        {
+            A2aStandInAgent agent("0.3");
+            on_exit agent.stop();
+            A2aClient::A2aClient client("http://" + agent.host, {"detect_version": True});
+            on_exit client.close();
+            assertEq(task, client.sendMessage(msg, config));
+            hash<auto> sent = {
+                "message": msg + {"kind": "message", "contextId": "c7"},
+                "configuration": {"historyLength": 2},
+            };
+            assertEq(sent, agent.takeCalls()[0].params);
+            # the type of a part that is given as "type" is sent as "kind", too
+            client.sendMessage(msg + {"parts": ({"type": "text", "text": "hi"},)});
+            assertEq(({"type": "text", "kind": "text", "text": "hi"},), agent.takeCalls()[0].params.message.parts);
+            # an answer without a task, and answers without "kind"
+            list<auto> parts = ({"kind": "text", "text": "hello"},);
+            agent.setResult(answer + {"parts": parts});
+            assertEq(answer + {"parts": parts}, client.sendMessage(msg));
+            agent.setResult(answer - "kind" + {"parts": parts});
+            assertEq(answer + {"parts": parts}, client.sendMessage(msg));
+            agent.setResult(task - "kind");
+            assertEq(task, client.sendMessage(msg));
+        }
+
+        A2aStandInAgent agent("1.0");
+        on_exit agent.stop();
+        A2aClient::A2aClient client("http://" + agent.host, {"detect_version": True});
+        on_exit client.close();
+        # version 1.0 has the task in "task"
+        assertEq(task, client.sendMessage(msg, config));
+        assertEq({
+            "message": {
+                "role": "ROLE_USER",
+                "messageId": "m7",
+                "contextId": "c7",
+                "parts": ({"text": "hi"},),
+            },
+            "configuration": {"historyLength": 2},
+        }, agent.takeCalls()[0].params);
+        # an agent that has no wrapper around the task
+        agent.setResult({"id": "t7", "contextId": "c7", "status": {"state": "TASK_STATE_COMPLETED"}});
+        assertEq(task, client.sendMessage(msg));
+        # an answer without a task
+        agent.setResult({"message": answer - "kind" + {"role": "ROLE_AGENT", "parts": ({"text": "hello"},)}});
+        assertEq(answer + {"parts": ({"type": "text", "text": "hello"},)}, client.sendMessage(msg));
+    }
+
+    #! Concurrent first calls of a client read the agent card once; a copy of a client reads it itself
+    detectVersionOnceTest() {
+        A2aStandInAgent agent("1.0");
+        on_exit agent.stop();
+        A2aClient::A2aClient client("http://" + agent.host, {"detect_version": True});
+        on_exit client.close();
+        A2aClient::A2aClient other = client.copy();
+        on_exit other.close();
+
+        int n = 8;
+        Counter started(n);
+        Counter done(n);
+        Mutex m();
+        list<string> errors = ();
+        for (int i = 0; i < n; ++i) {
+            background sub () {
+                on_exit done.dec();
+                started.dec();
+                started.waitForZero();
+                try {
+                    client.getTask("t7");
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    errors += ex.err + ": " + ex.desc;
+                }
+            }();
+        }
+        done.waitForZero();
+        assertEq((), errors);
+        assertEq(1, agent.getCardCount());
+        list<hash<auto>> calls = agent.takeCalls();
+        assertEq((n, "GetTask"), (calls.size(), calls[0].method));
+        other.getTask("t7");
+        assertEq(2, agent.getCardCount(), "the copy");
+    }
 }

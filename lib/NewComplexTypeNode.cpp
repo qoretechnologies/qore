@@ -146,7 +146,13 @@ int ParseNewComplexTypeNode::parseInitImpl(QoreValue& val, QoreParseContext& par
             parse_context.typeInfo = nullptr;
             int init_err = 0;
             QoreParseListNode* parse_args = takeArgs();
-            if (parse_args) {
+            if (parse_args && parse_args->hasNamedArgs()) {
+                parseException(*loc, "PARSE-TYPE-ERROR", "named arguments are not supported for '%s' initialization",
+                    QoreTypeInfo::getName(returnTypeInfo));
+                delete parse_args;
+                parse_args = nullptr;
+                init_err = -1;
+            } else if (parse_args) {
                 QoreListNode* arg_list = nullptr;
                 init_err = parse_args->initArgs(parse_context, arg_types, arg_list);
                 parse_args = nullptr;

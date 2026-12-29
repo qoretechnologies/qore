@@ -97,11 +97,8 @@ public class ZohoInvoiceGetProjectDataProvider inherits ZohoInvoiceDataProviderB
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.project_id ?? request_options.project_id ?? project_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "project_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("project_id", req.project_id ?? request_options.project_id ?? project_id, "get");
         hash<auto> response = doGet(sprintf("/projects/%s", id), NOTHING, org_id);
         return response.project;
     }

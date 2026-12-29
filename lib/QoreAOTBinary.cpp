@@ -4780,7 +4780,8 @@ bool QoreAOTBinaryWriter::writeValue(const QoreValue& v) {
             }
             // NewComplexBufferNode: `buffer<T> m();` default-constructed complex buffer
             if (auto* ncb = dynamic_cast<const NewComplexBufferNode*>(node)) {
-                std::string type_path = getAOTSerializableTypePath(ncb->typeInfo);
+                std::string type_path = qore_aot_list_call_arg_eval_map_prefix(ncb->args)
+                    + getAOTSerializableTypePath(ncb->typeInfo);
                 uint32_t nargs = 0;
                 const QoreListNode* arg_list = nullptr;
                 if (!ncb->args.isNothing()) {
@@ -6369,15 +6370,25 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                 NewHashDeclNode* nhd = new NewHashDeclNode(&loc_builtin, hd, parse_args, true);
                 return QoreValue(nhd);
             }
-            // kind 0 or 1: resolve complex list/hash type. Use the AOT
+            // kind 0, 1, or 3: resolve complex list/hash/buffer type. Use the AOT
             // resolver so nested sibling class/hashdecl refs can remain
             // deferred until the linked program has all metadata loaded.
+            std::string type_path_str(type_path);
+            QoreAOTNamedCallArgs named;
+            if (kind == 3 && (qore_aot_parse_named_call_arg_prefix(type_path_str, named) || type_path_str.empty())) {
+                printd(0, "AOT readValue VT_NEW_COMPLEX_DEFAULT: invalid named-arg prefix in '%s'\n",
+                    type_path);
+                if (parse_args) {
+                    parse_args->deref(nullptr);
+                }
+                return QoreValue();
+            }
             QoreAOTTypeResolver type_resolver(getProgram());
             std::string type_error;
-            const QoreTypeInfo* ti = type_resolver.resolve(type_path, type_error);
+            const QoreTypeInfo* ti = type_resolver.resolve(type_path_str.c_str(), type_error);
             if (!ti || !type_error.empty()) {
                 printd(0, "AOT readValue VT_NEW_COMPLEX_DEFAULT: cannot resolve type '%s' (kind=%d)\n",
-                    type_path, (int)kind);
+                    type_path_str.c_str(), (int)kind);
                 if (parse_args) {
                     parse_args->deref(nullptr);
                 }
@@ -6399,6 +6410,12 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                 QoreValue buffer_args;
                 if (parse_args) {
                     buffer_args = QoreValue(parse_args);
+                }
+                std::string map_err;
+                if (qore_aot_apply_list_call_arg_eval_map(buffer_args, named, map_err)) {
+                    printd(0, "AOT readValue VT_NEW_COMPLEX_DEFAULT: %s\n", map_err.c_str());
+                    buffer_args.discard(nullptr);
+                    return QoreValue();
                 }
                 NewComplexBufferNode* ncb = new NewComplexBufferNode(&loc_builtin, ti, buffer_args,
                     buffer_init_kind);
@@ -15408,7 +15425,9 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     if (auto* ncb = dynamic_cast<const NewComplexBufferNode*>(node)) {
         if (ncb->typeInfo) {
             writer.writeU8(static_cast<uint8_t>(AOTExprKind::COMPLEX_BUFFER_NEW));
-            writeTypePathRef(writer, ncb->typeInfo);
+            std::string type_ref = qore_aot_list_call_arg_eval_map_prefix(ncb->args)
+                + qore_get_aot_serializable_type_path(ncb->typeInfo);
+            writer.writeStringRef(type_ref.c_str());
             writer.writeU8(static_cast<uint8_t>(ncb->initKind));
             if (ncb->args.hasNode()) {
                 writer.writeU8(1);
@@ -19716,10 +19735,17 @@ bool QoreAOTBinaryDeserializer::resolveInstanceMembers(std::string& error) {
                     pim.default_val = qoreAOTMakeHashDeclDefaultNode(getProgram(),
                         pim.pending_complex_default_path, parse_args);
                 } else {
-                    // kind 0 (complex list) or kind 1 (complex hash)
+                    // kind 0 (complex list), 1 (complex hash), or 3 (complex buffer)
+                    std::string type_path = pim.pending_complex_default_path;
+                    QoreAOTNamedCallArgs named;
                     std::string type_error;
-                    const QoreTypeInfo* cti = type_resolver->resolve(
-                        pim.pending_complex_default_path.c_str(), type_error);
+                    const QoreTypeInfo* cti = nullptr;
+                    if (pim.pending_complex_default_kind == 3
+                            && (qore_aot_parse_named_call_arg_prefix(type_path, named) || type_path.empty())) {
+                        type_error = "invalid named-arg prefix";
+                    } else {
+                        cti = type_resolver->resolve(type_path.c_str(), type_error);
+                    }
                     if (cti && type_error.empty()) {
                         if (pim.pending_complex_default_kind == 0) {
                             QoreValue list_args;
@@ -19733,6 +19759,14 @@ bool QoreAOTBinaryDeserializer::resolveInstanceMembers(std::string& error) {
                             QoreValue buffer_args;
                             if (parse_args) {
                                 buffer_args = QoreValue(parse_args);
+                            }
+                            std::string map_err;
+                            if (qore_aot_apply_list_call_arg_eval_map(buffer_args, named, map_err)) {
+                                buffer_args.discard(nullptr);
+                                return setAOTDeferredMemberResolutionError(error,
+                                    "complex default named args",
+                                    pim.pending_complex_default_path.c_str(), "class",
+                                    qc->getName(), pim.name.c_str(), map_err.c_str());
                             }
                             NewComplexBufferNode* ncb = new NewComplexBufferNode(
                                 &loc_builtin, cti, buffer_args,
@@ -19929,9 +19963,16 @@ bool QoreAOTBinaryDeserializer::resolveStaticMembers(std::string& error) {
                     psm.default_val = qoreAOTMakeHashDeclDefaultNode(getProgram(),
                         psm.pending_complex_default_path, parse_args);
                 } else {
+                    std::string type_path = psm.pending_complex_default_path;
+                    QoreAOTNamedCallArgs named;
                     std::string type_error;
-                    const QoreTypeInfo* cti = type_resolver->resolve(
-                        psm.pending_complex_default_path.c_str(), type_error);
+                    const QoreTypeInfo* cti = nullptr;
+                    if (psm.pending_complex_default_kind == 3
+                            && (qore_aot_parse_named_call_arg_prefix(type_path, named) || type_path.empty())) {
+                        type_error = "invalid named-arg prefix";
+                    } else {
+                        cti = type_resolver->resolve(type_path.c_str(), type_error);
+                    }
                     if (cti && type_error.empty()) {
                         if (psm.pending_complex_default_kind == 0) {
                             QoreValue list_args;
@@ -19945,6 +19986,14 @@ bool QoreAOTBinaryDeserializer::resolveStaticMembers(std::string& error) {
                             QoreValue buffer_args;
                             if (parse_args) {
                                 buffer_args = QoreValue(parse_args);
+                            }
+                            std::string map_err;
+                            if (qore_aot_apply_list_call_arg_eval_map(buffer_args, named, map_err)) {
+                                buffer_args.discard(nullptr);
+                                return setAOTDeferredMemberResolutionError(error,
+                                    "complex default named args",
+                                    psm.pending_complex_default_path.c_str(), "class",
+                                    qc->getName(), psm.name.c_str(), map_err.c_str());
                             }
                             NewComplexBufferNode* ncb = new NewComplexBufferNode(
                                 &loc_builtin, cti, buffer_args,
@@ -20422,9 +20471,16 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                     phm.default_val = qoreAOTMakeHashDeclDefaultNode(getProgram(),
                         phm.pending_complex_default_path, parse_args);
                 } else {
+                    std::string type_path = phm.pending_complex_default_path;
+                    QoreAOTNamedCallArgs named;
                     std::string type_error;
-                    const QoreTypeInfo* cti = type_resolver->resolve(
-                        phm.pending_complex_default_path.c_str(), type_error);
+                    const QoreTypeInfo* cti = nullptr;
+                    if (phm.pending_complex_default_kind == 3
+                            && (qore_aot_parse_named_call_arg_prefix(type_path, named) || type_path.empty())) {
+                        type_error = "invalid named-arg prefix";
+                    } else {
+                        cti = type_resolver->resolve(type_path.c_str(), type_error);
+                    }
                     if (cti && type_error.empty()) {
                         if (phm.pending_complex_default_kind == 0) {
                             QoreValue list_args;
@@ -20437,6 +20493,14 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                             QoreValue buffer_args;
                             if (parse_args) {
                                 buffer_args = QoreValue(parse_args);
+                            }
+                            std::string map_err;
+                            if (qore_aot_apply_list_call_arg_eval_map(buffer_args, named, map_err)) {
+                                buffer_args.discard(nullptr);
+                                return setAOTDeferredMemberResolutionError(error,
+                                    "complex default named args",
+                                    phm.pending_complex_default_path.c_str(), "hashdecl",
+                                    hd->getName(), phm.name.c_str(), map_err.c_str());
                             }
                             phm.default_val = QoreValue(new NewComplexBufferNode(
                                 &loc_builtin, cti, buffer_args,

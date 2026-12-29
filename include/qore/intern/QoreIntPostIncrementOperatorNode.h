@@ -35,13 +35,13 @@
 class QoreIntPostIncrementOperatorNode : public QoreSingleExpressionOperatorNode<LValueOperatorNode> {
 OP_COMMON
 protected:
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return bigIntTypeInfo;
     }
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override {
         // should never be called
         assert(false);
         return 0;
@@ -52,11 +52,11 @@ public:
             : QoreSingleExpressionOperatorNode<LValueOperatorNode>(loc, exp) {
     }
 
-    DLLLOCAL virtual bool hasEffect() const {
+    DLLLOCAL virtual bool hasEffect() const override {
         return true;
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         return copyBackgroundExplicit<QoreIntPostIncrementOperatorNode>(xsink);
     }
 };

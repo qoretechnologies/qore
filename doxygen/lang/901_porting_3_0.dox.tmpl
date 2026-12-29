@@ -553,7 +553,8 @@
     @par A Hash Literal with a Value from foldl or foldr Has an "or Nothing" Value Type
     As these operators give no value for an empty list, a call with such a literal now selects a variant with
     a <tt>hash&lt;string, *int&gt;</tt> parameter before one with a <tt>hash&lt;string, int&gt;</tt> parameter (see
-    @ref hash_complex_types_literals "the types of hash literals").
+    @ref hash_complex_types_literals "the types of hash literals").  This applies also if the fold is an operand of
+    <tt>? :</tt>, <tt>+</tt>, <tt>-</tt> or <tt>*</tt> and the result of that operator can be no value.
 
     @section porting_3_0_strings Strings, Encodings and Formatting
 
@@ -1926,6 +1927,22 @@
     a mapping with <tt>"mand": True</tt> raises \c MAP-ERROR now (<tt>field "..." has the "mand" key set to True but the
     output definition has mandatory flag: False</tt>): remove the key (see @ref dataprovider_v3_64
     "DataProvider v3.64"; <a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>).
+
+    @par A Mapper Applies the Limits of Integer Types
+    An output field whose type has the option \c number.min or \c number.max, such as a byte type, gets the nearest
+    limit for an integer outside of them; a @ref mapperintro "Mapper" copied the integer unchanged (see
+    @ref dataprovider_v3_66 "DataProvider v3.66"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
+
+    @par The Output Time Zone of Date Types Applies to Dates
+    With the \c timezone option of a \c Mapper or \c TableMapper, or \c date.output_timezone, a date is written in that
+    zone, not its own: the same point in time, but the \c odbc driver stores another local time, also in \c DATE and
+    \c TIME columns.  Durations do not change.  Remove the option to keep the zone of the dates (see
+    @ref mapper_date_fields "date fields"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
+
+    @par Mapper Fields of the Types "*date", "softdate" and "*softdate"
+    These output fields work like type \c "date" now: numbers count the seconds from 1970-01-01 UTC, not local time;
+    text of a duration (\c "P1D"), text in another format than \c date_format and empty text raise \c TYPE-VALUE-ERROR;
+    empty text gives no value with \c empty_strings_to_nothing if optional (@ref mapper_date_fields "details"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
 
     @par Mapper Checks Fields That Name an Input Field With the Same Name
     A mapping such as <tt>"count": {"name": "count", "type": "int"}</tt> or <tt>"count": "count"</tt> copied the value

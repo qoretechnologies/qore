@@ -208,13 +208,13 @@ No built-in way to process collections in parallel.
 
 ### Design
 
-Both functions use a work-stealing pattern with `std::atomic<int> next_index`:
+Both functions use a work-stealing pattern with `std::atomic<size_t> next_index`:
 
 ```
 Main Thread                     Worker Threads (N)
 ───────────                     ──────────────────
 Create ParallelExecState        │
-Start N workers via q_start_thread()
+Start up to N workers           │
                                 ├── Worker 0: while (next_index < total)
                                 │     results[idx] = func(items[idx])
                                 ├── Worker 1: while (next_index < total)
@@ -224,6 +224,8 @@ Wait on Counter
 Check for errors
 Return ordered results
 ```
+
+When `thread_count <= 0` under a `SandboxManager` thread limit, workers are started via `q_start_thread_with_exit_counter()` until `N` workers are running or the sandbox thread limit is reached; the call then runs with the workers that started, or falls back to sequential execution in the calling thread if none could start. Explicit positive `thread_count` values remain refused if they exceed the limit. The completion counter is decremented in `q_run_thread()` after each worker's teardown and `sandbox.reset()`, so `parallel_map()` and `parallel_foreach()` return only once all worker sandbox thread slots are free again.
 
 ### Exception Handling
 

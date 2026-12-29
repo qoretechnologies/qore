@@ -105,7 +105,7 @@ private:
             size_t to_read = limit - read;
             if (to_read <= (bufCapacity / 2))
                 break;
-            int64 rc = in->read(destPtr + read, to_read, xsink);
+            size_t rc = q_checked_stream_read(**in, destPtr + read, to_read, xsink);
             if (*xsink) {
                 // the bytes copied before the error are consumed
                 noteConsumed(destPtr, read);
@@ -252,10 +252,13 @@ private:
          memmove(buf, buf + bufPos, bufCount);
          bufPos = 0;
       }
-      int64 rc = in->read(buf + bufPos + bufCount, bytes, xsink);
-      if (*xsink)
+      // the new size is calculated from the one that the room was calculated from
+      const size_t count = bufCount;
+      size_t rc = q_checked_stream_read(**in, buf + bufPos + count, bytes, xsink);
+      if (*xsink) {
          return 0;
-      bufCount += rc;
+      }
+      bufCount = count + rc;
       return rc;
    }
 

@@ -711,6 +711,8 @@ hash<string, int> h(("key1": 2, "key2": 3));
     <tt>list&lt;int&gt;</tt>, the literal <tt>{"sum": (foldl $1 + $2, l)}</tt> has the type
     <tt>hash&lt;string, *int&gt;</tt>, and a call with it selects a variant with a parameter of that type before one
     with a <tt>hash&lt;string, int&gt;</tt> parameter (see @ref overloading).
+    The same applies to a value of the @ref conditional_operator "?:" operator with a fold as one of its results, and to
+    a sum, difference or product of a fold and another operand that can have no value either, such as a second fold.
 
     @see @ref hash_complex_type
 

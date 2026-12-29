@@ -58,9 +58,9 @@ protected:
     //! true if parsed from brace indexing (h{k}) rather than dot syntax (h.k) (qore#9710)
     bool braces = false;
 
-    DLLLOCAL QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
 public:
     DLLLOCAL QoreHashObjectDereferenceOperatorNode(const QoreProgramLocation* loc, QoreValue left, QoreValue right,
@@ -68,7 +68,7 @@ public:
             : QoreBinaryOperatorNode<>(loc, left, right), typeInfo(n_typeInfo), braces(n_braces) {
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return typeInfo;
     }
 
@@ -93,7 +93,7 @@ public:
     */
     DLLLOCAL static QoreValue evalOnValues(const QoreValue l, const QoreValue r, ExceptionSink* xsink);
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         return copyBackgroundExplicit<QoreHashObjectDereferenceOperatorNode>(xsink);
     }
 };

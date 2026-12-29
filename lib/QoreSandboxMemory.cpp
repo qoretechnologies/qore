@@ -194,6 +194,27 @@ void qore_sb_raise_memory_limit(const QoreSandboxMemoryAccount* account, Excepti
         static_cast<int64>(account->used.load(std::memory_order_relaxed))));
 }
 
+size_t qore_sb_available() {
+    QoreSandboxMemTls& t = qore_sb_mem;
+    if (!t.charge) {
+        return SIZE_MAX;
+    }
+    size_t rv = SIZE_MAX;
+    for (const QoreSandboxMemoryAccount* account : t.charge->accounts) {
+        int64_t limit = account->limit.load(std::memory_order_relaxed);
+        if (limit <= 0) {
+            continue;
+        }
+        // the thread's borrowed bytes are available to it
+        int64_t left = limit - (account->used.load(std::memory_order_relaxed) - t.balance);
+        if (left <= 0) {
+            return 0;
+        }
+        rv = std::min(rv, static_cast<size_t>(left));
+    }
+    return rv;
+}
+
 int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
     QoreSandboxMemTls& t = qore_sb_mem;
     if (!t.charge) {

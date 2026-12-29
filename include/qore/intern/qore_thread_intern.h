@@ -3351,10 +3351,15 @@ public:
 
     //! Counts an OS thread of \a m (referenced); waits while the limit is reached by threads that ended and are not
     //! joined yet
-    /** @return 0 for OK, -1 if the wait was cancelled or interrupted, or if the memory for the count could not be
-        allocated (\c MEMORY-ALLOCATION-ERROR); an exception was raised and nothing was counted
+    /** @param m sandbox manager to charge
+        @param xsink exception sink
+        @param limit_reached if non-null, set to true without raising if a thread that is ending cannot wait for
+        unjoined OS threads at the sandbox thread limit
+
+        @return 0 for OK, -1 if the limit was reached, the wait was cancelled or interrupted, or if the memory for the
+        count could not be allocated (\c MEMORY-ALLOCATION-ERROR); nothing was counted
     */
-    DLLLOCAL int charge(QoreSandboxManager* m, ExceptionSink* xsink);
+    DLLLOCAL int charge(QoreSandboxManager* m, ExceptionSink* xsink, bool* limit_reached = nullptr);
 
     //! Counts an OS thread of \a m (referenced) without waiting
     /** @return true if the thread is counted, false if the limit is reached (no exception is raised) or if the memory
@@ -3390,12 +3395,15 @@ private:
 class QoreInheritedSandbox {
 public:
     //! Captures the sandbox that governs the current thread for a thread that it starts
-    /** @param xsink raises \c THREAD-CREATION-FAILURE if the governing sandbox has reached its thread limit
+    /** @param xsink raises \c THREAD-CREATION-FAILURE if the governing sandbox has reached its thread limit (unless
+        \a limit_reached is given)
         @param rv set to the captured sandbox, or left empty if no sandbox governs the current thread
+        @param limit_reached if non-null, set to true without raising when the sandbox thread limit is reached
 
-        @return 0 for OK, -1 if an exception was raised
+        @return 0 for OK, -1 if the limit was reached or an exception was raised
     */
-    DLLLOCAL static int capture(ExceptionSink* xsink, std::unique_ptr<QoreInheritedSandbox>& rv);
+    DLLLOCAL static int capture(ExceptionSink* xsink, std::unique_ptr<QoreInheritedSandbox>& rv,
+        bool* limit_reached = nullptr);
 
     DLLLOCAL ~QoreInheritedSandbox();
 
@@ -3433,6 +3441,22 @@ private:
 */
 DLLLOCAL int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int flags,
         QoreOsThreadCharge* os_charge);
+
+//! Starts a thread like q_start_thread(), with optional sandbox-limit reporting and an exit counter decremented
+//! in q_run_thread() after the thread's teardown and sandbox slot release (qore#10392)
+/** @param xsink exception sink
+    @param f thread entry function
+    @param arg argument passed to \a f
+    @param sandbox_limited if non-null, initialized to false; if the thread is refused by the governing sandbox's
+    thread limit, set to true without raising an exception and -1 is returned
+    @param exit_counter if non-null, incremented only once the thread is ready to start (rolled back if thread
+    creation fails) and decremented in q_run_thread() after the thread has finished teardown and released its sandbox
+    thread slot
+
+    @return the new thread's TID, or -1 on error or sandbox thread limit refusal
+*/
+DLLLOCAL int q_start_thread_with_exit_counter(ExceptionSink* xsink, q_thread_t f, void* arg,
+        bool* sandbox_limited, QoreCounter* exit_counter);
 
 //! Finds the Program whose code called the running code: the caller Program (qore#6852)
 /** The caller Program is the first Program, from the running code outward, that is not a module's Program: library

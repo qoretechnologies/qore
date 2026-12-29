@@ -33,6 +33,7 @@ class A2aVersionTranslationTest inherits QUnit::Test {
         addTestCase("round trip method test", \roundTripMethodTest());
         addTestCase("round trip parts test", \roundTripPartsTest());
         addTestCase("edge cases test", \edgeCasesTest());
+        addTestCase("the message of version 0.3 is completed", \completeV03Test());
 
         set_return_value(main());
     }
@@ -711,5 +712,38 @@ class A2aVersionTranslationTest inherits QUnit::Test {
         assertEq("TASK_STATE_SUBMITTED", v10.status.state);
         hash<auto> v03 = a2aTranslateTaskToV03(v10);
         assertEq("submitted", v03.status.state);
+    }
+
+    completeV03Test() {
+        # as the specification of 0.3 has it: "kind" in the message and in each part, the context ID in the message
+        hash<auto> msg = {
+            "kind": "message",
+            "role": "user",
+            "messageId": "m7",
+            "contextId": "c7",
+            "parts": ({"kind": "text", "text": "hi"}, {"kind": "file", "file": {"uri": "https://example.com/a"}}),
+        };
+        assertEq({"message": msg}, a2aCompleteSendMessageParamsV03({"message": msg}), "nothing is missing");
+        # what a caller can leave out, and the part types that it can give as "type"
+        assertEq({"message": msg + {"parts": map $1 + {"type": $1.kind}, msg.parts}}, a2aCompleteSendMessageParamsV03({
+            "message": msg - ("kind", "contextId") + {"parts": map $1 - "kind" + {"type": $1.kind}, msg.parts},
+            "contextId": "c7",
+        }), "completed");
+        # the context ID of the message is not replaced, and other parameters stay
+        assertEq({"message": msg, "configuration": {"blocking": True}}, a2aCompleteSendMessageParamsV03({
+            "message": msg,
+            "contextId": "other",
+            "configuration": {"blocking": True},
+        }), "context ID");
+        # parts that are no hashes, or that have no type, stay as they are
+        assertEq(("text", {"text": "hi"}), a2aCompleteSendMessageParamsV03({
+            "message": {"role": "user", "parts": ("text", {"text": "hi"})},
+        }).message.parts);
+        assertEq({"message": {"kind": "message"}}, a2aCompleteSendMessageParamsV03({}));
+
+        # the objects of 1.0 have no "kind"
+        assertFalse(a2aTranslateSendMessageParamsToV10({"message": msg}).message.hasKey("kind"));
+        assertEq(({"text": "hi"}, {"url": "https://example.com/a"}),
+            a2aTranslateSendMessageParamsToV10({"message": msg}).message.parts);
     }
 }

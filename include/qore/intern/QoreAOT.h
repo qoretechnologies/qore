@@ -459,6 +459,15 @@ DLLLOCAL int qore_aot_apply_named_call_args(QoreValue& call, QoreAOTNamedCallArg
 //! -1 if invalid
 DLLLOCAL int qore_aot_parse_named_call_arg_prefix(std::string& ref, QoreAOTNamedCallArgs& named);
 
+//! encodes a QoreListNode's CallArgEvalMap (if any) as an argmap prefix compatible with
+//! qore_aot_parse_named_call_arg_prefix()
+DLLLOCAL std::string qore_aot_list_call_arg_eval_map_prefix(const QoreValue& val);
+
+//! applies a parsed CallArgEvalMap from qore_aot_parse_named_call_arg_prefix() to a serialized list argument
+//! (converting a QoreParseListNode into a needs-eval QoreListNode when needed); returns -1 on error
+DLLLOCAL int qore_aot_apply_list_call_arg_eval_map(QoreValue& arg_val, QoreAOTNamedCallArgs& named,
+        std::string& error);
+
 struct QoreAOTCallTarget {
     const QoreFunction* func = nullptr;
     const AbstractQoreFunctionVariant* variant = nullptr;

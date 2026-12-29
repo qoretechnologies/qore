@@ -26,7 +26,7 @@
 public namespace McpClientDataProvider {
 #! MCP tool call request data type
 public class McpToolCallRequestDataType inherits HashDataType {
-    private {
+    public {
         #! Field descriptions
         const Fields = {
             "name": {
@@ -56,7 +56,7 @@ public const McpToolCallRequestDataType = new McpToolCallRequestDataType();
 
 #! MCP resource read request data type
 public class McpResourceReadRequestDataType inherits HashDataType {
-    private {
+    public {
         #! Field descriptions
         const Fields = {
             "uri": {
@@ -80,7 +80,7 @@ public const McpResourceReadRequestDataType = new McpResourceReadRequestDataType
 
 #! MCP prompt get request data type
 public class McpPromptGetRequestDataType inherits HashDataType {
-    private {
+    public {
         #! Field descriptions
         const Fields = {
             "name": {
@@ -110,7 +110,7 @@ public const McpPromptGetRequestDataType = new McpPromptGetRequestDataType();
 
 #! MCP completion request data type
 public class McpCompletionRequestDataType inherits HashDataType {
-    private {
+    public {
         #! Field descriptions
         const Fields = {
             "ref_type": {
