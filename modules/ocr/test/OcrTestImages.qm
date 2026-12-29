@@ -20,7 +20,7 @@ public namespace OcrTestImages {
 #! Makes images in several formats, without any library
 public class TestImage {
     private {
-        #! Capital letters with 5 x 7 points; one number for each line
+        #! Capital letters with 5 x 7 points; one number for each line; for @ref letters()
         const Letters = {
             "E": (31, 16, 16, 30, 16, 16, 31),
             "H": (17, 17, 17, 31, 17, 17, 17),
@@ -31,31 +31,93 @@ public class TestImage {
             "W": (17, 17, 17, 21, 21, 21, 10),
         };
 
-        #! The pixels on each side of a point of a letter
+        #! The pixels for a unit in the picture of a word, whose letters are 6 units high
         const Scale = 8;
+        #! The white space on each side of a word, in units
+        const Border = 4.0;
+        #! The space between two letters, in units
+        const Gap = 1.8;
+        #! Half the width of a line, in units
+        const Pen = 0.45;
     }
 
     #! Returns the lines of a black and white picture with a word; black is 0
+    /** The letters are drawn with smooth lines, as in print: letters made of large points are read differently by the
+        versions of Tesseract, ex: a W as an H.
+    */
     static hash<auto> word(string text) {
-        # a white border of 5 points around the letters
-        int width = (text.length() * 7 + 10) * Scale;
-        list<binary> lines = ();
-        for (int y = 0; y < 17; ++y) {
-            string bits = strmul("1", 5);
-            for (int i = 0; i < text.length(); ++i) {
-                int row = y >= 5 && y < 12 ? Letters{text[i]}[y - 5] : 0;
-                for (int x = 6; x >= 0; --x) {
-                    bits += x < 5 && (row & (1 << x)) ? "0" : "1";
+        list<list<float>> lines = ();
+        float left = Border;
+        for (int i = 0; i < text.length(); ++i) {
+            hash<auto> letter = strokes(text[i]);
+            lines += map ($1[0] + left, $1[1] + Border, $1[2] + left, $1[3] + Border), letter.lines;
+            left += letter.width + Gap;
+        }
+        # the number of bytes in a line, and the number of lines
+        int bytes = ((left + Border) * Scale).toInt() / 8 + 1;
+        int height = ((6.0 + 2 * Border) * Scale).toInt();
+        # the pixels of each line, 8 in a number
+        list<list<int>> pixels = map (map 255, xrange(bytes)), xrange(height);
+        foreach list<float> line in (lines) {
+            draw(\pixels, line);
+        }
+        return {
+            "width": bytes * 8,
+            "height": height,
+            "lines": (map parse_hex_string(foldl $1 + $2, (map sprintf("%02x", $1), $1)), pixels),
+        };
+    }
+
+    #! Returns the lines of a letter that is 6 units high: from x, y to x, y; and its width
+    private static hash<auto> strokes(string letter) {
+        switch (letter) {
+            case "E": return {"width": 3.4, "lines": ((0.0, 0.0, 0.0, 6.0), (0.0, 0.0, 3.4, 0.0), (0.0, 3.0, 3.0, 3.0),
+                (0.0, 6.0, 3.4, 6.0))};
+            case "H": return {"width": 4.0, "lines": ((0.0, 0.0, 0.0, 6.0), (4.0, 0.0, 4.0, 6.0), (0.0, 3.0, 4.0, 3.0))};
+            case "N": return {"width": 4.0, "lines": ((0.0, 0.0, 0.0, 6.0), (4.0, 0.0, 4.0, 6.0), (0.0, 0.0, 4.0, 6.0))};
+            case "O": return {"width": 4.4, "lines": arc(2.2, 3.0, 2.2, 3.0, 0, 360)};
+            case "R": return {"width": 3.7, "lines": ((0.0, 0.0, 0.0, 6.0), (0.0, 0.0, 2.1, 0.0), (0.0, 3.1, 2.1, 3.1),
+                (2.0, 3.1, 3.7, 6.0)) + arc(2.1, 1.55, 1.55, 1.55, -90, 90)};
+            case "T": return {"width": 4.2, "lines": ((0.0, 0.0, 4.2, 0.0), (2.1, 0.0, 2.1, 6.0))};
+            case "W": return {"width": 5.6, "lines": ((0.0, 0.0, 1.4, 6.0), (1.4, 6.0, 2.8, 0.0), (2.8, 0.0, 4.2, 6.0),
+                (4.2, 6.0, 5.6, 0.0))};
+        }
+        throw "TEST-IMAGE-ERROR", sprintf("there is no letter %y", letter);
+    }
+
+    #! Returns the lines of a part of an ellipse, from one angle to another
+    private static list<list<float>> arc(float x, float y, float width, float height, int start, int end) {
+        list<list<float>> rv = ();
+        for (int angle = start; angle < end; angle += 15) {
+            float a = angle * M_PI / 180.0;
+            float b = (angle + 15) * M_PI / 180.0;
+            push rv, (x + width * cos(a), y + height * sin(a), x + width * cos(b), y + height * sin(b));
+        }
+        return rv;
+    }
+
+    #! Makes each pixel black whose middle is near the line
+    private static draw(reference<list<list<int>>> pixels, list<float> line) {
+        float dx = line[2] - line[0];
+        float dy = line[3] - line[1];
+        float length2 = dx * dx + dy * dy;
+        # the border has room for the width of a line, so that all pixels are in the picture
+        int first = ((min(line[0], line[2]) - Pen) * Scale).toInt();
+        int end = ((max(line[0], line[2]) + Pen) * Scale).toInt() + 1;
+        int bottom = ((max(line[1], line[3]) + Pen) * Scale).toInt() + 1;
+        for (int row = ((min(line[1], line[3]) - Pen) * Scale).toInt(); row < bottom; ++row) {
+            float y = (row + 0.5) / Scale - line[1];
+            for (int column = first; column < end; ++column) {
+                float x = (column + 0.5) / Scale - line[0];
+                # the nearest place of the line, from 0 to 1
+                float place = max(0.0, min(1.0, (x * dx + y * dy) / length2));
+                float to_x = x - place * dx;
+                float to_y = y - place * dy;
+                if (to_x * to_x + to_y * to_y <= Pen * Pen) {
+                    pixels[row][column / 8] &= ~(128 >> (column % 8));
                 }
             }
-            bits += strmul("1", 5);
-            # each point is a byte, as the scale is 8
-            string hex = foldl $1 + $2, (map bits[$1] == "1" ? "ff" : "00", xrange(bits.length()));
-            for (int i = 0; i < Scale; ++i) {
-                push lines, parse_hex_string(hex);
-            }
         }
-        return {"width": width, "height": 17 * Scale, "lines": lines};
     }
 
     #! Returns a TIFF file with one page for each word
