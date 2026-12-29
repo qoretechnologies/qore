@@ -5680,6 +5680,25 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Sets a token for authentication
     abstract setToken(string token_type, string token, *string refresh_token, *date token_expiry);
 
+    #! Installs a renewed token in place unless a newer expiry is already held
+    /** Like @ref setToken(), except that when both the client's current token and the incoming token carry an
+        expiry timestamp and the incoming expiry is earlier than the current one, nothing is changed and @ref True
+        is returned so a late renewal does not replace a newer token or refresh token.
+
+        @param token_type the token type (e.g. \c "Bearer")
+        @param token the access token
+        @param refresh_token an optional refresh token
+        @param token_expiry an optional token expiry timestamp
+
+        @return @ref True if the client holds this token or a newer one
+
+        @since %RestClient 2.50
+    */
+    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+        setToken(token_type, token, refresh_token, token_expiry);
+        return True;
+    }
+
     #! Returns any token set for the connection
     abstract *string getToken();
 
@@ -6751,6 +6770,12 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Serializes changes of the logger and of the URL path mask
         transient Mutex log_mask_lock();
+
+        #! True when an explicit Authorization header was supplied in constructor headers (e.g. Trello OAuth1)
+        bool custom_auth_header = False;
+
+        #! Serializes monotonic token updates against concurrent OAuth2 logins
+        transient Mutex token_update_lock();
 
         #! Guards validator, validator_base_path, token_validator, token_validator_base_path and
         #! validator_logger_restricted, which are read and changed together
@@ -9483,7 +9508,11 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
     }
 
     #! Sets a token for authentication
-    /** @since %RestClient 2.0
+    /** If @c token_api_key_header is configured, the token is placed in that header instead of \c Authorization.
+        If an explicit \c Authorization header was configured on construction (such as combined OAuth1 credentials),
+        it is preserved while token state is updated.
+
+        @since %RestClient 2.0
     */
     setToken(string token_type, string token, *string refresh_token, *date token_expiry) {
         if (token_type == "bearer") {
@@ -9491,7 +9520,15 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         }
         self.token_type = token_type;
         self.token = token;
-        addDefaultHeaders({"Authorization": sprintf("%s %s", token_type, token)});
+        if (token_api_key_header.val()) {
+            if (!custom_auth_header) {
+                removeAuthorizationHeader(\headers);
+            }
+            addDefaultHeaders({token_api_key_header: token});
+        } else if (!custom_auth_header) {
+            removeAuthorizationHeader(\headers);
+            addDefaultHeaders({"Authorization": sprintf("%s %s", token_type, token)});
+        }
         if (refresh_token) {
             self.refresh_token = refresh_token;
         }
@@ -9504,6 +9541,25 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
             remove oauth2_token_expiry;
             remove oauth2_token_refresh_time;
         }
+    }
+
+    #! Installs a renewed token in place unless a newer expiry is already held
+    /** @param token_type the token type (e.g. \c "Bearer")
+        @param token the access token
+        @param refresh_token an optional refresh token
+        @param token_expiry an optional token expiry timestamp
+
+        @return @ref True if the client holds this token or a newer one
+
+        @since %RestClient 2.50
+    */
+    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+        AutoLock al(token_update_lock);
+        if (oauth2_token_expiry && token_expiry && token_expiry < oauth2_token_expiry) {
+            return True;
+        }
+        setToken(token_type, token, refresh_token, token_expiry);
+        return True;
     }
 
     #! Returns the token type for any token
@@ -10493,8 +10549,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 h.expires_in);
             remove h.expires_in;
         }
-        setToken(h.token_type, h.access_token, h.refresh_token,
-            h.expires_in ? (now_us() + seconds(h.expires_in)) : NOTHING);
+        {
+            AutoLock al(token_update_lock);
+            # a real OAuth2 login response replaces any initial header
+            custom_auth_header = False;
+            setToken(h.token_type, h.access_token, h.refresh_token,
+                h.expires_in ? (now_us() + seconds(h.expires_in)) : NOTHING);
+        }
         debug("RestClient: set OAuth2 auth header: %s <redacted>; expires in: %s", h.token_type,
             h.expires_in ?? "n/a");
     }
@@ -10540,18 +10601,17 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         - %RestClient 2.7 invalid OAuth2 options raise \c OAUTH2-ERROR also with \a no_exceptions
     */
     private setupAuth(hash<auto> opts, *bool no_exceptions) {
+        custom_auth_header = hasAuthorizationHeader(opts.headers);
         # set any token
         if (opts.token.val()) {
-            if (opts.token_api_key_header.val()) {
-                headers{opts.token_api_key_header} = opts.token;
-            } else {
-                setToken(opts.token_type ?? "Bearer", opts.token, opts.oauth2_refresh_token, opts.oauth2_token_expiry);
+            setToken(opts.token_type ?? "Bearer", opts.token, opts.oauth2_refresh_token, opts.oauth2_token_expiry);
+            if (custom_auth_header && !opts.token_api_key_header.val()) {
                 # Explicit authentication headers can encode more than the stored token (for example Trello's
-                # consumer key and token). Preserve them while retaining token state for refresh and callbacks.
-                if (hasAuthorizationHeader(opts.headers)) {
-                    removeAuthorizationHeader(\headers);
-                    headers.Authorization = opts.headers.Authorization ?? opts.headers.authorization;
-                }
+                # consumer key and token). Preserve them under canonical "Authorization" casing while retaining
+                # token state for refresh and callbacks.
+                *string auth = opts.headers.Authorization ?? opts.headers.authorization;
+                removeAuthorizationHeader(\headers);
+                headers.Authorization = auth;
             }
             if (opts.custom_token_auth) {
                 setupUserPassword(opts);

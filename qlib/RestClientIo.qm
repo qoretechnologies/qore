@@ -1404,6 +1404,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! Lock protecting per-thread active call options for restDoRequestWithOptions()
             transient Mutex call_options_lock();
 
+            #! True when an explicit Authorization header was supplied in constructor headers (e.g. Trello OAuth1)
+            bool custom_auth_header = False;
+
+            #! Serializes monotonic token updates against concurrent OAuth2 logins
+            transient Mutex token_update_lock();
+
             #! Per-thread stack of active per-call options (keyed by thread ID string)
             /** \c opts, the options, if any; \c in_use, @ref True while the request that they are for is made; and
                 \c nested, @ref True for the entry of a request without options that is made within another one
@@ -2168,6 +2174,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
 
             headers += DefaultHeaders + opts.headers;
+            if (hasAuthorizationHeader(opts.headers)) {
+                custom_auth_header = True;
+            }
 
             setSerialization(opts.data ?? "auto");
 
@@ -7906,7 +7915,11 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Sets a token for authentication
-        /** @param token_type the token type (e.g., "Bearer")
+        /** If @c token_api_key_header is configured, the token is placed in that header instead of \c Authorization.
+            If an explicit \c Authorization header was configured on construction (such as combined OAuth1
+            credentials), it is preserved while token state is updated.
+
+            @param token_type the token type (e.g., "Bearer")
             @param token the access token
             @param new_refresh_token an optional refresh token
             @param token_expiry an optional token expiry timestamp
@@ -7920,9 +7933,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             token_val = token;
             if (token_api_key_header_val.val()) {
                 # token_api_key_header: send raw token in the configured header; no type prefix
-                remove headers."authorization";
+                if (!custom_auth_header) {
+                    removeAuthorizationHeader(\headers);
+                }
                 headers{token_api_key_header_val} = token;
-            } else {
+            } else if (!custom_auth_header) {
+                removeAuthorizationHeader(\headers);
                 headers += {"authorization": sprintf("%s %s", token_type, token)};
             }
             if (new_refresh_token) {
@@ -7938,6 +7954,28 @@ rest.addSensitiveHeaders("Qorus-Token");
                 remove oauth2_token_refresh_time;
             }
             token_timestamp = now_us();
+        }
+
+        #! Installs a renewed token in place unless a newer expiry is already held
+        /** @param token_type the token type (e.g., "Bearer")
+            @param token the access token
+            @param new_refresh_token an optional refresh token
+            @param token_expiry an optional token expiry timestamp
+
+            @return @ref True if the client holds this token or a newer one
+
+            @since %RestClientIo 1.33
+        */
+        bool updateToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+            AutoLock al(token_update_lock);
+            {
+                AutoReadLock crl(config_lock);
+                if (oauth2_token_expiry && token_expiry && token_expiry < oauth2_token_expiry) {
+                    return True;
+                }
+            }
+            setToken(token_type, token, new_refresh_token, token_expiry);
+            return True;
         }
 
         #! Returns any token set for the connection
@@ -9165,8 +9203,16 @@ rest.addSensitiveHeaders("Qorus-Token");
                     h.expires_in.fullType(), h.expires_in);
                 remove h.expires_in;
             }
-            setToken(h.token_type, h.access_token, h.refresh_token,
-                h.expires_in ? (now_us() + seconds(h.expires_in)) : NOTHING);
+            {
+                AutoLock al(token_update_lock);
+                {
+                    AutoWriteLock crl(config_lock);
+                    # a real OAuth2 login response replaces any initial header
+                    custom_auth_header = False;
+                }
+                setToken(h.token_type, h.access_token, h.refresh_token,
+                    h.expires_in ? (now_us() + seconds(h.expires_in)) : NOTHING);
+            }
             # the tokens are credentials and are not logged
             log(LoggerLevel::DEBUG, "set OAuth2 auth: %s <redacted>; refresh_token: %s; expires_in: %s",
                 h.token_type, h.refresh_token ? "<redacted>" : "n/a", h.expires_in ?? "n/a");

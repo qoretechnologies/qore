@@ -2700,4 +2700,10 @@
     with functional domains or code flags but no long comment, so such a binary module source must be fixed for the
     build to succeed; see the \c qpp(1) manual page.
 
+    @par AbstractDataProvider::updateConnectionObjects() Refuses Event Sources by Default
+    @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "AbstractDataProvider::updateConnectionObjects()"
+    now verifies caller ownership and raises \c UPDATE-CONNECTION-UNSUPPORTED for event sources that do not opt in,
+    instead of silently doing nothing as in %Qore 2.2; for same-sign-in token renewals, use
+    @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()".
+
 */
