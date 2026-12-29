@@ -1588,6 +1588,8 @@ public class DpqlTokenizer {
         list<hash<DpqlGroupPart>> parts = ();
         hash<DpqlGroupPart> part();
         bool plain = True;
+        # the block of the last place that is kept for this group: a group in it that ends in a later block does not
+        # change it, as no place of this group is kept there yet
         int block = start >> DpqlAheadBlockBits;
         int i = start + 1;
         while (True) {
@@ -1622,7 +1624,9 @@ public class DpqlTokenizer {
                     case DpqlByteParenOpen: {
                         auto group = groups{i};
                         if (!exists group) {
-                            outer += plain && !parts ? open : {"open": open, "parts": parts, "part": part};
+                            outer += plain && !parts
+                                ? open
+                                : {"open": open, "parts": parts, "part": part, "block": block};
                             open = i;
                             parts = ();
                             part = new hash<DpqlGroupPart>();
@@ -1637,7 +1641,6 @@ public class DpqlTokenizer {
                         part = joinGroupParts(part, getGroupEffect(group));
                         plain = False;
                         i = group.close + 1;
-                        block = group.close >> DpqlAheadBlockBits;
                         continue;
                     }
 
@@ -1703,16 +1706,17 @@ public class DpqlTokenizer {
             }
             groups{open} = group;
             i = close + 1;
-            block = close >> DpqlAheadBlockBits;
             if (!outer) {
                 return;
             }
             auto o = pop outer;
             if (o.typeCode() == NT_INT) {
                 open = o;
+                block = open >> DpqlAheadBlockBits;
                 part = getGroupEffect(group);
             } else {
                 open = o.open;
+                block = o.block;
                 parts = o.parts;
                 part = joinGroupParts(o.part, getGroupEffect(group));
             }

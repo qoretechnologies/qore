@@ -90,6 +90,11 @@ class DpqlReadAheadTest inherits QUnit::Test {
             "strings": ("@a == ", "('", ""),
             "closed groups": ("@a == 1", " + ((1), 2)", ""),
             "groups inside each other": ("@a == ", "(", ")"),
+            # each block of 64 bytes, in which one place of a group is kept, begins in a group inside that group
+            "groups over the ends of the blocks": ("(" + strmul(" ", 53) + "(b       b",
+                "b      ) || a =~/'/ || (a =~/\\''/ || " + strmul(" ", 17) + "(b       b", ""),
+            "long groups over the ends of the blocks": ("(" + strmul(" ", 53) + "(b       b",
+                "b      ) || a =~/'/ || (a =~/\\''/ || " + strmul(" ", 17) + "(b       b" + strmul(" b", 64), ""),
         };
 
         #! Pieces of the generated texts; none of them is an operator word or a number with an exponent
@@ -235,6 +240,11 @@ class DpqlReadAheadTest inherits QUnit::Test {
         for (int i = 0; i < 1500; ++i) {
             string part = "";
             map part += Pieces[next(Pieces.size())], xrange(0, 1 + next(i % 2 ? 9 : 40));
+            if (i % 3 == 1) {
+                # the part has the size of whole blocks, so that each block begins at the same place of it
+                part = strmul(" ", next(64)) + part;
+                part += strmul(" ", -part.size() & 63);
+            }
             string text = i % 2
                 ? Pieces[next(Pieces.size())] + strmul(part, 1 + next(20)) + strmul(")", next(4))
                 : part;
