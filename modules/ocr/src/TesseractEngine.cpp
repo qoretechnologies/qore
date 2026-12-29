@@ -527,7 +527,11 @@ int QoreTesseractEngine::recognize(const Pix* pix, double bytes, OcrMemory& memo
 
 QoreStringNode* QoreTesseractEngine::extractText(const BinaryNode* data, int64 page, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> rv(extract(data, page, false, xsink), xsink);
-    return rv ? rv->takeKeyValue("text").get<QoreStringNode>() : nullptr;
+    if (!rv) {
+        return nullptr;
+    }
+    QoreStringNodeValueHelper text(rv->getKeyValue("text"));
+    return text.getReferencedValue();
 }
 
 QoreHashNode* QoreTesseractEngine::extractTextWithMetadata(const BinaryNode* data, int64 page,

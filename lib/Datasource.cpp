@@ -921,10 +921,11 @@ void qore_dbi_raise_connect_denied(ExceptionSink* xsink, const char* err,
 static void qore_dbi_filter_policy_exception(ExceptionSink& local_xsink, ExceptionSink* xsink,
         const char* driver, bool is_socket = false) {
     for (QoreException* e = qore_es_private::get(local_xsink)->head; e; e = e->next) {
-        if (e->err.getType() != NT_STRING) {
+        QoreStringDataHelper err(e->err);
+        if (!err) {
             continue;
         }
-        const char* err_str = e->err.get<const QoreStringNode>()->c_str();
+        const char* err_str = err.c_str();
         QoreString replacement_text;
         bool replace = false;
         if (!strcmp(err_str, "NETWORK-ACCESS-DENIED")) {
@@ -1003,8 +1004,8 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
         if (ai.getInfo(&rxsink, host->c_str(), service.c_str(), Q_AF_UNSPEC, 0, Q_SOCK_STREAM) || !ai.getAddrInfo()) {
             bool non_dns_error = false;
             for (const QoreException* e = qore_es_private::get(rxsink)->head; e; e = e->next) {
-                if (e->err.getType() != NT_STRING
-                        || strcmp(e->err.get<const QoreStringNode>()->c_str(), "QOREADDRINFO-GETINFO-ERROR")) {
+                QoreStringDataHelper err(e->err);
+                if (!err || strcmp(err.c_str(), "QOREADDRINFO-GETINFO-ERROR")) {
                     non_dns_error = true;
                     break;
                 }
