@@ -4460,6 +4460,40 @@ public namespace RestSchemaValidator {
 
     #! abstract REST schema validation classes
     public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, DataProvider::PublishedSchemaObject {
+        #! Split query collections before scalar conversion. An escaped comma belongs to the item.
+        private static splitQueryArrays(string path, reference<hash<UriQueryInfo>> h, hash<string, string> separators) {
+            if (!separators) {
+                return;
+            }
+            foreach hash<UriQueryParamInfo> pair in (parse_uri_query_params(path.substr(path.find("?") + 1))) {
+                *string sep = separators{pair.name};
+                if (!exists sep || !exists pair.value || h.params{pair.name}.typeCode() == NT_LIST) {
+                    continue;
+                }
+                if (sep == ",") {
+                    string raw = pair.raw.substr(pair.raw.find("=") + 1);
+                    h.params{pair.name} = map decode_url($1), raw.split(",", False, True);
+                } else {
+                    h.params{pair.name} = sep ? pair.value.split(sep, False, True) : (pair.value,);
+                }
+            }
+        }
+
+        #! Encode each item before inserting its collection separator.
+        private static string makeQueryPath(hash<UriQueryInfo> h, string separator, hash<string, string> separators) {
+            if (!separators) {
+                return make_uri_query(h, separator);
+            }
+            list<string> pairs = ();
+            foreach hash<auto> i in (h.params.pairIterator()) {
+                string key = encode_url(i.key, True) + "=";
+                *string sep = separators{i.key};
+                string delim = sep ? (sep == "," ? sep : encode_url(sep, True)) : separator + key;
+                pairs += key + (map encode_url(string($1), True), i.value).join(delim);
+            }
+            return h.method + "?" + pairs.join(separator);
+        }
+
         private:internal {
             #! Serializes the type builds of this schema; the thread holding it is the one building
             transient Mutex type_build_lock();

@@ -152,6 +152,7 @@ class SwaggerPathParametersTest inherits QUnit::Test {
         addTestCase("dates for integers", \integerDateTest());
         addTestCase("empty query values", \emptyQueryTest());
         addTestCase("arrays", \arrayTest());
+        addTestCase("query delimiters and encoded data", \queryWireTest());
         addTestCase("server and client", \serverTest());
         set_return_value(main());
     }
@@ -195,6 +196,20 @@ class SwaggerPathParametersTest inherits QUnit::Test {
                 label + " server " + path);
             assertEq(Refused, getError(sub () { schema.processRequest("GET", path); }), label + " client " + path);
         }
+    }
+
+    queryWireTest() {
+        hash<auto> array = {"type": "array", "items": {"type": "string"}};
+        check(getSchema("query", array), "/a?v=", {"a%2Cb,c": ("a,b", "c")}, (), "csv");
+        foreach hash<auto> i in ({"pipes": "a%7Cb", "ssv": "a%20b", "tsv": "a%09b", "multi": "a&v=b"}.pairIterator()) {
+            check(getSchema("query", array + {"collectionFormat": i.key}), "/a?v=", {i.value: ("a", "b")}, (), i.key);
+        }
+        check(getSchema("query", array + {"collectionFormat": "multi"}), "/a?v=", {"a,b": ("a,b",)}, (), "multi");
+        auto schema = getSchema("query", array + {"collectionFormat": "pipes"});
+        string uri = schema.processRequest("GET", "/a?v=a%2Cb%7Cc").uri_path;
+        assertEq("/a?v=a%2Cb%7Cc", uri);
+        hash<auto> hdr;
+        assertEq(("a,b", "c"), schema.parseRequest("GET", uri, NOTHING, \hdr).query.v);
     }
 
     scalarTest(string loc) {

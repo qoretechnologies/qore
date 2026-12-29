@@ -2343,6 +2343,11 @@
     The @ref openapi3intro "OpenApi3" client and server raise \c SCHEMA-VALIDATION-ERROR for cookie integers outside
     the signed 64-bit range and numbers that overflow a floating-point value (issue #10355).
 
+    @par Query Array Separators
+    The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" clients and servers keep an escaped comma
+    (\c %2C) inside a query array item. Use a literal comma between CSV items. The modules also honor the declared
+    \c pipeDelimited and \c spaceDelimited styles and Swagger \c collectionFormat (issue #10355).
+
     @par Swagger Path and Query Parameters Must Be Values of Their Type
     A client or server with a @ref swaggerintro "Swagger" document refuses a path parameter that is not a value of its
     type, such as \c "abc" for an integer, and a query parameter that is no number or boolean, with

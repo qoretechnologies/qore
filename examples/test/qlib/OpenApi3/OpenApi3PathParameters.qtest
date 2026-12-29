@@ -227,6 +227,7 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         addTestCase("path parameters with content", \contentTest());
         addTestCase("OpenAPI 3.1 types", \nullableTest());
         addTestCase("lists of several types", \severalTypesTest());
+        addTestCase("query delimiters and encoded data", \queryWireTest());
         addTestCase("server and client", \serverTest());
         set_return_value(main());
     }
@@ -275,6 +276,20 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
                 label + " server " + path);
             assertEq(Refused, getError(sub () { schema.processRequest("GET", path); }), label + " client " + path);
         }
+    }
+
+    queryWireTest() {
+        hash<auto> array = {"type": "array", "items": {"type": "string"}};
+        check(getSchema("query", {"schema": array, "explode": False}), "/a?v=", {"a%2Cb,c": ("a,b", "c")}, (), "csv");
+        foreach hash<auto> i in ({"pipeDelimited": "a%7Cb", "spaceDelimited": "a%20b"}.pairIterator()) {
+            check(getSchema("query", {"schema": array, "style": i.key, "explode": False}), "/a?v=",
+                {i.value: ("a", "b")}, (), i.key);
+        }
+        auto schema = getSchema("query", {"schema": array, "style": "pipeDelimited", "explode": False});
+        string uri = schema.processRequest("GET", "/a?v=a%2Cb%7Cc").uri_path;
+        assertEq("/a?v=a%2Cb%7Cc", uri);
+        hash<auto> hdr;
+        assertEq(("a,b", "c"), schema.parseRequest("GET", uri, NOTHING, \hdr).query.v);
     }
 
     scalarTest(string loc) {

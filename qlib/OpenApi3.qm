@@ -1211,6 +1211,21 @@ public hashdecl ComponentInfo {
     the calling code gives; resolve such a reference with a schema built from its document
 */
 public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
+    #! An empty separator means one value per occurrence of the name.
+    private static hash<string, string> querySeparators(PathItemObject pio, OperationObject op, hash<UriQueryInfo> h,
+            bool writing = False) {
+        hash<string, string> rv = {};
+        foreach string name in (keys h.params) {
+            *ParameterObject p = op.parameters{name} ?? pio.parameters{name};
+            if (p.inLoc == "query" && !p.content && p.schema.type == "array") {
+                # Keep accepting a single comma-separated form field even for an exploded parameter.
+                rv{name} = p.style == "spaceDelimited" ? " " : p.style == "pipeDelimited" ? "|"
+                    : writing && p.explode ? "" : ",";
+            }
+        }
+        return rv;
+    }
+
     private:internal {
         #! The external references that the document itself names, also in the files of its external references,
         #! and whether the code that created the schema may read local files (qore#6980): only they are read, and
@@ -2354,6 +2369,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         method = method.lwr();
         PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
+        splitQueryArrays(path, \h, querySeparators(pio, op, h));
 
         op.parseRequest(pio, \h, \body, \headers);
         return <RestRequestServerInfo>{
@@ -3178,6 +3194,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         method = method.lwr();
         PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
+        splitQueryArrays(path, \h, querySeparators(pio, op, h));
 
         # perform validation
         # The URI already contains wire values; content parameters must be decoded before validating
@@ -3214,7 +3231,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
                 }
             }
             string query_arg_separator = (path =~ x/([;&])/)[0] ?? ";";
-            rv.uri_path = make_uri_query(cast<hash<UriQueryInfo>>(h), query_arg_separator);
+            rv.uri_path = makeQueryPath(h, query_arg_separator, querySeparators(pio, op, h, True));
         }
 
         if (!exists body) {
