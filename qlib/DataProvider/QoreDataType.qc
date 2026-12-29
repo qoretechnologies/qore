@@ -864,25 +864,15 @@ class DataProviderSoftText {
         decimal point, as for @ref Qore::parse_float() "parse_float()"
         @param type_name the name of the type, for the error
 
+        @see DataProvider::isFormattedNumber()
+
         @throw TYPE-VALUE-ERROR the text is not a number in the format
     */
     static checkFormattedNumber(string value, string format, string type_name) {
-        string thousands = format.length() ? quote(format[0]) : "";
-        string decimal = format.length() > 1 ? quote(format[1]) : "\\.";
-        # digits, which a thousands separator can divide, with an optional fraction, or a fraction alone, and an
-        # optional exponent
-        string pattern = "^[[:space:]]*[-+]?([0-9]+" + (thousands.val() ? "(" + thousands + "[0-9]+)*" : "")
-            + "(" + decimal + "[0-9]*)?|" + decimal + "[0-9]+)([eE][-+]?[0-9]+)?[[:space:]]*$";
-        if (!regex(value, pattern)) {
+        if (!DataProvider::isFormattedNumber(value, format)) {
             throw "TYPE-VALUE-ERROR", sprintf("value %y cannot be parsed by type %y with number format %y; the input "
-                "data contains non-numeric text", value, type_name, format);
+                "data contains non-numeric text or separators in the wrong places", value, type_name, format);
         }
-    }
-
-    #! returns a regular expression that matches the given character literally
-    private static string quote(string c) {
-        # a backslash before a letter or digit has a meaning of its own in a regular expression
-        return c =~ /^[[:alnum:]]$/ ? c : "\\" + c;
     }
 }
 }

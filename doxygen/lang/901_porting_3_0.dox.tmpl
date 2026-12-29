@@ -2116,6 +2116,35 @@
     Use \c "*date" or \c "*bool" for a field that can be empty; see
     @ref abstractcsviterator_option_field_types "Option Field Types" (issues #10410 and #10411).
 
+    @par CsvUtil Reads More Forms of Values and Refuses Integers Out of Range
+    \c "1e1" in an \c "int" field is 10 (it was 1), \c "t" and \c "T" in a \c "bool" field are @ref True "True" (they
+    were @ref False "False"), an \c "int" value that does not fit is refused, and a value that is no date raises
+    \c FIELD-VALUE-ERROR instead of \c INVALID-DATE; see @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
+
+    @par CsvUtil, FixedLengthUtil, and Mapper Check Thousands Separators
+    With a number format, a text whose thousands separators do not separate groups of three digits is refused: \c "1.5"
+    with the format \c ".," was 15.  The readers raise \c FIELD-VALUE-ERROR, and the mappers \c TYPE-VALUE-ERROR; see
+    @ref DataProvider::DataProvider::isFormattedNumber() "DataProvider::isFormattedNumber()" (issue #10419).
+
+    @par Integer Fields of Mapper with a Number Format Read Exponents
+    \c "1.234e2" with the format \c ".," in a field with an integer type is 123400; it was 1234, as the exponent was
+    ignored.  Decimals are still cut off (issue #10419).
+
+    @par CsvUtil and FixedLengthUtil Writers Refuse Dates in Numeric Fields
+    A date in an \c "int", \c "float" or \c "number" field is refused; it was written as a date or a number.
+    @ref fixedlengthutilintro "FixedLengthUtil" writes an empty string in a \c "float" or \c "number" field with a
+    number format as spaces, and no longer as zero (issue #10419).
+
+    @par CsvUtil Writes Numbers with All Digits and Missing Values as Empty Fields
+    Decimal numbers were written with 9 digits (99999999.99 as \c 100000000.0).  A missing \c "*bool" value, which was
+    \c false, and \c NULL, which was \c null, are written as an empty field.  Infinite numbers and values that do not
+    fit a \c "*bool", \c "*int" or \c "*date" field are refused; see @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
+
+    @par CsvUtil Writes Dates with a 24-Hour Clock by Default
+    Without the \c date_format option the hour is written from \c 00 to \c 23; it was from \c 01 to \c 12 without AM or
+    PM.  Set \c date_format to \c "DD/MM/YYYY hh:mm:SS" for the earlier text; see
+    @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
+
     @par OpenAI Assistants API Removed
     OpenAiDataProvider removes the retired Assistants API providers and actions. See
     @ref openaidataprovidermigration "Migrating to the Responses API" for migration to Responses and Conversations (<a
@@ -2275,6 +2304,16 @@
     of its type (ex: \c "12abc", read as \c 12 before) raises an exception when read or written; see
     @ref fixedlengthnumericvalues "Numeric Field Values" (<a
     href="https://github.com/qoretechnologies/qore/issues/300">issue 300</a>).
+
+    @par FixedLengthUtil Refuses Integers Out of Range
+    The @ref fixedlengthutilintro "FixedLengthUtil" readers raise \c FIELD-VALUE-ERROR for an \c "int" value that does
+    not fit, which was the largest or smallest integer, and for a \c "date" value that is no date, which raised
+    \c INVALID-DATE; see @ref fixedlengthutil_v1_10 "FixedLengthUtil 1.10" (issue #10419).
+
+    @par FixedLengthUtil Writes All Digits of Numbers
+    The @ref fixedlengthutilintro "FixedLengthUtil" writers round no \c float value to 9 digits: a value that has no
+    room in its field, such as <tt>1.0 / 3</tt> in 12 bytes, raises \c FIELD-INPUT-ERROR unless a number format is
+    given; see @ref fixedlengthnumericvalues "Numeric Field Values" (issue #10419).
 
     @par Swagger Path and Query Parameters Must Be Values of Their Type
     A client or server with a @ref swaggerintro "Swagger" document refuses a path parameter that is not a value of its

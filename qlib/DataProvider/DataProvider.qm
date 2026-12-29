@@ -2576,6 +2576,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the types of the members of a registered hashdecl type are shared objects, as the hashdecl type is
     - added @ref DataProvider::DataTypeIdentities "DataTypeIdentities", which identifies types for code that follows the
       types that a type refers to
+    - the soft numeric types with the \c number.format option refuse text whose thousands separators do not separate
+      groups of three digits with \c TYPE-VALUE-ERROR: \c "1.5" with the format \c ".," was taken as 15.  The
+      \c number_format options of @ref mapperintro "Mapper" and @ref tablemapperintro "TableMapper" use these types
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - the soft integer types with the \c number.format option read the exponent of a text: \c "1.234e2" with the format
+      \c ".," is 123400 and no longer 1234
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - added @ref DataProvider::DataProvider::isFormattedNumber() "DataProvider::isFormattedNumber()", which checks the
+      separators of a number in a given format
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
 
     @section dataprovider_v3_68 DataProvider v3.68
     - malformed condition operators are now refused with \c WHERE-ERROR (before records are read or changed on
