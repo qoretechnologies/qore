@@ -632,7 +632,7 @@ Hex-encoded:
 
 A key and its value are separated by `=`. List and hash literals are read by
 `Util::parse_to_qore_value()`, which reads text without quotes up to the next `,` or `=` as one
-value, so the parser (`DpqlParser::checkStructuredLiteral()`) refuses first, in literals of any
+value, so the parser (class `DpqlLiteralChecker`) refuses first, in literals of any
 depth, what it would read as something other than the text looks (qore#9596):
 
 - a `:` between a key and its value, `{id: 1, name: "Ada"}` (read as a list of texts), and a key
@@ -644,6 +644,11 @@ depth, what it would read as something other than the text looks (qore#9596):
 
 A `:` in a value without quotes and without a space after it (`10:30`, `http://host:8080`) is text.
 The text after `%STR=` or `%EVAL=` is taken as it is.
+
+A quoted value stands alone between the delimiters.  Text joined to it is an error (`DPQL-E013`), also where the text
+reaches over a delimiter: after `%STR=` (`(%STR="x",)`; `(%STR="x")` is the text `x`), and in a list with an inner
+bracket that is not closed, which is read as one text (`("x",{)`).  The parser reads a literal with a word in place of
+each quoted value; `DpqlParser::restoreQuotedString()` refuses a text that has such a word and more.
 
 ### Unquoted Identifiers
 
