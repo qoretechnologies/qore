@@ -191,6 +191,9 @@ public:
     DLLLOCAL QoreDataFrame* valueCounts(const std::string& column, bool dropna,
         bool sort_desc, const std::string& count_name, ExceptionSink* xsink) const;
 
+    //! Return true if one column has a missing value
+    DLLLOCAL bool hasMissingValue(const std::string& column, ExceptionSink* xsink) const;
+
     //! Return the number of distinct values in one column
     DLLLOCAL int64_t nunique(const std::string& column, bool dropna,
         ExceptionSink* xsink) const;
