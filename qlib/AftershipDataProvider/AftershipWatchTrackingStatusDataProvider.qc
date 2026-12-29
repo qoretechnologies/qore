@@ -40,8 +40,11 @@ public class AftershipWatchTrackingStatusDataProvider inherits AftershipWatchDat
     }
 
     private {
-        #! Last known status per tracking ID for change detection
-        hash<string, string> known_statuses;
+        #! Last known status per tracking ID for change detection; the tracking that was noted last is at the end
+        hash<string, string> known_statuses = {};
+
+        #! The states that the next checkpoint has
+        *hash<string, string> next_statuses;
     }
 
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
@@ -54,35 +57,126 @@ public class AftershipWatchTrackingStatusDataProvider inherits AftershipWatchDat
     string getName() { return ProviderInfo.name; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
-    #! Fetches recently updated trackings
-    private list<hash<auto>> fetchRecords(date since) {
-        string since_str = since.format("YYYY-MM-DDTHH:mm:SSZ");
-        string path = "trackings?updated_at_min=" + encode_url(since_str, True)
-            + "&limit=" + MaxPageSize;
-        hash<auto> response = doTrackingCommand("GET", path);
-        list<hash<auto>> trackings = response.body.data.trackings ?? ();
+    #! Restores the position and the states of the trackings
+    /** A position of an earlier version has no states: the next look only notes them
+    */
+    private restoreCheckpoint(hash<auto> checkpoint) {
+        if (exists checkpoint.statuses && checkpoint.statuses.typeCode() != NT_HASH) {
+            throw "WATCH-CHECKPOINT-ERROR", "invalid checkpoint of trackings; expecting a hash \"statuses\"";
+        }
+        hash<string, string> restored = {};
+        foreach hash<auto> i in (checkpoint.statuses.pairIterator()) {
+            if (i.value.typeCode() != NT_STRING) {
+                throw "WATCH-CHECKPOINT-ERROR", "invalid checkpoint of trackings; the statuses must be strings";
+            }
+            restored{i.key} = i.value;
+        }
+        AftershipWatchDataProviderBase::restoreCheckpoint(checkpoint);
+        known_statuses = restored;
+    }
 
-        # filter to only trackings with changed status
-        list<hash<auto>> changed = ();
-        foreach hash<auto> tracking in (trackings) {
-            string tid = tracking.id ?? "";
-            string status = tracking.tag ?? "";
-            *string last_status = known_statuses{tid};
-            if (!exists last_status || last_status != status) {
-                known_statuses{tid} = status;
-                if (exists last_status) {
-                    # only fire event if we previously knew the status (avoid initial load noise)
-                    changed += tracking;
-                }
+    #! Stores the position together with the states of the trackings
+    private persistCheckpoint(hash<auto> checkpoint) {
+        AftershipWatchDataProviderBase::persistCheckpoint(checkpoint + {
+            "statuses": next_statuses ?? known_statuses,
+        });
+    }
+
+    #! Returns the trackings with a new state
+    /** Trackings that are seen for the first time are noted and not reported, as it is not known if their state
+        changed.  A changed state is noted only after its event was delivered.
+    */
+    private list<hash<WatchItemInfo>> fetchWatchItems() {
+        list<hash<WatchItemInfo>> items = ();
+        hash<string, string> noted = known_statuses;
+        *hash<WatchItemInfo> last;
+        foreach hash<WatchItemInfo> item in (AbstractTimestampWatchDataProvider::fetchWatchItems()) {
+            *string known = known_statuses{item.id};
+            if (!exists known) {
+                noteStatus(\noted, item);
+            } else if (known != getStatus(item.data)) {
+                push items, item;
+                continue;
+            }
+            if (!exists last || item.order_key > last.order_key) {
+                last = item;
             }
         }
-
-        # prune known_statuses if too large
-        if (known_statuses.size() > MaxSeenIds) {
-            known_statuses = {};
+        if (isStopping()) {
+            return ();
         }
+        # with nothing to report, the position moves on, so that the next request does not return the same trackings
+        bool move = !items && exists last && last.order_key > last_check;
+        if (move || noted != known_statuses) {
+            next_statuses = noted;
+            on_exit next_statuses = NOTHING;
+            # the IDs of the position are not used, see isNewWatchItem()
+            commitCheckpoint(move ? last.order_key : last_check, last.id);
+            known_statuses = noted;
+        }
+        return items;
+    }
 
-        return changed;
+    #! All trackings that fetchWatchItems() returns have a new state, whatever their time is
+    private bool isNewWatchItem(hash<WatchItemInfo> item) {
+        return True;
+    }
+
+    #! Durably notes the state of the tracking and the position
+    private advanceWatchCursor(hash<WatchItemInfo> item) {
+        hash<string, string> noted = known_statuses;
+        noteStatus(\noted, item);
+        next_statuses = noted;
+        on_exit next_statuses = NOTHING;
+        # the state decides if a tracking is reported; one from the second before the position does not move it back
+        commitCheckpoint(max(last_check, cast<date>(item.order_key)), item.id);
+        known_statuses = noted;
+    }
+
+    #! Puts the state of the given tracking at the end of the states
+    /** Above @ref AftershipWatchDataProviderBase::MaxSeenIds "MaxSeenIds" trackings, the one that was noted first is
+        left out
+    */
+    private static noteStatus(reference<hash<string, string>> statuses, hash<WatchItemInfo> item) {
+        remove statuses{item.id};
+        statuses{item.id} = getStatus(item.data);
+        if (statuses.size() > MaxSeenIds) {
+            remove statuses{statuses.firstKey()};
+        }
+    }
+
+    #! Returns the state of the tracking
+    private static string getStatus(hash<auto> tracking) {
+        return string(tracking.tag ?? "");
+    }
+
+    #! Returns all trackings updated at or after the given time
+    /** It is not stated if a tracking of exactly this time is included, so trackings are requested from a second
+        earlier.  Their order is not stated either.
+    */
+    private list<hash<auto>> fetchRecords(date since) {
+        string path = "trackings?updated_at_min="
+            + encode_url(gmtime(since - 1s).format("YYYY-MM-DDTHH:mm:SS") + "Z", True) + "&limit=" + MaxPageSize;
+        date look = now_us();
+        list<hash<auto>> rv = ();
+        hash<string, bool> seen_tokens = {};
+        int page = 1;
+        *string cursor;
+        while (True) {
+            *hash<auto> data = doTrackingCommand("GET", path + (cursor ? "&cursor=" + encode_url(cursor, True) : ""))
+                .body.data;
+            rv += data.trackings ?? ();
+            cursor = data.pagination.next_cursor;
+            if (isExampleRequest() || (!data.pagination.has_next_page && !cursor.val())) {
+                break;
+            }
+            if (!cursor.val()) {
+                throw "PAGINATION-ERROR", "Aftership returned no cursor for the next page of trackings";
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page);
+        }
+        # a tracking that changed while the pages were read can be missing, and must not be behind the position then
+        return page == 1 ? rv : (select rv, isOlderThanLook($1, look));
     }
 
     #! Returns fake example data for tracking status changes

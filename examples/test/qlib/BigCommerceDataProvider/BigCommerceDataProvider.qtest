@@ -957,6 +957,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
         foreach date start_date in ((2026-01-02T14:00:00+02:00, 2026-01-02T07:00:00-05:00)) {
             foreach hash<auto> i in (events.pairIterator()) {
                 lists.bounds = ();
+                int second_looks = 0;
                 object event = i.value.newObject(rest, {"start_date": start_date});
                 NormalMethod fetch = cast<NormalMethod>(Class::getClass(event).findMethod("fetchWatchItems").method);
                 # nothing of a list that cannot be read to its end is reported, so the position does not move
@@ -983,12 +984,19 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
                     {"count": ids.size(), "first": min(ids), "last": max(ids)},
                     sprintf("%s: the records from %y on", i.key, start_date));
                 foreach string bound in (lists.bounds) {
+                    if (i.key == "shipment-created" && date(bound) > 2026-01-02T12:00:00Z) {
+                        # the orders that change while the pages are read are asked for once more
+                        ++second_looks;
+                        assertGt(now_us() - 5m, date(bound), i.key);
+                        continue;
+                    }
                     if (bound =~ /,/) {
                         assertEq("Fri, 02 Jan 2026 12:00:00 +0000", bound, i.key);
                     } else {
                         assertEq(2026-01-02T12:00:00Z, date(bound), i.key);
                     }
                 }
+                assertEq(i.key == "shipment-created", second_looks > 0, i.key);
             }
             assertEq("Fri, 02 Jan 2026 12:00:00 +0000", BigCommerceDataProviderBase::formatDateTimeV2(start_date));
         }

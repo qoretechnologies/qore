@@ -40,9 +40,9 @@ public class AftershipWatchDataProviderBase inherits AftershipDataProviderBase,
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Follow trackings updated after this date",
+                "short_desc": "Follow trackings updated at or after this date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Follow trackings that were updated after this date/time. The first status found for a "
+                "desc": "Follow trackings that were updated at or after this date/time. The first status found for a "
                     "tracking is only recorded, and each later change is reported. If not provided, starts from now.",
             },
         };

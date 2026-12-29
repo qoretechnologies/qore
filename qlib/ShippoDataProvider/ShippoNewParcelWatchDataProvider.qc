@@ -55,12 +55,22 @@ public class ShippoNewParcelWatchDataProvider inherits ShippoWatchDataProviderBa
 
     #! Returns the provider description
     *string getDesc() {
-        return "Detects new parcels in Shippo via polling. Triggers when a new parcel is created.";
+        return "Detects new parcels in Shippo via polling. Triggers when a new parcel is created. The service cannot "
+            "select parcels by their time, so an account with more than " + MaxListRecords + " parcels cannot be "
+            "watched.";
     }
 
     #! Returns static provider info
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
+    }
+
+    #! Returns all parcels
+    /** The service has no filter by the time for parcels and states no order, so all of them must be read; the ones
+        that are too early are left out by the base class
+    */
+    private list<hash<auto>> fetchRecords(date since) {
+        return fetchAllResults(NOTHING, MaxListRecords);
     }
 
     #! Returns the API path for this resource

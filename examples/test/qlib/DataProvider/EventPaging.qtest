@@ -1,0 +1,767 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+#! @file EventPaging.qtest events read every page of their service, and start with the records of the saved time
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+
+%requires AftershipDataProvider
+%requires AftershipRestClient
+%requires ApolloDataProvider
+%requires ApolloRestClient
+%requires BigCommerceDataProvider
+%requires BigCommerceRestClient
+%requires CloseDataProvider
+%requires CloseRestClient
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires QUnit
+%requires SendCloudDataProvider
+%requires SendCloudRestClient
+%requires ShippoDataProvider
+%requires ShippoRestClient
+%requires SystemeIoDataProvider
+%requires SystemeIoRestClient
+%requires Util
+%requires json
+%requires reflection
+
+%exec-class EventPagingTest
+
+#! Returns the time as the services write it
+string sub iso(date dt) {
+    return gmtime(dt).format("YYYY-MM-DDTHH:mm:SS") + "Z";
+}
+
+#! Collects the IDs of the records that an event reports
+class PagingObserver inherits Observer {
+    public {
+        list<string> ids = ();
+        #! the delivery of the record with this ID fails
+        *string fail_on;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        string id = string(data_.id ?? data_.object_id);
+        if (fail_on && id == fail_on) {
+            throw "DELIVERY-ERROR", id;
+        }
+        push ids, id;
+    }
+
+    #! Polls the event once, and returns the IDs of the records that it reported
+    list<string> look(AbstractDataProvider event) {
+        ids = ();
+        cast<NormalMethod>(Class::getClass(event).findMethod("pollOnce").method).call(event);
+        return ids;
+    }
+}
+
+#! The services, as their documentation describes the lists (read on 2026-12-29)
+class PagingService inherits AbstractHttpRequestHandler {
+    public {
+        #! the records of the list that is asked for
+        list<hash<auto>> records = ();
+        #! the requests: the path and the parameters
+        list<hash<auto>> requests = ();
+        #! the number of the request that is refused, if any
+        *int refused;
+        #! the shipments of the orders by the IDs of these
+        hash<string, list<hash<auto>>> shipments = {};
+        #! the records of Apollo are in the order of the list, whatever field to sort by is given
+        bool unsorted = False;
+        #! the pages of Aftership have no cursor for the next one
+        bool without_cursor = False;
+        #! called after the answer to each request was made
+        *code answered;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> params = parse_uri_query(hdr.path).params ?? {};
+        if (body) {
+            params += parse_json(body.toString());
+        }
+        string path = (hdr.path =~ x/^\/?(?:api\/)?([^?]*)/)[0];
+        # the parts for the store and the version
+        path =~ s/^(?:stores\/x\/v2|tracking\/[-0-9]+)\///;
+        push requests, params + {"path": path};
+        auto answer;
+        if (!refused || requests.size() != refused) {
+            switch (path) {
+                case "contacts/search": answer = apollo("contacts", params); break;
+                case "accounts/search": answer = apollo("accounts", params); break;
+                case "opportunities/search": answer = apollo("opportunities", params); break;
+                case "event": answer = close(params); break;
+                case "shipments":
+                case "transactions": answer = shippoCreated(params); break;
+                case "orders": answer = params.min_date_modified
+                    ? bigCommerce(params)
+                    : shippo((select records, !params.start_date
+                        || ($1.placed_at && date($1.placed_at) > date(params.start_date))), params); break;
+                case "tags":
+                case "contacts": answer = systemeIo(params); break;
+                case "returns": answer = sendCloud("returns", records, params); break;
+                case "parcels": answer = params.updated_after
+                    ? sendCloud("parcels", (select records, date($1.updated) > date(params.updated_after)), params)
+                    : shippo(records, params); break;
+                case "trackings": answer = aftership(params); break;
+                case =~ /^orders\/[0-9]+\/shipments$/: answer = shipments{path.split("/")[1]}; break;
+            }
+        }
+        if (answered) {
+            answered();
+        }
+        return <HttpResponseInfo>{
+            "code": exists answer ? 200 : 400,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(answer ?? {"error": "refused: " + path, "params": params}),
+        };
+    }
+
+    #! docs.bigcommerce.com: the orders of a page as a list, here with the newest change first
+    private *list<hash<auto>> bigCommerce(hash<auto> params) {
+        if (params.sort != "date_modified:desc") {
+            return;
+        }
+        date from = date(params.min_date_modified);
+        list<hash<auto>> all = sort((select records, $1.date_modified >= from),
+            int sub (hash<auto> l, hash<auto> r) { return r.date_modified <=> l.date_modified; });
+        int size = int(params."limit");
+        return getPage((map {"id": $1.id} + {"status": "x"}, all), (int(params.page) - 1) * size, size);
+    }
+
+    #! aftership.com/docs/tracking: pages with a cursor
+    private *hash<auto> aftership(hash<auto> params) {
+        list<hash<auto>> all = select records, date($1.updated_at) > date(params.updated_at_min);
+        int first = int(params.cursor ?? 0);
+        int size = int(params."limit");
+        if (size > 200) {
+            return;
+        }
+        bool more = first + size < all.size();
+        return {
+            "data": {
+                "trackings": getPage(all, first, size),
+                "pagination": {"has_next_page": more, "next_cursor": more && !without_cursor
+                    ? string(first + size) : NOTHING},
+            },
+        };
+    }
+
+    #! docs.apollo.io: no filter by the time; the newest records first, if a field to sort by is given
+    private *hash<auto> apollo(string key, hash<auto> params) {
+        int page = int(params.page);
+        int size = int(params.per_page);
+        if (size > 100 || page * size > 50000) {
+            return;
+        }
+        list<hash<auto>> all = records;
+        if (params.sort_by_field && !unsorted) {
+            string field = params.sort_by_field =~ /updated_at$/ ? "updated_at" : "created_at";
+            # a record without a time is the first one
+            all = sort(all, int sub (hash<auto> l, hash<auto> r) {
+                return (r{field} ?? "9") <=> (l{field} ?? "9");
+            });
+        }
+        return {key: getPage(all, (page - 1) * size, size)};
+    }
+
+    #! developer.close.com: at most 50 events, the newest first; no filter by the time together with a cursor
+    private *hash<auto> close(hash<auto> params) {
+        if (params._limit > 50 || (params._cursor && params.date_updated__gte)) {
+            return;
+        }
+        list<hash<auto>> all = select records, $1.object_type == params.object_type && $1.action == params.action;
+        all = sort(all, int sub (hash<auto> l, hash<auto> r) {
+            return (r.date_updated ?? "") <=> (l.date_updated ?? "");
+        });
+        if (params.date_updated__gte) {
+            date from = date(params.date_updated__gte);
+            all = select all, $1.date_updated && date($1.date_updated) >= from;
+        }
+        int first = int(params._cursor ?? 0);
+        return {
+            "data": getPage(all, first, 50),
+            # the cursor goes on to the oldest event of the log
+            "cursor_next": first + 50 < records.size() ? string(first + 50) : NOTHING,
+        };
+    }
+
+    #! docs.goshippo.com: times in UTC without an offset, at most 90 days, and no start in the future
+    private *hash<auto> shippoCreated(hash<auto> params) {
+        foreach *string text in ((params.object_created_gte, params.object_created_lte)) {
+            if (text && text !~ /^[-0-9]{10}T[0-9:.]+Z$/) {
+                return;
+            }
+        }
+        date from = date(params.object_created_gte);
+        date to = params.object_created_lte ? date(params.object_created_lte) : now_us();
+        if (from > now_us() || to > from + 90D + 5s) {
+            return;
+        }
+        return shippo((select records, date($1.object_created) >= from && date($1.object_created) <= to), params);
+    }
+
+    private hash<auto> shippo(list<hash<auto>> all, hash<auto> params) {
+        int page = int(params.page ?? 1);
+        int size = int(params.results ?? 25);
+        return {
+            "next": page * size < all.size() ? "http://127.0.0.1/?page=" + (page + 1) : NOTHING,
+            "results": getPage(all, (page - 1) * size, size),
+        };
+    }
+
+    #! developer.systeme.io: the highest IDs first
+    private hash<auto> systemeIo(hash<auto> params) {
+        list<hash<auto>> all = reverse(records);
+        if (params.registeredAfter) {
+            date from = date(params.registeredAfter);
+            # a contact without a time is not left out
+            all = select all, !$1.registeredAt || date($1.registeredAt) > from;
+        }
+        if (params.startingAfter) {
+            all = select all, $1.id < int(params.startingAfter);
+        }
+        int size = int(params."limit");
+        return {"items": getPage(all, 0, size), "hasMore": all.size() > size};
+    }
+
+    #! sendcloud.dev: pages with a cursor
+    private hash<auto> sendCloud(string key, list<hash<auto>> all, hash<auto> params) {
+        int first = int(params.cursor ?? 0);
+        int size = int(params.page_size);
+        return {
+            key: getPage(all, first, size),
+            "next": first + size < all.size() ? "http://127.0.0.1/x?cursor=" + (first + size) : NOTHING,
+        };
+    }
+
+    private static list<hash<auto>> getPage(list<hash<auto>> all, int first, int size) {
+        return first < all.size() ? all[first..(first + size - 1)] : ();
+    }
+}
+
+class EventPagingTest inherits QUnit::Test {
+    private {
+        PagingService service();
+        HttpServer server;
+        string url;
+
+        #! the start of the events
+        const Start = 2026-11-02T10:00:00Z;
+    }
+
+    constructor() : Test("EventPaging", "1.0") {
+        addTestCase("events by time read all pages", \timeTest());
+        addTestCase("requests of Shippo", \shippoTest());
+        addTestCase("an older record of Apollo among newer ones", \olderRecordTest());
+        addTestCase("tags of Systeme.io", \tagTest());
+        addTestCase("parcels of SendCloud", \statusTest(), ("SendCloud", "parcel-status-changed"));
+        addTestCase("trackings of Aftership", \statusTest(), ("Aftership", "tracking-status-changed"));
+        addTestCase("dates of SendCloud", \sendCloudDateTest());
+        addTestCase("parcels of SendCloud that change meanwhile", \changeTest(), ("SendCloud",
+            "parcel-status-changed", 3));
+        addTestCase("trackings of Aftership that change meanwhile", \changeTest(), ("Aftership",
+            "tracking-status-changed", 2));
+        addTestCase("shipments of BigCommerce", \shipmentTest());
+        addTestCase("returns of SendCloud", \returnTest());
+        addTestCase("example data is one request", \exampleTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        url = "http://127.0.0.1:"
+            + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("services", service);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! Resets the service, and returns the event with the start, as an action creates it
+    private AbstractDataProvider getEvent(string app, string name, *date start) {
+        service.records = service.requests = ();
+        delete service.refused;
+        delete service.answered;
+        service.shipments = {};
+        DataProviderDataContextHelper dch({"start_date": start});
+        return getApp(app).getChildProviderEx(name);
+    }
+
+    #! Events that follow a time: more than one page, a record of the saved time, an incomplete list, a restart
+    timeTest() {
+        # the name of the event, the number of records, and the record for an ID and a time
+        hash<string, hash<auto>> events = {
+            "Apollo contact-created": {"count": 250, "get": hash<auto> sub (int id, date t) {
+                return {"id": string(id), "created_at": iso(t)};
+            }},
+            # contacts that were created long ago
+            "Apollo contact-updated": {"count": 250, "get": hash<auto> sub (int id, date t) {
+                return {"id": string(id), "created_at": "2020-01-01T00:00:00Z", "updated_at": iso(t)};
+            }},
+            "Apollo account-created": {"count": 250, "get": hash<auto> sub (int id, date t) {
+                return {"id": string(id), "created_at": iso(t)};
+            }},
+            "Apollo deal-created": {"count": 250, "get": hash<auto> sub (int id, date t) {
+                return {"id": string(id), "created_at": iso(t)};
+            }},
+            "Close lead-created": {"count": 1120, "get": hash<auto> sub (int id, date t) {
+                return {"id": string(id), "object_type": "lead", "action": "created", "date_updated": iso(t)};
+            }},
+            "Shippo new-shipment": {"count": 250, "get": hash<auto> sub (int id, date t) {
+                return {"object_id": string(id), "object_created": iso(t)};
+            }},
+            "Shippo new-label": {"count": 250, "get": hash<auto> sub (int id, date t) {
+                return {"object_id": string(id), "object_created": iso(t)};
+            }},
+            "Shippo new-parcel": {"count": 250, "get": hash<auto> sub (int id, date t) {
+                return {"object_id": string(id), "object_created": iso(t)};
+            }},
+            # an order has no time of its creation
+            "Shippo new-order": {"count": 250, "get": hash<auto> sub (int id, date t) {
+                return {"object_id": string(id), "placed_at": iso(t)};
+            }},
+            "SystemeIo new-contact": {"count": 250, "get": hash<auto> sub (int id, date t) {
+                return {"id": id, "registeredAt": iso(t)};
+            }},
+        };
+        foreach hash<auto> i in (events.pairIterator()) {
+            (string app, string name) = i.key.split(" ");
+            code get = i.value."get";
+            int count = i.value.count;
+            AbstractDataProvider event = getEvent(app, name, Start);
+            PagingObserver obs();
+            cast<Observable>(event).registerObserver(obs);
+            hash<auto> store;
+            code save = sub (hash<auto> checkpoint) { store = checkpoint; };
+            cast<AbstractWatchDataProviderBase>(event).setCheckpointPersistence(NOTHING, save);
+
+            # one record before the start, and one at the start
+            service.records = map get($1, Start + seconds($1 - 1)), xrange(0, count + 1);
+            # a record without a time does not end the list
+            push service.records, get(9999, Start) + (map {$1: NOTHING},
+                ("created_at", "updated_at", "date_updated", "object_created", "placed_at", "registeredAt"));
+            service.refused = 2;
+            assertThrows("REST-RESPONSE-ERROR", \obs.look(), event);
+            assertEq((), obs.ids, i.key + ": nothing is reported from an incomplete list");
+            delete service.refused;
+            assertEq((map string($1), xrange(1, count + 1)), obs.look(event), i.key);
+
+            # another record of the same second
+            push service.records, get(count + 1, Start + seconds(count - 1));
+            assertEq((string(count + 1),), obs.look(event), i.key + ": a record of the saved time");
+            assertEq((), obs.look(event), i.key);
+
+            # the same after a restart
+            push service.records, get(count + 2, Start + seconds(count - 1));
+            hash<auto> saved = store;
+            list<hash<auto>> records = service.records;
+            AbstractDataProvider next = getEvent(app, name, Start);
+            service.records = records;
+            cast<Observable>(next).registerObserver(obs);
+            cast<AbstractWatchDataProviderBase>(next).setCheckpointPersistence(saved, save);
+            assertEq((string(count + 2),), obs.look(next), i.key + ": a record of the saved time after a restart");
+        }
+    }
+
+    #! Only a whole page of older records ends the search
+    olderRecordTest() {
+        PagingObserver obs();
+        AbstractDataProvider event = getEvent("Apollo", "contact-created", Start);
+        cast<Observable>(event).registerObserver(obs);
+        service.unsorted = True;
+        on_exit service.unsorted = False;
+        service.records = map {"id": string($1)} + {"created_at": iso(Start + seconds(500 - $1))}, xrange(1, 151);
+        service.records[9].created_at = iso(Start - 1D);
+        assertEq(sort((map string($1), xrange(1, 151), $1 != 10)), sort(obs.look(event)));
+        assertEq(2, service.requests.size());
+
+        # a page of older records is the last one that is read
+        service.requests = ();
+        map service.records[$1].created_at = iso(Start - 1D), xrange(0, 100);
+        assertEq((), obs.look(event));
+        assertEq(1, service.requests.size());
+    }
+
+    shippoTest() {
+        PagingObserver obs();
+        date now = now_us();
+        # requests of at most 90 days, and none for the time from which the service has nothing
+        AbstractDataProvider event = getEvent("Shippo", "new-shipment", now - 500D);
+        cast<Observable>(event).registerObserver(obs);
+        service.records = map {"object_id": string($1)} + {"object_created": iso(now - days($1))},
+            (380, 300, 200, 100, 50, 1);
+        assertEq(("380", "300", "200", "100", "50", "1"), obs.look(event));
+        assertEq(5, service.requests.size());
+        assertEq((True, True, True, True, False), (map exists $1.object_created_lte, service.requests));
+
+        # one shipment comes into the first page after it was read, and a newer one into the second page
+        event = getEvent("Shippo", "new-shipment", Start);
+        cast<Observable>(event).registerObserver(obs);
+        service.records = map {"object_id": string($1)} + {"object_created": iso(Start + seconds($1))}, xrange(1, 151);
+        service.answered = sub () {
+            if (service.requests.size() == 1) {
+                unshift service.records, {"object_id": "900", "object_created": iso(now_us())};
+                push service.records, {"object_id": "901", "object_created": iso(now_us())};
+            }
+        };
+        assertEq(150, obs.look(event).size());
+        delete service.answered;
+        service.records[0].object_created = iso(now_us() - 3m);
+        service.records[151].object_created = iso(now_us() - 2m);
+        assertEq(("900", "901"), obs.look(event));
+
+        # a start in the future is no error
+        event = getEvent("Shippo", "new-shipment", now + 1D);
+        cast<Observable>(event).registerObserver(obs);
+        assertEq((), obs.look(event));
+        assertEq((), service.requests);
+
+        # more parcels than are read
+        event = getEvent("Shippo", "new-parcel", Start);
+        cast<Observable>(event).registerObserver(obs);
+        int max = 10000;
+        service.records = map {"object_id": string($1)} + {"object_created": iso(Start)}, xrange(max + 1);
+        assertThrows("WATCH-LIST-ERROR", string(max), \obs.look(), event);
+        assertEq((), obs.ids);
+
+        # a position that was saved for another time is not used
+        assertEq({"start_date": NOTHING, "version": 2},
+            cast<AbstractWatchDataProviderBase>(getEvent("Shippo", "new-order")).getWatchStreamIdentity());
+        assertEq({"start_date": NOTHING},
+            cast<AbstractWatchDataProviderBase>(getEvent("Shippo", "new-parcel")).getWatchStreamIdentity());
+    }
+
+    tagTest() {
+        PagingObserver obs();
+        AbstractDataProvider event = getEvent("SystemeIo", "new-tag");
+        cast<Observable>(event).registerObserver(obs);
+        # as documented, a tag has no time
+        service.records = map {"id": $1} + {"name": "t"}, xrange(1, 251);
+        assertEq((), obs.look(event), "the first poll reports nothing");
+        service.records += map {"id": $1} + {"name": "t"}, xrange(251, 401);
+        service.requests = ();
+        service.refused = 2;
+        assertThrows("REST-RESPONSE-ERROR", \obs.look(), event);
+        delete service.refused;
+        assertEq(150, obs.look(event).size());
+        assertEq((), obs.look(event));
+
+        # the example data is one request
+        service.requests = ();
+        assertEq(400, event.getExampleEventData("new-tag").id);
+        assertEq(1, service.requests.size());
+
+        # more tags than can be compared
+        int max = AbstractTimestampWatchDataProvider::MaxUndatedIds;
+        service.records = map {"id": $1} + {"name": "t"}, xrange(1, max + 2);
+        assertThrows("WATCH-LIST-ERROR", string(max), \obs.look(), event);
+        assertEq((), obs.ids);
+        assertFalse(event.getInfo().constructor_options.hasKey("start_date"));
+    }
+
+    #! Returns a parcel or tracking with the time as the service writes it: SendCloud with the day first
+    private static hash<auto> getParcel(string app, int id, int status, date t) {
+        if (app == "Aftership") {
+            return {"id": string(id), "tag": string(status), "updated_at": iso(t)};
+        }
+        return {
+            "id": id,
+            "status": {"id": status, "message": "x"},
+            "date_updated": gmtime(t).format("DD-MM-YYYY HH:mm:SS"),
+            # only for the filter of the service
+            "updated": iso(t),
+        };
+    }
+
+    sendCloudDateTest() {
+        PagingObserver obs();
+        AbstractDataProvider event = getEvent("SendCloud", "parcel-status-changed", Start);
+        cast<Observable>(event).registerObserver(obs);
+        service.records = map getParcel("SendCloud", $1, 1, Start + 1s), (1, 2);
+        assertEq((), obs.look(event));
+        # ISO 8601 is read, too
+        service.records[0] = getParcel("SendCloud", 1, 2, Start + 600s) + {"date_updated": iso(Start + 600s)};
+        assertEq(("1",), obs.look(event));
+        # a parcel with any other text is left out, and does not stop the event for the others
+        int status = 2;
+        foreach string text in (("yesterday", "99-99-2026 10:00:00", "")) {
+            service.records[1] = getParcel("SendCloud", 2, 2, Start + 700s) + {"date_updated": text};
+            service.records[0] = getParcel("SendCloud", 1, ++status, Start + 700s + seconds(status));
+            assertEq(("1",), obs.look(event), text);
+        }
+        # it is reported when its time can be read again
+        service.records[1] = getParcel("SendCloud", 2, 2, Start + 800s);
+        assertEq(("2",), obs.look(event));
+    }
+
+    #! A parcel or tracking that changes while the pages are read is not passed by one that changes later
+    changeTest(string app, string name, int pages) {
+        PagingObserver obs();
+        AbstractDataProvider event = getEvent(app, name, Start);
+        cast<Observable>(event).registerObserver(obs);
+        service.records = map getParcel(app, $1, 1, Start + seconds($1)), xrange(1, 301);
+        assertEq((), obs.look(event));
+        assertEq(pages, service.requests.size());
+
+        # one of the first page changes after this page was read, and one of the last page a moment later
+        map service.records[$1] = getParcel(app, $1 + 1, 1, Start + 400s), xrange(0, 300);
+        service.requests = ();
+        service.answered = sub () {
+            if (service.requests.size() == 1) {
+                service.records[4] = getParcel(app, 5, 2, now_us());
+                service.records[250] = getParcel(app, 251, 2, now_us() + 1s);
+            }
+        };
+        assertEq((), obs.look(event));
+        assertEq(pages, service.requests.size());
+        assertEq(Start + 400s, cast<AbstractTimestampWatchDataProvider>(event).getLastCheck());
+        delete service.answered;
+        # some minutes later
+        service.records[4] = getParcel(app, 5, 2, now_us() - 3m);
+        service.records[250] = getParcel(app, 251, 2, now_us() - 2m);
+        assertEq(("5", "251"), obs.look(event));
+
+        # the example data is one request
+        service.requests = ();
+        event.getExampleEventData(name);
+        assertEq(1, service.requests.size());
+
+        if (app == "Aftership") {
+            # a further page without a cursor
+            map service.records[$1].updated_at = iso(now_us() - 1m), xrange(0, 300);
+            service.without_cursor = True;
+            assertThrows("PAGINATION-ERROR", \obs.look(), event);
+            service.without_cursor = False;
+        }
+
+        # with one page, nothing can be missing: a change of this moment is reported at once
+        service.records = (getParcel(app, 1, 3, now_us()),);
+        assertEq(("1",), obs.look(event));
+    }
+
+    shipmentTest() {
+        PagingObserver obs();
+        AbstractDataProvider event = getEvent("BigCommerce", "shipment-created", Start);
+        cast<Observable>(event).registerObserver(obs);
+        service.records = map {"id": $1} + {"date_modified": Start + seconds($1)}, xrange(1, 301);
+        service.shipments = map {string($1): ()}, xrange(1, 301);
+        service.shipments."1" = ({"id": 10, "order_id": 1, "date_created": iso(Start + 5s)},);
+        service.shipments."300" = ({"id": 11, "order_id": 300, "date_created": iso(Start + 6s)},);
+        # the last order of the second page changes after the first page was read: it is on the first page then
+        service.answered = sub () {
+            if (service.requests.size() == 1) {
+                service.records[0].date_modified = now_us();
+            }
+        };
+        assertEq(("10", "11"), obs.look(event));
+        delete service.answered;
+        assertEq((), obs.look(event));
+
+        # a shipment that is newer than the start of the look waits for the next one
+        service.records[1].date_modified = service.records[2].date_modified = now_us();
+        service.shipments."2" = ({"id": 12, "order_id": 2, "date_created": iso(Start + 7s)},);
+        service.shipments."3" = ({"id": 13, "order_id": 3, "date_created": iso(now_us())},);
+        assertEq(("12",), obs.look(event));
+        service.shipments."3"[0].date_created = iso(now_us() - 2m);
+        assertEq(("13",), obs.look(event));
+    }
+
+    #! Events for a change of a state: SendCloud and Aftership
+    statusTest(string app, string name) {
+        PagingObserver obs();
+        hash<auto> store;
+        code save = sub (hash<auto> checkpoint) { store = checkpoint; };
+        AbstractDataProvider event = getEvent(app, name, Start);
+        cast<Observable>(event).registerObserver(obs);
+        cast<AbstractWatchDataProviderBase>(event).setCheckpointPersistence(NOTHING, save);
+        service.records = map getParcel(app, $1, 1, Start + seconds($1)), xrange(1, 251);
+        assertEq((), obs.look(event), "parcels that are seen for the first time are noted");
+        assertEq(250, store.statuses.size());
+        assertEq(Start + 250s, store.last_check, "the position moves on");
+
+        # one that is noted without a move of the position: the checkpoint still has the start of the action
+        push service.records, getParcel(app, 999, 1, Start + 250s);
+        assertEq((), obs.look(event));
+        assertEq("1", store.statuses."999");
+        assertEq((Start + 250s, Start), (store.last_check, store.start_date));
+
+        # a new state, and the same time with an old state
+        service.records[4] = getParcel(app, 5, 2, Start + 300s);
+        service.records[5] = getParcel(app, 6, 1, Start + 300s);
+        assertEq(("5",), obs.look(event));
+        # again in the same second
+        service.records[4] = getParcel(app, 5, 3, Start + 300s);
+        assertEq(("5",), obs.look(event), "the state decides, not the time");
+        assertEq((), obs.look(event));
+
+        # a state whose event is not delivered is not noted
+        service.records[7] = getParcel(app, 8, 2, Start + 400s);
+        obs.fail_on = "8";
+        try { obs.look(event); } catch () {}
+        assertEq("1", store.statuses."8");
+        delete obs.fail_on;
+        assertEq(("8",), obs.look(event));
+        assertEq("2", store.statuses."8");
+
+        # an error of the service goes out
+        service.requests = ();
+        service.refused = 1;
+        assertThrows("REST-RESPONSE-ERROR", \obs.look(), event);
+        delete service.refused;
+
+        # a change during a restart
+        service.records[9] = getParcel(app, 10, 2, Start + 500s);
+        list<hash<auto>> records = service.records;
+        AbstractDataProvider next = getEvent(app, name, Start);
+        service.records = records;
+        cast<Observable>(next).registerObserver(obs);
+        hash<auto> saved = store;
+        cast<AbstractWatchDataProviderBase>(next).setCheckpointPersistence(saved, save);
+        assertEq(("10",), obs.look(next), "a change during a restart is reported");
+
+        # more parcels than are remembered: the first ones are left out
+        int max = 10000;
+        next = getEvent(app, name, Start);
+        cast<Observable>(next).registerObserver(obs);
+        cast<AbstractWatchDataProviderBase>(next).setCheckpointPersistence(NOTHING, save);
+        service.records = map getParcel(app, $1, 1, Start + 1s), xrange(1, max + 3);
+        assertEq((), obs.look(next));
+        assertEq(max, store.statuses.size());
+        assertFalse(store.statuses.hasKey("2"));
+        assertTrue(store.statuses.hasKey("3"));
+
+        # the times of the earlier versions can be wrong with SendCloud only
+        assertEq(app == "SendCloud" ? 2 : NOTHING,
+            cast<AbstractWatchDataProviderBase>(getEvent(app, name)).getWatchStreamIdentity().version);
+        # a position without the states: the next look notes them
+        next = getEvent(app, name, Start);
+        service.records = records;
+        cast<Observable>(next).registerObserver(obs);
+        cast<AbstractWatchDataProviderBase>(next).setCheckpointPersistence(saved - "statuses" + {"last_check": Start},
+            save);
+        assertEq((), obs.look(next));
+        assertEq(records.size(), store.statuses.size());
+        foreach hash<auto> bad in ((saved + {"statuses": 5}, saved + {"statuses": {"1": 5}}, saved - "last_check")) {
+            assertThrows("WATCH-CHECKPOINT-ERROR",
+                \(cast<AbstractWatchDataProviderBase>(getEvent(app, name))).setCheckpointPersistence(),
+                (bad, save));
+        }
+    }
+
+    returnTest() {
+        PagingObserver obs();
+        AbstractDataProvider event = getEvent("SendCloud", "return-updated");
+        cast<Observable>(event).registerObserver(obs);
+        service.records = map {"id": $1} + {
+            "created_at": "2026-01-01T00:00:00Z",
+            "incoming_parcel_status": {"id": 1, "global_status_slug": "announced"},
+        }, xrange(1, 251);
+        assertEq((), obs.look(event), "the first poll reports nothing");
+        # a state, the delivery and the refund of old returns, a text that is no state, and a new return
+        service.records[1].incoming_parcel_status = {"id": 11, "global_status_slug": "delivered"};
+        service.records[2].delivered_at = "2026-11-02T10:00:00Z";
+        service.records[3].refund = {"refunded_at": 1654683771746};
+        service.records[4].message = "a note";
+        push service.records, {"id": 300, "created_at": "2026-11-02T10:00:00Z"};
+        service.requests = ();
+        service.refused = 3;
+        assertThrows("REST-RESPONSE-ERROR", \obs.look(), event);
+        assertEq((), obs.ids);
+        delete service.refused;
+        assertEq(("2", "3", "300", "4"), sort(obs.look(event)));
+        assertEq((), obs.look(event));
+
+        # an earlier state is a change, too, also if most of the returns change at once
+        service.records[1].incoming_parcel_status = {"id": 1, "global_status_slug": "announced"};
+        assertEq(("2",), obs.look(event));
+        map service.records[$1].status = "closed", xrange(0, 200);
+        assertEq(200, obs.look(event).size());
+        map service.records[$1].status = NOTHING, xrange(0, 200);
+        assertEq(200, obs.look(event).size());
+
+        # a return that is missing once is not new when it is there again
+        list<hash<auto>> all = service.records;
+        service.records = all[1..];
+        assertEq((), obs.look(event));
+        service.records = all;
+        assertEq((), obs.look(event));
+
+        # the example data is one request
+        service.requests = ();
+        assertEq(1, event.getExampleEventData("return-updated").id);
+        assertEq(1, service.requests.size());
+
+        # more returns than can be compared
+        int max = AbstractTimestampWatchDataProvider::MaxUndatedIds;
+        service.records = map {"id": $1} + {"status": "x"}, xrange(1, max + 2);
+        assertThrows("WATCH-LIST-ERROR", string(max), \obs.look(), event);
+        assertEq((), obs.ids);
+        assertFalse(event.getInfo().constructor_options.hasKey("start_date"));
+    }
+
+    #! The example data is one record, so no further page is read for it
+    exampleTest() {
+        date last = now_us() - 1h;
+        hash<string, code> events = {
+            "Apollo contact-created": hash<auto> sub (int id) {
+                return {"id": string(id), "created_at": iso(last - seconds(id))};
+            },
+            "Close lead-created": hash<auto> sub (int id) {
+                return {
+                    "id": string(id),
+                    "object_type": "lead",
+                    "action": "created",
+                    "date_updated": iso(last - seconds(id)),
+                };
+            },
+            "SendCloud parcel-status-changed": hash<auto> sub (int id) {
+                return getParcel("SendCloud", id, 1, last - seconds(id));
+            },
+            "Shippo new-shipment": hash<auto> sub (int id) {
+                return {"object_id": string(id), "object_created": iso(last - seconds(id))};
+            },
+        };
+        foreach hash<auto> i in (events.pairIterator()) {
+            (string app, string name) = i.key.split(" ");
+            code get = i.value;
+            AbstractDataProvider event = getEvent(app, name);
+            service.records = map get($1), xrange(1, 251);
+            hash<auto> record = event.getExampleEventData(name);
+            assertEq(1, service.requests.size(), i.key);
+            int id = int(record.id ?? record.object_id);
+            assertTrue(id > 0 && id <= 250, i.key + ": a record of the service");
+        }
+    }
+
+    private AbstractDataProvider getApp(string app) {
+        switch (app) {
+            case "Aftership": return new AftershipEventsDataProvider(
+                new AftershipRestClient::AftershipRestClientIo({"url": url, "apikey": "x"}));
+            case "BigCommerce": return new BigCommerceEventsDataProvider(
+                new BigCommerceRestClient::BigCommerceRestClientIo({"url": url + "/stores/x", "token": "x"}));
+            case "Apollo": return new ApolloEventsDataProvider(
+                new ApolloRestClient::ApolloRestClientIo({"url": url, "apikey": "x"}));
+            case "Close": return new CloseEventsDataProvider(
+                new CloseRestClient::CloseRestClientIo({"url": url, "apikey": "x"}));
+            case "Shippo": return new ShippoEventsDataProvider(
+                new ShippoRestClient::ShippoRestClientIo({"url": url, "apikey": "x"}));
+            case "SystemeIo": return new SystemeIoEventsDataProvider(
+                new SystemeIoRestClient::SystemeIoRestClientIo({"url": url, "apikey": "x"}));
+            case "SendCloud": return new SendCloudEventsDataProvider(
+                new SendCloudRestClient::SendCloudRestClientIo({"url": url, "public_key": "x", "secret_key": "x"}));
+        }
+        throw "APP-ERROR", app;
+    }
+}
