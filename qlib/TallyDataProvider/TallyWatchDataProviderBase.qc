@@ -38,6 +38,8 @@ public namespace TallyDataProvider {
       first seen
     - if a partial submission keeps its time when it is completed, this is seen for up to @ref PartialSubmissionWindow
     - submissions of one poll are reported from the oldest to the newest one
+    - a submission that is deleted while a poll reads several pages can move another one to a page that was read
+      before; the next poll starts at the same time again and finds it
 
     @note While a partial submission is not completed, each poll reads all submissions since then again, for up to
     @ref PartialSubmissionWindow, with one request for each @ref MaxPageSize of them.  Tally allows 100 requests a
@@ -118,6 +120,12 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
 
         #! The times of the partial submissions after @ref since by ID
         hash<string, date> partial = {};
+
+        #! If the last poll read several pages, so that it can have missed a submission
+        bool several_pages = False;
+
+        #! If the current poll repeats the time of the last one, because that one read several pages
+        bool repeated = False;
     }
 
     #! Creates the object from a RestClientIo client
@@ -144,7 +152,8 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
     private setWatchOptions(*hash<auto> options) {
         *hash<auto> ctx = DataProviderDataContextHelper::getHash();
         form_id = options.form_id ?? ctx.form_id ?? "";
-        include_partial = options.include_partial ?? ctx.include_partial ?? False;
+        *softbool partial_option = options.include_partial ?? ctx.include_partial;
+        include_partial = partial_option ?? False;
     }
 
     #! The order in which Tally lists submissions is not documented
@@ -271,7 +280,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
     }
 
     #! Moves the start of the next poll forward, and forgets the submissions before it
-    /** @param now the time when the poll started
+    /** After a poll that read several pages, the next poll starts at the same time once more.
+
+        @param now the time when the poll started
         @param start the start of this poll
         @param completed the completed submissions that were seen
         @param partial the partial submissions that were seen
@@ -288,7 +299,8 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
                     next = time - 1us;
                 }
             }
-            next = max(next, start);
+            repeated = several_pages && !repeated;
+            next = repeated ? start : max(next, start);
             if (times.size() > MaxSeenSubmissions) {
                 next = max(next, times[MaxSeenSubmissions]);
             }
@@ -311,15 +323,19 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
     /** @param start the time; submissions at exactly this time are not returned
 
         @return a list of hashes with the keys \c time and \c submission
+
+        @throw PAGINATION-LIMIT-ERROR the list has no end
     */
     private list<hash<auto>> fetchSubmissions(date start) {
         string path = sprintf("forms/%s/submissions?filter=all&limit=%d&startDate=%s&page=", form_id, MaxPageSize,
             encode_url(TallyWatchDataProviderBase::formatTime(start), True));
         # by ID, as a submission that arrives meanwhile can move others to the next page
         hash<string, hash<auto>> found = {};
-        int page = 0;
+        hash<string, bool> seen_pages();
+        int page = 1;
         while (True) {
-            hash<auto> response = doRestCommand("GET", path + ++page);
+            AbstractDataProvider::checkPaginationProgress(\seen_pages, string(page), page);
+            hash<auto> response = doRestCommand("GET", path + page);
             *list<auto> submissions = response.body.submissions;
             foreach hash<auto> submission in (submissions) {
                 *date time = TallyWatchDataProviderBase::getTime(submission.submittedAt);
@@ -331,7 +347,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
             if (!submissions || !response.body.hasMore || isStopping()) {
                 break;
             }
+            ++page;
         }
+        several_pages = page > 1;
         return sort(found.values(), int sub (hash<auto> a, hash<auto> b) {
             return a.time <=> b.time;
         });

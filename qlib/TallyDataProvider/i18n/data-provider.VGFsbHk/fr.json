@@ -2596,8 +2596,8 @@
           "message": "Intervalle de sondage en secondes"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "Intervalle d'interrogation en secondes (minimum `30`, par défaut `60`)"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "Intervalle d'interrogation en secondes (minimum `30`, par défaut `60`).\n\nSi Tally enregistre les soumissions partielles du formulaire, chaque interrogation relit les soumissions depuis la plus ancienne non terminée, jusqu'à une semaine en arrière. Utilisez un intervalle plus long pour un formulaire qui reçoit des milliers de soumissions par semaine."
         }
       }
     }
