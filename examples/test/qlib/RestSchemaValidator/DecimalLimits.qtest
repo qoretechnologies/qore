@@ -8,6 +8,7 @@
 %requires QUnit
 %requires RestSchemaValidator
 %requires OpenApi3
+%requires AsyncApi
 %requires Swagger
 
 %requires json
@@ -26,6 +27,8 @@ class DecimalLimitsTest inherits QUnit::Test {
             ({"minimum": 1234567890.25, "maximum": 1234567890.5}, (1234567890.25, 1234567890.5),
                 (1234567890.125, 1234567890.75)),
             ({"maximum": 1234567890}, (1234567890, 1234567889.5), (1234567890.4,)),
+            # a limit with ten digits that a float cannot hold exactly
+            ({"maximum": 1234567890.1}, (1234567890.1, 1234567890), (1234567890.2,)),
             ({"maximum": 0.1}, (0.1, 0.0625), (0.125,)),
             ({"minimum": 0.1}, (0.1, 0.125), (0.0625,)),
             # the sum of the floats is 0.30000000000000004, which is also the value that a receiver gets
@@ -37,7 +40,7 @@ class DecimalLimitsTest inherits QUnit::Test {
             ({"enum": (1.23456789012, 5, 0.5)}, (1.23456789012, 5, 5.0, 0.5), (1.5, 6)),
         );
 
-        #! Rows for limits that exclude their value (OpenAPI 3.1)
+        #! Rows for limits that exclude their value (OpenAPI 3.1 and AsyncAPI)
         const ExclusiveRows = (
             ({"exclusiveMaximum": 1234567890.5}, (1234567890.25, 1234567890), (1234567890.5, 1234567890.75)),
             ({"exclusiveMinimum": 1234567890.5}, (1234567890.75, 1234567891), (1234567890.5, 1234567890.25)),
@@ -62,6 +65,11 @@ class DecimalLimitsTest inherits QUnit::Test {
                 object api_doc = SwaggerLoader::fromString(make_json(doc + {"swagger": "2.0", "paths": {},
                     "definitions": {"a": schema}}), True);
                 return (api_doc, api_doc.definitions.a);
+            }
+            case "AsyncApi": {
+                object api_doc = AsyncApi3Loader::fromString(make_json(doc + {"asyncapi": "3.0.0", "channels": {},
+                    "operations": {}, "components": {"schemas": {"a": schema}}}), True);
+                return (api_doc, api_doc.components.schemas.a);
             }
         }
         object api_doc = OpenApi3Loader::fromString(make_json(doc + {"openapi": "3.1.0", "paths": {},
@@ -98,7 +106,7 @@ class DecimalLimitsTest inherits QUnit::Test {
 
     private schemaTest() {
         list<string> wrong = ();
-        foreach string api in ("OpenApi3", "Swagger") {
+        foreach string api in ("OpenApi3", "AsyncApi", "Swagger") {
             foreach bool send in (True, False) {
                 list<string> rows = getWrong(api, Rows + EnumRows, "SCHEMA-VALIDATION-ERROR",
                     sub (object schema, auto given) {
@@ -111,6 +119,7 @@ class DecimalLimitsTest inherits QUnit::Test {
         assertEq((), wrong);
     }
 
+    #! The schemas of AsyncApi have no data type
     private typeTest() {
         list<string> wrong = ();
         foreach string api in ("OpenApi3", "Swagger") {
