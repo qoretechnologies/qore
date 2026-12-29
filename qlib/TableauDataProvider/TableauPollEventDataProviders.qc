@@ -125,7 +125,9 @@ public class TableauWatchProjectsDataProvider inherits TableauPollEventDataProvi
 
     #! Fetches new projects since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages("projects", "projects.project", NOTHING, 100);
+        # the newest projects come first, as only this many are read
+        return fetchAllPages("projects", "projects.project",
+            {"sort": "createdAt:desc"}, 100);
     }
 
     #! Returns the event name
