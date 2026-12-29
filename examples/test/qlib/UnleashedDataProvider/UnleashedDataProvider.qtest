@@ -106,6 +106,9 @@ class WatchObserver inherits Observer {
 
         #! the ID of a record that cannot be handled
         *string refused;
+
+        #! called while a record is handled
+        *code meanwhile;
     }
 
     update(string event_id, hash<auto> data_) {
@@ -113,6 +116,9 @@ class WatchObserver inherits Observer {
             throw "TEST-ERROR", "refused";
         }
         records += data_;
+        if (meanwhile) {
+            meanwhile();
+        }
     }
 
     #! Returns the events since the last call
@@ -1151,6 +1157,35 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
             answer(record("g1", 2), record("g3", 2));
             watch.look();
             assertEq((record("g3", 2),), obs.take(), i.key + ": the same after a restart");
+
+            # the thread of a look is cancelled while it reports a record: this record is stored as reported, too
+            obs.meanwhile = sub () {
+                int tid = gettid();
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    cancel_thread(tid, "test");
+                }();
+                done.waitForZero();
+            };
+            answer(record("g1", 6), record("g2", 6), record("g3", 6));
+            Queue ended();
+            background sub () {
+                try {
+                    watch.look();
+                    ended.push("not cancelled");
+                } catch (hash<ExceptionInfo> ex) {
+                    ended.push(ex.err);
+                }
+            }();
+            assertEq("THREAD-CANCELLED", ended.get(30s), i.key);
+            obs.meanwhile = NOTHING;
+            assertEq((record("g1", 6),), obs.take(), i.key);
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g2", 6), record("g3", 6)), obs.take(), i.key + ": the rest after a cancelled look");
 
             # a new trigger: the service lists the whole day, and the first look that succeeds reports nothing
             watch = i.value.watch();
