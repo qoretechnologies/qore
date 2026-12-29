@@ -2073,16 +2073,20 @@ int64 qore_absolute_time::checkLocal(const AbstractQoreZoneInfo* zone, int64 loc
     if (eoff == off) {
         return e;
     }
+    int64 prev = e;
     for (int i = 0; i < 2; ++i) {
         int64 c = sat_sub(local, eoff);
         int coff = AbstractQoreZoneInfo::getUTCOffset(zone, c);
         if (coff == eoff) {
             return c;
         }
+        prev = e;
+        e = c;
         eoff = coff;
     }
-    // a local time in a gap has no instant: the instant given is kept
-    return e;
+    // a local time in a gap has no instant: the later one of the last two candidates, which were converted with the UTC
+    // offsets before and after the gap, is after the gap, and its local time is later by the length of the gap
+    return prev > e ? prev : e;
 }
 
 void qore_absolute_time::setMidnight() {

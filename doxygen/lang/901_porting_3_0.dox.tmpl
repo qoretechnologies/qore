@@ -932,6 +932,12 @@
     functions do for an argument outside their domain (see @ref undefined_arithmetic "Undefined Arithmetic"); 2.2.1
     raised \c INVALID-POW-ARGUMENTS (issue #1034).
 
+    @par A Local Time Skipped by a Time Zone Is Moved Forward
+    A local time that does not exist as the clock is set forward is moved forward by the length of the gap in every time
+    zone, and no longer back in most of them: a date without a time stays on its day where midnight is skipped
+    (see @ref date_local_time_conversion "Converting Local Times to Dates";
+    <a href="https://github.com/qoretechnologies/qore/issues/10348">issue 10348</a>).
+
     @section porting_3_0_files Files, Processes and Signals
 
     @par Programs Started by the Process Inherit No File, Socket or Pipe
