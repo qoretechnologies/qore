@@ -54,6 +54,8 @@ class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
         hash<auto> products = {};
         #! the journal; an answer has the first two entries after the requested one
         list<auto> logs = ();
+        #! if the entry with the requested ID is part of the answer, too
+        bool inclusive;
         #! the error returned, if any
         *string error;
         #! the calls received
@@ -67,11 +69,14 @@ class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
         hash<auto> args = map {$1[0]: decode_url($1[1])}, (map $1.split("="), body.toString().split("&"));
         calls += {"method": args.method, "parameters": parse_json(args.parameters)};
         hash<auto> answer = {"status": "SUCCESS", "products": products};
-        if (error) {
+        # a poll that does not end by itself gets an error in the end
+        if (calls.size() > 100) {
+            answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": "too many calls"};
+        } else if (error) {
             answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": error};
         } else if (args.method == "getJournalList") {
             int last = calls.last().parameters.last_log_id ?? 0;
-            answer = {"status": "SUCCESS", "logs": (select logs, $1.log_id > last)[0..1]};
+            answer = {"status": "SUCCESS", "logs": (select logs, $1.log_id > last || (inclusive && $1.log_id == last))[0..1]};
         }
         return <HttpResponseInfo>{
             "code": 200,
@@ -451,6 +456,27 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         remove handler.logs[8].date;
         watch.look();
         assertEq((49,), obs.take());
+
+        # an answer that also has the entry with the requested ID neither repeats an entry nor keeps a poll from ending
+        on_exit handler.inclusive = False;
+        handler.inclusive = True;
+        handler.logs = ();
+        map handler.add($1, now - 2h), (51, 52, 53);
+        foreach *hash<auto> options in ({"since": now - 1h}, NOTHING) {
+            saved = NOTHING;
+            handler.calls = ();
+            watch = start(options);
+            watch.look();
+            assertEq((), obs.take());
+            assertEq({"version": 1, "last_log_id": handler.logs.last().log_id}, saved);
+            assertLt(10, handler.calls.size());
+            int next = handler.logs.last().log_id + 1;
+            handler.add(next, now);
+            watch.look();
+            watch.look();
+            assertEq((next,), obs.take());
+            handler.logs[handler.logs.size() - 1].date = get_epoch_seconds(now - 2h);
+        }
     }
 
     #! Checks the records of a provider that adds the product ID to the values that a local server returns

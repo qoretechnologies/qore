@@ -159,7 +159,8 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         if (log_id > 0) {
             params.last_log_id = log_id;
         }
-        return callMethod("getJournalList", params).logs ?? ();
+        # the documentation does not say if the entry with the given ID is part of the answer
+        return select (callMethod("getJournalList", params).logs ?? ()), int($1.log_id) > log_id;
     }
 
     #! Sets the cursor to the newest journal entry, so that only later ones are reported
@@ -169,7 +170,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
     private skipJournal() {
         softint newest = 0;
         # the documentation does not say that one answer has all entries
-        while (*softint log_id = max(map int($1.log_id), getJournal(newest), $1.log_id > newest)) {
+        while (*softint log_id = max(map int($1.log_id), getJournal(newest))) {
             newest = log_id;
         }
         commitCheckpoint(newest);
