@@ -664,7 +664,9 @@ string sub read_times(SandboxManager sm) {
     }
 
     #! the objects of a call that was ended for its limit for each period, the only limit of the sandbox: with an
-    #! uncontrolled API policy, their destructors have the limit once more, all of them together
+    #! uncontrolled API policy, their destructors have the limit once more, all of them together; otherwise the
+    #! destructors of the sandbox's classes are skipped, as for the other limits (see "Destructors" in
+    #! design/cooperative-cancellation.md)
     cleanupTest() {
         foreach hash<auto> mode in (Modes.pairIterator()) {
             foreach bool uncontrolled in (True, False) {
@@ -676,9 +678,9 @@ string sub read_times(SandboxManager sm) {
                 Counter finished();
                 expectTimeout(p, text, "spin_with", (("quick", "quick", "endless", "quick", "endless"), started,
                     finished));
-                assertEq(5, started.getCount(), text + ": each destructor starts");
-                # the two before the endless one; without a limit of their own, all of them end at once
-                assertEq(uncontrolled ? 2 : 0, finished.getCount(), text);
+                assertEq(uncontrolled ? 5 : 0, started.getCount(), text + ": destructors started");
+                # the two before the endless one, which uses up the limit that they share
+                assertEq(uncontrolled ? 2 : 0, finished.getCount(), text + ": destructors finished");
                 assertEq("done", p.callFunction("quick"), text + ": the next call is not affected");
             }
         }
@@ -691,26 +693,21 @@ string sub read_times(SandboxManager sm) {
                 string text = sprintf("%s, interrupt first: %y", mode.key, interrupt_first);
                 SandboxManager sm = limited();
                 Program p = sandboxed(sm, mode.value);
-                # returns when both have been seen
+                # returns when both are pending: the limit is used up in one builtin call, which makes no check, as a
+                # check would find the first one alone and end the call with it
                 code both = sub () {
                     if (interrupt_first) {
                         sm.requestInterrupt();
                     }
-                    bool used_up;
-                    while (!used_up) {
-                        try {
-                            while (True) {
-                            }
-                        } catch (hash<ExceptionInfo> ex) {
-                            used_up = (ex.err == "SANDBOX-TIMEOUT");
-                        }
-                    }
+                    pbkdf2("sha256", "period", binary("0123456789abcdef"), 5000000, 32);
                     if (!interrupt_first) {
                         sm.requestInterrupt();
                     }
                 };
                 expectTimeout(p, text, "call_then_spin", (both,));
-                assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), "quick");
+                assertTrue(sm.isInterruptRequested(), text);
+                # a call with a loop, as the interrupt is found by a check
+                assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), "spin");
                 sm.clearInterrupt();
                 assertEq("done", p.callFunction("quick"), text);
             }
