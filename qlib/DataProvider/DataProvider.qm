@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.69";
+    version = "3.70";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2562,6 +2562,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_70 DataProvider v3.70
+    - added methods for subclasses of @ref DataProvider::Observable "Observable" that remove the observers of the
+      calling code or note that it stopped the events (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - added @ref DataProvider::Observable::hasListeners() "Observable::hasListeners()" and
+      @ref DataProvider::ForwardingObserver "ForwardingObserver"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - @ref DataProvider::Observable::handoverObservers() "Observable::handoverObservers()" refuses sandboxed code that
+      did not create both objects
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section dataprovider_v3_69 DataProvider v3.69
     - a list argument of an expression that holds only values can have up to 224 lists inside each other
