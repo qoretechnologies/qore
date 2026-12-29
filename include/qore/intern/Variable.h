@@ -3108,6 +3108,22 @@ public:
     //! releases the lock of lockWeakWrite(), which the helper holds
     DLLLOCAL __attribute__((cold)) void releaseWeakWriteLocked() noexcept;
 
+    //! releases the lock of lockWeakWrite(), if the helper holds it, before the thread waits for another lock in the
+    //! destructor of the helper, after the operation (markRegisteredWrite(), markRegisteredCellWrite())
+    /** An lvalue in a container that is changed through a weak reference, and the containers of its path, can be changed
+        or freed by another thread from here on: what the destructor does with them is done first, and they are not read
+        again
+    */
+    DLLLOCAL __attribute__((cold)) void leaveWeakWriteForWait();
+
+    //! writes the lvalue of an element of a buffer to the buffer
+    DLLLOCAL void writeBufferElement();
+
+    //! writes the change of the object count of the lvalue's value to the containers of its path
+    /** @param obj_chg set to true if a value that needs a scan for recursive references was added or removed
+    */
+    DLLLOCAL void writeObjectCounts(bool& obj_chg);
+
     //! true if the helper designates the container of the lvalue's weak reference (see viewWeakContainer())
     DLLLOCAL bool viewsWeakContainer() const noexcept {
         return weak_target_view;

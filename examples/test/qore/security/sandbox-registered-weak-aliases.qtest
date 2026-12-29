@@ -704,6 +704,35 @@ string sub pair_own_object() {
         holder_box.v.k5 = 5;
         assertEq(5, fn{"get"}().k5);
 
+        # the thread waits with no lock held that the readers of every list and hash that a weak reference designates
+        # take: another thread reads such a list during the wait of a write of the variable itself, also through a weak
+        # reference that the variable's value holds to a part of itself (qore#9670)
+        {
+            hash<auto> cap = {"a": 1, "sub": {"x": 1, "y": "s"}};
+            code write = sub (auto x) { cap.k = x; };
+            code weak_write = sub (auto x) { cap.own.k = x; };
+            sub () { cap.own := cap.sub; }();
+            HostHolder wait_holder();
+            wait_holder.v = (write, weak_write);
+            SandboxManager::checkProcessWideRegistrationOf("q9670-wait", wait_holder);
+            list<auto> other = (1, 2, 3);
+            auto other_ref := other;
+            int sum;
+            foreach code c in ((write, weak_write)) {
+                HostBox wb();
+                sum = 0;
+                # the hook is called once
+                call_function("dbg_registered_write_wait_hook", sub () {
+                    runInThread(sub () { foreach int i in (other_ref) { sum += i; } });
+                });
+                call_function("dbg_registration_walk_busy");
+                c(wb);
+                assertEq(6, sum, "the other thread read the list during the wait");
+                assertTrue(SandboxManager::isRegisteredObject(wb));
+            }
+            call_function("dbg_registered_write_wait_hook");
+        }
+
         # objects that another thread writes while the host stores them through the alias: every write is made
         int failures = 0;
         for (int i = 0; i < 100; ++i) {

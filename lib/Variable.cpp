@@ -2180,6 +2180,94 @@ inline bool LValueHelper::incompleteVivification() const {
     return false;
 }
 
+void LValueHelper::writeBufferElement() {
+    if (!*vl.xsink) {
+        buffer_target.buffer->setEntry(buffer_target.index, buffer_lvalue_value, vl.xsink);
+    }
+    buffer_lvalue_value.discard(vl.xsink);
+    cold_flags &= ~ColdBufferElement;
+    qv = nullptr;
+    val = nullptr;
+}
+
+QORE_INTERN_ALWAYS_INLINE void LValueHelper::writeObjectCounts(bool& obj_chg) {
+    // see if we have any object count changes
+    if (!ocvec.empty()) {
+        // v && qv could be nullptr if the constructor taking QoreObject& was used (to scan objects after initialization)
+        // the storage of an lvalue that the operation did not change is not read: its scan state is unchanged
+        // (qore#7297, qore#7402)
+        if (qv && !unchanged_lvalue) {
+            if (rdt) {
+                assert(qv && !qv->isNothing());
+                if (!obj_chg) {
+                    obj_chg = true;
+                }
+                inc_container_obj(ocvec[ocvec.size() - 1].con, rdt);
+            } else {
+                bool after = needs_scan(*qv);
+                if (before) {
+                    if (!after) {
+                        inc_container_obj(ocvec[ocvec.size() - 1].con, -1);
+                    }
+                } else if (after) {
+                    if (!obj_chg) {
+                        obj_chg = true;
+                    }
+                    inc_container_obj(ocvec[ocvec.size() - 1].con, 1);
+                }
+            }
+        }
+
+        // write changes to container hierarchy
+        if (path_has_weak_step) [[unlikely]] {
+            // a path that crosses a weak reference can reach containers that are already on it (qore#7321)
+            // the storage of an lvalue left unchanged is not read (it can have been freed, qore#7402), and its
+            // change was not written to the last container of the path
+            writeWeakPathChanges(qv && !unchanged_lvalue ? qv->getInternalNode() : nullptr);
+        } else if (ocvec.size() > 1) {
+            for (int i = ocvec.size() - 2; i >= 0; --i) {
+                int dt = ocvec[i + 1].getDifference();
+                if (dt) {
+                    inc_container_obj(ocvec[i].con, dt);
+                }
+
+                //printd(5, "LValueHelper::~LValueHelper() %s %p has obj: %d\n", get_type_name(ocvec[i].con),
+                //    ocvec[i].con, (int)needs_scan(ocvec[i].con));
+            }
+        }
+    }
+}
+
+void LValueHelper::leaveWeakWriteForWait() {
+    if (!(cold_flags & ColdWeakWriteLocked)) {
+        return;
+    }
+    // what the destructor does with the lvalue's storage and the containers of its path, which another thread can
+    // change or free once the lock is released
+    if (cold_flags & ColdBufferElement) {
+        writeBufferElement();
+    }
+    if (!vivified.empty()) {
+        // an entry left with no value, which a list of the path can not hold, is removed
+        finishVivified();
+        vivified.clear();
+    }
+    if (path_has_weak_step && (val || qv)) {
+        if ((cold_flags & ColdRegisteredPath) && !unchanged_lvalue && read_access == RA_NONE) {
+            markRegisteredPathValue();
+        }
+        bool obj_chg = before;
+        writeObjectCounts(obj_chg);
+        if (obj_chg || (!unchanged_lvalue && (val ? val->needsScan() : needs_scan(*qv)))) {
+            unchanged_lvalue_scan = true;
+        }
+        // neither the storage nor the path is read again
+        leaveUnchangedLValue();
+        ocvec.clear();
+    }
+    releaseWeakWriteLocked();
+}
+
 LValueHelper::~LValueHelper() {
     // a write whose value was rejected must not leave behind the entries created to reach its target, as a rejected
     // assignment does not (see assign()): a compound assignment can store a default value in a new entry and then
@@ -2213,13 +2301,7 @@ LValueHelper::~LValueHelper() {
     }
 
     if (cold_flags & ColdBufferElement) {
-        if (!*vl.xsink) {
-            buffer_target.buffer->setEntry(buffer_target.index, buffer_lvalue_value, vl.xsink);
-        }
-        buffer_lvalue_value.discard(vl.xsink);
-        cold_flags &= ~ColdBufferElement;
-        qv = nullptr;
-        val = nullptr;
+        writeBufferElement();
     }
 
     bool obj_chg = before;
@@ -2230,51 +2312,7 @@ LValueHelper::~LValueHelper() {
     // refused another one, leaves the change in place, and the containers above it, and the recursive set of the
     // object holding them, must count it (qore#7322)
     if (val || qv) {
-        // see if we have any object count changes
-        if (!ocvec.empty()) {
-            // v && qv could be nullptr if the constructor taking QoreObject& was used (to scan objects after initialization)
-            // the storage of an lvalue that the operation did not change is not read: its scan state is unchanged
-            // (qore#7297, qore#7402)
-            if (qv && !unchanged_lvalue) {
-                if (rdt) {
-                    assert(qv && !qv->isNothing());
-                    if (!obj_chg) {
-                        obj_chg = true;
-                    }
-                    inc_container_obj(ocvec[ocvec.size() - 1].con, rdt);
-                } else {
-                    bool after = needs_scan(*qv);
-                    if (before) {
-                        if (!after) {
-                            inc_container_obj(ocvec[ocvec.size() - 1].con, -1);
-                        }
-                    } else if (after) {
-                        if (!obj_chg) {
-                            obj_chg = true;
-                        }
-                        inc_container_obj(ocvec[ocvec.size() - 1].con, 1);
-                    }
-                }
-            }
-
-            // write changes to container hierarchy
-            if (path_has_weak_step) [[unlikely]] {
-                // a path that crosses a weak reference can reach containers that are already on it (qore#7321)
-                // the storage of an lvalue left unchanged is not read (it can have been freed, qore#7402), and its
-                // change was not written to the last container of the path
-                writeWeakPathChanges(qv && !unchanged_lvalue ? qv->getInternalNode() : nullptr);
-            } else if (ocvec.size() > 1) {
-                for (int i = ocvec.size() - 2; i >= 0; --i) {
-                    int dt = ocvec[i + 1].getDifference();
-                    if (dt) {
-                        inc_container_obj(ocvec[i].con, dt);
-                    }
-
-                    //printd(5, "LValueHelper::~LValueHelper() %s %p has obj: %d\n", get_type_name(ocvec[i].con),
-                    //    ocvec[i].con, (int)needs_scan(ocvec[i].con));
-                }
-            }
-        }
+        writeObjectCounts(obj_chg);
 
         if (!obj_chg && (unchanged_lvalue ? unchanged_lvalue_scan : (val ? val->needsScan() : needs_scan(*qv)))) {
             obj_chg = true;
@@ -6119,7 +6157,7 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
         // the object stays referenced while its lock is released; the reference is released with no lock of the lvalue
         // held
         rw.holdObject();
-        releaseWeakWrite();
+        leaveWeakWriteForWait();
         l->unlock();
         rw.walk->waitBlocked();
 #ifdef DEBUG
@@ -6482,7 +6520,9 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
             qore_registered_raise_mark_error(fail, what.c_str(), nullptr, vl.xsink);
             return -1;
         }
-        // the variable stays referenced by the write while its lock is released
+        // the variable stays referenced by the write while its lock is released; the lock of the changes through weak
+        // references first: no thread waits while it holds that one (lockWeakWrite())
+        leaveWeakWriteForWait();
         l->unlock();
         rw.walk->waitBlocked();
 #ifdef DEBUG
