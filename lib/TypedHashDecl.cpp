@@ -34,6 +34,7 @@
 
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/Function.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreParseHashNode.h"
 #include "qore/intern/QoreHashNodeIntern.h"
@@ -466,6 +467,10 @@ int typed_hash_decl_private::parseInit() {
     if (parse_init_done || sys) {
         return 0;
     }
+#ifdef DEBUG
+    // the loader of an AOT binary initializes its hashdecls, which the importers of the module share
+    assert(!aot_load_init || QoreAOTLoadSignatureResolveHelper::active());
+#endif
     parse_init_done = true;
 
     // the hashdecl names only its own type parameters (set below), also when it is first used in generic code: a
@@ -535,6 +540,9 @@ int typed_hash_decl_private::parseInit() {
             }
         }
     }
+    // kept for the loader of an AOT binary, which asks for it also when the hashdecl was initialized earlier in the
+    // load (by a parameterized form made from it; see parseInitFailed())
+    parse_init_failed = err != 0;
     return err;
 }
 

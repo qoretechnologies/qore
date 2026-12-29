@@ -2137,6 +2137,8 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
         closure_sig_loc ? closure_sig_loc->end_line : (closure_loc ? closure_loc->end_line : 0),
         std::vector<uint8_t>(), ctx.local_owner_pgm);
     closure_variant->setAOTBlockLocation(closure_loc);
+    // the text of the signature is made when the closure is read
+    closure_sig->getSignatureText();
 
     // Build enclosing locals map for IR deserialization
     std::unordered_map<std::string, LocalVar*> enclosing_locals;

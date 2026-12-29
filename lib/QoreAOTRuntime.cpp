@@ -6627,6 +6627,8 @@ static QoreAOTContext* buildContextFromSlotMap(
                     closure_sig_loc ? closure_sig_loc->end_line : (closure_loc ? closure_loc->end_line : 0),
                     std::vector<uint8_t>(), local_owner_pgm);
                 closure_variant->setAOTBlockLocation(closure_loc);
+                // the text of the signature is made when the closure is read
+                closure_sig->getSignatureText();
 
                 // Build enclosing locals map so IR deserialization reuses the same
                 // LocalVar* objects that the parent function and closure signature use.
@@ -18232,6 +18234,8 @@ extern "C" DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm) {
 
         // Phase 2: cross-blob resolution.
         std::string resolve_err;
+        // the loader resolves the signatures of the binaries' functions and methods
+        [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
         if (!batch->mdes.resolveAll(resolve_err)) {
             fprintf(stderr, "qore_aot_script_end_batch: resolveAll "
                 "failed: %s\n", resolve_err.c_str());

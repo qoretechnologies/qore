@@ -33842,6 +33842,9 @@ bool QoreAOT::compileScriptFilesBatch(
     // commit the combined source/sibling program, then finalize them after it --
     // the same two-phase handoff the single-source path performs.
     AOTSiblingInjectionCheckGuard injection_check_guard;
+    // the binaries are loaded into the Program of the compilation, which nothing else uses until it ends: their
+    // signatures are resolved by the loader and by the parse and commit of the source between its two phases
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     if (sibling_preload.mdes) {
         ExceptionSink pch_xsink;
         ProgramRuntimeParseContextHelper pch(&pch_xsink, *qpgm);
@@ -35191,6 +35194,9 @@ bool QoreAOT::compileScriptFile(const char* target_file,
     // parse_get_parse_options() (same invariant the runtime module-init path
     // observes — see QoreAOTRuntime.cpp:6911).
     AOTSiblingInjectionCheckGuard injection_check_guard;
+    // the binaries are loaded into the Program of the compilation, which nothing else uses until it ends: their
+    // signatures are resolved by the loader and by the parse and commit of the source between its two phases
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     if (sibling_mdes) {
         ExceptionSink pch_xsink;
         ProgramRuntimeParseContextHelper pch(&pch_xsink, *qpgm);

@@ -4281,10 +4281,9 @@ void UserSignature::setupFromAOTMetadata(
 
     // Set flags
     varargs = hasVarargs;
-    // NOTE: Don't set resolved = true here. The signature will be marked as resolved
-    // when parseCommit() is called on the function (which calls resolve() on each variant).
-    // Setting it to true here would cause parseCheckDuplicateSignature() to fail when
-    // adding multiple variants, as it expects all pending variants to be unresolved.
+    // NOTE: Don't set resolved = true here: the loader resolves the signature once the declarations that it can name
+    // are committed (QoreFunction::resolveLoadedSignatures() for a plain function, resolvePendingSignatures() for a
+    // method), and parseCheckDuplicateSignature() expects all pending variants to be unresolved when they are added.
 
     // Count param types — must match the same logic used by BuiltinSignature
     // (BuiltinFunction.h:49) and the source parser (Function.cpp:709):
@@ -4301,9 +4300,8 @@ void UserSignature::setupFromAOTMetadata(
         }
     }
 
-    // Intentionally skip the eager signature-string build here: at ~656 k
-    // variants in qwf that's one std::string construction per variant and
-    // most are never queried.  `getSignatureText()` lazy-builds on demand.
+    // the text of the signature is made by resolve(), which the loader of the AOT binary calls for the signatures of
+    // its functions and methods; the reader of a closure makes it when it reads the closure
     assert(str.empty());
 }
 
@@ -4362,6 +4360,10 @@ int UserSignature::resolveTypes() {
     if (types_resolved) {
         return types_err;
     }
+#ifdef DEBUG
+    // the loader of an AOT binary resolves its signatures, which the importers of the module share
+    assert(!aot_load_resolve || QoreAOTLoadSignatureResolveHelper::active());
+#endif
     types_resolved = true;
     // a closure names the type parameters of the code that it is in (qore#5733)
     if (closure && type_params.empty() && !enclosing_signature) {
@@ -4372,8 +4374,8 @@ int UserSignature::resolveTypes() {
     int err = 0;
 
     if (!type_params.empty()) {
-        // a method signature loaded from an AOT binary is resolved when it is first used, outside of the parse
-        // context of its class: the type parameters of the class are made visible to the defaults and bounds of the
+        // a method signature loaded from an AOT binary is resolved by the loader, outside of the parse context of
+        // its class: the type parameters of the class are made visible to the defaults and bounds of the
         // signature's type parameters (m<X: T>() in a class Box<T>, issue #6155)
         std::unique_ptr<QoreParseClassHelper> class_helper;
         if (selfid && !parse_get_class_priv()) {
@@ -4465,6 +4467,10 @@ int UserSignature::resolve() {
     if (resolved) {
         return 0;
     }
+#ifdef DEBUG
+    // the loader of an AOT binary resolves its signatures, which the importers of the module share
+    assert(!aot_load_resolve || QoreAOTLoadSignatureResolveHelper::active());
+#endif
 
     resolved = true;
     int err = resolveTypes();
@@ -14822,6 +14828,51 @@ private:
 };
 }
 
+#ifdef DEBUG
+//! the number of QoreAOTLoadSignatureResolveHelper objects of the thread
+static thread_local unsigned qore_aot_load_signature_resolve_count = 0;
+
+QoreAOTLoadSignatureResolveHelper::QoreAOTLoadSignatureResolveHelper() {
+    ++qore_aot_load_signature_resolve_count;
+}
+
+QoreAOTLoadSignatureResolveHelper::~QoreAOTLoadSignatureResolveHelper() {
+    assert(qore_aot_load_signature_resolve_count);
+    --qore_aot_load_signature_resolve_count;
+}
+
+bool QoreAOTLoadSignatureResolveHelper::active() {
+    return qore_aot_load_signature_resolve_count;
+}
+#endif
+
+int QoreFunction::resolveLoadedTypes(qore_ns_private* ns) {
+    assert(!getClass());
+    QorePlainFunctionParseContextHelper pch(ns);
+    int err = 0;
+    for (auto* v : vlist) {
+        UserVariantBase* uvb = v->getUserVariantBase();
+        if (uvb && uvb->getUserSignature()->resolveTypes()) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
+int QoreFunction::resolveLoadedSignatures(qore_ns_private* ns) {
+    assert(!getClass());
+    QorePlainFunctionParseContextHelper pch(ns);
+    int err = 0;
+    for (auto* v : vlist) {
+        UserVariantBase* uvb = v->getUserVariantBase();
+        // the result of the types is kept: it is that of an earlier resolution too
+        if (uvb && (uvb->getUserSignature()->resolve() || uvb->getUserSignature()->resolveTypes())) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
 void QoreFunction::resolvePendingSignatures(qore_ns_private* ns) {
     if (!check_parse) {
         return;
@@ -14950,6 +15001,19 @@ void QoreFunction::parseCommit() {
 
     parse_rt_done = true;
     parse_init_done = true;
+}
+
+void QoreFunction::parseCommitLoaded() {
+    // parseCommit() resolves no signature (parseCheckReturnType())
+    parse_rt_done = true;
+    for (vlist_t::iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
+        if (i != vlist.begin()
+            && !QoreTypeInfo::isOutputIdentical((*i)->getReturnTypeInfo(), first()->getReturnTypeInfo())) {
+            same_return_type = false;
+            break;
+        }
+    }
+    parseCommit();
 }
 
 void QoreFunction::parseRollback() {
