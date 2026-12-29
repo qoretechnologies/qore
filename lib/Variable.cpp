@@ -4664,6 +4664,10 @@ struct UnionContainerChoice {
 
 // Only the container created for this step can change type. Its rollback entry immediately
 // precedes the entry for its first key or index. Existing lists and hashes never participate.
+// Known limit: a store that is made again looks for an alternative with exactly the element type that its first round
+// had, and does not find that of a softlist, whose element was stored as a list.  For example, with the type
+// *union<list<softlist<int>>, *softlist<list<int>>>, a member can get list<softlist<int>> where a local variable gets
+// list<list<int>>; the value is the same.
 QORE_INTERN_NOINLINE int LValueHelper::selectUnionContainer(const QoreValue* value, qore_type_t next) {
     cold_flags &= ~ColdUnionChoice;
     if (vivified.size() < 2 || !vivified[vivified.size() - 2].alternatives

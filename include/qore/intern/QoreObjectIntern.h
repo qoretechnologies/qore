@@ -2394,8 +2394,9 @@ public:
 
     //! converts the values of \a h whose check for their member would read an iterator (qore#9672)
     /** Called with no lock held, before the object's lock is taken: the methods of an iterator run Qore code, which can
-        use the object or wait for a thread that waits for it.  A value that the merge refuses anyway is left alone: the
-        merge raises the error.
+        use the object or wait for a thread that waits for it.  A weak list or hash is converted if a value of the
+        member's type can hold an iterator at all, without a look inside: an error is raised before any value is stored
+        then.  A value that the merge refuses anyway is left alone: the merge raises the error.
 
         @param h the values merged: set to \a converted if a value was converted
         @param converted set to a copy of \a h that has the converted values, if there are any

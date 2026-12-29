@@ -591,7 +591,8 @@ public:
     //! returns false if storeReadsIterator() is false for \a n, found with less work; true if it has to be called
     /** For the values that are stored normally, which hold no object where the type has a list: they are looked at in
         place, and the types only once for each container.  Every store of a list or hash into a type with a
-        StoreCheckNestedIterator check pays this.  For a type with a softlist, or with more than one type for the value,
+        StoreCheckNestedIterator check pays this, and a merge into an object also for a type with a check that binds
+        references or is not known yet.  For a type with a softlist, or with more than one type for the value,
         only the value is looked at (valueMayHoldIterator()).
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIterator(const QoreTypeInfo* ti, const QoreValue& n);
@@ -615,8 +616,22 @@ public:
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool valueMayHoldIterator(const QoreValue& n, unsigned& entries);
 
+    //! returns true if \a n is no object and no container, or a small container that holds no object at any depth
+    /** No store of such a value reads an iterator, whatever the type is: found without a type, with a look at a few
+        entries only.  It returns false for a weak list or hash and an opaque reference, whatever they hold, and says
+        nothing about the value then.  A weak reference to an object is not an object here: no store reads an iterator
+        through one.
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE static bool storeValueIsPlain(const QoreValue& n);
+
+    //! returns true if storeValueIsPlain() is true for each member of the hash
+    DLLLOCAL QORE_INTERN_NOINLINE static bool storeValuesArePlain(const QoreHashNode& h);
+
     //! the number of entries that valueMayHoldIterator() looks at for one value
     static constexpr unsigned StoreEntriesMax = 256;
+
+    //! the number of entries of a container whose look costs less than finding the type of a member
+    static constexpr unsigned StoreEntriesPlain = 8;
 
     //! the bits of the cached byte that says for which containers storeMayReadIterator() only looks for objects
     /** For a list or hash whose only element or member type has a StoreCheckIterator check, such as the hash of a
@@ -628,8 +643,10 @@ public:
         StoreEntriesHash = 2,
         //! the members of the type's hashdecl were looked at: StoreEntriesHash is set if none can hold an iterator
         StoreEntriesMembersKnown = 4,
-        //! an or-nothing type, for which no other bit is set
+        //! an or-nothing type, for which neither StoreEntriesList nor StoreEntriesHash is set
         StoreEntriesOrNothing = 8,
+        //! a hash was looked at with the types of its members: StoreEntriesHash is set if it can be
+        StoreEntriesHashKnown = 16,
     };
 
     //! returns true if an operation that stores values into a container must check them before it changes it

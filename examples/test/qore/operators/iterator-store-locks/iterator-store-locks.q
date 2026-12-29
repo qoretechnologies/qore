@@ -119,6 +119,19 @@ class Target {
     }
 }
 
+#! an object with an iterator in a list, and one in a member of any type, for += of an object
+class NestedSource {
+    public {
+        auto ll;
+        auto a;
+    }
+
+    constructor(It i) {
+        ll = ((5,), i);
+        a = i;
+    }
+}
+
 #! an object with a member that is an iterator, for += of an object
 class Source {
     public {
@@ -273,6 +286,24 @@ sub s_mixed_plus_object(Target t, It i) { auto x = 1; MixedSource s(i); s.r = \x
 sub s_weak_mixed_plus_object(Target t, It i) { auto x = 1; MixedSource s(i); s.r = \x; auto w := t.m; w += s; }
 sub s_object_plus(Target t, It i) { t += {"l": i, "n": (4,)}; }
 sub s_object_plus_object(Target t, It i) { t += new Source(i); }
+sub s_object_plus_nested(Target t, It i) { t += {"si": (8, 9), "n": (4,), "ll": ((5,), i)}; }
+sub s_object_plus_many(Target t, It i) { t += {"n": (4,), "hh": {"a": many(i)}}; }
+sub s_object_plus_decl(Target t, It i) { t += {"n": (4,), "dh": {"a": {"l": i}}}; }
+sub s_object_plus_auto(Target t, It i) { t += {"a": i, "l": i}; }
+sub s_object_plus_wide(Target t, It i) {
+    t += {"n": (4,), "si": (8,), "nl": ((5,),), "nh": {}, "hl": {}, "hh": {}, "lh": (), "nlh": (), "ll": ((5,), i)};
+}
+sub s_object_plus_nested_object(Target t, It i) { t += new NestedSource(i); }
+sub s_object_plus_union(Target t, It i) { t += {"n": (4,), "ull": ((5,), i)}; }
+sub s_object_plus_typed(Target t, It i) { hash<string, It> h = {"a": i}; t += {"n": (4,), "h": h}; }
+sub s_object_plus_weak_list(Target t, It i) { list<auto> l = (i,); hash<auto> h = {}; h.ll := l; t += h; }
+sub s_object_plus_weak_hash(Target t, It i) { hash<auto> g = {"a": i}; hash<auto> h = {}; h.h := g; t += h; }
+# the look at a value without its type ends at eight entries, and at sixteen in the containers in it
+sub s_object_plus_eight(Target t, It i) { t += {"n": (4,), "ll": (map (4,), xrange(7)) + (i,)}; }
+sub s_object_plus_nine(Target t, It i) { t += {"n": (4,), "ll": (map (4,), xrange(8)) + (i,)}; }
+sub s_object_plus_inner16(Target t, It i) { t += {"hh": {"a": (map {"k" + $1: ()}, xrange(15)) + {"a": i}}}; }
+sub s_object_plus_inner17(Target t, It i) { t += {"hh": {"a": (map {"k" + $1: ()}, xrange(16)) + {"a": i}}}; }
+sub s_object_plus_opaque_list(Target t, It i) { list<auto> l = (i,); hash<auto> h = {}; h.ll @= l; t += h; }
 sub s_nested_object_plus(Target t, It i) { t.a.o = t; t.a.o += {"l": i}; remove t.a.o; }
 # a hash without the hashdecl is converted in a list that is assigned
 sub s_list_of_decl(Target t, It i) { t.ld = ({"l": i},); }
@@ -380,6 +411,36 @@ const Forms = {
         auto sub (Target t) { return t.m.l; }, L),
     "object += hash": (\s_object_plus(), auto sub (Target t) { return (t.l, t.n); }, (L, (4,))),
     "object += object": (\s_object_plus_object(), auto sub (Target t) { return t.l; }, L),
+    "object += hash, an iterator in the last list": (\s_object_plus_nested(),
+        auto sub (Target t) { return (t.si, t.n, t.ll); }, ((8, 9), (4,), ((5,), L))),
+    "object += hash, many keys of a nested hash": (\s_object_plus_many(),
+        auto sub (Target t) { return (t.n, t.hh.a.a, elements t.hh.a); }, ((4,), L, 601)),
+    "object += hash, a hashdecl in a hash": (\s_object_plus_decl(),
+        auto sub (Target t) { return (t.n, t.dh.a.l); }, ((4,), L)),
+    "object += hash, a member of any type keeps the iterator": (\s_object_plus_auto(),
+        auto sub (Target t) { return (t.a instanceof It, t.l); }, (True, L)),
+    "object += hash, an iterator in the last of many members": (\s_object_plus_wide(),
+        auto sub (Target t) { return (t.n, t.ll); }, ((4,), ((5,), L))),
+    "object += object, an iterator in a list": (\s_object_plus_nested_object(),
+        auto sub (Target t) { return (t.a instanceof It, t.ll); }, (True, ((5,), L))),
+    "object += hash, a member of a union type": (\s_object_plus_union(),
+        auto sub (Target t) { return (t.n, t.ull); }, ((4,), ((5,), L))),
+    "object += hash, an iterator in a typed hash": (\s_object_plus_typed(),
+        auto sub (Target t) { return (t.n, t.h); }, ((4,), {"a": L})),
+    "object += hash, a member is a weak list": (\s_object_plus_weak_list(), auto sub (Target t) { return t.ll; },
+        (L,)),
+    "object += hash, a member is a weak hash": (\s_object_plus_weak_hash(), auto sub (Target t) { return t.h; },
+        {"a": L}),
+    "object += hash, a member is an opaque list": (\s_object_plus_opaque_list(),
+        auto sub (Target t) { return t.ll; }, (L,)),
+    "object += hash, an iterator in the eighth entry of a list": (\s_object_plus_eight(),
+        auto sub (Target t) { return (t.n, t.ll.size(), t.ll.last()); }, ((4,), 8, L)),
+    "object += hash, an iterator in the ninth entry of a list": (\s_object_plus_nine(),
+        auto sub (Target t) { return (t.n, t.ll.size(), t.ll.last()); }, ((4,), 9, L)),
+    "object += hash, an iterator in the sixteenth nested entry": (\s_object_plus_inner16(),
+        auto sub (Target t) { return (t.hh.a.a, elements t.hh.a); }, (L, 16)),
+    "object += hash, an iterator in the seventeenth nested entry": (\s_object_plus_inner17(),
+        auto sub (Target t) { return (t.hh.a.a, elements t.hh.a); }, (L, 17)),
     "object of a member += hash": (\s_nested_object_plus(), auto sub (Target t) { return t.l; }, L),
     "list of a hashdecl": (\s_list_of_decl(), auto sub (Target t) { return t.ld[0].l; }, L),
     "hash of lists of a hashdecl": (\s_hash_of_decls(), auto sub (Target t) { return map $1.l, t.hd.a; }, ((4,), L)),
@@ -587,6 +648,18 @@ sub locks() {
         });
         check(f.key + ": stores into its own target", "ok", call(form, t, i));
         check(f.key + ": is read once then", 4, i.calls);
+    }
+
+    # a weak list that its member refuses: the error is raised before any other member is stored
+    {
+        Target t();
+        list<auto> l = ("x",);
+        hash<auto> h = {};
+        h.n = (4,);
+        h.ll := l;
+        check("object += hash, a weak list that is refused", "RUNTIME-TYPE-ERROR",
+            call(sub (Target t0, It i) { t0 += h; }, t, new It()));
+        check("object += hash, a weak list that is refused: nothing is stored", NOTHING, t.n);
     }
 
     # an iterator is not taken for an element of a softlist type, nor a hash for a hashdecl with +=: the store is

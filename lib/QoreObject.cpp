@@ -1377,7 +1377,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
     }
 
     // an iterator that the type of its member makes a list of is read before the object's lock is taken (qore#9672)
-    if (new_data && !new_data->empty() && !vl) {
+    if (new_data && !vl && !QoreTypeInfo::storeValuesArePlain(**new_data)) {
         const QoreHashNode* h = *new_data;
         ReferenceHolder<QoreHashNode> converted(xsink);
         if (mergeConvertIterators<Lexical>(h, converted, class_ctx, xsink, policy)) {
@@ -1583,7 +1583,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         SandboxWrite sandbox_write = sandboxedWriterDenied(class_ctx) ? SW_DENIED : SW_ALLOWED;
 
         // an iterator that the type of its member makes a list of is read before the object's lock is taken (qore#9672)
-        if (!vl && mergeConvertIterators<Lexical>(h, converted, class_ctx, xsink, policy)) {
+        if (!vl && !QoreTypeInfo::storeValuesArePlain(*h)
+                && mergeConvertIterators<Lexical>(h, converted, class_ctx, xsink, policy)) {
             return;
         }
         // the lists made of the iterators are prepared as the other values were: what is checked is what is stored
@@ -4381,9 +4382,15 @@ int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, Reference
     // returns the type of the member if its value must be converted, otherwise nullptr; the errors of the access are
     // raised by the merge itself
     auto get_type = [&](const char* key, const QoreValue& value) -> const QoreTypeInfo* {
-        // most values are neither objects nor containers
+        // the value is looked at first, as finding the type of the member costs more
         const qore_type_t t = value.getType();
-        if (t != NT_OBJECT && t != NT_LIST && t != NT_HASH) {
+        if (t == NT_OBJECT) {
+            bool priv;
+            if (!value.get<const QoreObject>()->getClass()->getClass(*QC_ABSTRACTITERATOR, priv)) {
+                return nullptr;
+            }
+        } else if ((t != NT_LIST && t != NT_HASH && t != NT_WEAKREF_LIST && t != NT_WEAKREF_HASH)
+            || QoreTypeInfo::storeValueIsPlain(value)) {
             return nullptr;
         }
         ExceptionSink check_xsink;
@@ -4393,18 +4400,20 @@ int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, Reference
             check_xsink.clear();
             return nullptr;
         }
-        return QoreTypeInfo::storeReadsIterator(ti, value) ? ti : nullptr;
-    };
-    {
-        ConstHashIterator hi(h);
-        for (;;) {
-            if (!hi.next()) {
-                return 0;
-            }
-            if (get_type(hi.getKey(), hi.get())) {
-                break;
-            }
+        // no iterator is read for this type; "auto", for example, keeps the value as it is, and other types read only a
+        // value that is an iterator itself
+        const signed char check = QoreTypeInfo::getStoreCheck(ti);
+        if (check == QoreTypeInfo::StoreCheckPlain || (check == QoreTypeInfo::StoreCheckIterator && t != NT_OBJECT)) {
+            return nullptr;
         }
+        return (t == NT_OBJECT || QoreTypeInfo::storeMayReadIterator(ti, value))
+            && QoreTypeInfo::storeReadsIterator(ti, value) ? ti : nullptr;
+    };
+    const qhlist_t& members = qore_hash_private::get(*h)->member_list;
+    if (std::none_of(members.begin(), members.end(), [&](const HashMember* m) {
+            return get_type(m->key.c_str(), m->val);
+        })) {
+        return 0;
     }
     // without a type: the values converted are not of the type that the members of the operand have
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);

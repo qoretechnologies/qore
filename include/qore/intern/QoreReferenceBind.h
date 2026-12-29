@@ -379,6 +379,10 @@ public:
         keeps can be converted already, so it could select another one: the next round takes the one with elements of
         this type again, if the union has one.  It is the type of the last step of the path only, not of the
         containers on the way to it (see LValueHelper::selectUnionContainer(); qore#9672)
+
+        Known limit: if the iterator that is read replaces the target's container with one of another alternative of
+        the union, the value has been converted for the old one, and the store can be refused with RUNTIME-TYPE-ERROR;
+        nothing is stored then, and no lock is held.
     */
     DLLLOCAL const QoreTypeInfo* getTargetType() const {
         return state ? state->target_type : nullptr;

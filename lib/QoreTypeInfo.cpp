@@ -12473,14 +12473,13 @@ bool QoreTypeInfo::storeMayReadIterator(const QoreTypeInfo* ti, const QoreValue&
 }
 
 //! returns true if a member's value is no container, or a small one without an object: no type has to be looked up
-/** Such a value holds at most eight entries itself, and at most sixteen in the containers in it
+/** Such a value holds at most StoreEntriesPlain entries itself, and at most sixteen in the containers in it
 */
 static QORE_INTERN_ALWAYS_INLINE bool store_member_is_plain(const QoreValue& v) {
     if (!v.isPlainPointer()) {
         return !v.isOpaque();
     }
-    // the number of entries whose look costs less than finding the member in the hashdecl
-    constexpr size_t max = 8;
+    constexpr size_t max = QoreTypeInfo::StoreEntriesPlain;
     unsigned entries = 16;
     auto entry_is_plain = [&entries](const QoreValue& e) -> bool {
         return !store_entry_may_hold_iterator(e, entries);
@@ -12503,6 +12502,19 @@ static QORE_INTERN_ALWAYS_INLINE bool store_member_is_plain(const QoreValue& v) 
         default:
             return true;
     }
+}
+
+bool QoreTypeInfo::storeValueIsPlain(const QoreValue& n) {
+    return store_member_is_plain(n);
+}
+
+bool QoreTypeInfo::storeValuesArePlain(const QoreHashNode& h) {
+    for (const HashMember* m : qore_hash_private::get(h)->member_list) {
+        if (!store_member_is_plain(m->val)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 const TypedHashDecl* QoreTypeInfo::storeHashDecl(const QoreTypeInfo* ti) {
@@ -12561,6 +12573,17 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
     if (vt == ti) {
         return false;
     }
+    // a small hash of small values without an object needs no look at the types of its members; an untyped one is looked
+    // at before the types that ti accepts.  The first hash is always looked at with the types: the look that it finds
+    // for the type (StoreEntriesHash) costs less than this one
+    bool small_hash = nt == NT_HASH && n.get<const QoreHashNode>()->size() <= StoreEntriesPlain
+        && (ti->store_entries_cache.load(std::memory_order_relaxed) & StoreEntriesHashKnown);
+    if (small_hash && (!vt || vt == hashTypeInfo || vt == autoHashTypeInfo)) {
+        if (storeValuesArePlain(*n.get<const QoreHashNode>())) {
+            return false;
+        }
+        small_hash = false;
+    }
     // the type of the elements or members, or the hashdecl, if only one of the types that ti accepts converts the value
     const QoreTypeInfo* eti = nullptr;
     const TypedHashDecl* hd = nullptr;
@@ -12602,6 +12625,10 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
     if (eti && eti == (nt == NT_LIST ? getUniqueReturnComplexList(vt) : getUniqueReturnComplexHash(vt))) {
         return false;
     }
+    // the values of a small typed hash of another type
+    if (small_hash && storeValuesArePlain(*n.get<const QoreHashNode>())) {
+        return false;
+    }
     // returns true if the result for the entries is the same for every value of the type, and is not known: an
     // or-nothing type has two types whose values are not converted, so nothing but that is known of it
     auto entries_unknown = [ti](unsigned char bit) -> bool {
@@ -12613,6 +12640,11 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
         }
         ti->store_entries_cache.fetch_or(StoreEntriesOrNothing, std::memory_order_relaxed);
         return false;
+    };
+    auto note_hash_known = [ti, nt]() {
+        if (nt == NT_HASH && !(ti->store_entries_cache.load(std::memory_order_relaxed) & StoreEntriesHashKnown)) {
+            ti->store_entries_cache.fetch_or(StoreEntriesHashKnown, std::memory_order_relaxed);
+        }
     };
     if (hd) {
         if (entries_unknown(StoreEntriesMembersKnown)) {
@@ -12628,6 +12660,7 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
             }
             ti->store_entries_cache.fetch_or(bits, std::memory_order_relaxed);
         }
+        note_hash_known();
         return storeMayReadIteratorHashDecl(hd, *n.get<const QoreHashNode>(), depth);
     }
     const signed char c = getStoreCheck(eti);
@@ -12644,6 +12677,7 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
             ti->store_entries_cache.fetch_or(bit, std::memory_order_relaxed);
         }
     }
+    note_hash_known();
     // a hash that is converted to a hashdecl is looked at with the types of the members, as most need no look
     const bool to_hashdecl = c == StoreCheckNestedIterator && storeHashDecl(eti);
     auto look = [eti, c, depth, to_hashdecl](const QoreValue& v) -> bool {
