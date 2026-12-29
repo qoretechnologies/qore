@@ -5383,6 +5383,7 @@ sock.recvToOutputStream(os, -1); # read all data available
     @throw SOCKET-RECV-ERROR there was an error receiving the data or the OutputStream is not I/O-thread-safe
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
     @throw SOCKET-SSL-ERROR there was an SSL error while reading data from the socket
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
 
     @see Socket::recv()
     @since %Qore 0.8.13
@@ -6689,6 +6690,7 @@ hash<auto> ans = sock.readHTTPChunkedBodyToOutputStream(outputStream, 20s);
     @throw HTTP-HEADER-TOO-LARGE the trailer section of the body, or a chunk size line, is larger than the limit set with setMaxHeaderSize()
     no data over the limit is written to the stream
     @throw SOCKET-WRITE-ERROR the OutputStream is not I/O-thread-safe
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
 */
 hash<auto> Socket::readHTTPChunkedBodyToOutputStream(Qore::OutputStream[OutputStream] output_stream,
         timeout timeout_ms = -1) [flags=NAMED_ARGS] {

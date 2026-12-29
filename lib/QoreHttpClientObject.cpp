@@ -9290,7 +9290,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 SimpleRefHolder<BinaryNode> buf(new BinaryNode);
                 buf->preallocate(chunk_size);
                 while (!send_ended) {
-                    int64 r = is->read(const_cast<void*>(buf->getPtr()),
+                    int64 r = is->checkCount(is->read(const_cast<void*>(buf->getPtr()), chunk_size, xsink),
                         chunk_size, xsink);
                     if (*xsink) {
                         end_incomplete_send();

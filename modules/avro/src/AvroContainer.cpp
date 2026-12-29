@@ -101,8 +101,7 @@ public:
         if (!is->check(xsink)) {
             return -1;
         }
-        int64 rc = is->read(p, (int64)len, xsink);
-        return *xsink ? -1 : rc;
+        return is->checkCount(is->read(p, (int64)len, xsink), (int64)len, xsink);
     }
 
 private:

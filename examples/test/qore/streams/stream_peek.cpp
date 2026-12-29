@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  *
  * Checks that the native stream readers return every byte value (0 - 255) from peek and keep bytes 0x80 - 0xff in
- * null-terminated string reads, and refuse a number of bytes read that is not possible; run by stream-peek-bytes.qtest
+ * null-terminated string reads, that a number of bytes read that is not possible is refused, and that a stream that is
+ * closed is refused where it is written; run by stream-peek-bytes.qtest
  */
 #include <qore/Qore.h>
 #include "qore/intern/QoreLibIntern.h"
@@ -20,6 +21,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include <unistd.h>
 
 extern QoreClass* QC_TRANSFORM;
 
@@ -126,8 +129,8 @@ static void check_stream_peek() {
 //! gives some bytes, and then says that it read a number of bytes that it cannot have read
 class CountInputStream : public InputStream {
 public:
-    DLLLOCAL CountInputStream(const std::string& good, bool negative, int64 count) : good(good), negative(negative),
-            count(count) {
+    DLLLOCAL CountInputStream(const std::string& good, bool negative, int64 count, int fd = -1) : good(good),
+            negative(negative), count(count), fd(fd) {
     }
 
     DLLLOCAL const char* getName() override {
@@ -146,19 +149,172 @@ public:
         return 'a';
     }
 
+    //! a stream without a descriptor is taken as one in memory
+    DLLLOCAL bool isIoThreadSafe() const override {
+        return true;
+    }
+
+    DLLLOCAL bool supportsNonBlockingIo() const override {
+        return fd >= 0;
+    }
+
+    DLLLOCAL int getPollableDescriptor() const override {
+        return fd;
+    }
+
 private:
     std::string good;
     size_t pos = 0;
     bool negative;
     int64 count;
+    //! a descriptor that can be read, for the readers that wait for one; it is not read
+    int fd;
 };
 
 //! uses the stream in each way; the readers are called by Qore code, as they are not a part of the library's API
 static const char* count_program = R"(
 %modern
+#! the outer limit of every wait
+const Limit = 30s;
+
+#! runs an operation to its end
+nothing sub run(AbstractPollOperation op) {
+    int end = clock_get_monotonic_us() + Limit.durationMicroseconds();
+    while (*hash<SocketPollInfo> info = op.continuePoll()) {
+        if (clock_get_monotonic_us() > end) {
+            op.abort();
+            throw "TEST-TIMEOUT", op.getState();
+        }
+        Socket::poll((info,), 1s);
+    }
+}
+
+binary sub frame(int type, int flags, int stream_id, binary payload) {
+    return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, stream_id)) + payload;
+}
+
+#! returns a server's socket on which a client has asked for a response on stream 1 with HTTP/2
+Socket sub http2(Socket client, Socket server) {
+    binary block = binary();
+    foreach hash<auto> h in ({":method": "GET", ":scheme": "http", ":path": "/", ":authority": "localhost"}
+            .pairIterator()) {
+        block += <00> + parse_hex_string(sprintf("%02x", h.key.size())) + binary(h.key)
+            + parse_hex_string(sprintf("%02x", h.value.size())) + binary(h.value);
+    }
+    client.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + frame(4, 0, 0, binary()) + frame(1, 5, 1, block));
+    run(server.startPollReadHttp2Request());
+    return server;
+}
+
+#! reads frames until the one that resets stream 1, or the end of its data
+string sub readReset(Socket client, Socket server) {
+    # the server's session writes when it is read
+    AbstractPollOperation op = server.startPollReadHttp2Request();
+    on_exit op.abort();
+    int end = clock_get_monotonic_us() + Limit.durationMicroseconds();
+    while (clock_get_monotonic_us() < end) {
+        op.continuePoll();
+        if (!client.isDataAvailable(10ms)) {
+            continue;
+        }
+        binary head = client.recvBinary(9, Limit);
+        int size = (head[0] << 16) + (head[1] << 8) + head[2];
+        if (size) {
+            client.recvBinary(size, Limit);
+        }
+        if (head[3] == 3) {
+            return "INPUT-STREAM-ERROR";
+        }
+        if (!head[3] && (head[4] & 1)) {
+            return "the response has its end";
+        }
+    }
+    return "TEST-TIMEOUT";
+}
+
+#! continues the operations until the condition is met
+nothing sub pump(list<AbstractPollOperation> ops, code<bool()> done) {
+    int end = clock_get_monotonic_us() + Limit.durationMicroseconds();
+    while (!done()) {
+        if (clock_get_monotonic_us() > end) {
+            throw "TEST-TIMEOUT", foldl $1 + ", " + $2, (map $1.getState(), ops);
+        }
+        list<hash<SocketPollInfo>> infos = ();
+        foreach AbstractPollOperation op in (ops) {
+            if (!op.goalReached() && (*hash<SocketPollInfo> info = op.continuePoll())) {
+                infos += info;
+            }
+        }
+        if (infos) {
+            Socket::poll(infos, 10ms);
+        }
+    }
+}
+
+#! sends the stream as the body of a response with HTTP/3: with an operation of its own, or by the session
+string sub http3(string method, InputStream is) {
+    Socket server();
+    server.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+    server.setCertificate(new SSLCertificate(ENV.QORE_STREAM_PEEK_CERT));
+    server.setPrivateKey(new SSLPrivateKey(ENV.QORE_STREAM_PEEK_KEY));
+    Socket client();
+    client.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+    client.setSslVerifyMode(SSL_VERIFY_NONE);
+    AbstractPollOperation sop = server.startPollQuicAccept();
+    AbstractPollOperation cop = client.startPollQuicConnect("127.0.0.1", server.getSocketInfo().port);
+    bool sent = False;
+    pump((sop, cop), bool sub () {
+        if (!sent && cop.getState() == "reading") {
+            client.submitQuicRequest("GET", "/");
+            sent = True;
+        }
+        return sop.goalReached();
+    });
+    hash<auto> req = sop.getOutput();
+    if (method == "startPollQuicSendStreamingResponse") {
+        sop = server.startPollQuicSendStreamingResponse(req.session_id, req.stream_id, 200, NOTHING, is);
+        pump((sop, cop), bool sub () { return sop.goalReached(); });
+        return "the response has its end";
+    }
+    server.submitQuicStreamingResponseWithStream(req.session_id, req.stream_id, 200, NOTHING, is);
+    sop = server.startPollQuicAccept();
+    pump((sop, cop), bool sub () { return cop.goalReached(); });
+    *string err = cop.getOutput().err;
+    return err == "QUIC-STREAM-RESET" ? "INPUT-STREAM-ERROR" : err ?? "the response has its end";
+}
+
 string sub check(string cls, string method, InputStream is) {
     try {
-        if (cls == "TransformInputStream") {
+        if (cls == "Serializable") {
+            auto x = Serializable::deserialize(is);
+        } else if (cls == "Socket") {
+            Socket s();
+            s.bindINET("127.0.0.1", "0");
+            s.listen();
+            Socket c();
+            c.connect("127.0.0.1:" + s.getSocketInfo().port, 30s);
+            Socket a = s.accept(30s);
+            if (method == "sendFromInputStream") {
+                c.sendFromInputStream(is, -1, 30s);
+            } else if (method == "startPollSendHttpResponseWithStream") {
+                run(a.startPollSendHttpResponseWithStream(200, "OK", "1.1", NOTHING, is, 100000));
+            } else if (method == "startPollSendHttp2StreamingResponse") {
+                run(http2(c, a).startPollSendHttp2StreamingResponse(1, 200, NOTHING, is));
+            } else if (method == "submitHttp2StreamingResponseWithStream") {
+                http2(c, a).submitHttp2StreamingResponseWithStream(1, 200, {}, is);
+                return readReset(c, a);
+            } else {
+                c.sendHTTPChunkedBodyFromInputStream(is, 4096, 30s);
+            }
+        } else if (cls == "HTTP/3 with a descriptor") {
+            return http3(method, is);
+        } else if (cls == "HTTPClient") {
+            Socket s();
+            s.bindINET("127.0.0.1", "0");
+            s.listen();
+            HTTPClient h({"url": "http://127.0.0.1:" + s.getSocketInfo().port, "timeout": Limit});
+            h.sendChunked(output_stream: new BinaryOutputStream(), input_stream: is, method: "POST", path: "/");
+        } else if (cls == "TransformInputStream") {
             TransformInputStream t(is, get_compressor(COMPRESSION_ALG_GZIP));
             while (t.read(100)) {
             }
@@ -175,33 +331,57 @@ string sub check(string cls, string method, InputStream is) {
 }
 )";
 
+static void require_closed(ExceptionSink& xsink, const std::string& label,
+    const char* expected = "OUTPUT-STREAM-CLOSED-ERROR");
+
 //! checks that a stream that gives a number of bytes above the limit or below 0 is refused
 static void check_counts() {
     ExceptionSink xsink;
     QoreProgramHelper pgm(PO_DEFAULT, xsink);
     pgm->parse(count_program, "counts", &xsink);
     require(!xsink, "the program for the counts");
+    require(getenv("QORE_STREAM_PEEK_CERT") && getenv("QORE_STREAM_PEEK_KEY"),
+        "the certificate and the key for HTTP/3, which stream-peek-bytes.qtest gives");
     const std::pair<const char*, const char*> calls[] = {
         {"StreamReader", "readBinary"}, {"StreamReader", "readLine"}, {"StreamReader", "readString"},
         {"StreamReader", "readi8"}, {"BufferedStreamReader", "readBinary"}, {"BufferedStreamReader", "readLine"},
         {"BufferedStreamReader", "readString"}, {"BufferedStreamReader", "readi8"}, {"TransformInputStream", ""},
-        {"StreamReader UTF-16LE", "readLine"},
+        {"StreamReader UTF-16LE", "readLine"}, {"Socket", "sendFromInputStream"},
+        {"Socket", "sendHTTPChunkedBodyFromInputStream"}, {"Socket with a descriptor", "sendFromInputStream"},
+        {"Socket with a descriptor", "sendHTTPChunkedBodyFromInputStream"}, {"Serializable", ""},
+        {"Socket", "startPollSendHttpResponseWithStream"},
+        {"Socket with a descriptor", "startPollSendHttpResponseWithStream"},
+        {"Socket", "startPollSendHttp2StreamingResponse"},
+        {"Socket with a descriptor", "startPollSendHttp2StreamingResponse"},
+        {"Socket with a descriptor", "submitHttp2StreamingResponseWithStream"},
+        {"HTTP/3 with a descriptor", "startPollQuicSendStreamingResponse"},
+        {"HTTP/3 with a descriptor", "submitQuicStreamingResponseWithStream"}, {"HTTPClient", "sendChunked"},
     };
+    // a descriptor that can always be read
+    int fds[2];
+    require(!pipe(fds) && ::write(fds[1], "x", 1) == 1, "a pipe");
     // the bytes that are read before
     const std::vector<std::string> text = {std::string(), "aaaaa"};
+    // the first byte of serialized data is a part of its mark
+    const std::vector<std::string> none = {std::string()};
     // after a carriage return in UTF-16, the reader looks for a line feed
     const std::vector<std::string> line = {std::string(), std::string("a\0\r\0", 4), std::string("a\0\r\0\n", 5)};
     for (const auto& call : calls) {
-        for (const std::string& good : std::string(call.first) == "StreamReader UTF-16LE" ? line : text) {
+        std::string cls = call.first;
+        bool descriptor = cls.find(" with a descriptor") != std::string::npos;
+        if (cls == "Socket with a descriptor") {
+            cls = "Socket";
+        }
+        for (const std::string& good : cls == "StreamReader UTF-16LE" ? line : cls == "Serializable" ? none : text) {
             for (bool negative : {false, true}) {
                 for (int64 count : {static_cast<int64>(1), static_cast<int64>(4), static_cast<int64>(1) << 40}) {
                     std::string label = std::string(call.first) + " " + call.second + " " + std::to_string(good.size())
                         + (negative ? " -" : " +") + std::to_string(count);
                     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
-                    args->push(new QoreStringNode(call.first), &xsink);
+                    args->push(new QoreStringNode(cls), &xsink);
                     args->push(new QoreStringNode(call.second), &xsink);
-                    args->push(new QoreObject(QC_INPUTSTREAM, *pgm, new CountInputStream(good, negative, count)),
-                        &xsink);
+                    args->push(new QoreObject(QC_INPUTSTREAM, *pgm,
+                        new CountInputStream(good, negative, count, descriptor ? fds[0] : -1)), &xsink);
                     ValueHolder rv(pgm->callFunction("check", *args, &xsink), &xsink);
                     require(!xsink && rv->getType() == NT_STRING, label + ": the call failed");
                     std::string err = rv->get<const QoreStringNode>()->c_str();
@@ -210,6 +390,104 @@ static void check_counts() {
             }
         }
     }
+    ::close(fds[0]);
+    ::close(fds[1]);
+
+    // a stream that raised an exception has read nothing, whatever it returns
+    {
+        ReferenceHolder<InputStream> is(new CountInputStream(std::string(), false, 0), &xsink);
+        require(is->checkCount(10, 10, &xsink) == 10 && !is->checkCount(0, 10, &xsink) && !xsink,
+            "the numbers of bytes up to the limit");
+        xsink.raiseException("TEST-ERROR", "a failed read");
+        require(is->checkCount(5, 10, &xsink) == -1 && is->checkCount(11, 10, &xsink) == -1, "a failed read");
+        require_closed(xsink, "a failed read", "TEST-ERROR");
+    }
+
+    // the methods that the streams of the library have for Qore code
+    for (const char* method : {"read", "readNonBlock", "readWithTimeout"}) {
+        for (bool negative : {false, true}) {
+            for (int64 count : {static_cast<int64>(1), static_cast<int64>(4), static_cast<int64>(1) << 40}) {
+                std::string name = method;
+                std::string label = name + (negative ? " -" : " +") + std::to_string(count);
+                ReferenceHolder<InputStream> is(new CountInputStream("a", negative, count), &xsink);
+                // the first call gives the byte, the second one the count
+                for (int i = 0; i < 2 && !xsink; ++i) {
+                    SimpleRefHolder<BinaryNode> b(name == "read" ? is->readHelper(100, &xsink)
+                        : name == "readNonBlock" ? is->readNonBlockHelper(100, &xsink)
+                        : is->readWithTimeoutHelper(100, 30000, &xsink));
+                    require(i || (!xsink && b && b->size() == 1), label + ": the first call");
+                }
+                require(xsink, label + ": no exception");
+                QoreStringDataHelper err(xsink.getExceptionErr());
+                std::string code = err.c_str();
+                xsink.clear();
+                require(code == "INPUT-STREAM-ERROR", label + ": " + code);
+            }
+        }
+    }
+}
+
+//! checks that the exception was raised, and clears it
+static void require_closed(ExceptionSink& xsink, const std::string& label, const char* expected) {
+    require(xsink, label + ": no exception");
+    QoreStringDataHelper err(xsink.getExceptionErr());
+    std::string code = err.c_str();
+    xsink.clear();
+    require(code == expected, label + ": " + code);
+}
+
+//! creates the streams that are closed in the test
+static const char* closed_program = R"(
+%modern
+OutputStream sub create(string cls, string path) {
+    switch (cls) {
+        case "BinaryOutputStream": return new BinaryOutputStream();
+        case "StringOutputStream": return new StringOutputStream();
+        case "FileOutputStream": return new FileOutputStream(path);
+        case "TransformOutputStream":
+            return new TransformOutputStream(new BinaryOutputStream(), get_compressor(COMPRESSION_ALG_ZLIB));
+        case "EncodingConversionOutputStream":
+            return new EncodingConversionOutputStream(new BinaryOutputStream(), "utf-8", "iso-8859-1");
+    }
+    throw "TEST-ERROR", cls;
+}
+)";
+
+//! checks that streams that are closed refuse the calls of code that does not check them before
+static void check_closed() {
+    ExceptionSink xsink;
+    QoreProgramHelper pgm(PO_DEFAULT, xsink);
+    pgm->parse(closed_program, "closed", &xsink);
+    require(!xsink, "cannot parse the program for the closed streams");
+    char path[] = "/tmp/qore-stream-peek-XXXXXX";
+    int fd = mkstemp(path);
+    require(fd >= 0, "a temporary file");
+    ::close(fd);
+    for (const char* cls : {"BinaryOutputStream", "StringOutputStream", "FileOutputStream", "TransformOutputStream",
+            "EncodingConversionOutputStream"}) {
+        std::string label = cls;
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
+        args->push(new QoreStringNode(cls), &xsink);
+        args->push(new QoreStringNode(path), &xsink);
+        ValueHolder rv(pgm->callFunction("create", *args, &xsink), &xsink);
+        require(!xsink && rv->getType() == NT_OBJECT, label + ": the constructor");
+        ReferenceHolder<OutputStream> os(static_cast<OutputStream*>(
+            rv->get<const QoreObject>()->getReferencedPrivateData(QC_OUTPUTSTREAM->getID(), &xsink)), &xsink);
+        require(!xsink && *os, label + ": the stream");
+        os->write("abc", 3, &xsink);
+        os->close(&xsink);
+        require(!xsink, label + ": the calls before");
+        require(os->isClosed(), label + ": not closed");
+        os->write("abc", 3, &xsink);
+        require_closed(xsink, label + "::write()");
+        os->writeNonBlock("abc", 3, &xsink);
+        // a file has always given its own exception here
+        require_closed(xsink, label + "::writeNonBlock()",
+            label == "FileOutputStream" ? "FILE-WRITE-ERROR" : "OUTPUT-STREAM-CLOSED-ERROR");
+        os->close(&xsink);
+        require_closed(xsink, label + "::close()");
+    }
+    ::unlink(path);
 }
 
 //! gives its input as it is; waits in its first call until it is let go
@@ -345,6 +623,7 @@ int main() {
         check_stream_peek();
         check_counts();
         check_transforms();
+        check_closed();
         for (int64 bufsize : {0, 1, 3, 4096}) {
             check_reader_peek(bufsize);
             check_reader_strings(bufsize);

@@ -938,6 +938,11 @@
     - a stream reader, a transform stream or an encoding conversion stream raises \c STREAM-IN-USE-ERROR if another
       thread, or a method of the stream that it uses, calls it in the middle of a call
     - the line iterators give their current line only in the thread that created them, as documented
+    - an output stream that has been closed is refused with \c OUTPUT-STREAM-CLOSED-ERROR by each method that writes the
+      data that it receives to a stream, such as those of @ref Qore::HTTPClient "HTTPClient",
+      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"
+    - the \c write() method of the stream of a transfer of an @ref Qore::FtpClient "FtpClient" object can use the methods
+      of that object that do not need its connection; the others raise \c FTP-IN-USE-ERROR
     - the @ref yamlintro "yaml" module's @ref Qore::YAML::parse_yaml() "parse_yaml()" parsed a string in another
       encoding than UTF-8 as UTF-8, which raised a parse error; it is converted to UTF-8
       (<a href="https://github.com/qoretechnologies/qore/issues/872">issue 872</a>)

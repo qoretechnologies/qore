@@ -5451,9 +5451,8 @@ void Http2Session::processStreamInputStream(int32_t stream_id, StreamInputStream
         info.source_waiting = false;
         SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
         chunk->preallocate(65536);
-        int64 count = info.input_stream->readNonBlock(
-            const_cast<void*>(chunk->getPtr()), 65536, xsink);
-        // a negative count comes with an exception (InputStream::readNonBlock())
+        int64 count = info.input_stream->checkCount(info.input_stream->readNonBlock(
+            const_cast<void*>(chunk->getPtr()), 65536, xsink), 65536, xsink);
         if (*xsink) {
             return;
         }

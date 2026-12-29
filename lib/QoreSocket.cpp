@@ -3033,8 +3033,8 @@ private:
 
                         SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
                         chunk->preallocate(chunk_size);
-                        int64 count = input_stream->readNonBlock(
-                            const_cast<void*>(chunk->getPtr()), chunk_size, xsink);
+                        int64 count = input_stream->checkCount(input_stream->readNonBlock(
+                            const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                         if (*xsink) {
                             phase = Phase::Error;
                             return nullptr;
@@ -21651,8 +21651,8 @@ QoreHashNode* SocketSendInputStreamPollOperation::continuePollIntern(ExceptionSi
 
                     SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
                     chunk->preallocate(chunk_size);
-                    int64 count = input_stream->readNonBlock(
-                        const_cast<void*>(chunk->getPtr()), chunk_size, xsink);
+                    int64 count = input_stream->checkCount(input_stream->readNonBlock(
+                        const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                     if (*xsink) {
                         phase = Phase::Error;
                         return nullptr;
@@ -21935,8 +21935,8 @@ QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::continuePollIntern(
 
                     chunk = new BinaryNode;
                     chunk->preallocate(max_chunk_size);
-                    int64 count = input_stream->readNonBlock(
-                        const_cast<void*>(chunk->getPtr()), max_chunk_size, xsink);
+                    int64 count = input_stream->checkCount(input_stream->readNonBlock(
+                        const_cast<void*>(chunk->getPtr()), max_chunk_size, xsink), max_chunk_size, xsink);
                     if (*xsink) {
                         phase = Phase::Error;
                         return nullptr;
@@ -24980,8 +24980,8 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                     // Stream FD is readable — do non-blocking read
                     SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
                     chunk->preallocate(chunk_size);
-                    int64 count = input_stream->readNonBlock(
-                        const_cast<void*>(chunk->getPtr()), chunk_size, xsink);
+                    int64 count = input_stream->checkCount(input_stream->readNonBlock(
+                        const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                     if (*xsink) {
                         finish_active_scope();
                         phase = Phase::Error;
@@ -26208,8 +26208,8 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                     // Stream FD is readable — do non-blocking read
                     SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
                     chunk->preallocate(chunk_size);
-                    int64 count = input_stream->readNonBlock(
-                        const_cast<void*>(chunk->getPtr()), chunk_size, xsink);
+                    int64 count = input_stream->checkCount(input_stream->readNonBlock(
+                        const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                     if (*xsink) {
                         // Send RST_STREAM to notify client of the error
                         ExceptionSink rst_xsink;

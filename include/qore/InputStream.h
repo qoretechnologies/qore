@@ -64,9 +64,34 @@ public:
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
         result->preallocate(limit);
-        int64 count = read(const_cast<void *>(result->getPtr()), limit, xsink);
+        int64 count = checkCount(read(const_cast<void *>(result->getPtr()), limit, xsink), limit, xsink);
+        if (count < 0) {
+            return nullptr;
+        }
         result->setSize(count);
         return count ? result.release() : nullptr;
+    }
+
+   /**
+      * @brief Checks the result of a read: the caller uses it as the size of its data, so a number that is not possible
+      * for the read is refused, whatever stream it comes from
+      * @param count the result of a call of a read method
+      * @param limit the maximum number of bytes that the call was allowed to read
+      * @param xsink the exception sink
+      * @return \a count, or -1 if there is an exception, either from the call or raised here
+      *
+      * @since %Qore 3.0
+      */
+    DLLLOCAL int64 checkCount(int64 count, int64 limit, ExceptionSink* xsink) {
+        if (*xsink) {
+            return -1;
+        }
+        if (count < 0 || count > limit) {
+            xsink->raiseException("INPUT-STREAM-ERROR", "%s::read() returned " QLLD " bytes with a limit of " QLLD,
+                getName(), count, limit);
+            return -1;
+        }
+        return count;
     }
 
    /**
@@ -200,8 +225,9 @@ public:
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
         result->preallocate(limit);
-        int64 count = readWithTimeout(const_cast<void*>(result->getPtr()), limit, timeout_ms, xsink);
-        if (*xsink) {
+        int64 count = checkCount(readWithTimeout(const_cast<void*>(result->getPtr()), limit, timeout_ms, xsink),
+            limit, xsink);
+        if (count < 0) {
             return nullptr;
         }
         result->setSize(count);
@@ -227,8 +253,9 @@ public:
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
         result->preallocate(limit);
-        int64 count = readNonBlock(const_cast<void*>(result->getPtr()), limit, xsink);
-        if (*xsink) {
+        int64 count = checkCount(readNonBlock(const_cast<void*>(result->getPtr()), limit, xsink),
+            limit, xsink);
+        if (count < 0) {
             return nullptr;
         }
         result->setSize(count);

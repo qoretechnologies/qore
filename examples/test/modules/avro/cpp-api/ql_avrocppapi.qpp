@@ -26,6 +26,43 @@
 
 #include "avrocppapi-module.h"
 
+#include <qore/InputStream.h>
+
+#include <algorithm>
+#include <cstring>
+
+// gives some bytes, and then says that it read a number of bytes that it cannot have read
+class WrongCountInputStream : public InputStream {
+public:
+    DLLLOCAL WrongCountInputStream(const BinaryNode* data, bool negative, int64 count) : data(data->copy()),
+            negative(negative), count(count) {
+    }
+
+    DLLLOCAL const char* getName() override {
+        return "WrongCountInputStream";
+    }
+
+    DLLLOCAL int64 read(void* ptr, int64 limit, ExceptionSink* xsink) override {
+        if (pos < data->size()) {
+            int64 rc = std::min<int64>(limit, data->size() - pos);
+            memcpy(ptr, static_cast<const char*>(data->getPtr()) + pos, rc);
+            pos += rc;
+            return rc;
+        }
+        return negative ? -count : limit + count;
+    }
+
+    DLLLOCAL int64 peek(ExceptionSink* xsink) override {
+        return -1;
+    }
+
+private:
+    SimpleRefHolder<BinaryNode> data;
+    size_t pos = 0;
+    bool negative;
+    int64 count;
+};
+
 /** @defgroup avrocppapi_functions avrocppapi Test Module Functions
     Drivers that let examples/test/modules/avro/AvroCppApi.qtest exercise every member of
     QoreAvroApi from Qore-language code.  Each one resolves the avro module's C++ API, parses the
@@ -46,6 +83,15 @@ hash<auto> avro_cpp_api_version() [flags=RET_VALUE_ONLY] {
     rv->setKeyValue("major", static_cast<int64>(api->hdr.major), xsink);
     rv->setKeyValue("minor", static_cast<int64>(api->hdr.minor), xsink);
     return rv.release();
+}
+
+//! returns a stream that has the given data and then returns a number of bytes that it cannot have read
+/** @param data the data
+    @param negative if the number is below 0; otherwise it is above the limit of the call
+    @param count how far it is away
+*/
+InputStream avro_cpp_wrong_count_stream(binary data, bool negative, int count) [flags=RET_VALUE_ONLY] {
+    return new QoreObject(QC_INPUTSTREAM, getProgram(), new WrongCountInputStream(data, negative, count));
 }
 
 //! decodes an Avro binary datum against a schema given as JSON text

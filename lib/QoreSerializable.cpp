@@ -189,7 +189,7 @@ static int stream_read_string(ExceptionSink* xsink, InputStream& stream, QoreStr
 
     unsigned char c;
     while (true) {
-        int64 rc = stream.read(&c, 1, xsink);
+        int64 rc = stream.checkCount(stream.read(&c, 1, xsink), 1, xsink);
         if (*xsink) {
             return -1;
         }
