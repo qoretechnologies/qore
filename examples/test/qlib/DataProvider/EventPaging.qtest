@@ -494,10 +494,11 @@ class EventPagingTest inherits QUnit::Test {
         # ISO 8601 is read, too
         service.records[0] = getParcel("SendCloud", 1, 2, Start + 600s) + {"date_updated": iso(Start + 600s)};
         assertEq(("1",), obs.look(event));
-        # a parcel with any other text is left out, and does not stop the event for the others
+        # a parcel with any other text is left out, and does not stop the event for the others; it changed later than
+        # those, or the service would not return it any more
         int status = 2;
         foreach string text in (("yesterday", "99-99-2026 10:00:00", "")) {
-            service.records[1] = getParcel("SendCloud", 2, 2, Start + 700s) + {"date_updated": text};
+            service.records[1] = getParcel("SendCloud", 2, 2, Start + 800s) + {"date_updated": text};
             service.records[0] = getParcel("SendCloud", 1, ++status, Start + 700s + seconds(status));
             assertEq(("1",), obs.look(event), text);
         }
