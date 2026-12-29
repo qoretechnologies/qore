@@ -110,6 +110,24 @@ sub f(*reference<list<%pA>> r) {}
 ",
         };
 
+        #! groups with classes: declarations that name each other, and the number of stand-ins of each kind
+        const ClassGroups = {
+            "two classes": {
+                "src": "class %pA<T: %pB> [legacy_raw] {}
+class %pB<T: %pA> [legacy_raw] {}
+list<auto> sub mk() { list<%pA> a = (); list<%pB> b = (); return (a, b); }
+",
+                "count": (2, 0, 0),
+            },
+            "a class and a hashdecl": {
+                "src": "class %pA<T: hash<%pB>> [legacy_raw] {}
+hashdecl %pB { *%pA a; }
+list<auto> sub mk() { list<%pA> a = (); list<hash<%pB>> b = (); return (a, b); }
+",
+                "count": (1, 1, 0),
+            },
+        };
+
         #! the counts of tombstones
         const StandIns = ("tombstone classes", "tombstone hashdecls", "tombstone enums");
 
@@ -154,6 +172,9 @@ sub f(*reference<list<%pA>> r) {}
         }
         addTestCase("the order of names: a chain", \chainOrders());
         addTestCase("the order of names: a ring", \ring());
+        foreach hash<auto> i in (ClassGroups.pairIterator()) {
+            addTestCase("the order of names: a group: " + i.key, \classGroups(), i.value);
+        }
         addTestCase("concrete declarations of stand-ins", \concreteDeclarations());
         addTestCase("nested generic declarations up to the limit", \nestingLimit());
         addTestCase("a stand-in that cannot be made is tried once", \triedOnce());
@@ -500,6 +521,18 @@ list<auto> sub mk() {
             hash<auto> one = keepMany(p, first, src, 2);
             assertEq(4, one."tombstone hashdecls" - before."tombstone hashdecls", sprintf("kept first: %y", first));
             assertSame(one, keepMany(p, first, src, ManyPrograms), sprintf("kept first: %y", first));
+        }
+    }
+
+    #! declarations that name each other have one stand-in each, whichever is needed first
+    classGroups(hash<auto> group) {
+        checkDebug();
+        foreach bool first in (True, False) {
+            string p = prefix();
+            hash<auto> before = info();
+            hash<auto> one = keepMany(p, first, group.src, 1);
+            assertEq(group.count, (map one{$1} - before{$1}, StandIns), sprintf("kept first: %y", first));
+            assertSame(one, keepMany(p, first, group.src, ManyPrograms), sprintf("kept first: %y", first));
         }
     }
 
