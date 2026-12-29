@@ -34,6 +34,28 @@
 */
 DLLLOCAL void qore_json_schema_check_recursion();
 
+#include "qore/intern/QoreCheckedRegex.h"
+
+//! Checks that the stack has room for the compilation of a regular expression with std::regex
+/** The compilation calls itself for each part of the pattern and for each group in a group, and has no hook.  Raises
+    \c STACK-LIMIT-EXCEEDED in the exception sink of the current schema operation and throws JsonSchemaAbort if the
+    pattern could need more stack than there is; does nothing outside a schema operation.
+*/
+DLLLOCAL void qore_json_schema_check_pattern(const char* pattern, size_t len);
+
+//! The checks of the searches for the patterns of a schema; see QoreCheckedRegex
+struct JsonSchemaRegexCheck {
+    DLLLOCAL static void compile(const char* pattern, size_t len) {
+        qore_json_schema_check_pattern(pattern, len);
+    }
+    DLLLOCAL static QoreRegexSearchState& state();
+    DLLLOCAL static void stack(size_t bytes);
+    DLLLOCAL static void cancel();
+};
+
+#define JSONCONS_JSONSCHEMA_REGEX QoreCheckedRegex<JsonSchemaRegexCheck>
+#define JSONCONS_JSONSCHEMA_CHECK_PATTERN(pattern) \
+    qore_json_schema_check_pattern((pattern).data(), (pattern).size())
 #define JSONCONS_JSONSCHEMA_CHECK_RECURSION() qore_json_schema_check_recursion()
 // the sets of the property names of a validated instance hash them with the keyed hash of the process; the module's
 // initialization creates its key, so that constructing such a set cannot fail (qore#7750)
