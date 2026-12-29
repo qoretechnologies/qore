@@ -34,7 +34,7 @@
 
 %exec-class ColumnarExpressionQuestionsTest
 
-#! The number of questions that the filter asks on the arguments of an expression grows with the number of arguments
+#! Each question of the filter on an argument of an expression is asked once and then answered from what is known
 /** The questions are counted in a copy of the filter's source in which each question adds one to a counter; the
     copy filters the same block as the module's filter, and both must find the same records.  The copy also counts the
     evaluations by record, as an expression that can be evaluated by column must not be evaluated by record.
@@ -52,7 +52,7 @@ class ColumnarExpressionQuestionsTest inherits QUnit::Test {
         #! The largest number of questions for each argument of an expression
         /** This is a measured limit with room to spare: an argument is asked by each argument around it that needs to
             know whether it is a scalar, a value or a condition; a question that is answered from what is known counts
-            too.  What matters is that the number does not depend on the number of levels.
+            too.
         */
         const MaxQuestions = 8;
 
@@ -297,10 +297,10 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         }
     }
 
-    #! The questions grow with the number of arguments, not with a multiple for each level
+    #! Each argument is asked the same number of questions, whatever the number of levels
     private levelTest(string kind) {
-        # expressions with few levels come first: the case ends there if the questions multiply; the last one has
-        # nearly as many levels as an expression can have, where some kinds nest two expressions for one level here
+        # the case ends with the first number of levels that fails; the last one is nearly as many as an expression can
+        # have, where some kinds nest two expressions for one level here
         foreach int levels in ((2, 4, 6, OneLevelKinds{kind} ? 120 : 60)) {
             checkQuestions(sprintf("%s %d", kind, levels), getCondition(kind, levels));
         }

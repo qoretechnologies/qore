@@ -27,8 +27,8 @@ public namespace DataProvider {
 
 #! One argument of an expression, with the answers to the questions on it
 /** An expression is filtered by column or by record depending on what its arguments are, and what an argument is
-    depends on its own arguments.  Each answer is computed once, when it is first asked for, and kept here, so the
-    number of questions grows with the number of arguments and not with each level of nesting.
+    depends on its own arguments.  Each question is asked once for an argument, when its answer is first needed, and the
+    answer is kept here.
 */
 class ColumnarArgument {
     public {
