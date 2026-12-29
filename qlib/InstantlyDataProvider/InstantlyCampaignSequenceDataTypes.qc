@@ -101,8 +101,7 @@ public class InstantlyCampaignStepDataType inherits HashDataType {
                 ),
             },
             "variants": {
-                "type": new ListDataType("CampaignVariantList",
-                    new InstantlyCampaignVariantDataType(), True),
+                "type": new ListDataType("CampaignVariantList", new InstantlyCampaignVariantDataType()),
                 "display_name": "Variants",
                 "short_desc": "Email content variants",
                 "desc": "A list of email content variants for A/B testing; at least one variant "
@@ -126,8 +125,7 @@ public class InstantlyCampaignSequenceDataType inherits HashDataType {
     public {
         const Fields = {
             "steps": {
-                "type": new ListDataType("CampaignStepList",
-                    new InstantlyCampaignStepDataType(), True),
+                "type": new ListDataType("CampaignStepList", new InstantlyCampaignStepDataType()),
                 "display_name": "Steps",
                 "short_desc": "Email sequence steps",
                 "desc": "A list of email sequence steps; each step defines the delay and email "

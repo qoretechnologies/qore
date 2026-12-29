@@ -366,7 +366,7 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "short_desc": "Input messages for the conversation",
                 "desc": "Input messages for the conversation. Each message is a hash with `role` "
                     "(`user` or `assistant`) and `content` (string or list of content blocks)",
-                "type": new ListDataType("AnthropicMessageList", new AnthropicMessageItemDataType(), True),
+                "type": new ListDataType("AnthropicMessageList", new AnthropicMessageItemDataType()),
                 "required": True,
             },
             "max_tokens": {

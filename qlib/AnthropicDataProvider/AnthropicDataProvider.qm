@@ -684,6 +684,8 @@ if (result.tool_calls) {
     - both leave out an answer without content, also one that was saved before, and a tool call that is cut off because
       the answer reached the maximum number of tokens or the end of the context window
     - a container ID that is given with a skill is sent, too
+    - the \c messages of each request in a batch are required; before, the form of the action did not show it, and the
+      batch was sent without them
 
     @subsection anthropicdataprovider_v1_5_1 AnthropicDataProvider v1.5.1
     - the conversation of a message with a system prompt is saved again
