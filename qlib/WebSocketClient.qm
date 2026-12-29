@@ -4114,20 +4114,22 @@ ws.connect();
                 }
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
                 reconnect_hold = takeConnectRunUnlocked().run;
+                # before the latch, which on_error releases with it; the reconnect is made unless a connection is
+                # published before it runs
+                reconnect_token = token = conn_seq;
                 latched = True;
                 do_reconnect = True;
                 # also after a connection that ended with a time limit
                 limit_ended = False;
                 need_start = True;
-                # the reconnect is made unless a connection is published before it runs
-                reconnect_token = token = conn_seq;
             } else {
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
                 reconnect_hold = takeConnectRunUnlocked().run;
+                # before the latch, which on_error releases with it; the value that clearTid() sets when the connection
+                # is taken: none is published in this action
+                reconnect_token = token = conn_seq;
                 latched = True;
                 do_reconnect = True;
-                # the value that clearTid() sets when the connection is taken: none is published in this action
-                reconnect_token = token = conn_seq;
                 # Close and take the connection and run its close handshake (RFC 6455 section 5.5.1); the lock is
                 # released while waiting.
                 res = closeAndWaitUnlocked(WSCC_NormalClosure);
