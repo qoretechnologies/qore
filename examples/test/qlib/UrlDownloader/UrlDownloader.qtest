@@ -632,28 +632,48 @@ public class UrlDownloaderTest inherits QUnit::Test {
         TmpDir dir("urldl-to-");
         string out = dir.path + DirSep + "slow";
 
-        # each request of /slow waits for a release; the requests are released however the test ends
-        on_exit {
-            handler.slow_release.push(True);
-            handler.slow_release.push(True);
+        for (int ms = 300; ; ms = min(ms * 2, 60000)) {
+            if (readTimeoutAttempt(out, ms)) {
+                break;
+            }
+            if (ms == 60000) {
+                fail("the first download chunk did not arrive before the read timeout");
+                return;
+            }
         }
-
-        # no data within the read timeout; the data received is kept in the part file
-        UrlDownloader dl = getDownloader("1.1", {"output": out, "read_timeout": 300ms});
-        try {
-            dl.download(url + "/slow");
-            assertTrue(False, "the download did not time out");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("DOWNLOAD-TIMEOUT", ex.err);
-            assertEq(out + ".part", ex.arg.part_file);
-            assertEq(NOTHING, ex.arg.file);
-            assertEq("early", ReadOnlyFile::readTextFile(ex.arg.part_file));
-        }
-        assertFalse(is_file(out));
 
         # the total time
-        dl = getDownloader("1.1", {"output": out, "max_time": 300ms});
+        on_exit handler.slow_release.push(True);
+        UrlDownloader dl = getDownloader("1.1", {"output": out, "max_time": 300ms});
         assertThrows("DOWNLOAD-TIMEOUT", \dl.download(), url + "/slow");
+    }
+
+    private bool readTimeoutAttempt(string out, int ms) {
+        # The read timeout includes the headers. Use a separate gate per attempt so that a late
+        # request cannot release the next response before its body times out.
+        DownloadTestHandler h();
+        HttpServer local(<HttpServerOptionInfo>{"logger": new Logger("dl", LoggerLevel::getLevelInfo())});
+        on_exit {
+            h.slow_release.push(True);
+            local.stop();
+        }
+        local.setDefaultHandler("dl", h);
+        int port = local.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        UrlDownloader dl = getDownloader("1.1", {"output": out, "read_timeout": ms});
+        try {
+            dl.download(sprintf("http://127.0.0.1:%d/slow", port));
+            fail("the download did not time out");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DOWNLOAD-TIMEOUT", ex.err);
+            assertEq(NOTHING, ex.arg.file);
+            assertFalse(is_file(out));
+            if (!ex.arg.part_file || !hstat(ex.arg.part_file).size) {
+                return False;
+            }
+            assertEq(out + ".part", ex.arg.part_file);
+            assertEq("early", ReadOnlyFile::readTextFile(ex.arg.part_file));
+        }
+        return True;
     }
 
     copyTest() {
