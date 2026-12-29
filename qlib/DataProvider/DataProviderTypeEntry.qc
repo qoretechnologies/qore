@@ -673,6 +673,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     # process-wide registry getter (qore#8245)
     #! Returns the given child, if any
     /** @return the given child, if any
+
+        @note Below a type that refers to itself, the entries of fields can be made when they are asked for: each call
+        returns a new object then, which belongs to the caller; a change of it does not reach the type cache
     */
     *DataProviderTypeEntry getChild(string child) {
         return children{child} ?? getFieldEntry(child);
@@ -917,6 +920,11 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     private:internal setTypeChildren(hash<Priv::DataProviderTypeEntryChildren> tc) {
         type_children = tc.type_children;
         rec_children = tc.rec_children;
+        removeFieldTable();
+    }
+
+    #! Removes the table that the entries of the fields of the type are made from, if there is one (qore#10289)
+    private removeFieldTable() {
         remove field_table;
         remove field_identity;
     }
@@ -1232,6 +1240,8 @@ class DataProviderTypeEntryPrivate inherits DataProviderTypeEntry {
         entry.parent = True;
         entry.type_children = prepared.type_children;
         entry.rec_children = prepared.rec_children;
+        # a prepared entry stores the entries of the fields of its type
+        entry.removeFieldTable();
     }
 
     #! Removes the type of the entry, with what goes with it, so that it is an entry without a type (qore#8961)
@@ -1288,6 +1298,7 @@ class DataProviderTypeEntryPrivate inherits DataProviderTypeEntry {
         remove entry.type;
         remove entry.type_children;
         remove entry.rec_children;
+        entry.removeFieldTable();
     }
 
     #! Removes the given child entry of the entry, as DataProviderTypeEntry::removeChild() does (qore#8950)
