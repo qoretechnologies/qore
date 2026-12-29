@@ -371,10 +371,10 @@
     hash (<a href="https://github.com/qoretechnologies/qore/issues/7581">issue 7581</a>).
 
     @par The Program of the Code That Calls a Builtin
-    Binary modules identify the %Program of the code that calls their builtins with
-    \c qore_get_builtin_call_site_program() and the sandbox of the code that created a %Program with
-    \c qore_program_get_creator_sandbox() in the C++ API (@ref sandbox_native_caller_program,
-    <a href="https://github.com/qoretechnologies/qore/issues/7028">issue 7028</a>).
+    Binary modules identify the %Program of the code that calls their builtins, get the sandbox of the code that created
+    a %Program, and learn if a %Program lost its sandbox with \c qore_get_builtin_call_site_program(),
+    \c qore_program_get_creator_sandbox() and \c qore_program_lost_sandbox() in the C++ API
+    (@ref sandbox_native_caller_program, <a href="https://github.com/qoretechnologies/qore/issues/7028">issue 7028</a>).
 
     @par Thread Capability Scopes
     A host sets capabilities (such as \c start_thread) for the code it runs, or for one call also below sandboxed callers,

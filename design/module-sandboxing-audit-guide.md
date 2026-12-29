@@ -627,6 +627,10 @@ with its own manager; `QoreSandboxManagerHelper(QoreProgram*)` returns only its 
 is sandboxed checks all three.  The teardown of a Program keeps the creator's managers for this function until the
 modules' external data of the Program has been released (they govern no code meanwhile), so a module that asks while
 its data is released gets them; the caller holds a reference to the Program.
+A module that finds no manager that restricts the Program then asks `qore_program_lost_sandbox()`
+(`_QORE_HAS_PROGRAM_LOST_SANDBOX`): it returns true for a Program that lost its own manager, also while it has one of
+its creator, or the managers of its creator. Such a Program must not be taken for one that no sandbox restricts; a
+living Program whose host removed its manager counts as sandboxed until it gets another one.
 `examples/test/module-cpp-api/call-site-program/` covers both.
 
 #### Process-wide registries

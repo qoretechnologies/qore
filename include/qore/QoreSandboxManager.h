@@ -2144,6 +2144,44 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
 //! defined if qore_program_get_creator_sandbox() is available (qore#7028)
 #define _QORE_HAS_PROGRAM_CREATOR_SANDBOX 1
 
+//! Returns true if a Program lost a sandbox manager: its own one, or that of its creator
+/** The managers of a Program are its own one (QoreSandboxManagerHelper) and those of the sandbox of its creator
+    (qore_program_get_creator_sandbox()).  The Program lost its own one if it had one and has none now, also while it
+    has one of its creator: the deletion of the Program released it, or the host removed it with
+    QoreProgram::setSandboxManager().  It lost those of its creator once its deletion released them.
+
+    A module that decides from the managers whether it can trust the code of a Program asks this question <b>after</b>
+    it has read the managers: a Program that lost one is not a Program that no sandbox restricts.  A living Program
+    whose own manager the host removed counts as sandboxed with this question, until it gets another manager of its
+    own.
+
+    @param pgm the Program, whose memory the caller keeps with a reference (a strong or a dependency reference);
+    nullptr, an unknown Program, returns true
+
+    @return true if the Program lost its own manager or its creator's, also one that restricted nothing; false if it
+    has every manager that it had, or one that replaced it, or never had any
+
+    @par Example:
+    @code{.cpp}
+QoreSandboxManagerHelper own(pgm);
+QoreSandboxManager* policy = nullptr;
+SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(pgm, &policy));
+SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
+bool refused = restricts(own.get()) || restricts(*creator) || restricts(*creator_policy)
+    || qore_program_lost_sandbox(pgm);
+    @endcode
+
+    @see
+    - _QORE_HAS_PROGRAM_LOST_SANDBOX
+    - qore_program_get_creator_sandbox()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_program_lost_sandbox(const QoreProgram* pgm);
+
+//! defined if qore_program_lost_sandbox() is available
+#define _QORE_HAS_PROGRAM_LOST_SANDBOX 1
+
 //! defined if a deleted Program whose sandboxes trusted its code does not make the work that continues it restricted
 //! (qore#9373)
 /** A sandboxed %Program keeps, once it is deleted, the trust of the sandboxes that governed it as they were when it

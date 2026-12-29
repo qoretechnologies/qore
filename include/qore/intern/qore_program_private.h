@@ -2274,6 +2274,18 @@ public:
     */
     std::atomic<bool> any_sandbox_manager{false};
 
+    //! true if the Program had a sandbox manager of its own and has none now (see lostSandbox())
+    /** Written with \c sandbox_manager, under the same \c sm_lock: set when the manager is removed or released, cleared
+        when one is set
+    */
+    bool own_manager_lost = false;
+
+    //! true if the Program had a manager of its creator's sandbox and has none now (see lostSandbox())
+    /** Written under the same \c sm_lock with \c creator_sandbox_manager and \c creator_policy_manager, which only
+        releaseSandboxManagers() clears
+    */
+    bool creator_manager_lost = false;
+
     //! true if the Program is a host Program: created with no Program running; its code is not restricted for time
     //! zones (QoreTimeZoneManager::callerRestricted())
     bool tz_host = false;
@@ -4112,6 +4124,9 @@ public:
 
     //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)
     DLLLOCAL void releaseRetiredCreatorSandbox(ExceptionSink* xsink);
+
+    //! Returns true if the Program lost its own manager or its creator's (see qore_program_lost_sandbox())
+    DLLLOCAL bool lostSandbox();
 
     //! Returns references to both managers of the creator's sandbox for qore_program_get_creator_sandbox()
     /** As getCreatorSandboxRefs(), and in the teardown of the Program, after its managers were released, the managers

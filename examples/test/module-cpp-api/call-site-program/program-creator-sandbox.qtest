@@ -36,6 +36,7 @@ nothing sub add_code(Program p) {
         addTestCase("a Program that sandboxed code added code to", \addedTest());
         addTestCase("a Program with a sandbox of its own", \ownTest());
         addTestCase("the teardown of a Program", \teardownTest());
+        addTestCase("a Program that lost its sandbox", \lostTest());
         set_return_value(main());
     }
 
@@ -114,6 +115,64 @@ nothing sub add_code(Program p) {
             delete p;
             assertEq(0, CallSiteProbe::teardownSeen(), "trusted");
         }
+    }
+
+    #! a Program that had a sandbox is told from one that never had any
+    lostTest() {
+        on_exit CallSiteProbe::keepProgram();
+        # never a sandbox
+        Program p(PO_MODERN);
+        CallSiteProbe::keepProgram(p);
+        CallSiteProbe::recordSandbox("alive");
+        delete p;
+        CallSiteProbe::recordSandbox("deleted");
+        assertEq({"alive": 0, "deleted": 0}, CallSiteProbe::sandboxRecords());
+
+        # a sandbox of its own, also one that restricts nothing
+        foreach SandboxManager sm in (getFsSandbox(), new SandboxManager()) {
+            p = new Program(PO_MODERN);
+            p.setSandboxManager(sm);
+            CallSiteProbe::keepProgram(p);
+            CallSiteProbe::recordSandbox("alive");
+            delete p;
+            CallSiteProbe::recordSandbox("deleted");
+            assertEq({"alive": 1, "deleted": 8}, CallSiteProbe::sandboxRecords());
+        }
+
+        # one that is replaced is not lost, and one that the host removes is
+        p = new Program(PO_MODERN);
+        p.setSandboxManager(getFsSandbox());
+        CallSiteProbe::keepProgram(p);
+        p.setSandboxManager(getFsSandbox());
+        CallSiteProbe::recordSandbox("replaced");
+        CallSiteProbe::removeSandbox();
+        CallSiteProbe::recordSandbox("removed");
+        p.setSandboxManager(getFsSandbox());
+        CallSiteProbe::recordSandbox("set again");
+        delete p;
+        CallSiteProbe::recordSandbox("deleted");
+        assertEq({"replaced": 1, "removed": 8, "set again": 1, "deleted": 8}, CallSiteProbe::sandboxRecords());
+
+        # that of its creator
+        p = getTenant(getFsSandbox()).callFunction("make_child");
+        CallSiteProbe::keepProgram(p);
+        CallSiteProbe::recordSandbox("alive");
+        delete p;
+        CallSiteProbe::recordSandbox("deleted");
+        assertEq({"alive": 2 | 4, "deleted": 8}, CallSiteProbe::sandboxRecords());
+
+        # its own one, while it has that of its creator, which does not restrict the file system
+        p = getTenant(new SandboxManager()).callFunction("make_child");
+        p.setSandboxManager(getFsSandbox());
+        CallSiteProbe::keepProgram(p);
+        CallSiteProbe::recordSandbox("alive");
+        CallSiteProbe::removeSandbox();
+        CallSiteProbe::recordSandbox("removed");
+        p.setSandboxManager(getFsSandbox());
+        CallSiteProbe::recordSandbox("set again");
+        delete p;
+        CallSiteProbe::recordSandbox("deleted");
+        assertEq({"alive": 7, "removed": 2 | 4 | 8, "set again": 7, "deleted": 8}, CallSiteProbe::sandboxRecords());
     }
 
     #! a sandbox that restricts the file system to no path and allows uncontrolled APIs
