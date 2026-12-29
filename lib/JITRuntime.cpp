@@ -15295,6 +15295,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_int_sprintf_join(
 
 // Typed string concatenation - both operands are known to be strings at compile time
 extern "C" DLLEXPORT uint64_t qore_rt_string_add_typed(uint64_t left, uint64_t right, ExceptionSink* xsink) try {
+    // A literal immediately before an invoking add can share its exception check (qore#8958).
+    if (!right && xsink && *xsink) {
+        return toBits(QoreValue());
+    }
     QoreValue lv = fromBits(left);
     QoreValue rv = fromBits(right);
     bool l_is_string = lv.getType() == NT_STRING;
@@ -15393,6 +15397,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_cow(
 
 extern "C" DLLEXPORT uint64_t qore_rt_string_append_local_cow(
         uint64_t* owner, uint64_t* cache, uint64_t right_bits, ExceptionSink* xsink) {
+    // A failed conversion of the right operand must leave even an unassigned local unchanged (qore#8958).
+    if (!right_bits && xsink && *xsink) {
+        return *owner;
+    }
     uint64_t left_bits = *owner;
     QoreValue left = fromBits(left_bits);
     QoreValue right = fromBits(right_bits);

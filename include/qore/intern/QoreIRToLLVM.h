@@ -3325,7 +3325,8 @@ private:
 
     // Lower a single instruction; returns false on unsupported opcode
     bool lowerInstruction(const QoreIRInstruction* inst, llvm::Function* llvm_func,
-            llvm::Module& module, std::string& error, const QoreIRInstruction* next = nullptr);
+            llvm::Module& module, std::string& error, const QoreIRInstruction* next = nullptr,
+            const QoreIRInstruction* after_next = nullptr);
 
     //! Lowers IteratorNextSelectors for the selector-segment loop of \a seg (qore#5711)
     /** Gives the value at the next index of the cursor, read from the list, or branches to the done target when the

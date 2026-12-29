@@ -27891,7 +27891,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             // before its branch
             local_writing_ast_inst = inst->opcode != QoreIROpcode::Invoke
                 && qore_llvm_inst_runs_local_writing_ast(inst) ? inst : nullptr;
-            if (!lowerInstruction(inst, llvm_func, module, error, next)) {
+            const auto* after_next = inst_index + 2 < block->instructions.size()
+                ? block->instructions[inst_index + 2].get() : nullptr;
+            if (!lowerInstruction(inst, llvm_func, module, error, next, after_next)) {
                 appendQoreIRInstructionDiagnostic(error, inst);
                 if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
                     QoreDiagnosticLine line;
@@ -28999,7 +29001,8 @@ llvm::Value* QoreIRToLLVM::emitStringAppendCow(const QoreIRInstruction* inst, ll
 }
 
 bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Function* llvm_func,
-        llvm::Module& module, std::string& error, const QoreIRInstruction* next) {
+        llvm::Module& module, std::string& error, const QoreIRInstruction* next,
+        const QoreIRInstruction* after_next) {
     // the store paired with a generic += of an untyped local (auto, any or auto!) stores nothing if the operation was
     // made through a reference that the local holds, which the operation read from the local's reference flag
     // (qore#7421)
@@ -29021,6 +29024,40 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
     printd(3, "LLVM-LOWER: opcode=%d result=%%%d\n", (int)inst->opcode, inst->result.id);
     // whether the call gives the callee a temporary argument, for the choice of its fast entry (issue #5958)
     const bool call_gives_args = callGivesArgs(inst);
+    auto record_string_conversion = [&](llvm::Value* result) {
+        // An append to an IR-only string reads its own slot and checks the sink immediately after the
+        // helper.  A failed conversion gives it NOTHING, which leaves both the owner and cache unchanged.
+        // A runtime load can itself raise, so only cross the plain local load of this particular append.
+        bool checked_by_append = false;
+        if (!deferred_exception_checking && !skip_next_exception_check && !inst->exception_target
+                && next && next->opcode == QoreIROpcode::LoadLocal && !next->fused_call_check
+                && !next->exception_target && next->temp_scope_id == inst->temp_scope_id
+                && after_next && after_next->opcode == QoreIROpcode::AppendStringCow
+                && after_next->string_append_local_cow && !after_next->string_append_in_place
+                && !after_next->exception_target && !after_next->fused_call_check
+                && after_next->temp_scope_id == inst->temp_scope_id
+                && after_next->operands.size() == 2 && after_next->operands[0].id == next->result.id
+                && after_next->operands[1].id == inst->result.id) {
+            const auto* load = static_cast<const QoreIRLocalInstruction*>(next);
+            const LocalVar* local = load->local;
+            checked_by_append = local && !load->is_ref && !load->is_closure
+                && local->getTypeInfo() == stringTypeInfo
+                && ir_only_locals_set && ir_only_locals_set->count(local) && local_allocas.count(local)
+                && !readsThroughReference(local) && !readsTopLevelFromRuntime(local);
+        }
+        if (!checked_by_append) {
+            // For an assigned string NOTHING alone signals failure. Without that proof confirm the error
+            // in the sink, so the consumer still handles a legitimate NOTHING through its normal guard.
+            llvm::Value* failed = builder->CreateICmpEQ(result, llvm::ConstantInt::get(i64_type, VAL_NOTHING));
+            if (irValueMayBeNothing(inst->result.id)) {
+                failed = builder->CreateAnd(failed, emitPendingExceptionTest());
+            }
+            emitExceptionBranch(module, llvm_func, inst, false, failed);
+        }
+        values[inst->result.id] = result;
+        nanboxed_values.insert(inst->result.id);
+        trackResultForCleanup(result, inst->result.id, llvm_func);
+    };
     auto emit_string_case_comparison = [&]() -> llvm::Value* {
         uint8_t transform_operand =
             inst->aot_string_case_comparison_operand;
@@ -30088,11 +30125,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         i64_type, {i64_type, ptr_type}, false));
                 result = builder->CreateCall(helper, {val_boxed, xsink_arg});
             }
-            emitExceptionBranch(module, llvm_func, inst, false,
-                builder->CreateICmpEQ(result, llvm::ConstantInt::get(i64_type, VAL_NOTHING)));
-            values[inst->result.id] = result;
-            nanboxed_values.insert(inst->result.id);
-            trackResultForCleanup(result, inst->result.id, llvm_func);
+            record_string_conversion(result);
             return true;
         }
         case QoreIROpcode::ToStringChecked:
@@ -30122,11 +30155,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
                         result = builder->CreateCall(helper, {boxValue(val, operand_id), xsink_arg});
                     }
-                    emitExceptionBranch(module, llvm_func, inst, false,
-                        builder->CreateICmpEQ(result, llvm::ConstantInt::get(i64_type, VAL_NOTHING)));
-                    values[inst->result.id] = result;
-                    nanboxed_values.insert(inst->result.id);
-                    trackResultForCleanup(result, inst->result.id, llvm_func);
+                    record_string_conversion(result);
                 }
                 return true;
             }
@@ -33966,12 +33995,29 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     llvm::FunctionType::get(i64_type, {ptr_type, i64_type, ptr_type}, false));
             llvm::Value* len = llvm::ConstantInt::get(i64_type, cinst->constant.string_value.size());
             llvm::Value* str_result = builder->CreateCall(helper, {str_const, len, xsink_arg});
-            // Only a failed allocation returns NOTHING. Take the exception edge before publishing the value.
-            emitExceptionBranch(module, llvm_func, inst, false,
-                builder->CreateICmpEQ(str_result, llvm::ConstantInt::get(i64_type, VAL_NOTHING)));
+            // The invoke checks the same sink and takes the same handler on failure. The typed add helper
+            // accepts a failed right operand without allocating or using the left operand in that case.
+            const bool checked_by_add = next && next->opcode == QoreIROpcode::Invoke
+                && static_cast<const QoreIRInvokeInstruction*>(next)->invoke_opcode == QoreIROpcode::AddString
+                && !next->fused_call_check && !deferred_exception_checking
+                && inst->exception_target && next->exception_target == inst->exception_target
+                && next->temp_scope_id == inst->temp_scope_id
+                && next->operands.size() == 2 && next->operands[1].id == inst->result.id;
+            // On a handler edge a failed literal has no temporary to release. On the shared function error
+            // return, recording NOTHING in the slot first gives the branch the same cleanup state as its consumer.
+            auto check_literal = [&]() {
+                emitExceptionBranch(module, llvm_func, inst, false,
+                    builder->CreateICmpEQ(str_result, llvm::ConstantInt::get(i64_type, VAL_NOTHING)));
+            };
+            if (inst->exception_target && !checked_by_add) {
+                check_literal();
+            }
             values[inst->result.id] = str_result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(str_result, inst->result.id, llvm_func);
+            if (!inst->exception_target) {
+                check_literal();
+            }
             return true;
         }
 
