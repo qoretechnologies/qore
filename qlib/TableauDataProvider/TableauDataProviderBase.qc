@@ -473,8 +473,9 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof TableauRestClient::TableauRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"TableauRestClient::TableauRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"TableauRestClient::TableauRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         TableauRestClient::TableauRestClientIo r = cast<TableauRestClient::TableauRestClientIo>(connobj);
         *LoggerInterface l = logger;

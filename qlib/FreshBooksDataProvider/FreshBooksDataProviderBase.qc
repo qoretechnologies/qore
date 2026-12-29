@@ -196,7 +196,8 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw FRESHBOOKS-ERROR no account ID given and none configured in the REST client
     */
     string accountPath(string path, *string account_id) {
-        return sprintf("/accounting/account/%s%s", getId("account_id", account_id, getActiveRestClient().getAccountId()), path);
+        return sprintf("/accounting/account/%s%s",
+            getId("account_id", account_id, getActiveRestClient().getAccountId()), path);
     }
 
     #! Returns the time tracking API path for the given or configured business
@@ -210,8 +211,8 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw FRESHBOOKS-ERROR no business ID given and none configured in the REST client
     */
     string businessPath(string path, *string business_id) {
-        return sprintf("/timetracking/business/%s%s", getId("business_id", business_id, getActiveRestClient().getBusinessId()),
-            path);
+        return sprintf("/timetracking/business/%s%s",
+            getId("business_id", business_id, getActiveRestClient().getBusinessId()), path);
     }
 
     #! Returns the comments API path for the given or configured business
@@ -227,7 +228,8 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @since FreshBooksDataProvider 1.5
     */
     string commentsPath(string path, *string business_id) {
-        return sprintf("/comments/business/%s%s", getId("business_id", business_id, getActiveRestClient().getBusinessId()), path);
+        return sprintf("/comments/business/%s%s",
+            getId("business_id", business_id, getActiveRestClient().getBusinessId()), path);
     }
 
     #! Returns the events API path for the given or configured account
@@ -240,7 +242,8 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw FRESHBOOKS-ERROR no account ID given and none configured in the REST client
     */
     string eventsPath(string path, *string account_id) {
-        return sprintf("/events/account/%s%s", getId("account_id", account_id, getActiveRestClient().getAccountId()), path);
+        return sprintf("/events/account/%s%s",
+            getId("account_id", account_id, getActiveRestClient().getAccountId()), path);
     }
 
     #! Returns the ID given for a request, or the ID configured in the REST client, if any
@@ -826,8 +829,9 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof FreshBooksRestClient::FreshBooksRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"FreshBooksRestClient::FreshBooksRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"FreshBooksRestClient::FreshBooksRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         FreshBooksRestClient::FreshBooksRestClientIo r = cast<FreshBooksRestClient::FreshBooksRestClientIo>(connobj);
         *LoggerInterface l = logger;

@@ -697,10 +697,12 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof ClickFunnelsRestClient::ClickFunnelsRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"ClickFunnelsRestClient::ClickFunnelsRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ClickFunnelsRestClient::ClickFunnelsRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
-        ClickFunnelsRestClient::ClickFunnelsRestClientIo r = cast<ClickFunnelsRestClient::ClickFunnelsRestClientIo>(connobj);
+        ClickFunnelsRestClient::ClickFunnelsRestClientIo r =
+            cast<ClickFunnelsRestClient::ClickFunnelsRestClientIo>(connobj);
         *LoggerInterface l = logger;
         if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
             Logger::LoggerWrapper::setLoggerOf(r, l, self);

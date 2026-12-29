@@ -109,14 +109,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         return last_log_id;
     }
 
-    #! Restores the journal cursor
-    #! Returns the configuration that defines which journal scan this provider follows
-    /** The lower bound decides where the journal is entered, so changing it defines a different
-        scan and must start a new cursor.  The poll interval is excluded: it changes how often the
-        same journal is read, not which entries it covers.
-
-        @since BaseLinkerDataProvider 1.0
-    */
+    #! Refuses in-place connection updates because this provider tracks a per-account journal cursor
     private *string getUpdateConnectionUnsupportedReasonImpl() {
         return UCUR_POSITION;
     }
@@ -156,12 +149,20 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         return False;
     }
 
+    #! Returns the configuration that defines which journal scan this provider follows
+    /** The lower bound decides where the journal is entered, so changing it defines a different
+        scan and must start a new cursor.  The poll interval is excluded: it changes how often the
+        same journal is read, not which entries it covers.
+
+        @since BaseLinkerDataProvider 1.0
+    */
     private *hash<auto> getWatchStreamIdentityImpl() {
         return {
             "since": since,
         };
     }
 
+    #! Restores the journal cursor
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.last_log_id.typeCode() != NT_INT || checkpoint.last_log_id < 0) {

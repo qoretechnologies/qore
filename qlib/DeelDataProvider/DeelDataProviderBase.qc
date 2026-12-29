@@ -612,8 +612,9 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof DeelRestClient::DeelRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"DeelRestClient::DeelRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"DeelRestClient::DeelRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         DeelRestClient::DeelRestClientIo r = cast<DeelRestClient::DeelRestClientIo>(connobj);
         *LoggerInterface l = logger;

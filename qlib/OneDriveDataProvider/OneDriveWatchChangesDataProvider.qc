@@ -89,16 +89,7 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
         return WSO_ASCENDING;
     }
 
-    #! Restores the delta link
-    #! Returns the configuration that defines which change feed this provider follows
-    /** The delta feed is scoped to the authenticated user's drive root, which is fixed rather than
-        configurable, so no option defines the stream and the delta link stays valid across any
-        option edit.  The scope is still declared explicitly: an identity of @ref NOTHING would
-        leave the embedder keying the cursor on the whole configuration, so tuning the poll interval
-        would discard the delta link and re-seed the feed.
-
-        @since OneDriveDataProvider 1.0
-    */
+    #! Refuses in-place connection updates because this provider tracks a per-account delta link
     private *string getUpdateConnectionUnsupportedReasonImpl() {
         return UCUR_POSITION;
     }
@@ -136,12 +127,22 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
         return code.val() && (code =~ /^resync/i || code == "syncStateNotFound" || code == "invalidDeltaToken");
     }
 
+    #! Returns the configuration that defines which change feed this provider follows
+    /** The delta feed is scoped to the authenticated user's drive root, which is fixed rather than
+        configurable, so no option defines the stream and the delta link stays valid across any
+        option edit.  The scope is still declared explicitly: an identity of @ref NOTHING would
+        leave the embedder keying the cursor on the whole configuration, so tuning the poll interval
+        would discard the delta link and re-seed the feed.
+
+        @since OneDriveDataProvider 1.0
+    */
     private *hash<auto> getWatchStreamIdentityImpl() {
         return {
             "drive": getDriveBasePath() + "/root",
         };
     }
 
+    #! Restores the delta link
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.delta_link.typeCode() != NT_STRING || !checkpoint.delta_link.val()) {

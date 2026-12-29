@@ -382,8 +382,9 @@ public class KlaviyoWatchDataProviderBase inherits DataProvider::AbstractTimesta
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof KlaviyoRestClient::KlaviyoRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"KlaviyoRestClient::KlaviyoRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"KlaviyoRestClient::KlaviyoRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         KlaviyoRestClient::KlaviyoRestClientIo r = cast<KlaviyoRestClient::KlaviyoRestClientIo>(connobj);
         *LoggerInterface l = logger;

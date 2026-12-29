@@ -1510,6 +1510,11 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         return "Provides an event-based file polling source";
     }
 
+    #! Opts in to in-place connection updates
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
     #! Update any connection used by the data provider
     /** Sets the directory to poll to the directory of the given @ref Qore::Dir "Dir" object, which is then the
         directory that the poller is confined to (see @ref filepoller_confinement)
@@ -1524,11 +1529,6 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw PERMISSION-DENIED the calling code is sandboxed (including through a policy barrier or system-policy
         capability): the handlers of the files found act with the access of the poller's creator
     */
-    #! Opts in to in-place connection updates
-    private *string getUpdateConnectionUnsupportedReasonImpl() {
-        return NOTHING;
-    }
-
     updateConnectionObjects(object conn, object connobj) {
         if (!(connobj instanceof Dir)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"Dir\" object; got "

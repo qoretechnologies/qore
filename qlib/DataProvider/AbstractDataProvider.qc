@@ -6584,7 +6584,7 @@ if (provider.supportsRequestObservation()) {
         return has_client ? UCUR_CLIENT : NOTHING;
     }
 
-    #! Returns the reason why @ref updateConnectionObjects() cannot replace this provider's client in place, or @ref nothing if supported
+    #! Returns the reason why @ref updateConnectionObjects() cannot replace the client in place, or @ref nothing
     /** Refusing is the default for event sources: returns @ref UCUR_CLIENT if @ref supportsObservable() is
         @ref True or the object is an @ref Observable, and @ref nothing otherwise.
 

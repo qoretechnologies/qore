@@ -332,8 +332,9 @@ public class BitbucketWatchDataProviderBase inherits DataProvider::AbstractTimes
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof BitbucketRestClient::BitbucketRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"BitbucketRestClient::BitbucketRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"BitbucketRestClient::BitbucketRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         BitbucketRestClient::BitbucketRestClientIo r = cast<BitbucketRestClient::BitbucketRestClientIo>(connobj);
         *LoggerInterface l = logger;

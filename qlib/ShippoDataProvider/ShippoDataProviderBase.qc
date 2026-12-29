@@ -432,8 +432,9 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof ShippoRestClient::ShippoRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"ShippoRestClient::ShippoRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ShippoRestClient::ShippoRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         ShippoRestClient::ShippoRestClientIo r = cast<ShippoRestClient::ShippoRestClientIo>(connobj);
         *LoggerInterface l = logger;

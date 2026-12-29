@@ -474,10 +474,12 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof SquarespaceRestClient::SquarespaceRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"SquarespaceRestClient::SquarespaceRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"SquarespaceRestClient::SquarespaceRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
-        SquarespaceRestClient::SquarespaceRestClientIo r = cast<SquarespaceRestClient::SquarespaceRestClientIo>(connobj);
+        SquarespaceRestClient::SquarespaceRestClientIo r =
+            cast<SquarespaceRestClient::SquarespaceRestClientIo>(connobj);
         *LoggerInterface l = logger;
         if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
             Logger::LoggerWrapper::setLoggerOf(r, l, self);

@@ -553,8 +553,9 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof RestClientIo::RestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"RestClientIo::RestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"RestClientIo::RestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         RestClientIo::RestClientIo r = cast<RestClientIo::RestClientIo>(connobj);
         *LoggerInterface l = logger;

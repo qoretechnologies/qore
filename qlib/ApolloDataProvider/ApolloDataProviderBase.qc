@@ -575,8 +575,9 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof ApolloRestClient::ApolloRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"ApolloRestClient::ApolloRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ApolloRestClient::ApolloRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         ApolloRestClient::ApolloRestClientIo r = cast<ApolloRestClient::ApolloRestClientIo>(connobj);
         *LoggerInterface l = logger;

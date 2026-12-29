@@ -503,8 +503,9 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof KitRestClient::KitRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"KitRestClient::KitRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"KitRestClient::KitRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         KitRestClient::KitRestClientIo r = cast<KitRestClient::KitRestClientIo>(connobj);
         *LoggerInterface l = logger;

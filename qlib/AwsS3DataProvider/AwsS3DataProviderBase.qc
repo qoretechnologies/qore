@@ -400,7 +400,8 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
                 }
                 if (raw_response) {
                     return AwsS3DataProviderBase::normalizeResponse(
-                        getActiveRestClient().restDoRequestWithOptions(method, path, body, hdr, {"raw_response": True}));
+                        getActiveRestClient().restDoRequestWithOptions(method, path, body, hdr,
+                            {"raw_response": True}));
                 }
                 # NOTE: "restDoRequestAssumingXml()", not "restDoRequest()".  S3 answers
                 # CreateMultipartUpload and CompleteMultipartUpload with XML and no Content-Type header at
@@ -651,8 +652,9 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof AwsRestClient::AwsRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"AwsRestClient::AwsRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"AwsRestClient::AwsRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         AwsRestClient::AwsRestClientIo r = cast<AwsRestClient::AwsRestClientIo>(connobj);
         *LoggerInterface l = logger;

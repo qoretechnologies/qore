@@ -370,7 +370,8 @@ string sub try_update_tok(object prov) {
             assertFalse(exists rcio.getDefaultHeaders().authorization);
 
             # Copy of renewed client keeps renewed key
-            RestClientIo::RestClientIo rcio_copy = cast<RestClientIo::RestClientIo>(rcio.copyWithUrl("http://127.0.0.1:1/v2"));
+            RestClientIo::RestClientIo rcio_copy =
+                cast<RestClientIo::RestClientIo>(rcio.copyWithUrl("http://127.0.0.1:1/v2"));
             assertEq("key-v2", rcio_copy.getDefaultHeaders(){"x-api-key"});
 
             # Both token_api_key_header AND explicit custom Authorization header on RestClientIo
@@ -411,10 +412,12 @@ string sub try_update_tok(object prov) {
             assertEq(trello, rcio.getDefaultHeaders().Authorization, "RestClientIo ctor keeps custom Authorization");
             assertFalse(exists rcio.getDefaultHeaders().authorization);
             rcio.setToken("Bearer", "t2", "r2", now_us() + 1h);
-            assertEq(trello, rcio.getDefaultHeaders().Authorization, "RestClientIo setToken keeps custom Authorization");
+            assertEq(trello, rcio.getDefaultHeaders().Authorization,
+                "RestClientIo setToken keeps custom Authorization");
             assertEq("t2", rcio.getToken());
             assertTrue(rcio.updateToken("Bearer", "t3", "r3", now_us() + 2h));
-            assertEq(trello, rcio.getDefaultHeaders().Authorization, "RestClientIo updateToken keeps custom Authorization");
+            assertEq(trello, rcio.getDefaultHeaders().Authorization,
+                "RestClientIo updateToken keeps custom Authorization");
             assertEq("t3", rcio.getToken());
             # Copy of renewed Trello-style client keeps both custom Authorization and renewed token
             RestClientIo::RestClientIo trello_copy =

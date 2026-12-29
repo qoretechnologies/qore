@@ -487,18 +487,20 @@ public class SharePointDriveWatchDataProviderBase inherits SharePointWatchDataPr
         }
     }
 
-    #! Looks up the watched folder and stores its ID
-    /** @throw SHAREPOINT-FOLDER-ERROR the folder does not exist or is not a folder
-    */
+    #! Returns the Graph resource path for the watched drive
     private string getWatchAccountResourcePath() {
         return getDriveBasePath(NOTHING);
     }
 
+    #! Resets the in-memory delta link and cached folder parent map
     private resetWatchPositionImpl() {
         SharePointWatchDataProviderBase::resetWatchPositionImpl();
         folder_parents = {};
     }
 
+    #! Looks up the watched folder and stores its ID
+    /** @throw SHAREPOINT-FOLDER-ERROR the folder does not exist or is not a folder
+    */
     private resolveWatchedFolder() {
         hash<auto> item;
         try {

@@ -718,8 +718,9 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof SquareRestClient::SquareRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"SquareRestClient::SquareRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"SquareRestClient::SquareRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         SquareRestClient::SquareRestClientIo r = cast<SquareRestClient::SquareRestClientIo>(connobj);
         *LoggerInterface l = logger;

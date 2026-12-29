@@ -496,8 +496,9 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof CloseRestClient::CloseRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"CloseRestClient::CloseRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"CloseRestClient::CloseRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         CloseRestClient::CloseRestClientIo r = cast<CloseRestClient::CloseRestClientIo>(connobj);
         *LoggerInterface l = logger;

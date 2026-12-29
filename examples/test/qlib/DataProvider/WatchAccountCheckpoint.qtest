@@ -277,7 +277,8 @@ public class WatchAccountCheckpointTest inherits QUnit::Test {
         addTestCase("GoogleDrive 410 and 400 pageToken vs 401/429/500", \testGoogleDriveRefusedPosition());
         addTestCase("OneDrive and SharePoint 410/resyncRequired vs 401/429/500", \testGraphRefusedPosition());
         addTestCase("SmartSheet 410/1262 vs 401/429/500", \testSmartSheetRefusedPosition());
-        addTestCase("BaseLinker token digest secrecy and refused last_log_id recovery", \testBaseLinkerAccountAndRefused());
+        addTestCase("BaseLinker token digest secrecy and refused last_log_id recovery",
+            \testBaseLinkerAccountAndRefused());
         addTestCase("IMAP host+username+mailbox identity excludes password/token", \testImapAccountIdentity());
         set_return_value(main());
     }
@@ -1090,14 +1091,17 @@ string sub try_set(object w) {
         assertEq(500, cp.last_log_id);
         assertEq(expected_digest, cp.account_digest);
 
+        # Stop polling before snapshotting logs so the background thread cannot race with cap.messages()
+        w.stopEvents();
+
         # Verify raw BaseLinker token NEVER appears in checkpoint or logs, and digest NEVER appears in logs!
         assertEq(-1, make_json(cp).find(secret_key), "raw BaseLinker token must never be stored in checkpoint");
         list<string> bl_msgs = cap.messages();
         assertTrue(bl_msgs.size() > 0, "BaseLinker restart must log at least one message");
-        foreach string msg in (bl_msgs) {
-            assertEq(-1, msg.find(secret_key), "raw BaseLinker token must never be logged");
-            assertEq(-1, msg.find(expected_digest), "BaseLinker token digest must never be logged");
-        }
+        assertEq((), (select bl_msgs, $1.find(secret_key) >= 0),
+            "raw BaseLinker token must never be logged");
+        assertEq((), (select bl_msgs, $1.find(expected_digest) >= 0),
+            "BaseLinker token digest must never be logged");
     }
 
     testImapAccountIdentity() {

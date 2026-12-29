@@ -364,8 +364,9 @@ public class IntercomWatchDataProviderBase inherits DataProvider::AbstractTimest
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof IntercomRestClient::IntercomRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"IntercomRestClient::IntercomRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"IntercomRestClient::IntercomRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         IntercomRestClient::IntercomRestClientIo r = cast<IntercomRestClient::IntercomRestClientIo>(connobj);
         *LoggerInterface l = logger;

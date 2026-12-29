@@ -425,8 +425,9 @@ public class WaveDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof WaveRestClient::WaveRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"WaveRestClient::WaveRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"WaveRestClient::WaveRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         WaveRestClient::WaveRestClientIo r = cast<WaveRestClient::WaveRestClientIo>(connobj);
         *LoggerInterface l = logger;

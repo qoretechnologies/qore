@@ -982,10 +982,12 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof ZohoInventoryRestClient::ZohoInventoryRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"ZohoInventoryRestClient::ZohoInventoryRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ZohoInventoryRestClient::ZohoInventoryRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
-        ZohoInventoryRestClient::ZohoInventoryRestClientIo r = cast<ZohoInventoryRestClient::ZohoInventoryRestClientIo>(connobj);
+        ZohoInventoryRestClient::ZohoInventoryRestClientIo r =
+            cast<ZohoInventoryRestClient::ZohoInventoryRestClientIo>(connobj);
         *LoggerInterface l = logger;
         if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
             Logger::LoggerWrapper::setLoggerOf(r, l, self);

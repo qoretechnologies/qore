@@ -336,8 +336,9 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
             try {
                 string field = getTimestampField();
                 # the newest row, which is the one most likely to be populated
-                hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(CdsRestDataProviderBase::encodeRequestPath(
-                    sprintf("%s?$orderby=%s desc&$top=1", getEntitySetName(), field)));
+                hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(
+                    CdsRestDataProviderBase::encodeRequestPath(
+                        sprintf("%s?$orderby=%s desc&$top=1", getEntitySetName(), field)));
                 *list<auto> rows = resp.body.value;
                 if (rows && rows[0].typeCode() == NT_HASH) {
                     return rows[0];
@@ -390,7 +391,8 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
 
     #! Returns the entity's description from the service document, if it can be read
     private *hash<auto> getEntityMetadata() {
-        auto schema = getActiveRestClient().restGet("$metadata?annotations=true").body."edmx:Edmx"."edmx:DataServices".Schema;
+        auto schema = getActiveRestClient().restGet("$metadata?annotations=true")
+            .body."edmx:Edmx"."edmx:DataServices".Schema;
         string logical = getEntityLogicalName();
         foreach auto et in (schema.EntityType) {
             if (et."^attributes^".Name == logical) {
@@ -450,8 +452,9 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof CdsRestClient::CdsRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"CdsRestClient::CdsRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"CdsRestClient::CdsRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         CdsRestClient::CdsRestClientIo r = cast<CdsRestClient::CdsRestClientIo>(connobj);
         *LoggerInterface l = logger;

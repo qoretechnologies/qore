@@ -286,8 +286,9 @@ public class ConfluenceWatchDataProviderBase inherits DataProvider::AbstractTime
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof ConfluenceRestClient::ConfluenceRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"ConfluenceRestClient::ConfluenceRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ConfluenceRestClient::ConfluenceRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         ConfluenceRestClient::ConfluenceRestClientIo r = cast<ConfluenceRestClient::ConfluenceRestClientIo>(connobj);
         *LoggerInterface l = logger;

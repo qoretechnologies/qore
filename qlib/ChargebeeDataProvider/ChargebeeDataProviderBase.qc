@@ -440,8 +440,9 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof ChargebeeRestClient::ChargebeeRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"ChargebeeRestClient::ChargebeeRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"ChargebeeRestClient::ChargebeeRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         ChargebeeRestClient::ChargebeeRestClientIo r = cast<ChargebeeRestClient::ChargebeeRestClientIo>(connobj);
         *LoggerInterface l = logger;

@@ -28,7 +28,7 @@ QLIB = ROOT / "qlib"
 CLASSIFICATION_FILE = Path(__file__).resolve().parent / "event-source-connection-update.txt"
 
 VALID_GROUPS = ("swap", "webhook", "position", "client", "no-client")
-CLASS_RE = re.compile(r"public\s+class\s+(\w+)(?:\s+inherits\s+([^{]+))?\{")
+CLASS_RE = re.compile(r"public\s+class\s+(\w+)(?:\s+inherits\s+([^{]+))?\s*\{")
 UCUR_RE = re.compile(
     r"getUpdateConnectionUnsupportedReasonImpl\s*\(\s*\)\s*\{\s*"
     r"return\s+(NOTHING|UCUR_CLIENT|UCUR_POSITION|UCUR_WEBHOOK)\s*;",
@@ -175,9 +175,10 @@ def extract_methods(body: str):
     return abs_m, def_m
 
 
-def scan_qlib(qlib_dir: Path) -> dict:
-    """Scans a qlib directory and returns { 'Module::Class': effective_group } for concrete event sources."""
+def scan_qlib(qlib_dir: Path):
+    """Scans a qlib directory and returns ({ 'Module::Class': group }, scan_errors) for concrete event sources."""
     classes = {}
+    scan_errors = []
     for path in sorted(qlib_dir.rglob("*")):
         if path.suffix not in (".qc", ".qm") or not path.is_file():
             continue
@@ -193,6 +194,15 @@ def scan_qlib(qlib_dir: Path) -> dict:
             supp_obs = bool(re.search(r'"supports_observable"\s*:\s*True', body_nc))
             um = UCUR_RE.search(body_nc)
             own_ucur = um.group(1) if um else None
+            if (
+                name != "AbstractDataProvider"
+                and "getUpdateConnectionUnsupportedReasonImpl" in def_m
+                and own_ucur is None
+            ):
+                scan_errors.append(
+                    f"{mod}::{name} defines getUpdateConnectionUnsupportedReasonImpl() whose body does not "
+                    f"match a static return of NOTHING or UCUR_*"
+                )
             has_update_impl = bool(re.search(r"\bupdateConnectionObjects(?:Impl)?\s*\(", body_nc))
             classes[name] = {
                 "mod": mod,
@@ -261,7 +271,7 @@ def scan_qlib(qlib_dir: Path) -> dict:
         else:
             grp = "client"
         discovered[f"{classes[cls_name]['mod']}::{cls_name}"] = grp
-    return discovered
+    return discovered, scan_errors
 
 
 def load_classification(path: Path):
@@ -288,7 +298,8 @@ def load_classification(path: Path):
 def check_classification(qlib_dir: Path, class_file: Path):
     """Returns a list of error strings comparing scanned qlib event sources against class_file."""
     expected, errors = load_classification(class_file)
-    actual = scan_qlib(qlib_dir)
+    actual, scan_errors = scan_qlib(qlib_dir)
+    errors.extend(scan_errors)
 
     for key in sorted(set(actual) - set(expected)):
         errors.append(
@@ -388,6 +399,35 @@ class EventSourceConnectionUpdateTest(unittest.TestCase):
             cfile = Path(td) / "classification.txt"
             cfile.write_text("position MyMod::DollarHashWatch\n", encoding="utf-8")
             self.assertEqual([], check_classification(qdir, cfile))
+
+    def test_planted_fault_unrecognized_ucur_body_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            qdir = Path(td) / "qlib"
+            (qdir / "DataProvider").mkdir(parents=True)
+            (qdir / "DataProvider" / "AbstractDataProvider.qc").write_text(
+                "public class AbstractDataProvider { abstract string getName(); }\n"
+                "public class Observable {}\n",
+                encoding="utf-8",
+            )
+            (qdir / "MyMod").mkdir()
+            (qdir / "MyMod" / "DynamicUcur.qc").write_text(
+                "public class BaseWatch inherits AbstractDataProvider, Observable {\n"
+                "    private *string getUpdateConnectionUnsupportedReasonImpl() { return UCUR_POSITION; }\n"
+                "}\n"
+                "public class DynamicWatch inherits BaseWatch {\n"
+                "    string getName() { return \"dyn\"; }\n"
+                "    private *string getUpdateConnectionUnsupportedReasonImpl() {\n"
+                "        return \"position\";\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cfile = Path(td) / "classification.txt"
+            cfile.write_text("position MyMod::DynamicWatch\n", encoding="utf-8")
+            errors = check_classification(qdir, cfile)
+            self.assertEqual(1, len(errors), errors)
+            self.assertIn("MyMod::DynamicWatch", errors[0])
+            self.assertIn("getUpdateConnectionUnsupportedReasonImpl()", errors[0])
 
 
 if __name__ == "__main__":

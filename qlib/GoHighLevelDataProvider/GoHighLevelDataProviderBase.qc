@@ -609,10 +609,12 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof GoHighLevelRestClient::GoHighLevelRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"GoHighLevelRestClient::GoHighLevelRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"GoHighLevelRestClient::GoHighLevelRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
-        GoHighLevelRestClient::GoHighLevelRestClientIo r = cast<GoHighLevelRestClient::GoHighLevelRestClientIo>(connobj);
+        GoHighLevelRestClient::GoHighLevelRestClientIo r =
+            cast<GoHighLevelRestClient::GoHighLevelRestClientIo>(connobj);
         *LoggerInterface l = logger;
         if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
             Logger::LoggerWrapper::setLoggerOf(r, l, self);

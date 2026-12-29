@@ -191,8 +191,8 @@ public class XeroWatchDataProviderBase inherits DataProvider::AbstractTimestampW
             if (where_cond.val()) {
                 args += "where=" + encode_url(where_cond, True);
             }
-            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(prefix + path + "?" + join("&", args),
-                hdr);
+            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(
+                prefix + path + "?" + join("&", args), hdr);
             auto records = resp.body{envelope};
             if (records.typeCode() != NT_LIST || !records) {
                 break;
@@ -305,8 +305,9 @@ public class XeroWatchDataProviderBase inherits DataProvider::AbstractTimestampW
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof XeroRestClient::XeroRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"XeroRestClient::XeroRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"XeroRestClient::XeroRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         XeroRestClient::XeroRestClientIo r = cast<XeroRestClient::XeroRestClientIo>(connobj);
         *LoggerInterface l = logger;
@@ -892,8 +893,8 @@ public class XeroNewEmployeeDataProvider inherits XeroWatchDataProviderBase {
             if (isStopping()) {
                 break;
             }
-            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(sprintf("%s/Employees?page=%d", prefix,
-                page), hdr);
+            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(
+                sprintf("%s/Employees?page=%d", prefix, page), hdr);
             list<auto> records = XeroEmployeesDataProvider::getEmployeeList(resp.body);
             if (!records) {
                 break;

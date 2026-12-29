@@ -220,13 +220,45 @@ class FastGmailWatch inherits GmailDataProvider::GmailMessageWatchDataProvider {
     }
 }
 
+class RacyRestClientIo inherits RestClientIo::RestClientIo {
+    private {
+        list<code> on_get_oauth2 = ();
+    }
+    constructor(hash<auto> opts) : RestClientIo(opts) {}
+    enqueueOnGetOAuth2(code cb) {
+        push on_get_oauth2, cb;
+    }
+    hash<auto> getOAuth2Options() {
+        hash<auto> ro = RestClientIo::getOAuth2Options();
+        if (on_get_oauth2) {
+            code cb = shift on_get_oauth2;
+            cb();
+        }
+        return ro;
+    }
+}
+
 class TestSendCloudDerivedProvider inherits SendCloudDataProvider::SendCloudDataProviderBase {
+    private {
+        list<code> on_after_create = ();
+    }
     constructor(RestClientIo::RestClientIo r, hash<auto> creds) : SendCloudDataProviderBase(r) {
         sc_creds = creds;
     }
     string getName() { return "sc-derived-test"; }
+    enqueueOnAfterCreate(code cb) {
+        push on_after_create, cb;
+    }
     RestClientIo::RestClientIo makeDerived(string url) {
         return getBaseUrlClient(url);
+    }
+    private RestClientIo::RestClientIo createBaseUrlClient(hash<auto> copts) {
+        RestClientIo::RestClientIo c = SendCloudDataProviderBase::createBaseUrlClient(copts);
+        if (on_after_create) {
+            code cb = shift on_after_create;
+            cb();
+        }
+        return c;
     }
     private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
         return <DataProvider::DataProviderInfo>{"name": "sc-derived-test", "type": "TestSendCloudDerivedProvider"};
@@ -305,12 +337,14 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
 
             # Two swaps in a row while look 1 is in flight on c1!
             {
-                TrackedApolloRestClientIo c2({"url": s.url, "headers": {"Authorization": "Bearer login-2"}, "apikey": "k2"},
+                TrackedApolloRestClientIo c2(
+                    {"url": s.url, "headers": {"Authorization": "Bearer login-2"}, "apikey": "k2"},
                     "c2", c2_dead);
                 prov.updateConnectionObjects(c2, c2);
             }
             {
-                TrackedApolloRestClientIo c3({"url": s.url, "headers": {"Authorization": "Bearer login-3"}, "apikey": "k3"},
+                TrackedApolloRestClientIo c3(
+                    {"url": s.url, "headers": {"Authorization": "Bearer login-3"}, "apikey": "k3"},
                     "c3", c3_dead);
                 prov.updateConnectionObjects(c3, c3);
             }
@@ -355,9 +389,12 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         hash<auto> s = startServer(handler);
         on_exit s.srv.stop();
 
-        ApolloRestClient::ApolloRestClientIo c1({"url": s.url, "apikey": "k1", "headers": {"Authorization": "Bearer pre-1"}});
-        ApolloRestClient::ApolloRestClientIo c2({"url": s.url, "apikey": "k2", "headers": {"Authorization": "Bearer pre-2"}});
-        ApolloRestClient::ApolloRestClientIo c3({"url": s.url, "apikey": "k3", "headers": {"Authorization": "Bearer pre-3"}});
+        ApolloRestClient::ApolloRestClientIo c1(
+            {"url": s.url, "apikey": "k1", "headers": {"Authorization": "Bearer pre-1"}});
+        ApolloRestClient::ApolloRestClientIo c2(
+            {"url": s.url, "apikey": "k2", "headers": {"Authorization": "Bearer pre-2"}});
+        ApolloRestClient::ApolloRestClientIo c3(
+            {"url": s.url, "apikey": "k3", "headers": {"Authorization": "Bearer pre-3"}});
 
         ApolloWatchContactsCreatedDataProvider prov(c1, {"poll_interval": 1, "start_date": now_us() - 1h});
 
@@ -608,8 +645,10 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         assertTrue(imp.getImapClient() === im1);
 
         # 3. "client" refusals (mixed-module non-swappers + Cin7 + Tableau non-registering webhook + SendCloud + SSE)
-        BigCommerceRestClient::BigCommerceRestClientIo bc1({"url": "http://127.0.0.1:1", "access_token": "bc1", "store_hash": "sh1"});
-        BigCommerceRestClient::BigCommerceRestClientIo bc2({"url": "http://127.0.0.1:1", "access_token": "bc2", "store_hash": "sh2"});
+        BigCommerceRestClient::BigCommerceRestClientIo bc1(
+            {"url": "http://127.0.0.1:1", "access_token": "bc1", "store_hash": "sh1"});
+        BigCommerceRestClient::BigCommerceRestClientIo bc2(
+            {"url": "http://127.0.0.1:1", "access_token": "bc2", "store_hash": "sh2"});
         BigCommerceWatchUpdatedOrderStatusDataProvider bcp(bc1);
         assertRefuses(bcp, bc2, UCUR_CLIENT, "BigCommerce order status client");
         assertTrue(bcp.getRestClient() === bc1);
@@ -629,8 +668,10 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         sqc.updateConnectionObjects(sq2, sq2);
         assertTrue(sqc.getRestClient() === sq2);
 
-        TableauRestClient::TableauRestClientIo tb1({"url": "http://127.0.0.1:1", "token_name": "tn", "token_secret": "ts", "site_name": ""});
-        TableauRestClient::TableauRestClientIo tb2({"url": "http://127.0.0.1:1", "token_name": "tn2", "token_secret": "ts2", "site_name": ""});
+        TableauRestClient::TableauRestClientIo tb1(
+            {"url": "http://127.0.0.1:1", "token_name": "tn", "token_secret": "ts", "site_name": ""});
+        TableauRestClient::TableauRestClientIo tb2(
+            {"url": "http://127.0.0.1:1", "token_name": "tn2", "token_secret": "ts2", "site_name": ""});
         TableauWatchDatasourceCreatedDataProvider tbw(tb1);
         assertRefuses(tbw, tb2, UCUR_CLIENT, "Tableau non-registering webhook -> client");
         # While sibling TableauWatchDatasourcesDataProvider (poll) SWAPS!
@@ -643,12 +684,15 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         Cin7CoreNewSaleInvoiceWatchDataProvider c7p(c71);
         assertRefuses(c7p, c72, UCUR_CLIENT, "Cin7Core client");
 
-        SendCloudRestClient::SendCloudRestClientIo sc1({"url": "http://127.0.0.1:1", "public_key": "pk1", "secret_key": "sk1"});
-        SendCloudRestClient::SendCloudRestClientIo sc2({"url": "http://127.0.0.1:1", "public_key": "pk2", "secret_key": "sk2"});
+        SendCloudRestClient::SendCloudRestClientIo sc1(
+            {"url": "http://127.0.0.1:1", "public_key": "pk1", "secret_key": "sk1"});
+        SendCloudRestClient::SendCloudRestClientIo sc2(
+            {"url": "http://127.0.0.1:1", "public_key": "pk2", "secret_key": "sk2"});
         SendCloudWatchReturnUpdatedDataProvider scr(sc1);
         assertRefuses(scr, sc2, UCUR_CLIENT, "SendCloud return updated client");
 
-        # Family 2 mixed module (CdsRest): CdsEntityWatchDataProvider SWAPS, CdsCustomEntityWatchDataProvider REFUSES "client"
+        # Family 2 mixed module (CdsRest): CdsEntityWatchDataProvider SWAPS,
+        # CdsCustomEntityWatchDataProvider REFUSES "client"
         CdsRestClient::CdsRestClientIo cds1({"url": "http://127.0.0.1:1", "token": "cds1",
             "oauth2_client_id": "cid1", "oauth2_client_secret": "csec1", "tenant": "t1"});
         CdsRestClient::CdsRestClientIo cds2({"url": "http://127.0.0.1:1", "token": "cds2",
@@ -807,6 +851,40 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         # A newly derived client created AFTER renewal also inherits the renewed token
         RestClientIo::RestClientIo sc_sp = scp.makeDerived("http://127.0.0.1:1/servicepoints");
         assertEq("sc-1", sc_sp.getToken(), "newly derived SendCloud base_url_client must inherit renewed token");
+
+        # Deterministic race row 1: updateConnectionToken() fires between reading rest's token and storing the
+        # derived client (plus a second renewal during catch-up)
+        RacyRestClientIo sc_racy({"url": "http://127.0.0.1:1", "token": "sc-r0"});
+        TestSendCloudDerivedProvider scp_racy(sc_racy, {
+            "public_key": "pk",
+            "secret_key": "sk",
+            "oauth2": True,
+            "oauth2_token_url": "http://127.0.0.1:1/token",
+        });
+        sc_racy.enqueueOnGetOAuth2(sub () {
+            scp_racy.updateConnectionToken(<ConnectionTokenInfo>{"token": "sc-r1", "token_expiry": t1});
+        });
+        sc_racy.enqueueOnGetOAuth2(sub () {
+            scp_racy.updateConnectionToken(<ConnectionTokenInfo>{"token": "sc-r2", "token_expiry": t2});
+        });
+        RestClientIo::RestClientIo sc_raced = scp_racy.makeDerived("http://127.0.0.1:1/api/v3");
+        assertEq("sc-r2", sc_racy.getToken(), "root SendCloud client must have latest renewed token");
+        assertEq("sc-r2", sc_raced.getToken(),
+            "derived SendCloud client built across token renewal must receive latest token");
+        assertEq("sc-r2", scp_racy.makeDerived("http://127.0.0.1:1/api/v3").getToken(),
+            "cached derived SendCloud client must hold latest token");
+
+        # Deterministic race row 2: updateConnectionToken() fires strictly between building c and storing c
+        scp_racy.enqueueOnAfterCreate(sub () {
+            scp_racy.updateConnectionToken(<ConnectionTokenInfo>{"token": "sc-r3", "token_expiry": t3});
+        });
+        RestClientIo::RestClientIo sc_raced2 = scp_racy.makeDerived("http://127.0.0.1:1/servicepoints");
+        assertEq("sc-r3", sc_racy.getToken(), "root SendCloud client must advance to sc-r3");
+        assertEq("sc-r3", sc_raced.getToken(), "already-cached derived client must advance to sc-r3");
+        assertEq("sc-r3", sc_raced2.getToken(),
+            "derived SendCloud client with renewal between build and store must hold sc-r3");
+        assertEq("sc-r3", scp_racy.makeDerived("http://127.0.0.1:1/servicepoints").getToken(),
+            "cached derived SendCloud client stored after build/store renewal must hold sc-r3");
 
         # 6. RestClient::setToken() replaces Authorization / token_api_key_header atomically (no header-less window)
         #    and serializes with concurrent addDefaultHeaders() so no default header update is lost
@@ -1037,10 +1115,12 @@ object sub make_prov(string kind) {
                 new ApolloRestClient::ApolloRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k1"}));
         case "chargebee":
             return new ChargebeeWatchCustomersEventDataProvider(
-                new ChargebeeRestClient::ChargebeeRestClientIo({"url": "http://127.0.0.1:1", "api_key": "k1", "site": "s1"}));
+                new ChargebeeRestClient::ChargebeeRestClientIo(
+                    {"url": "http://127.0.0.1:1", "api_key": "k1", "site": "s1"}));
         case "dropbox":
             return new DropboxWatchNewFileDataProvider(
-                new DropboxRestClient::DropboxRestClientIo({"url": "http://127.0.0.1:1", "token": "t1"}), {"path": "/a"});
+                new DropboxRestClient::DropboxRestClientIo(
+                    {"url": "http://127.0.0.1:1", "token": "t1"}), {"path": "/a"});
         default:
             return new StripeChargeSucceededEventDataProvider(
                 new StripeRestClient::StripeRestClientIo({"url": "http://127.0.0.1:1", "token": "sk_1"}));
@@ -1052,7 +1132,8 @@ object sub make_client(string kind) {
         case "apollo":
             return new ApolloRestClient::ApolloRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k2"});
         case "chargebee":
-            return new ChargebeeRestClient::ChargebeeRestClientIo({"url": "http://127.0.0.1:1", "api_key": "k2", "site": "s2"});
+            return new ChargebeeRestClient::ChargebeeRestClientIo(
+                {"url": "http://127.0.0.1:1", "api_key": "k2", "site": "s2"});
         case "dropbox":
             return new DropboxRestClient::DropboxRestClientIo({"url": "http://127.0.0.1:1", "token": "t2"});
         default:

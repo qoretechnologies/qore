@@ -318,8 +318,9 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
     #! Replaces @ref rest in place under @ref rest_lock
     private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof GitLabRestClient::GitLabRestClientIo)) {
-            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"GitLabRestClient::GitLabRestClientIo\" object; got "
-                "%y instead", self.className(), connobj.className());
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
+                "\"GitLabRestClient::GitLabRestClientIo\" object; got %y instead",
+                self.className(), connobj.className());
         }
         GitLabRestClient::GitLabRestClientIo r = cast<GitLabRestClient::GitLabRestClientIo>(connobj);
         *LoggerInterface l = logger;
