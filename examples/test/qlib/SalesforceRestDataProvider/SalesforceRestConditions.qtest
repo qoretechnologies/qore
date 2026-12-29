@@ -92,8 +92,13 @@ class ApiHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! Makes iterators without the checks of searchRecords()
+#! Makes iterators without the checks of searchRecords() and counts the checks of conditions
 class ContactProvider inherits SalesforceRestObjectDataProvider {
+    private {
+        #! how often the record type was asked for, as each check of a condition does
+        int record_types = 0;
+    }
+
     constructor(SalesforceRestClientIo rest) : SalesforceRestObjectDataProvider(rest, "Contact", {
         "queryable": True, "createable": True, "updateable": True, "deletable": True, "mergeable": True,
     }) {
@@ -101,6 +106,18 @@ class ContactProvider inherits SalesforceRestObjectDataProvider {
 
     makeIterator(*hash<auto> where_cond, *hash<auto> search_options, *string object) {
         new SalesforceRestRecordIterator(getApiRest(), object ?? name, record_info, where_cond, search_options);
+    }
+
+    #! Checks the condition of an update and returns how often a condition was checked from its start
+    int checkCondition(hash<auto> where_cond) {
+        record_types = 0;
+        checkMutationCondition(where_cond);
+        return record_types;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        ++record_types;
+        return SalesforceRestObjectDataProvider::getRecordTypeImpl(search_options);
     }
 }
 
@@ -132,6 +149,7 @@ class SalesforceRestConditionsTest inherits QUnit::Test {
         addTestCase("update and delete without a complete condition", \refusedChangeTest());
         addTestCase("all records are checked before the first change", \checkedChangeTest());
         addTestCase("no record is changed with an empty or blank text as a value", \emptyTextTest());
+        addTestCase("a condition is checked once", \checkedOnceTest());
         addTestCase("a search gives the records of all pages", \pagedSearchTest());
         addTestCase("an update or a delete changes the records of all pages", \pagedChangeTest());
         addTestCase("upsert and create", \upsertTest());
@@ -657,6 +675,37 @@ class SalesforceRestConditionsTest inherits QUnit::Test {
         # spaces around a text are part of the value
         assertEq(("GET query?q=" + encode_url("select Id from Contact where Name = ' x '", True),
             "DELETE sobjects/Contact/003A"), getRequests(sub () { contact.deleteRecords({"Name": " x "}); }));
+    }
+
+    #! The number of checks is compared at a few levels, no time
+    checkedOnceTest() {
+        foreach int levels in (1, 2, 5, 10) {
+            hash<auto> cond = {"Count": 1};
+            hash<auto> op = soql_op_eq(1);
+            hash<auto> empty = {"Count": soql_op_eq("")};
+            for (int i = 0; i < levels; ++i) {
+                cond = {"Name": soql_op_not({"op": SOQL_OP_OR, "arg": (cond, {"Rate": 2})})};
+                op = soql_op_not(op);
+                empty = {"Name": soql_op_not({"op": SOQL_OP_OR, "arg": ({"Rate": 2}, empty)})};
+            }
+            assertEq(1, contact.checkCondition(cond), sprintf("\"or\" and \"not\", %d levels", levels));
+            assertEq(1, contact.checkCondition({"Count": op}), sprintf("\"not\", %d levels", levels));
+            assertThrows("FIELD-VALUE-ERROR", "missing value for field \"?Count\"?", \contact.checkCondition(), empty,
+                sprintf("a value without text, %d levels", levels));
+        }
+        # a value directly in "not", also in a condition of "or"
+        foreach hash<auto> cond in ({"Count": {"op": SOQL_OP_NOT, "arg": ""}},
+            {"Count": soql_op_not({"op": SOQL_OP_NOT, "arg": ""})},
+            {"Name": {"op": SOQL_OP_OR, "arg": ({"Rate": 1}, {"Count": {"op": SOQL_OP_NOT, "arg": ""}})}}) {
+            # refused as a missing value or as an argument that "not" does not take
+            string err = "no error";
+            try {
+                contact.checkCondition(cond);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertRegex("^(FIELD-VALUE|WHERE)-ERROR$", err);
+        }
     }
 
     #! Sets three pages with five records; the second one has no records
