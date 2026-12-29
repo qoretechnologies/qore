@@ -655,7 +655,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         foreach hash<auto> kind in (kinds.pairIterator()) {
             hash<auto> columns = {"id": new buffer<int64>((1, 2, 3, 4)), "n": kind.value[0]};
             DataFrame df(columns);
-            ColumnarResult records(columns);
+            ColumnarResult records = ColumnarResult::fromColumnHash(columns);
             foreach list<auto> i in (conditions) {
                 hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(i[0]);
                 list<auto> expected = i[kind.value[1]];
@@ -673,7 +673,8 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         if (frame) {
             return dataframeIds(proc.processRecordsShape(new DataFrame(columns), DataProviderShape::DataFrameBlock));
         }
-        return columnarIds(proc.processRecordsShape(new ColumnarResult(columns), DataProviderShape::BufferColumns));
+        return columnarIds(proc.processRecordsShape(ColumnarResult::fromColumnHash(columns),
+            DataProviderShape::BufferColumns));
     }
 
     #! What is true for the columns of one block is not taken for the next block
@@ -741,7 +742,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
                 \ColumnarExpressionFilter::filterDataFrame(), (new DataFrame({"id": ids}), deep));
             assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "at most 128 expressions",
                 \ColumnarExpressionFilter::filterBufferColumns(),
-                (new ColumnarResult({"id": new buffer<int64>(ids)}), deep));
+                (ColumnarResult::fromColumnHash({"id": new buffer<int64>(ids)}), deep));
         }
     }
 

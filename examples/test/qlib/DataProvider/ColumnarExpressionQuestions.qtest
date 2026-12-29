@@ -390,7 +390,7 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         foreach hash<auto> i in (blocks.pairIterator()) {
             hash<auto> columns = {"id": new buffer<int64>(all), "n": i.value[0]};
             hash<auto> blocks_by_kind = {
-                "columns": new ColumnarResult(columns),
+                "columns": ColumnarResult::fromColumnHash(columns),
                 "frame": new DataFrame::DataFrame(columns),
             };
             foreach int levels in ((0, 1, 16)) {
