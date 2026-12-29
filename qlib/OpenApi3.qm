@@ -500,6 +500,13 @@ or a date, and a \c date-time string property of an object alternative a date
     a restricted %Program, the value is checked and the handler gets the text of the field.  The names of the fields are
     compared without regard to case.
 
+    If the schema does not have a single type, as with a list of types or an \c anyOf of an integer and \c null, or if
+    this is so for the elements of an array or the properties of an object, the text cannot always be converted; nor can
+    it be for a parameter with \c content in a media type that this module cannot read.  If the case of the field's name
+    differs from the declared name, a value that the check then refuses is given to the handler as it was received, and
+    sent by a client as it was given
+    (<a href="https://github.com/qoretechnologies/qore/issues/10388">issue 10388</a>).
+
     A client can give a header parameter as a value of its type or as the text of the field; the text is checked and
     sent as it is.  A value for a list of several types is not converted.
 
@@ -560,8 +567,8 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
     - header parameters are found without regard to the case of their names, and a server converts their text to the
       declared type before the check: a required \c X-Limit was always taken as missing by a server, and a number,
       boolean, or array was refused.  A value that does not fit the schema is now refused, also if it was not checked
-      because of the case of the name; the parameters \c Accept, \c Content-Type and \c Authorization are ignored (see
-      @ref openapi3_header_parameters)
+      because of the case of the name, unless its text cannot be converted; the parameters \c Accept, \c Content-Type
+      and \c Authorization are ignored (see @ref openapi3_header_parameters)
 
     @section openapi3_1_18 OpenApi3 v1.18
     - a \c not is applied to all values, not only to objects, and is evaluated by the text of its schema; a value for
@@ -6591,6 +6598,25 @@ public class ParameterObject inherits ParameterBase {
             return;
         }
 
+        if (inLoc == "header" && name != self.name && !convertsText()) {
+            # the text of the field cannot be converted to every type of the schema, so a value that the check refuses
+            # is given as it is; the check is the same as for a field with the declared name
+            if (content) {
+                return;
+            }
+            auto checked = value;
+            try {
+                check(serialize, request, path, method, self.name, \checked);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SCHEMA-VALIDATION-ERROR") {
+                    rethrow;
+                }
+                return;
+            }
+            value = checked;
+            return;
+        }
+
         on_error rethrow $1.err, sprintf("%s (while checking %s parameter)", $1.desc, self.name);
 
         # issue #2388 ensure that query parameters are converted to their target type first
@@ -6631,6 +6657,41 @@ public class ParameterObject inherits ParameterBase {
         if (content && serialize && (inLoc == "header" || inLoc == "cookie")) {
             value = serializeContent(value);
         }
+    }
+
+    #! Returns @ref True if the text of a header field can be converted to the type that the schema declares
+    /** This is so for a single type; the elements of an array and the properties of an object must have a single type
+        other than array and object.  For a parameter with \c content, this is so if the module can read its media type.
+    */
+    private bool convertsText() {
+        if (content) {
+            return exists MimeDataTypes{content}.deserialize;
+        }
+        if (severalTypes || severalItemTypes) {
+            return False;
+        }
+        switch (schema.type) {
+            case "string":
+            case "integer":
+            case "number":
+            case "boolean":
+                return True;
+            case "array":
+                return !schema.getPrefixItems() && (!schema.items || ParameterObject::isSingleValue(schema.items));
+            case "object": {
+                if (schema.additionalProperties instanceof SchemaObject
+                    && !ParameterObject::isSingleValue(schema.additionalProperties)) {
+                    return False;
+                }
+                return !(map True, schema.properties.iterator(), !ParameterObject::isSingleValue($1));
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a schema has a single type other than array and object
+    private static bool isSingleValue(object part) {
+        return part.type == "string" || part.type == "integer" || part.type == "number" || part.type == "boolean";
     }
 
     #! Returns the text of a received header field that came in several lines

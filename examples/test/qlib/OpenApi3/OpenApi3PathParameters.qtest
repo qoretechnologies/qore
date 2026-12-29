@@ -143,6 +143,27 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
 
         const IntArray = {"type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": 3};
         const StringArray = {"type": "array", "items": {"type": "string"}};
+        const IntOrNull = {"anyOf": ({"type": "integer"}, {"type": "null"})};
+
+        #! Header schemas without a single type, and a value that their check refuses
+        const NoSingleType = (
+            (IntOrNull, "5"),
+            (IntOrNull, ("5", "6")),
+            ({"type": ("integer", "string")}, "abc"),
+            ({"type": ("integer", "string")}, "5"),
+            ({"type": ("integer", "string")}, ("a", "b")),
+            ({"type": ("number", "string")}, "1.5"),
+            ({"type": ("boolean", "string")}, "true"),
+            ({"oneOf": ({"type": "number"}, {"type": "boolean"})}, "1.5"),
+            ({"anyOf": ({"type": "array", "items": {"type": "integer"}}, {"type": "null"})}, "3,4"),
+            ({"anyOf": ({"type": "array", "items": {"type": "integer"}}, {"type": "null"})}, ("3", "4")),
+            ({"anyOf": ({"type": "object", "properties": {"R": {"type": "integer"}}}, {"type": "null"})}, "R,1"),
+            ({"type": "array", "items": IntOrNull}, "3,4"),
+            ({"type": "object", "properties": {"R": IntOrNull}}, "R,1"),
+            ({"const": 1}, "1"),
+            ({"enum": (1, 2)}, "3"),
+        );
+
         const Rgb = {
             "type": "object",
             "required": ("R",),
@@ -242,6 +263,12 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         addTestCase("lists of several types", \severalTypesTest());
         addTestCase("header parameters", \headerTest());
         addTestCase("header fields in several lines", \headerLinesTest());
+        foreach list<auto> row in (NoSingleType) {
+            addTestCase(sprintf("header without a single type: %y %y", row[0], row[1]), \noSingleTypeHeaderTest(), row);
+        }
+        addTestCase("client header without a single type", \noSingleTypeClientTest());
+        addTestCase("header content that cannot be read", \contentHeaderTest());
+        addTestCase("header parameters checked in any case", \checkedHeaderTest());
         addTestCase("required header parameters", \requiredHeaderTest());
         addTestCase("ignored header parameters", \ignoredHeaderTest());
         addTestCase("unknown query parameters", \unknownQueryTest());
@@ -481,6 +508,98 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         assertEq(Refused, getError(sub () {
             schema.processRequest("GET", "/a", NOTHING, {"v": ("a", "b")});
         }), "client");
+    }
+
+    #! Without a single type, a received value that the check refuses is given as it is if the case of the name differs
+    noSingleTypeHeaderTest(hash<auto> declaration, auto value) {
+        OpenApi3Schema schema = getSchema("header", {"name": "X-V", "schema": declaration}, "3.1.0");
+        foreach bool fields in (True, False) {
+            hash<auto> hdr = fields ? {"headers": {"x-v": value}} : {"x-v": value};
+            assertNothing(getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), "case differs");
+            assertEq(value, fields ? hdr.headers."x-v" : hdr."x-v", "value");
+        }
+
+        # a field with the declared name is refused
+        OpenApi3Schema same = getSchema("header", {"name": "x-v", "schema": declaration}, "3.1.0");
+        hash<auto> hdr = {"headers": {"x-v": value}};
+        assertEq(Refused, getError(sub () { same.parseRequest("GET", "/a", NOTHING, \hdr); }), "declared name");
+    }
+
+    #! A client sends such a value if the case of the name differs
+    noSingleTypeClientTest() {
+        OpenApi3Schema schema = getSchema("header", {"name": "X-V", "schema": IntOrNull}, "3.1.0");
+        assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"x-v": "5"}); }), "case differs");
+        assertEq(Refused, getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"X-V": "5"}); }), "same name");
+        OpenApi3Schema single = getSchema("header", {"name": "X-V", "schema": {"type": "integer"}}, "3.1.0");
+        assertEq(Refused, getError(sub () { single.processRequest("GET", "/a", NOTHING, {"x-v": "a"}); }),
+            "single type");
+    }
+
+    #! A value in a media type that the module cannot read is given as it is if the case of the name differs
+    contentHeaderTest() {
+        # the media type, the received text, and the value for the handler or the error, for "X-V" and for "x-v"
+        list<auto> rows = (
+            ("text/plain", "abc", "abc", "DESERIALIZATION-ERROR"),
+            ("application/json", "{\"a\": 1}", {"a": 1}, {"a": 1}),
+            ("application/json", "{\"a\": ", "DESERIALIZATION-ERROR", "DESERIALIZATION-ERROR"),
+            ("application/json", "5", Refused, Refused),
+        );
+        foreach list<auto> row in (rows) {
+            foreach hash<auto> i in ({"X-V": row[2], "x-v": row[3]}.pairIterator()) {
+                string label = sprintf("%s %y %y", i.key, row[0], row[1]);
+                hash<auto> type = row[0] == "text/plain" ? {"type": "string"} : {"type": "object"};
+                OpenApi3Schema schema = getSchema("header", {"name": i.key, "content": {row[0]: {"schema": type}}});
+                *string expected = i.value === Refused || i.value === "DESERIALIZATION-ERROR" ? i.value : NOTHING;
+                hash<auto> hdr = {"headers": {"x-v": row[1]}};
+                assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), label);
+                if (!expected) {
+                    assertEq(i.value, hdr.headers."x-v", label);
+                }
+            }
+        }
+        OpenApi3Schema schema = getSchema("header", {
+            "name": "X-V", "content": {"text/plain": {"schema": {"type": "string"}}},
+        });
+        assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"x-v": "abc"}); }), "client");
+    }
+
+    #! Other header parameters are checked, whatever the case of the name
+    checkedHeaderTest() {
+        # the received text, the value for the handler or the error
+        list<auto> checked = (
+            ({"enum": (1, 2)}, "1", "1"),
+            ({"type": ("string", "integer")}, ("a", "b"), "a, b"),
+            ({"allOf": ({"type": "number"}, {"minimum": 1})}, "2.5", 2.5),
+            ({"allOf": ({"type": "number"}, {"minimum": 1})}, "x", Refused),
+            ({"type": "integer"}, "abc", Refused),
+            ({"type": ("integer", "null")}, "5", 5),
+            ({"type": ("integer", "null")}, "abc", Refused),
+            ({"type": "string", "enum": ("a", "b")}, "c", Refused),
+            (IntArray, "3,b", Refused),
+            (Rgb, "R,x", Refused),
+        );
+        foreach list<auto> row in (checked) {
+            string label = sprintf("%y %y", row[0], row[1]);
+            *string expected = row[2] === Refused ? Refused : NOTHING;
+            foreach string name in ("X-V", "x-v") {
+                OpenApi3Schema schema = getSchema("header", {"name": name, "schema": row[0]}, "3.1.0");
+                hash<auto> hdr = {"headers": {"x-v": row[1]}};
+                assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                    name + " " + label);
+                if (!expected) {
+                    assertEq(row[2], hdr.headers."x-v", name + " " + label);
+                }
+            }
+        }
+
+        # a required parameter is found, and is missing without the field
+        OpenApi3Schema schema = getSchema("header", {"name": "X-V", "required": True, "schema": IntOrNull}, "3.1.0");
+        foreach string name in ("x-v", "x-w") {
+            hash<auto> hdr = {"headers": {name: "5"}};
+            assertEq(name == "x-v" ? NOTHING : Refused, getError(sub () {
+                schema.parseRequest("GET", "/a", NOTHING, \hdr);
+            }), "required " + name);
+        }
     }
 
     #! A required header parameter is found by its name in any case, and is missing without the field
