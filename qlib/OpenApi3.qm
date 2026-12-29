@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.20
+%requires(reexport) RestSchemaValidator >= 2.22
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.68
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.17";
+    version = "1.18";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -377,6 +377,51 @@ excluded from the union and make it @ref RestSchemaValidator::AbstractSchemaObje
 alternative accepts a value as it is given, in its %Qore form: a \c unix-time integer alternative accepts an integer \
 or a date, and a \c date-time string property of an object alternative a date
 
+    @subsection openapi3_not Schemas with not
+
+    A \c not refuses a value that matches its schema.  If that cannot be decided, the value is refused with an error
+    that says so and names the keywords.  These keywords are evaluated:
+    - \c type, \c enum and \c const; \c nullable in OpenAPI 3.0
+    - \c minLength, \c maxLength and \c pattern for texts
+    - \c minimum, \c maximum, \c exclusiveMinimum, \c exclusiveMaximum and \c multipleOf for numbers
+    - \c items, \c minItems, \c maxItems and \c uniqueItems for lists; as of OpenAPI 3.1 also \c prefixItems,
+      \c contains, \c minContains, \c maxContains and \c unevaluatedItems
+    - \c properties, \c required, \c additionalProperties, \c minProperties, \c maxProperties and \c discriminator for
+      objects; as of OpenAPI 3.1 also \c patternProperties, \c propertyNames, \c dependentRequired, \c dependentSchemas
+      and \c unevaluatedProperties
+    - \c allOf, \c anyOf, \c oneOf and another \c not; as of OpenAPI 3.1 also \c if with \c then and \c else
+    - \c "$ref" to a schema in the \c components, the empty schema, and as of OpenAPI 3.1 \c true, which match every
+      value, so that <tt>not: {}</tt> excludes a property, and \c false, which matches none
+    - \c format: \c date, \c date-time, \c email, \c hostname, \c ipv4, \c ipv6, \c phone, \c uri and \c uuid for
+      texts, \c int32 and \c int64 for numbers; every value has any other format
+
+    Every value matches a keyword that the version of the document does not have, such as \c contains in OpenAPI 3.0;
+    the error of a \c not names those that are directly in its schema.  The result can be undecided because of a
+    \c "$dynamicRef", a \c "$ref" to another place or below an \c "$id", a schema that refers back to itself for the
+    same value, a \c pattern that cannot be used, a keyword with an invalid value, an \c "unevaluated..." keyword
+    beside a composition, a condition, a reference or \c contains, a missing property that is required only in the
+    other direction (\c readOnly, \c writeOnly), or a received date value without a format in the schema that matches
+    only as a day or only as a time.  If it depends on the text of a binary value, or of a sent date value without a
+    format, the value is accepted; for an object, the check of the schema of the \c not then decides whether it is
+    accepted or refused with that error.
+
+    In a \c not, a value is read exactly as the text of the schema says, also where the check of a value without \c not
+    is more generous or stricter: an integral number such as 5.0 is an \c integer as of OpenAPI 3.1, a property without
+    a value is \c null and not missing, a single value is a list only for the schema with the \c not, and a number is
+    not equal to its text in an \c enum.  A property without a value that is left out of a request or response is not
+    checked.  The value is the one that is received, before the check converts it, or the one that is sent: a date or a
+    binary value is judged as the text or integer that it is sent as.  A single value for a schema of the type \c array
+    is a list with one element there, as the check accepts it.
+
+    These limits apply:
+    - an alternative with a \c not that is not decided does not count if another alternative accepts the value
+    - a schema that refers back to itself more than once for a part of the value can reach the limit of the checks (see
+      @ref openapi3_check_limit)
+    - the data types that are made from a schema decide a \c not by rules of their own
+    - \c null is accepted by a schema that is nullable whatever its \c not says
+    - a document that was serialized by an older version of this module applies \c not only to objects after it is
+      restored; read the document again to have it applied
+
     @subsection openapi3_check_limit Limit of the Checks in Alternatives
 
     Each alternative of \c oneOf, \c anyOf and \c not checks the same parts of a value again, and an alternative that
@@ -473,6 +518,18 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_18 OpenApi3 v1.18
+    - a \c not is applied to all values, not only to objects, and is evaluated by the text of its schema; a value for
+      which it cannot be decided is refused with an error that names the reason (see @ref openapi3_not)
+    - the limits of numbers and \c multipleOf are compared with all digits of a float, so that 1234567890.4 is refused
+      with a \c maximum of 1234567890
+    - a date given as text is sent as a date, not as a time in the local time zone, and is checked against the
+      \c const, \c enum, \c pattern and length limits of the schema; a value that breaks them is refused instead of
+      being sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10257">issue 10257</a>)
+    - a value for the format \c byte is encoded only once if more than one schema of a composition has the format
+      (<a href="https://github.com/qoretechnologies/qore/issues/10255">issue 10255</a>)
 
     @section openapi3_1_17 OpenApi3 v1.17
     - added the \c sensitive_schemas option of schemas and the \c x-qore-sensitive extension, which declare that the
@@ -679,6 +736,9 @@ auto sub update_shared_cache(object obj, code update) {
 */
 thread_local list<object> CompositionStack;
 
+# if the thread makes the check of SchemaObject::checkUnknownNot(), in which a "not" is checked only for objects
+thread_local *bool unknown_not_check;
+
 /** @defgroup ParseOptionFlags Parse Option Flags
     Options that determine which common errors are acceptable when parsing OpenApi3 schemas
 */
@@ -855,6 +915,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
                 # a null value says that the value is nullable, as for the set (see get_value())
                 enumValueList = select oh."enum", exists $1;
             }
+            setEnumDates(oh.format, oh."enum");
         }
         if (keywords.multipleOf) {
             optional_field(obj_type, oh, "multipleOf", (NT_FLOAT: True, NT_INT: True), \multipleOf);
@@ -867,7 +928,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
             "maximum", "minimum", "exclusiveMax", "exclusiveMin",
             "exclusiveMaxValue", "exclusiveMinValue",
             "maxLength", "minLength", "pattern", "maxItems", "minItems",
-            "uniqueItems", "enumValues", "enumValueList", "multipleOf"), exists other.$1;
+            "uniqueItems", "enumValues", "enumValueList", "enumDates", "multipleOf"), exists other.$1;
 
         # the copy compiles its pattern into its own cache (qore#6947)
         checkPattern();
@@ -1479,6 +1540,24 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         #! the raw parsed definitions; used for resolving out-of-order references
         *hash<auto> source_definition_hash;
 
+        #! the sources of the schemas that a "not" refers to, by reference; not set in data that an older version
+        #! serialized
+        *hash<auto> not_schemas = {};
+
+        #! if a schema of the document has a "not"; not set in data that an older version serialized
+        *bool has_not;
+
+        #! if a schema of the document has the format "byte"; not set in data that an older version serialized
+        *bool has_byte = False;
+
+        #! the schema objects with a "not", while the document is read
+        transient list<SchemaObject> not_owners = ();
+
+        #! the sources of their "not"
+        transient list<hash<auto>> not_sources = ();
+
+        #! the sources of the schemas in other files, by reference, while the document is read
+        transient hash<auto> external_sources = {};
     }
 
     #! Builds the schema representation from the deserialized schema hash describing the root document object
@@ -1709,9 +1788,6 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
                     processDefinition(key, definition);
                 }
             }
-            # all definitions must be resolved now; delete the intermediate definition hash
-            delete source_definition_hash;
-
             hash<auto> obj;
             optional_field(obj_type, oh.components, "parameters", NT_HASH, \obj);
             foreach hash<auto> item in (obj.pairIterator()) {
@@ -1872,6 +1948,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         # the discriminator mappings are resolved now, while only this thread can read the document, so that the
         # validation of a value of a shared or published document finds them and writes nothing (qore#6947)
         resolveDiscriminatorMappings();
+        # the sources of the schemas are not needed any more
+        finishNotSchemas();
         load_complete = True;
 
         # the types of a parsed document refer to its schema objects but never to the document itself, so its schema
@@ -1879,6 +1957,74 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         # the document releases them when it is destroyed; see
         # RestSchemaValidator::AbstractRestSchemaValidator::holdTypeCacheOpaquely()
         enableOpaqueTypeCaches();
+    }
+
+    #! Collects the sources of the schemas that the \c "not" of a schema object refers to
+    /** The schema object gets the sources when the document is read, so that all schema objects share them; one that is
+        created later gets those of the document
+
+        @param so the schema object
+        @param source the source of its \c "not"
+    */
+    addNotSchemas(SchemaObject so, hash<auto> source) {
+        if (load_complete) {
+            so.setNotSchemas(not_schemas ?? {});
+        } else {
+            push not_owners, so;
+            push not_sources, source;
+        }
+    }
+
+    private:internal finishNotSchemas() {
+        has_not = not_owners ? True : False;
+        if (not_owners) {
+            hash<auto> schemas = {};
+            NotSchemaCheck::addSchemas(not_sources, \getSourceSchema(), \schemas);
+            not_schemas = schemas;
+            map $1.setNotSchemas(schemas), not_owners;
+            not_owners = ();
+            not_sources = ();
+        }
+        external_sources = {};
+        delete source_definition_hash;
+    }
+
+    #! Called while the document is read for a schema that has the format \c "byte"
+    setUsesByte() {
+        if (!load_complete) {
+            has_byte = True;
+        }
+    }
+
+    #! Returns @ref True if a schema of the document has the format \c "byte", or if it is not known
+    bool usesByte() {
+        return has_byte ?? True;
+    }
+
+    #! Returns @ref True if a schema of the document has a \c "not", or if it is not known
+    bool hasNot() {
+        return has_not ?? True;
+    }
+
+    #! Returns the source of a schema of the document while the document is read
+    /** @param ref the reference to the schema
+
+        @return the source of the schema, or no value if it is not one of the schemas of the document or a part of one
+    */
+    private:internal auto getSourceSchema(string ref) {
+        auto rv = source_definition_hash;
+        if (ref !~ /^#\/components\/schemas\/./) {
+            return external_sources{ref};
+        }
+        foreach string part in (ref.substr(21).split("/")) {
+            part = replace(replace(part, "~1", "/"), "~0", "~");
+            if (rv.typeCode() == NT_LIST && part =~ /^[0-9]+$/) {
+                rv = rv[part.toInt()];
+            } else {
+                rv = rv.typeCode() == NT_HASH ? rv{part} : NOTHING;
+            }
+        }
+        return rv;
     }
 
     #! Resolves the discriminator mappings of every schema object of the document that has one (qore#6947)
@@ -2091,8 +2237,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     SchemaObject resolveSchemaObject(string name, string refstr, hash<auto> oh) {
         # resolve external reference
         if (refstr !~ /^#\//) {
-            SchemaObject external = SchemaObject::newSchemaObject(name, getExternalReference(refstr), self, NOTHING,
-                NOTHING, refstr);
+            hash<auto> source = getExternalReference(refstr);
+            if (!load_complete) {
+                external_sources{refstr} = source;
+            }
+            SchemaObject external = SchemaObject::newSchemaObject(name, source, self, NOTHING, NOTHING, refstr);
             return oh."x-qore-sensitive"
                 ? external.copyForUse(self, NOTHING, oh."x-qore-sensitive")
                 : external;
@@ -7903,6 +8052,26 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! this object (see getDiscriminatorSchema(); qore#9182, qore#6947)
         transient bool mappings_restored = False;
 
+        #! The source of the \c "not" schema, which decides if a value matches it
+        *hash<auto> not_source;
+
+        #! The sources of the schemas that it refers to, shared by all schema objects of the document
+        *hash<auto> not_schemas;
+
+        #! If the keywords are those of JSON Schema, as of OpenAPI 3.1
+        bool json_schema = False;
+
+        #! If this schema or one that checks the same value or its elements has a \c "not"
+        /** Not known for a schema that refers back to itself, whose document has a \c "not", and in data that an
+            older version serialized; see usesNot()
+        */
+        *bool uses_not;
+
+        #! If this schema or one that checks the same value or its elements has the format \c "byte"
+        /** Not known in the same cases as @ref uses_not; see usesByte()
+        */
+        *bool uses_byte;
+
         #! What is needed to compose the schema when the outermost schema is read; not set later (qore#9810)
         transient *hash<auto> pending_composition;
 
@@ -8158,6 +8327,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             optional_field(obj_type, oh, "description", (NT_STRING: True, NT_NOTHING: True), \desc);
         }
 
+        uses_byte = format == "byte";
+        if (uses_byte) {
+            openapi3.setUsesByte();
+        }
+
         # Scalar declarations often consist entirely of fields already consumed by SchemaBase and the
         # parsing above. Other keywords, including explicit nulls, still go through their usual validation.
         if (type != "object" && type != "array" && !(oh - ("type", "format", "title", "description", "default",
@@ -8327,10 +8501,16 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        if (keywords."not") {
-            hash notObj = checked_field_value(obj_type, oh, "not", NT_HASH);
+        # as of OpenAPI 3.1, a schema can be a boolean: "false" matches no value, and "true" matches every value, as the
+        # empty schema does
+        if (keywords."not" && !(oh."not" === False && openapi3.is31OrLater())) {
+            hash<auto> notObj = oh."not" === True && openapi3.is31OrLater()
+                ? {} : checked_field_value(obj_type, oh, "not", NT_HASH);
             notSchema = SchemaObject::newSchemaObject(name + "Not", notObj, openapi3, NOTHING, True,
                 AbstractRestSchemaObject::childSchemaIdentity(location, "not"));
+            not_source = notObj;
+            json_schema = openapi3.is31OrLater();
+            openapi3.addNotSchemas(self, notObj);
         }
 
         if (keywords.xml) {
@@ -8350,6 +8530,16 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             } else {
                 throw "INVALID-FIELD-TYPE", sprintf("Schema Object %y: 'examples' field has invalid type %y; "
                     "expected list", name, oh.examples.type());
+            }
+        }
+
+        uses_not = exists notSchema;
+        foreach *SchemaObject part in (allOf + oneOf + anyOf + prefix_items + cast<*SchemaObject>(items)) {
+            if (part.uses_not) {
+                uses_not = True;
+            }
+            if (part.uses_byte) {
+                uses_byte = True;
             }
         }
 
@@ -8532,7 +8722,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         source.completeComposition();
         *XmlObject own_xml = xml;
         auto declared = vendorExtensions."x-qore-sensitive";
+        # the schema can have been copied before its "not" was read
+        bool new_not = !exists not_source;
         self += source.getState();
+        if (new_not) {
+            addNotSchemas();
+        }
         if (remove xml_override) {
             xml = own_xml;
         }
@@ -8553,6 +8748,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     copy(SchemaObject old) {
         if (!SandboxManager::isSharedObject(self) && SandboxManager::isSharedObject(old)) {
             remove alternativeDataType;
+        }
+        addNotSchemas();
+    }
+
+    #! Lets the document set the sources of the schemas that the \c "not" of a copy refers to
+    /** A schema object has them when the document is read, so only a copy that is made before does not have them
+    */
+    private:internal addNotSchemas() {
+        if (!exists not_source || exists not_schemas) {
+            return;
+        }
+        *OpenApi3Schema doc = tryGetDocument();
+        if (doc) {
+            doc.addNotSchemas(self, not_source);
         }
     }
 
@@ -9510,6 +9719,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         if (!enumValues && source.enumValues) {
             enumValues = source.enumValues;
+            enumDates = source.enumDates;
             foreach string key in (("x-enumNames", "x-enum-descriptions")) {
                 if (!vendorExtensions.hasKey(key) && source.vendorExtensions.hasKey(key)) {
                     vendorExtensions{key} = source.vendorExtensions{key};
@@ -9618,14 +9828,32 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         compositions; see @ref openapi3_check_limit
     */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
+        *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
         # the check of a single value has no other checks in it, if there is no composition
         if (!(Priv::check_access ?? Priv::get_check_access()).countCheck(value)
-            && (allOf || oneOf || anyOf || value.typeCode() == NT_HASH || value.typeCode() == NT_LIST)) {
+            && (allOf || oneOf || anyOf || notSchema || value.typeCode() == NT_HASH
+                || value.typeCode() == NT_LIST)) {
             value = getCheckedOutermostValue(serialize, request, path, method, name, value);
             return;
         }
 
-        if (has_const && !SchemaObject::equalJsonValue(value, const_value)) {
+        # each schema of a composition can convert the value, and all of them have to accept it before a "not" that is not
+        # decided is reported
+        *NotSchemaValue outermost;
+        if (!not_value && (allOf || oneOf || anyOf || notSchema)
+            && ((usesNot() && !unknown_not_check) || (serialize && usesByte()))) {
+            outermost = new NotSchemaValue(self, serialize, request, value);
+            not_value = outermost;
+        }
+        # nothing that a derived class did not take is left
+        on_exit if (not_value) {
+            NotSchemaValue::give(self);
+        }
+        on_success if (outermost) {
+            outermost.checkDecided(name);
+        }
+
+        if (has_const && !isConst(serialize, value)) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not match its const value",
                 method.upr(), path, name);
         }
@@ -9645,6 +9873,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 method.upr(), path, name);
         }
 
+        # the "not" schema of an object is checked in checkIntern(); an object for an array is an array with one element
+        bool is_object = value.typeCode() == NT_HASH && type != "array";
+        if (notSchema && !is_object && !unknown_not_check) {
+            checkNot(request, path, method, name, not_value ? not_value.getReceived(self)
+                : getNotValue(serialize, value, {"value": value, "request": request}));
+        }
+
         # Object compositions are checked with their merged property context in checkIntern().
         # Scalar and array alternatives must also enforce their own bounds and enum constraints.
         if ((allOf || oneOf || anyOf) && value.typeCode() != NT_HASH) {
@@ -9660,6 +9895,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     if (mode == ValueCheckAccess::Counted) {
                         budget.useAlternative(mode, start, value);
                     }
+                    NotSchemaValue::give(member, not_value);
                     member.check(serialize, request, path, method, name, \value);
                 }
             }
@@ -9670,6 +9906,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 int matches = 0;
                 auto accepted;
+                NotSchemaAlternatives alternatives(not_value);
                 int mode = budget.getMode(value, hasOneCheck());
                 int start = budget.enter(mode);
                 on_exit budget.leave(mode);
@@ -9682,19 +9919,22 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     }
                     try {
                         auto candidate = value;
+                        NotSchemaValue::give(member, not_value);
                         member.check(serialize, request, path, method, name, \candidate);
                         if (!matches) {
                             accepted = candidate;
                         }
-                        ++matches;
+                        matches += alternatives.isClear() ? 1 : 0;
                     } catch (hash<ExceptionInfo> ex) {
                         # this alternative does not accept the value, unless its check failed or was ended
                         if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                             rethrow;
                         }
+                        alternatives.addError(ex);
                     }
                 }
-                if (!matches || (keyword == "oneOf" && matches != 1)) {
+                if (!alternatives.isUndecided(name, !matches)
+                    && (!matches || (keyword == "oneOf" && matches != 1))) {
                     throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not satisfy %s",
                         method.upr(), path, name, keyword);
                 }
@@ -9706,6 +9946,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # wrapper declares no format (for example anyOf: [binary, null]). Preserve that branch's
         # representation when checking the wrapper's own constraints.
         *string wire_format = format;
+        # another schema of the composition has converted the value to base64 text
+        if (serialize && format == "byte" && not_value
+            && NotSchemaCheck::isEncoded(value, not_value.getValueBefore())) {
+            remove wire_format;
+        }
         if (!wire_format && value.typeCode() == NT_BINARY && (allOf || oneOf || anyOf)) {
             wire_format = "binary";
         }
@@ -9724,11 +9969,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     if (!SchemaObject::matchesScalarBranch(item, value[i])) {
                         throw "SCHEMA-VALIDATION-ERROR", sprintf("array position %d has the wrong type", i);
                     }
+                    if (not_value) {
+                        NotSchemaValue::give(item, not_value.getPart(i));
+                    }
                     item.check(serialize, request, path, method, name, \value[i]);
                 }
             }
             SchemaBase::check(serialize, request, type, wire_format, NOTHING, path, method, name, \value);
         } else {
+            NotSchemaValue::give(self, is_object || type == "array" ? not_value : NOTHING);
             SchemaBase::check(serialize, request, type, wire_format, items, path, method, name, \value);
         }
     }
@@ -9799,7 +10048,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             if (!prop || !exists i.value) {
                 continue;
             }
-            if (prop.has_const ? !SchemaObject::equalJsonValue(i.value, prop.const_value)
+            if (prop.has_const ? !prop.isConst(False, i.value) && !prop.isConst(True, i.value)
                 : (prop.enumValues && prop.type == "string" && !prop.format && i.value.typeCode() == NT_STRING
                     && !prop.enumValues{i.value})) {
                 return i.key;
@@ -9833,6 +10082,21 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             case "object": return tc == NT_HASH;
             default: return True;
         }
+    }
+
+    #! Returns if a value is the constant of the schema
+    /** The text that is sent for a date has to be the constant, too.  An unquoted date in a YAML document is a date value
+        whose text is not known, so the same day or time is the same constant when a value is sent
+    */
+    private bool isConst(bool serialize, auto value) {
+        bool same = SchemaObject::equalJsonValue(value, const_value);
+        if (!serialize || NotSchemaCheck::isUnsent() || value.typeCode() != NT_STRING
+            || (format != "date" && format != "date-time")) {
+            return same;
+        }
+        string text = NotSchemaCheck::getSentValue(type, format, value, True);
+        return const_value.typeCode() == NT_DATE ? NotSchemaCheck::isSentDate(text, const_value)
+            : same && text == const_value;
     }
 
     #! Compares JSON values without coercing strings or booleans to numbers
@@ -9891,6 +10155,225 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
     }
 
+    #! Sets the sources of the schemas that the \c "not" refers to
+    /** @throw SCHEMA-PUBLISHED-ERROR the schema is published
+    */
+    setNotSchemas(hash<auto> schemas) {
+        # a published schema is immutable (qore#6947)
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "set the schemas of the \"not\"");
+        # a shared schema cannot be changed by sandboxed code (qore#6843)
+        SandboxManager::checkSharedObjectChange(self, "set the schemas of the \"not\"");
+        not_schemas = schemas;
+    }
+
+    #! Returns @ref True if a schema that checks the same value or its elements can have a \c "not"
+    private bool usesNot() {
+        if (uses_not) {
+            return True;
+        }
+        *OpenApi3Schema doc = tryGetDocument();
+        return !doc || doc.hasNot();
+    }
+
+    #! Returns @ref True if a schema that checks the same value or its elements can have the format \c "byte"
+    private bool usesByte() {
+        if (uses_byte) {
+            return True;
+        }
+        *OpenApi3Schema doc = tryGetDocument();
+        return !doc || doc.usesByte();
+    }
+
+    #! Refuses a value that matches the schema of the \c "not"
+    /** @return @ref True if checkUnknownNot() decides if the value matches
+    */
+    private bool checkNot(bool request, string path, string method, string name, auto value) {
+        # data that an older version of the module serialized has no source: like there, only an object is checked
+        if (!exists not_source) {
+            return True;
+        }
+        int rv = NotSchemaCheck::getResult(cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access())
+            .getCurrent()), not_source, value, not_schemas, True, json_schema, request);
+        if (rv == NotSchemaCheck::Yes) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y must not match the 'not' schema%s",
+                method.upr(), path, name, NotSchemaCheck::getUnknownText(not_source, True, json_schema));
+        }
+        return rv == NotSchemaCheck::UnknownText;
+    }
+
+    #! Refuses an object if the schema of the \c "not" accepts it, where a text in the object that decides it is not known
+    /** The text is not known if an alternative of a composition converts the value, as the converted value is dropped.
+        When it is kept (<a href="https://github.com/qoretechnologies/qore/issues/10341">issue 10341</a>), the text is known
+        and this method can go.
+    */
+    private checkUnknownNot(bool serialize, bool request, string path, string method, string name, hash<auto> v,
+            hash<auto> value, *NotSchemaValue not_value) {
+        ValueCheckAccess budget = cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent());
+        int mode = budget.getMode(value);
+        int start = budget.enter(mode);
+        on_exit budget.leave(mode);
+        budget.useAlternative(mode, start, value);
+        try {
+            *bool unsent = NotSchemaCheck::setUnsent(True);
+            on_exit NotSchemaCheck::setUnsent(unsent);
+            *bool inner = unknown_not_check;
+            unknown_not_check = True;
+            on_exit unknown_not_check = inner;
+            notSchema.checkIntern(serialize, request, notSchema.type ?? type, NOTHING, path, method, name, v, \value,
+                NOTHING, True);
+        } catch (hash<ExceptionInfo> ex) {
+            if (budget.isUsedUp() || ex.err != "SCHEMA-VALIDATION-ERROR") {
+                rethrow;
+            }
+            # the error of a "not" in this schema does not say if the value matches this schema
+            if (ex.desc !~ /must not match/) {
+                return;
+            }
+        }
+        if (unknown_not_check || !exists not_source) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y must not match the 'not' schema",
+                method.upr(), path, name);
+        }
+        if (!not_value) {
+            NotSchemaCheck::refuseUndecided(name, "not");
+        }
+        not_value.setUndecided(not_value.setUndecided() ?? "not");
+    }
+
+    #! Returns a value as a \c "not" sees it: as it is received, or as this schema sends it
+    /** A single value for an array is an array with one element, as the check accepts it.  A value that is sent is
+        converted like by the check, and an optional property without a value is left out unless it can be null; an
+        object that has nothing else is sent as it is.
+
+        @param serialize if the value is sent
+        @param value the value, which another schema of a composition can have converted
+        @param before the value before any conversion in the key \c "value" and if it is in a request in the key
+        \c "request"; the keys \c "lists" and \c "member" are used only by this method
+
+        @return the value
+
+        @since OpenApi3 1.18
+    */
+    auto getNotValue(bool serialize, auto value, hash<auto> before) {
+        bool compound = value.typeCode() == NT_LIST || value.typeCode() == NT_HASH;
+        *ValueCheckAccess budget;
+        int start = 0;
+        if (compound || allOf || oneOf || anyOf) {
+            budget = cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent());
+            start = budget.enter(ValueCheckAccess::Counted);
+        }
+        on_exit if (budget) {
+            budget.leave(ValueCheckAccess::Counted);
+        }
+        if (budget) {
+            budget.useAlternative(ValueCheckAccess::Counted, start, value);
+        }
+        # the members of a composition check an object without converting it, but they have the formats of received dates
+        return serialize && value.typeCode() == NT_HASH
+            ? getOwnNotValue(serialize, value, before)
+            : getOwnNotValue(serialize, getAlternativeValue(serialize, anyOf, getAlternativeValue(serialize, oneOf,
+                getMemberValue(serialize, 0, value, before), before + {"member": NOTHING}),
+                before + {"member": NOTHING}), before);
+    }
+
+    #! Returns a value as the members of the \c "allOf" send it one after the other, beginning with the given one
+    private:internal auto getMemberValue(bool serialize, int first, auto value, hash<auto> before) {
+        return first < allOf.lsize()
+            ? getMemberValue(serialize, first + 1,
+                allOf[first].getNotValue(serialize, value, before + {"member": True}), before) : value;
+    }
+
+    #! Returns a value as this schema sends it without its composition
+    private:internal auto getOwnNotValue(bool serialize, auto value, hash<auto> before) {
+        if (value.typeCode() == NT_OBJECT) {
+            return value;
+        }
+        if (type == "array") {
+            if (!exists value) {
+                return value;
+            }
+            bool single = value.typeCode() != NT_LIST;
+            # this schema makes a list of the same value once, unless a list or an object is in between; the second
+            # time, the value stays as it is
+            *hash<auto> lists;
+            if (single) {
+                string key = get_object_unique_hash(self);
+                if (before.lists{key}) {
+                    return value;
+                }
+                lists = before.lists;
+                lists{key} = True;
+            }
+            list<auto!> parts = ();
+            foreach auto element in (single ? (value,) : value) {
+                *SchemaObject item = !single && $# < prefix_items.lsize()
+                    ? prefix_items[$#] : cast<*SchemaObject>(items);
+                push parts, item ? item.getNotValue(serialize, element, before + {
+                    "value": NotSchemaCheck::getPartBefore(before.value, $#), "lists": lists, "member": NOTHING,
+                }) : element;
+            }
+            return parts;
+        }
+        if (value.typeCode() != NT_HASH) {
+            return serialize && value.typeCode() != NT_LIST
+                ? NotSchemaCheck::getSentValue(type, format == "byte"
+                && NotSchemaCheck::isEncoded(value, before.value) ? NOTHING : format, value,
+                serializeDateTimeStrings()) : NotSchemaCheck::getReceivedValue(format, value);
+        }
+        if (type == "any") {
+            return value;
+        }
+        # a member of an "allOf" does not go back to the schema for the value, as in checkIntern()
+        if (discriminatorMapping && !oneOf && !anyOf && !before.member
+            && value{discriminator}.typeCode() == NT_STRING && discriminatorMapping.hasKey(value{discriminator})) {
+            SchemaObject child = getDiscriminatorSchema(value{discriminator});
+            if (child != self) {
+                return child.getNotValue(serialize, value, before);
+            }
+        }
+        hash<auto!> rv = {};
+        foreach hash<auto> i in (value.pairIterator()) {
+            *SchemaObject prop = cast<*SchemaObject>(properties{i.key})
+                ?? (additionalProperties instanceof SchemaObject ? additionalProperties : NOTHING);
+            if (!serialize || !prop || exists i.value || required{i.key} || prop.nullable) {
+                rv{i.key} = prop ? prop.getNotValue(serialize, i.value, before + {
+                    "value": NotSchemaCheck::getPartBefore(before.value, i.key), "lists": NOTHING, "member": NOTHING,
+                }) : i.value;
+            }
+        }
+        return rv ? rv : value;
+    }
+
+    #! Returns the value that the alternatives of a composition send: if it differs, that of the first one that accepts it
+    private:internal auto getAlternativeValue(bool serialize, *list<SchemaObject> schemas, auto value,
+            hash<auto> before) {
+        list<auto!> found = ();
+        *list<SchemaObject> matching = select schemas, SchemaObject::matchesScalarBranch($1, value)
+            && !(value.typeCode() == NT_HASH && $1.excludesObject(before.request, before.value ?? value));
+        bool same = True;
+        foreach SchemaObject schema in (matching) {
+            push found, schema.getNotValue(serialize, value, before);
+            same = same && (found[0] === found[$#] || NotSchemaCheck::isSameValue(found[0], found[$#]));
+        }
+        foreach SchemaObject schema in (same ? () : matching) {
+            on_exit NotSchemaValue::give(schema);
+            try {
+                auto candidate = value;
+                NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
+                    {"value": found[$#]}));
+                schema.check(serialize, before.request, "", "", "", \candidate);
+                return found[$#];
+            } catch (hash<ExceptionInfo> ex) {
+                # this alternative does not accept the value, unless its check failed or was ended
+                if (cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()
+                    || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    rethrow;
+                }
+            }
+        }
+        return found ? found[0] : value;
+    }
+
     private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
             string name, nothing v, reference value) {
         if (type != "null" && type != "any" && !nullable) {
@@ -9920,6 +10403,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
             string name, hash<auto> v, reference<hash<auto>> value, *bool no_check_others,
             *bool allow_unknown) {
+        hash<auto> given = NotSchemaValue::take(self);
+        *NotSchemaValue not_value = given.not_value;
+        SchemaObject sender = given.sender ?? self;
         if (nullType || (has_const && !SchemaObject::equalJsonValue(value, const_value))) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not match its constant schema",
                 method.upr(), path, name);
@@ -9936,12 +10422,30 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             # A mapped child validates its complete property set. Its allOf base is checked below
             # with no_check_others, so inheritance does not dispatch back to the same child.
-            getDiscriminatorSchema(value{discriminator}).check(serialize, request, path, method, name, \value);
+            SchemaObject child = getDiscriminatorSchema(value{discriminator});
+            NotSchemaValue::give(child, not_value);
+            child.check(serialize, request, path, method, name, \value);
             return;
         }
 
+        # this check decides only what is certain; the other one is made after the compositions
+        bool unknown_not = exists notSchema && unknown_not_check;
+        if (notSchema && !unknown_not) {
+            auto judged = not_value ? not_value.getValue() : NOTHING;
+            if (judged.typeCode() != NT_HASH) {
+                # there is no other schema, or it is not known what the others send
+                judged = sender.getNotValue(serialize, v,
+                    {"value": not_value ? not_value.getValueBefore() : v, "request": request});
+            }
+            unknown_not = checkNot(request, path, method, name,
+                not_value ? not_value.getOther(judged).getReceived(self) : judged);
+        }
+
         # check "allOf" schemas, if any
-        map $1.checkIntern(serialize, request, type, NOTHING, path, method, name, v, \value, True), allOf;
+        foreach SchemaObject schema in (allOf) {
+            NotSchemaValue::give(schema, not_value, sender);
+            schema.checkIntern(serialize, request, type, NOTHING, path, method, name, v, \value, True);
+        }
 
         # check "oneOf" schemas, if any - value must match exactly one schema
         if (oneOf) {
@@ -9949,10 +10453,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             int matches = 0;
             list<string> matched_schemas;
+            NotSchemaAlternatives alternatives(not_value);
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
+            # only this check uses the values that an alternative converts
+            *bool unsent = NotSchemaCheck::setUnsent(True);
+            on_exit NotSchemaCheck::setUnsent(unsent);
             foreach SchemaObject schema in (oneOf) {
                 budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
@@ -9966,19 +10474,23 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     # anything of the right base type, so a "oneOf" of two object shapes always reported
                     # "matches multiple" and could never be satisfied - Intercom's search filter is exactly
                     # that, two objects differing only by their "operator" enum
+                    NotSchemaValue::give(schema, not_value, sender);
                     schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                         \test_value, NOTHING, True);
-                    ++matches;
-                    matched_schemas += schema.name;
+                    if (alternatives.isClear()) {
+                        ++matches;
+                        matched_schemas += schema.name;
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         # it is not known if this schema accepts the value
                         rethrow;
                     }
+                    alternatives.addError(ex);
                     # schema didn't match, continue
                 }
             }
-            if (matches == 0) {
+            if (!alternatives.isUndecided(name, !matches) && matches == 0) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the oneOf "
                     "schemas", method.upr(), path, name);
             }
@@ -9993,10 +10505,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             bool matched = False;
+            NotSchemaAlternatives alternatives(not_value);
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
+            # only this check uses the values that an alternative converts
+            *bool unsent = NotSchemaCheck::setUnsent(True);
+            on_exit NotSchemaCheck::setUnsent(unsent);
             foreach SchemaObject schema in (anyOf) {
                 budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
@@ -10005,46 +10521,29 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 try {
                     hash<auto> test_value = value;
                     # the properties are checked, for the same reason as "oneOf" above
+                    NotSchemaValue::give(schema, not_value, sender);
                     schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                         \test_value, NOTHING, True);
-                    matched = True;
-                    break;
+                    if (alternatives.isClear()) {
+                        matched = True;
+                        break;
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         # it is not known if this schema accepts the value
                         rethrow;
                     }
+                    alternatives.addError(ex);
                     # schema didn't match, continue
                 }
             }
-            if (!matched) {
+            if (!alternatives.isUndecided(name, !matched) && !matched) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the anyOf "
                     "schemas", method.upr(), path, name);
             }
         }
-
-        # check "not" schema, if any - value must NOT match the schema
-        if (notSchema) {
-            ValueCheckAccess budget = cast<ValueCheckAccess>(
-                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
-            int mode = budget.getMode(value);
-            int start = budget.enter(mode);
-            on_exit budget.leave(mode);
-            try {
-                budget.useAlternative(mode, start, value);
-                hash<auto> test_value = value;
-                notSchema.checkIntern(serialize, request, notSchema.type ?? type, NOTHING, path, method, name, v,
-                    \test_value, NOTHING, True);
-                # if we get here, the value matched the "not" schema, which is an error
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y must not match the 'not' schema",
-                    method.upr(), path, name);
-            } catch (hash<ExceptionInfo> ex) {
-                if (!budget.isUsedUp() && ex.err == "SCHEMA-VALIDATION-ERROR" && ex.desc !~ /must not match/) {
-                    # good - the value didn't match the "not" schema
-                } else {
-                    rethrow;
-                }
-            }
+        if (unknown_not) {
+            checkUnknownNot(serialize, request, path, method, name, v, value, not_value);
         }
 
         /*
@@ -10079,6 +10578,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 if (exists value{key} || required{key} || prop.nullable) {
                     nv{key} += value{key};
+                    if (not_value) {
+                        NotSchemaValue::give(prop, not_value.getPart(key));
+                    }
                     prop.check(serialize, request, path, method, key, \nv{key});
                 }
             }

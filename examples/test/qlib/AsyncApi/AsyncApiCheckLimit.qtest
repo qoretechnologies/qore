@@ -51,6 +51,44 @@ class CancelledSchema inherits SchemaObject {
     }
 }
 
+#! A schema with a "not" whose evaluation is cancelled by another thread
+class CancelledNotSchema inherits SchemaObject {
+    public {
+        Counter started(1);
+        Counter cancelled(1);
+    }
+
+    constructor(AsyncApi3Schema api) : SchemaObject("a", {"not": {"type": "integer"}}, api) {
+    }
+
+    private int getNotResult(bool request, auto value) {
+        defer_thread_cancel(sub () {
+            started.dec();
+            cancelled.waitForZero();
+        });
+        # the start of an iteration raises the error
+        while (True) {
+            break;
+        }
+        return NotSchemaCheck::No;
+    }
+}
+
+#! A schema with a "not" whose evaluation always ends with the same error
+class EndedNotSchema inherits SchemaObject {
+    private {
+        string err;
+    }
+
+    constructor(AsyncApi3Schema api, string err) : SchemaObject("a", {"not": {"type": "integer"}}, api) {
+        self.err = err;
+    }
+
+    private int getNotResult(bool request, auto value) {
+        throw err, "ended";
+    }
+}
+
 #! A schema whose check always ends with the same error
 class EndedSchema inherits SchemaObject {
     private {
@@ -226,8 +264,8 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
             "own": "ok",
             "member": "ok",
             "list": "ok",
-            # a known fault: "not" never refuses a value
-            "not": "ok",
+            # the schema of the "not" accepts what the schema itself accepts
+            "not": Invalid,
             "null": "ok",
             "kind": "ok",
         };
@@ -290,10 +328,20 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
             AsyncApi3Schema api = makeNested(kind, 40);
             foreach bool send in (False, True) {
                 # the first alternative of "anyOf" accepts a valid value
-                assertEq(Limit, check(api, makeValue(kind, 40, kind == "anyOf" ? 1 : "x"), send),
+                # a "not" is decided before the limit is reached
+                assertEq(kind == "not" ? Invalid : Limit,
+                    check(api, makeValue(kind, 40, kind == "anyOf" ? 1 : "x"), send),
                     kind + (send ? ", sent" : ""));
             }
         }
+        # both schemas of each "allOf" must be checked before the "not" is decided
+        AsyncApi3Schema not_api = load(makeApi(({"not": {"$ref": "#/components/schemas/s0"}},),
+            makeSchemas("allOf", 40)));
+        foreach bool send in (False, True) {
+            assertEq(Limit, check(not_api, makeValue("allOf", 40, "x"), send),
+                "not with allOf" + (send ? ", sent" : ""));
+        }
+
         AsyncApi3Schema api = makeNested("oneOf", 40);
         auto value = makeValue("oneOf", 40, "a text of the message");
         try {
@@ -362,11 +410,16 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
                 "type": "object",
                 "properties": {"a": {"type": "integer"}},
             };
-            desc{keyword} = keyword == "not" ? alternative : (alternative,);
-            SchemaObject schema("value", desc, api);
-            SchemaObject part = keyword == "not" ? schema.notSchema : schema{keyword}[0];
-            CancelledSchema last(api);
-            part.properties.a = last;
+            # the schema of a "not" is evaluated by its source
+            object last = keyword == "not" ? new CancelledNotSchema(api) : new CancelledSchema(api);
+            SchemaObject schema;
+            if (keyword == "not") {
+                schema = last;
+            } else {
+                desc{keyword} = (alternative,);
+                schema = new SchemaObject("value", desc, api);
+                schema{keyword}[0].properties.a = last;
+            }
             Queue result();
             int tid = background sub () {
                 hash<auto> value = {"a": 1};
@@ -391,7 +444,7 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
                 desc{keyword} = keyword == "not" ? {"type": "integer"} : ({"type": "integer"},);
                 SchemaObject schema("value", desc, api);
                 if (keyword == "not") {
-                    schema.notSchema = new EndedSchema(api, err);
+                    schema = new EndedNotSchema(api, err);
                 } else {
                     # another alternative accepts the value
                     schema{keyword} = (new EndedSchema(api, err), new SchemaObject("b", {"type": "integer"}, api));
