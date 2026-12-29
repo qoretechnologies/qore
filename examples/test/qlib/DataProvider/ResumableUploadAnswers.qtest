@@ -66,7 +66,8 @@ class UploadHandler inherits AbstractHttpRequestHandler {
         }
         hash<auto> answer = (shift answers) ?? {};
         if (answer.redirect) {
-            return makeResponse(308, NOTHING, {"Range": "bytes=0-262143", "Location": url + "/moved"});
+            return makeResponse(answer.redirect, NOTHING, {"Range": "bytes=0-262143",
+                "Location": url + "/moved?signature=hidden-query-value"});
         }
         if (answer.status) {
             return makeResponse(answer.status, "{}", {"Content-Type": MimeTypeJson, "Location": url + "/moved"});
@@ -282,16 +283,19 @@ class ResumableUploadAnswersTest inherits QUnit::Test {
 
         # A valid acknowledgement range does not turn a redirect into a receipt.
         foreach string suffix in (("", "-passthru")) {
-            handler.reset(({"redirect": True},));
-            try {
-                uploads{kind + suffix}(content);
-                fail("followed a 308 with Location");
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("REST-RESPONSE-ERROR", ex.err);
-                assertEq(308, ex.arg.status_code);
-                assertRegex("may have acted", ex.desc);
+            foreach int code in ((307, 308)) {
+                handler.reset(({"redirect": code},));
+                try {
+                    uploads{kind + suffix}(content);
+                    fail(sprintf("followed a %d with Location", code));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("REST-RESPONSE-ERROR", ex.err);
+                    assertEq({"status_code": code}, ex.arg);
+                    assertRegex("may have acted", ex.desc);
+                    assertFalse(sprintf("%y", ex) =~ /hidden-query-value/);
+                }
+                assertEq(("/session?upload_id=made-up",), handler.paths);
             }
-            assertEq(("/session?upload_id=made-up",), handler.paths);
         }
 
         # a chunk is not sent to another address

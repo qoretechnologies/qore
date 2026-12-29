@@ -257,7 +257,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
                 if (write && ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code >= 300
                         && ex.arg.status_code < 400) {
                     throw "REST-RESPONSE-ERROR", sprintf("HTTP %d redirect refused. The app may have acted.",
-                        ex.arg.status_code), {"status_code": ex.arg.status_code, "headers": ex.arg.headers};
+                        ex.arg.status_code), {"status_code": ex.arg.status_code};
                 }
                 *string redirect_path;
                 if (retry(method, ex, \retries, \redirect_path)) {

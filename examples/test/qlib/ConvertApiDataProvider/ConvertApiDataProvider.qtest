@@ -958,6 +958,8 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
         assertThrows("REST-RESPONSE-ERROR", "302", sub () { word.doRequest(doc); });
         assertEq(1, handler.requests.size());
         handler.conversion_status = 200;
+        handler.conversion_answer = {"Files": ({"FileSize": 0, "FileData": ""},)};
+        assertEq(binary(), word.doRequest(doc).Files[0].FileData);
         foreach string key in (("Url", "FileUrl")) {
             hash<auto> stored = {};
             stored{key} = "https://example.com/out.pdf";

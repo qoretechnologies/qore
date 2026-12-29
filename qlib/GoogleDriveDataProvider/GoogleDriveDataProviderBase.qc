@@ -561,6 +561,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
     private hash<auto> sendResumableChunk(string session_path, binary chunk, string mime, string range,
             string total, reference<int> failures) {
         bool probe = False;
+        int redirect_status;
         while (True) {
             try {
                 # 308 means Resume Incomplete here, not a redirect to follow.
@@ -569,8 +570,11 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                     "Content-Range": probe ? "bytes */" + total : range,
                 }, {"redirect_passthru": True});
                 # With error_passthru the client returns an error response instead of raising it.
-                if (resp.status_code >= 300 && (resp.status_code != ResumeIncompleteStatusCode
-                        || exists resp.headers.location)) {
+                if (resp.status_code >= 300 && resp.status_code < 400 && exists resp.headers.location) {
+                    redirect_status = resp.status_code;
+                    break;
+                }
+                if (resp.status_code >= 300 && resp.status_code != ResumeIncompleteStatusCode) {
                     throw "REST-RESPONSE-ERROR", sprintf("HTTP %d", resp.status_code), resp;
                 }
                 return resp;
@@ -580,10 +584,11 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 }
                 *hash<auto> arg = GoogleDriveDataProviderBase::getErrorArg(ex.arg);
                 int status = arg.status_code ?? 0;
+                if (status >= 300 && status < 400 && exists arg.headers.location) {
+                    redirect_status = status;
+                    break;
+                }
                 if (status == ResumeIncompleteStatusCode) {
-                    if (exists arg.headers.location) {
-                        throw "REST-RESPONSE-ERROR", "HTTP 308 redirect refused. The app may have acted.", arg;
-                    }
                     return arg;
                 }
                 if (status == 404 || status == 410) {
@@ -604,6 +609,9 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 probe = True;
             }
         }
+        # Raise outside the catch so the original response cannot appear in the exception chain.
+        throw "REST-RESPONSE-ERROR", sprintf("HTTP %d redirect refused. The app may have acted.", redirect_status),
+            {"status_code": redirect_status};
     }
 
     private:internal {

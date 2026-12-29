@@ -1309,6 +1309,11 @@ hash<RestResponseInfo> resp = f.get(30s);
 
         @anchor restclientio_redirects
         @par Redirects
+        Clients that refuse write redirects stop at the first 3xx for POST, PUT, PATCH and DELETE. The
+        \c error_passthru option alone does not suppress the exception. Explicit \c redirect_passthru on the
+        client or request preserves the normal handling of an unfollowed response, including \c error_passthru.
+        When the client refuses a write redirect, the exception argument contains only \c status_code.
+
         All request APIs follow redirects the same way: the synchronous \c rest*() methods, the asynchronous
         \c rest*Async() methods, the caller-driven poll operations (@ref startPollRequest() and related methods),
         and the SSE APIs (@ref restSseReader(), @ref restSseStream(), and @ref restObserveSse()).  Redirects are
@@ -4051,6 +4056,9 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                             rf = mgr.getRedirectFollower(url, path, method, hdr, prepared.serialized_body,
                                 getSensitiveHeaders(), request_max_redirects);
                         }
+                        if (response.status_code >= 300 && response.status_code < 400 && isAppWrite(method)) {
+                            RestClientIo::checkWriteRedirect(response, mgr.getRedirectPassthru());
+                        }
                         if (rf.isFollowed(response.status_code)) {
                             # the body of the redirect response is discarded
                             stream.cancel();
@@ -4770,7 +4778,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
         #! Whether a write must stop at the first redirect, even when errors are returned to the caller
         /** Override for an app whose writes must never be repeated at a redirect target. A resumable upload
-            may explicitly request a 308 acknowledgement without a Location header.
+            may explicitly request an unfollowed 308 acknowledgement with redirect_passthru.
         */
         private bool rejectWriteRedirects() {
             return False;
@@ -4783,20 +4791,19 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         #! Checks an asynchronous redirect and returns whether the normal redirect follower may handle it
         /** @throw REST-RESPONSE-ERROR a write to an app received a redirect
         */
-        bool allowAsyncRedirect(string method, hash<auto> response, bool allow_resume) {
+        bool allowAsyncRedirect(string method, hash<auto> response, *bool passthru) {
             if (!isAppWrite(method)) {
                 return True;
             }
-            RestClientIo::checkWriteRedirect(response, allow_resume);
+            RestClientIo::checkWriteRedirect(response, passthru ?? mgr.getRedirectPassthru());
             return False;
         }
 
-        private static checkWriteRedirect(hash<auto> response, bool allow_resume) {
+        private static checkWriteRedirect(hash<auto> response, bool passthru) {
             int status = response.status_code;
-            if (status >= 300 && status < 400
-                    && !(status == 308 && allow_resume && !exists response.headers.location)) {
+            if (status >= 300 && status < 400 && !passthru) {
                 throw "REST-RESPONSE-ERROR", sprintf("HTTP %d redirect refused. The app may have acted.", status),
-                    {"status_code": status, "headers": response.headers};
+                    {"status_code": status};
             }
         }
 
@@ -4883,7 +4890,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             bool stop_redirect = !exists max_redirects && isAppWrite(method);
             *bool allow_resume;
             if (stop_redirect) {
-                allow_resume = !!call_opts.redirect_passthru;
+                allow_resume = call_opts.redirect_passthru ?? mgr.getRedirectPassthru();
                 req_opts.redirect_passthru = True;
             }
             hash<auto> raw_resp = mgr.request(url, method, path, hdr,
@@ -4993,7 +5000,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param req_opts the options of the request
             @param shdr the header for the signature of a signed request
             @param signer the callback that signs a signed request
-            @param allow_resume if present, reject write redirects and allow a resume acknowledgement only if true
+            @param allow_resume if present, pass through a write redirect only when explicitly requested
 
             @return the response; its redirects include those followed before if \a refused was set
 
@@ -6468,8 +6475,16 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             # 3. Make HTTP request
-            hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions(shdr));
+            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions(shdr);
+            *bool allow_resume;
+            if (isAppWrite(method)) {
+                req_opts.redirect_passthru = True;
+                allow_resume = mgr.getRedirectPassthru();
+            }
+            hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False, req_opts);
+            if (exists allow_resume) {
+                RestClientIo::checkWriteRedirect(raw, allow_resume);
+            }
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
             add_note = refused && isRefusedResponse(raw);
@@ -6478,7 +6493,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (raw.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw.headers, \hdr, \negotiate_context)) {
                 raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
-                    getCookieRequestOptions(shdr), shdr, signer);
+                    req_opts, shdr, signer, allow_resume);
                 request_context = prepared.request_context;
             }
 
@@ -6499,7 +6514,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     # Strip stale auth header from hdr (see restDoRequest comment)
                     hdr -= getAuthHeaderName();
                     raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
-                        getCookieRequestOptions(shdr), shdr, signer);
+                        req_opts, shdr, signer, allow_resume);
                     request_context = prepared.request_context;
                 }
             }
@@ -6532,7 +6547,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         hdr -= getAuthHeaderName();
                         add_note = exists refused;
                         raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
-                            getCookieRequestOptions(shdr), shdr, signer);
+                            req_opts, shdr, signer, allow_resume);
                         request_context = prepared.request_context;
                         return buildResponse(raw, prepared.error_passthru,
                             prepared.allow_any_response, method, path, hdr,
@@ -10890,7 +10905,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 }
                 # Timed requests use this follower rather than the manager's synchronous request path.
                 if ((resp.status_code < 300 || resp.status_code >= 400
-                        || rcio.allowAsyncRedirect(method, resp, !!request_context.call_options.redirect_passthru))
+                        || rcio.allowAsyncRedirect(method, resp, request_context.call_options.redirect_passthru))
                         && rf.isFollowed(resp.status_code)) {
                     rf.follow(resp.status_code, resp.status_message, resp.headers ?? {});
                     # the next request goes to the origin of the redirect target
@@ -11657,7 +11672,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,
                 rcio.getSensitiveHeaders(), rcio.getRequestMaxRedirects());
         }
-        if (rf.isFollowed(status_code)) {
+        if ((status_code < 300 || status_code >= 400 || rcio.allowAsyncRedirect(method, response, NOTHING))
+                && rf.isFollowed(status_code)) {
             rf.follow(status_code, response.status_message, response_headers);
             # the body of the redirect response is discarded, and the next request goes to the origin of the
             # redirect target

@@ -4,6 +4,8 @@
 
 %modern
 %requires QUnit
+%requires DataProvider
+%requires HttpClientStreamingIo
 %requires HttpServer
 %requires RestClientIo
 %requires GoogleRestClient
@@ -16,6 +18,7 @@ class RedirectOrigin inherits HttpServer::AbstractHttpRequestHandler {
     public {
         int status;
         string target;
+        string query = "";
         Queue seen();
     }
 
@@ -27,7 +30,18 @@ class RedirectOrigin inherits HttpServer::AbstractHttpRequestHandler {
         if (hdr.path == "drive" || hdr.path == "storage") {
             return makeResponse(308, "", {"Range": "bytes=0-2"});
         }
-        return makeResponse(status, "", {"Location": target + "/landing"});
+        return makeResponse(status, "", {"Location": target + "/landing" + query,
+            "X-Private-Reply": "hidden-response-value"});
+    }
+}
+
+class RedirectObserver inherits DataProvider::Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events.push({"id": event_id, "data": data_});
     }
 }
 
@@ -47,6 +61,11 @@ class AppWriteRedirectTest inherits QUnit::Test {
         addTestCase("Google upload response envelope", \uploads());
         addTestCase("reads on the same client still follow redirects", \reads());
         addTestCase("ordinary POST redirect behavior is unchanged", \ordinary());
+        addTestCase("signed write", \signedWrite());
+        addTestCase("SSE reader write", \readerWrite());
+        addTestCase("SSE observable write", \observableWrite());
+        addTestCase("redirect exception hides Location query", \privateLocation());
+        addTestCase("explicit redirect passthrough", \passthrough());
         set_return_value(main());
     }
 
@@ -136,6 +155,118 @@ class AppWriteRedirectTest inherits QUnit::Test {
             assertEq(0, source.seen.size());
             assertEq(0, target.seen.size());
         }
+    }
+
+    private StripeRestClient::StripeRestClientIo writeClient() {
+        source.target = alternate;
+        source.status = 307;
+        return new StripeRestClient::StripeRestClientIo({"url": url, "api_key": "dummy", "timeout": 3000});
+    }
+
+    private checkStopped(hash<auto> ex) {
+        assertEq("REST-RESPONSE-ERROR", ex.err);
+        assertEq(307, ex.arg.status_code);
+        assertRegex("may have acted", ex.desc);
+        assertEq(("POST", "change"), source.seen.get(3s));
+        assertEq(0, source.seen.size());
+        assertEq(0, target.seen.size());
+    }
+
+    static auto runPoller(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(30s);
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (op.goalReached()) {
+                break;
+            }
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete", op.getGoal());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+
+    private privateLocation() {
+        StripeRestClient::StripeRestClientIo client = writeClient();
+        client.addSensitiveHeaders("X-Private-Reply");
+        source.query = "?signature=hidden-query-value";
+        foreach string mode in (("blocking", "timed", "poll")) {
+            try {
+                switch (mode) {
+                    case "blocking": client.restPost("change", {}); break;
+                    case "timed": client.restDoRequestWithTimeout("POST", "change", {}, NOTHING, 3000); break;
+                    case "poll": runPoller(client.startPollRequest("POST", "change", {})); break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                checkStopped(ex);
+                assertEq({"status_code": 307}, ex.arg);
+                assertFalse(sprintf("%y", ex) =~ /hidden-query-value|hidden-response-value/, mode);
+                continue;
+            }
+            fail("expected redirect error for " + mode);
+        }
+    }
+
+    private passthrough() {
+        source.target = alternate;
+        source.status = 307;
+        hash<auto> opts = {"url": url, "api_key": "dummy", "timeout": 3000, "error_passthru": True};
+        StripeRestClient::StripeRestClientIo client(opts);
+        StripeRestClient::StripeRestClientIo explicit_client(opts + {"redirect_passthru": True});
+        assertEq(307, client.restDoRequestWithOptions("POST", "change", {}, NOTHING,
+            {"redirect_passthru": True}).status_code);
+        assertEq(307, explicit_client.restPost("change", {}).status_code);
+        assertThrows("REST-RESPONSE-ERROR", "307", sub () { client.restPost("change", {}); });
+        assertThrows("REST-RESPONSE-ERROR", "307", sub () {
+            explicit_client.restDoRequestWithOptions("POST", "change", {}, NOTHING, {"redirect_passthru": False});
+        });
+        StripeRestClient::StripeRestClientIo normal(opts - "error_passthru");
+        assertThrows("REST-RESPONSE-ERROR", "HTTP 307 response received", sub () {
+            normal.restDoRequestWithOptions("POST", "change", {}, NOTHING, {"redirect_passthru": True});
+        });
+        assertEq(5, source.seen.size());
+        assertEq(0, target.seen.size());
+    }
+
+    private signedWrite() {
+        StripeRestClient::StripeRestClientIo client = writeClient();
+        try {
+            client.doSignedRequest("X-Signature", string sub (hash<auto> req) { return "dummy"; },
+                "POST", "change", {"name": "sample"});
+        } catch (hash<ExceptionInfo> ex) {
+            checkStopped(ex);
+            return;
+        }
+        fail("signed write followed a redirect");
+    }
+
+    private readerWrite() {
+        StripeRestClient::StripeRestClientIo client = writeClient();
+        try {
+            client.restSseReader("POST", "change", NOTHING, "sample");
+        } catch (hash<ExceptionInfo> ex) {
+            checkStopped(ex);
+            return;
+        }
+        fail("event stream followed a redirect");
+    }
+
+    private observableWrite() {
+        StripeRestClient::StripeRestClientIo client = writeClient();
+        HttpClientStreamingIo::SseObservable obs = client.restObserveSse("POST", "change", "sample", NOTHING,
+            {"serialization": "none"});
+        RedirectObserver observer();
+        obs.registerObserver(observer);
+        obs.observersReady();
+        on_exit obs.stopEvents();
+        hash<auto> event = observer.events.get(30s);
+        assertEq(HttpClientStreamingIo::EVENT_SSE_CLOSED, event.id);
+        checkStopped(event.data.error);
     }
 
     private reads() {

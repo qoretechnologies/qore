@@ -839,7 +839,11 @@ public class PdfCoDataProviderTest inherits QUnit::Test {
         assertEq("output text", text.doRequest(inline_req).body);
         handler.conversion = {"body": {"pages": (1,)}};
         assertEq(handler.conversion, text.doRequest(inline_req + {"output_format": "json"}));
-        handler.conversion = {"body": " "};
+        foreach string blank in (("", " ")) {
+            handler.conversion = {"body": blank};
+            assertEq(blank, text.doRequest(inline_req).body);
+        }
+        handler.conversion = {};
         assertThrows("PDFCO-API-ERROR", "no usable file", sub () { text.doRequest(inline_req); });
         handler.requests = ();
         handler.conversion = {"jobId": "job"};

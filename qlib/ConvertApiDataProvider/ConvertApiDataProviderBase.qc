@@ -750,18 +750,21 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
                 ConvertApiDataProviderBase::missingResult(status, count);
             }
             hash<auto!> f = file;
-            if (f.FileData.typeCode() == NT_STRING) {
+            bool empty_file = f.FileSize === 0 && f.FileData === "";
+            if (empty_file) {
+                f.FileData = binary();
+            } else if (f.FileData.typeCode() == NT_STRING) {
                 try {
                     f.FileData = parse_base64_string(f.FileData);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "THREAD-CANCELLED") {
+                    if (ex.err != "BASE64-PARSE-ERROR") {
                         rethrow;
                     }
                     # A decoder error can include the response data.
                     remove f.FileData;
                 }
             }
-            if (f.FileData.typeCode() != NT_BINARY || !f.FileData.size()) {
+            if (f.FileData.typeCode() != NT_BINARY || (!empty_file && !f.FileData.size())) {
                 remove f.FileData;
                 auto url = f.Url ?? f.FileUrl;
                 if (url.typeCode() != NT_STRING || url !~ /^https?:\/\/[^\/\s?#]+(?:[\/?#][^\s]*)?$/i) {

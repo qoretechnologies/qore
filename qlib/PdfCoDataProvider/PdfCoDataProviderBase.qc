@@ -267,7 +267,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
             return result;
         }
         # Inline text and structured results do not require a download.
-        if (body."inline" && ((result.body.typeCode() == NT_STRING && result.body =~ /\S/)
+        if (body."inline" && (result.body.typeCode() == NT_STRING
                 || ((result.body.typeCode() == NT_HASH || result.body.typeCode() == NT_LIST)
                     && result.body.size()))) {
             return result;

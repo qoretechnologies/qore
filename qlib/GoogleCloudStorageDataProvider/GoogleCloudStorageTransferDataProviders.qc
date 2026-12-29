@@ -349,13 +349,16 @@ public class GoogleCloudStorageUploadObjectDataProvider inherits GoogleCloudStor
                 "Content-Range": range,
             }, {"redirect_passthru": True});
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.status_code != ResumeIncompleteStatusCode) {
+            int status = ex.arg.typeCode() == NT_HASH ? ex.arg.status_code ?? 0 : 0;
+            if (ex.err != "REST-RESPONSE-ERROR" || (status != ResumeIncompleteStatusCode
+                    && !(status >= 300 && status < 400 && exists ex.arg.headers.location))) {
                 rethrow;
             }
             resp = ex.arg;
         }
-        if (resp.status_code == ResumeIncompleteStatusCode && exists resp.headers.location) {
-            throw "REST-RESPONSE-ERROR", "HTTP 308 redirect refused. The app may have acted.", resp;
+        if (resp.status_code >= 300 && resp.status_code < 400 && exists resp.headers.location) {
+            throw "REST-RESPONSE-ERROR", sprintf("HTTP %d redirect refused. The app may have acted.", resp.status_code),
+                {"status_code": resp.status_code};
         }
         return resp;
     }
