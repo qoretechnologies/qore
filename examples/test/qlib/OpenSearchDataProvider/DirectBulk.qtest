@@ -1,0 +1,176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback HTTP bulk writes to search indexes and vector collections
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires RestClientIo
+%requires DataProvider
+%requires QdrantDataProvider
+%requires ElasticSearchDataProvider
+%requires OpenSearchDataProvider
+%requires json
+
+%exec-class DirectBulkTest
+
+class BulkHandler inherits AbstractHttpRequestHandler {
+    public {
+        int calls = 0;
+        bool reject = False;
+        string path;
+        int empty_writes = 0;
+        list<auto> docs;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++calls;
+        path = hdr.path;
+        string text = body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body;
+        docs = ();
+        if (path =~ /_doc/) {
+            if (++empty_writes == 2) {
+                return reply(400, {"error": "failed second insert"});
+            }
+            return reply(201, {"_id": "empty"});
+        }
+        if (path =~ /_bulk/) {
+            list<string> lines = split("\n", text);
+            list<auto> items;
+            for (int i = 0; i + 1 < lines.size(); i += 2) {
+                hash<auto> meta = parse_json(lines[i]);
+                string action = meta.firstKey();
+                push docs, parse_json(lines[i + 1]);
+                hash<auto> item = {"_id": meta{action}._id ?? ("auto" + i),
+                    "result": i == 2 ? "updated" : "created", "status": i == 2 ? 200 : 201};
+                if (reject && i == 2) {
+                    item = {"status": action == "create" ? 409 : 400, "error": {"type": "mapping", "reason": "bad value"}};
+                }
+                push items, {action: item};
+            }
+            return reply(200, {"errors": reject, "items": items});
+        }
+        docs = parse_json(text).points;
+        return reject ? reply(400, {"status": {"error": "bad second point"}})
+            : reply(200, {"status": "ok", "result": {"status": "completed"}});
+    }
+
+    private hash<HttpResponseInfo> reply(int status, hash<auto> data_hash) {
+        return <HttpResponseInfo>{"code": status, "hdr": {"Content-Type": MimeTypeJson}, "body": make_json(data_hash)};
+    }
+}
+
+class DirectBulkTest inherits QUnit::Test {
+    private {
+        BulkHandler handler();
+        HttpServer server;
+        RestClientIo rest;
+    }
+
+    constructor() : Test("DirectBulkTest", "1.0") {
+        addTestCase("Qdrant direct writes", \points());
+        addTestCase("ElasticSearch direct writes", \elastic());
+        addTestCase("OpenSearch direct writes", \openSearch());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("bulk", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("bulk", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        rest = new RestClientIo({"url": "http://127.0.0.1:" + port, "data": "json"});
+    }
+
+    globalTearDown() {
+        if (rest) { rest.close(); }
+        if (server) { server.stop(); }
+    }
+
+    private emptyCalls(AbstractDataProvider dp) {
+        handler.reject = False;
+        handler.calls = 0;
+        assertEq(NOTHING, dp.createRecordsBulk(()));
+        assertEq((), dp.upsertRecordsBulk(()));
+        assertEq(0, handler.calls);
+    }
+
+    points() {
+        QdrantCollectionTableDataProvider dp(rest, "items");
+        emptyCalls(dp);
+        hash<auto> columns = {"id": (1, 2, 3), "vector": ((1, 2), (3, 4), (5, 6))};
+        assertEq(columns, dp.createRecordsBulk(columns, {"ordering": "strong"}));
+        assertRegex("ordering=strong", handler.path);
+        assertEq((3, 4), handler.docs[1].vector);
+        assertEq(("verified", "verified", "verified"), dp.upsertRecordsBulk(columns, {"wait": False}));
+        assertRegex("wait=false", handler.path);
+        assertEq(2, handler.calls);
+        hash<auto> bad = columns + {"score": (1, 2, 3)};
+        assertThrows("CREATE-RECORD-ERROR", "score", \dp.createRecordsBulk(), (bad,));
+        assertThrows("QDRANT-CREATE-ERROR", "score", \dp.upsertRecordsBulk(), (bad,));
+        assertEq(2, handler.calls);
+        handler.reject = True;
+        assertThrows("CREATE-RECORD-ERROR", \dp.createRecordsBulk(), (columns,));
+        assertEq(3, handler.calls);
+        bool failed = False;
+        try {
+            dp.upsertRecordsBulk(columns);
+        } catch (hash<ExceptionInfo> ex) {
+            failed = True;
+        }
+        assertTrue(failed);
+        assertEq(4, handler.calls);
+    }
+
+    elastic() {
+        checkIndex(new ElasticSearchIndexTableDataProvider(rest, "idx", {"mappings": {"properties": {}}}),
+            "ELASTICSEARCH-BULK-ERROR");
+    }
+
+    openSearch() {
+        checkIndex(new OpenSearchIndexTableDataProvider(rest, "idx", {"mappings": {"properties": {}}}),
+            "OPENSEARCH-BULK-ERROR");
+    }
+
+    private checkIndex(AbstractDataProvider dp, string err) {
+        emptyCalls(dp);
+        assertTrue(dp.supportsUpsert());
+        hash<auto> columns = {"custom": ("a", "b", "c"), "kind": "dynamic"};
+        hash<auto> created = dp.createRecordsBulk(columns, {"refresh": "wait_for"});
+        assertRegex("refresh=wait_for", handler.path);
+        assertEq(("auto0", "auto2", "auto4"), created._id);
+        assertEq(("dynamic", "dynamic", "dynamic"), created.kind);
+        assertEq("b", handler.docs[1].custom);
+        assertFalse(exists columns._id);
+        assertEq(("inserted", "updated", "inserted"), dp.upsertRecordsBulk(columns + {"_id": ("x", "y", "z")}));
+        assertFalse(exists handler.docs[1]._id);
+        assertEq("inserted", dp.upsertRecord({"_id": "p", "tags": ("a", "b")}));
+        assertEq(("a", "b"), handler.docs[0].tags);
+        handler.reject = True;
+        assertThrows("CREATE-RECORD-ERROR", "1 of 3", \dp.createRecordsBulk(), (columns,));
+        assertThrows("DUPLICATE-RECORD", "1 of 3", \dp.createRecordsBulk(),
+            (columns + {"_id": ("x", "y", "z")}, {"op_type": "create"}));
+        assertThrows(err, "1 of 3", \dp.upsertRecordsBulk(), (columns,));
+        auto op = dp.getBulkInserter(3);
+        on_exit op.discard();
+        assertThrows("DUPLICATE-RECORD", "1 of 3", \dp.createRecordsBulk(),
+            (columns + {"_id": ("x", "y", "z")}, {"op_type": "create"}));
+        assertThrows(err, "1 of 3", \op.queueData(), (columns,));
+        int calls = handler.calls;
+        op.flush();
+        assertEq(calls, handler.calls);
+        assertEq(0, op.getRecordCount());
+
+        handler.empty_writes = 0;
+        auto empty_op = dp.getBulkInserter(2);
+        on_exit empty_op.discard();
+        empty_op.queueData({});
+        assertThrows("CREATE-RECORD-ERROR", sub () { empty_op.queueData({}); });
+        empty_op.flush();
+        assertEq(2, handler.empty_writes);
+        assertEq(0, empty_op.getRecordCount());
+    }
+}

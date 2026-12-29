@@ -53,13 +53,14 @@ public class QdrantCollectionBulkOperation inherits DataProvider::AbstractDataPr
     /** @param provider the data provider for the operation
         @param rest the REST client for Qdrant
         @param collection_name the collection name for the bulk operations
+        @param write_uri point write URI including validated options for direct calls
         @param block_size the block size for bulk operations (default: 1000)
     */
     constructor(DataProvider::AbstractDataProvider provider, RestClientIo::RestClientIo rest, string collection_name,
-            *int block_size)
+            *int block_size, *string write_uri = NOTHING)
             : AbstractDataProviderBulkOperation(provider, "upsert", block_size ?? DefaultBlockSize) {
         self.rest = rest;
-        uri = sprintf("/collections/%s/points?wait=true", encode_url(collection_name, True));
+        uri = write_uri ?? sprintf("/collections/%s/points?wait=true", encode_url(collection_name, True));
         row_block_size = block_size ?? DefaultBlockSize;
     }
 
