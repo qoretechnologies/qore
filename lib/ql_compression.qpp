@@ -185,6 +185,7 @@ bool QoreZstdDecoderMemory::checkError(size_t rc, ExceptionSink* xsink) const {
     const size_t size = zstd_window_memory(window_log + 1);
     if (!qore_sb_check_alloc(size, xsink, "Zstd decompression")) {
         // another thread has given memory back since prepare()
+        qore_sb_count_refusal();
         xsink->raiseException("SANDBOX-MEMORY-LIMIT", "Zstd decompression: allocating %lld bytes would have exceeded "
             "the sandbox memory limit", static_cast<int64>(size));
     }

@@ -3421,6 +3421,10 @@ int64 QoreSandboxManager::getMemoryUsage() const {
     return mem_account->used.load(std::memory_order_relaxed);
 }
 
+int64 QoreSandboxManager::getMemoryRefusals() const {
+    return mem_account->refusals.load(std::memory_order_relaxed);
+}
+
 void QoreSandboxManager::setMaxStackSize(int64 bytes) {
     max_stack_size = bytes > 0 ? bytes : 0;
 }

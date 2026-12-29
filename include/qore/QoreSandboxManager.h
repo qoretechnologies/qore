@@ -829,6 +829,15 @@ public:
     */
     DLLEXPORT int64 getMemoryUsage() const;
 
+    //! Returns how many times the memory limit of the sandbox refused an allocation or stopped code (see setMemoryLimit())
+    /** The number counts each \c SANDBOX-MEMORY-LIMIT exception raised for this sandbox, whether code handled it or not,
+        and never decreases; an exception raised for the limit of another sandbox, such as an enclosing one, is not
+        counted
+
+        @since Qore 3.0
+    */
+    DLLEXPORT int64 getMemoryRefusals() const;
+
     //! Sets whether code that the sandbox governs may use uncontrolled APIs
     /** @param allow true if the host trusts the code that the sandbox governs to use uncontrolled APIs (functions,
         methods and classes of the @ref QDOM_UNCONTROLLED_API functional domain); false (the default) if not
