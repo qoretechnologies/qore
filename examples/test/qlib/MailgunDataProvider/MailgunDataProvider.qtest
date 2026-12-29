@@ -1097,9 +1097,11 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         CapturingAppender appender();
         Logger debug_logger("test", LoggerLevel::getLevelDebug());
         debug_logger.addAppender(appender);
-        # the messages are only there if the code runs with debugging
+        # the messages are only there if the module has its debugging code: the one that is loaded from its source has it if
+        # this test runs with debugging; a compiled one was built with or without it
         bool debugging = False;
         @debug(debugging = True);
+        bool compiled = get_module_hash().MailgunDataProvider.filename =~ /\.qmod$/;
 
         # a trigger registers its address
         {
@@ -1113,7 +1115,12 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         }
         string messages = join("\n", appender.messages);
         assertRegex("url=https", handler.requests[0].body);
-        assertEq(debugging, messages =~ /doPostFormEncoded: POST/, messages);
+        bool has_messages = messages =~ /doPostFormEncoded: POST/;
+        if (compiled) {
+            # the other requests must do the same
+            debugging = has_messages;
+        }
+        assertEq(debugging, has_messages, messages);
         # the address is only there in its masked form
         assertNRegex("hooks\\.example\\.invalid(/(?!<masked>)|%2F)", messages);
 
