@@ -1489,7 +1489,8 @@ extern "C" DLLEXPORT void qore_rt_release_unobservable_reference_read(uint64_t* 
 
 extern "C" DLLEXPORT void qore_rt_release_weak_container_read(uint64_t* slot, uint64_t val, uint64_t cached,
         uint64_t empty, ExceptionSink* xsink) {
-    // a value that the variable holds itself, or that it reads through a reference, stays a temporary of the statement
+    // a value that the variable holds itself, or that it reads through a reference, stays a temporary of the statement;
+    // the slot has another value if the read was replaced after it, ex: by a later write of the variable
     if (!val || val == empty || *slot != val || !qore_is_weak_container_type(fromBits(cached).getType())) {
         return;
     }

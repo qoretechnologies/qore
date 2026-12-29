@@ -66,6 +66,7 @@ class WeakReadChangeTest inherits QUnit::Test {
             "own value: 3 mn~a\n"
             "own value captured: 3 m~a\n"
             "own value replaced: 3 m~a\n"
+            "own value replaced in try: 3 m~a\n"
             "own value reference: 7 m~a\n"
             "top level: 6 {a: 5} {a: 5}\n";
 
@@ -117,12 +118,12 @@ class WeakReadChangeTest inherits QUnit::Test {
         }
     }
 
-    #! Returns the output without the case that native code does not do as the interpreters do
+    #! Returns the output without the cases that native code does not do as the interpreters do
     /** Native code keeps an ordinary value read from a captured variable that is also assigned with := only for the
         read, so called code that replaces it destroys it at once
     */
     private string native(string out) {
-        return regex_subst(out, "^own value replaced: .*\n", "", RE_MultiLine | RE_Global);
+        return regex_subst(out, "^own value replaced(?: in try)?: .*\n", "", RE_MultiLine | RE_Global);
     }
 
     private string command(string mode) {

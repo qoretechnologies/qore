@@ -361,6 +361,21 @@ string sub own_value_replaced() {
     return sprintf("%d %s", n, trace);
 }
 
+string sub own_value_replaced_in_try() {
+    trace = "";
+    hash<auto!> h = {"o": 1};
+    hash<auto!> v := h;
+    v = {"a": 1, "o": new Tracked("a")};
+    code c = int sub () { v = {}; return 1; };
+    int n;
+    try {
+        n = v.a + c() + mark("m");
+    } catch (hash<ExceptionInfo> ex) {
+        n = -1;
+    }
+    return sprintf("%d %s", n, trace);
+}
+
 string sub own_value_reference() {
     trace = "";
     hash<auto!> h = {"o": 1};
@@ -410,6 +425,7 @@ for (int i = 0; i < 3; ++i) {
     run("own value", \own_value());
     run("own value captured", \own_value_captured());
     run("own value replaced", \own_value_replaced());
+    run("own value replaced in try", \own_value_replaced_in_try());
     run("own value reference", \own_value_reference());
     # the same in top-level code
     {
