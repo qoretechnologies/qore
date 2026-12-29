@@ -1,0 +1,885 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+%requires json
+
+%exec-class KeptCallerTypesTest
+
+#! A published schema that counts its destruction, with a limit of its own for the types kept for a caller
+class CountedSchema inherits OpenApi3Schema {
+    public {
+        #! the schemas destroyed
+        static Counter alive();
+
+        #! the largest number of types kept for a caller
+        static int max = AbstractRestSchemaValidator::CallerTypesMax;
+
+        #! if set, keeping the types of a build fails with this error
+        static *string fail;
+
+        #! if set, called with the thread when the types of a build are kept
+        static *code cancel;
+    }
+
+    constructor(string doc) : OpenApi3Schema(doc, parse_json(doc)) {
+        alive.inc();
+    }
+
+    destructor() {
+        alive.dec();
+    }
+
+    private int getCallerTypesMax() {
+        if (cancel) {
+            # the request is there when this method returns
+            defer_thread_cancel(cancel, gettid());
+        }
+        if (fail) {
+            throw fail, "keeping the types fails";
+        }
+        return max;
+    }
+}
+
+#! A REST client with a default for a field of the request body
+class DefaultsRest {
+    auto preprocessRequestBody(auto body) {
+        return {"name": "default-name"};
+    }
+}
+
+#! The types that sandboxed code builds from a published schema are kept for the code that built them
+class KeptCallerTypesTest inherits QUnit::Test {
+    private {
+        const TenantSource = "%modern
+auto sub call_fn(code fn) {
+    return fn();
+}
+
+auto sub schema_type(object doc, string name) {
+    return doc.getTypeForReference(name);
+}
+";
+
+        #! A type with a destructor, whose copy for responses the schema keeps in the Program's cache
+        const DestructorSource = "
+%requires DataProvider
+
+class NotifyingType inherits HashDataType {
+    private {
+        code notify;
+    }
+
+    constructor(code notify) : HashDataType('notifying') {
+        self.notify = notify;
+        addField(new QoreDataField('a', 'a', StringType));
+    }
+
+    destructor() {
+        notify();
+    }
+}
+
+sub plant(object doc, code notify) {
+    doc.getResponseDataType(new NotifyingType(notify));
+}
+";
+
+        const Kinds = ("Swagger", "OpenAPI 3");
+        const Callers = ("restricted", "isolated");
+        const Rounds = 20;
+        const Threads = 4;
+    }
+
+    constructor() : Test("kept caller types", "1.0", \ARGV) {
+        addTestCase("a later build uses the types of an earlier one", \laterBuildTest());
+        addTestCase("response types", \responseTest());
+        addTestCase("no other caller gets the types", \otherCallersTest());
+        addTestCase("a Program with parse options and no sandbox", \optionsTest());
+        addTestCase("a callback of the host that several trusted sandboxes call", \callbackTest());
+        addTestCase("nobody can change a kept type", \frozenTest());
+        addTestCase("the host publishes types in between", \publicationTest());
+        addTestCase("a publication batch adds types in between", \batchTest());
+        addTestCase("the defaults of a REST client are not kept", \restDefaultsTest());
+        addTestCase("a build that fails keeps nothing", \failedBuildTest());
+        addTestCase("keeping the types fails", \failedKeepTest());
+        addTestCase("a cancellation while the types are kept", \cancelTest());
+        addTestCase("the limit", \limitTest());
+        addTestCase("the limit for all schemas of a caller", \allSchemasLimitTest());
+        addTestCase("the memory charged for the types of many schemas", \memoryTest());
+        addTestCase("a sandbox with a small memory limit", \smallMemoryTest());
+        addTestCase("the limit of callers that use the same cache", \sharedCacheLimitTest());
+        addTestCase("enforcing the limit is interrupted", \interruptedLimitTest());
+        addTestCase("the limit after a publication", \publishedLimitTest());
+        addTestCase("the limit with threads that use different schemas", \threadsLimitTest());
+        addTestCase("the end of the schema and of the Program", \lifetimeTest());
+        addTestCase("no destructor of the caller runs with the lock of a schema", \destructorTest());
+        addTestCase("a copy of a schema", \copyTest());
+        addTestCase("many types in one Program", \manyTypesTest());
+        addTestCase("threads of one Program", \threadsTest());
+        set_return_value(main());
+    }
+
+    #! Returns a Program whose code cannot publish types
+    /** @param who \c "restricted" (a sandbox), \c "isolated" (with an isolation domain), \c "options" (parse options
+        and no sandbox; only its own code cannot publish) or \c "trusted" (a sandbox that allows uncontrolled APIs)
+        @param domain the isolation domain
+    */
+    private static Program makeTenant(string who, string domain = "tenant-a") {
+        Program p(who == "options" ? PO_NO_EXTERNAL_INFO : PO_DEFAULT);
+        if (who != "options") {
+            SandboxManager sm();
+            if (who == "isolated") {
+                sm.setIsolationDomain(domain);
+            } else if (who == "trusted") {
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+                sm.setUncontrolledApiPolicy(True);
+            }
+            p.setSandboxManager(sm);
+        }
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    private static AbstractDataProviderType get(*Program p, AbstractRestSchemaValidator doc, string name) {
+        code fn = AbstractDataProviderType sub () { return doc.getTypeForReference(name); };
+        return p ? p.callFunction("call_fn", fn) : fn();
+    }
+
+    private static AbstractDataProviderType response(*Program p, AbstractRestSchemaValidator doc, string name) {
+        code fn = AbstractDataProviderType sub () {
+            return doc.getResponseDataType(doc.getTypeForReference(name));
+        };
+        return p ? p.callFunction("call_fn", fn) : fn();
+    }
+
+    private static AbstractDataProviderType member(AbstractDataProviderType type, string name) {
+        return type.getFields(){name}.getType();
+    }
+
+    laterBuildTest() {
+        foreach string kind in (Kinds) {
+            foreach string who in (Callers) {
+                string label = kind + ", " + who;
+                AbstractRestSchemaValidator doc = published(kind);
+                Program p = makeTenant(who);
+                AbstractDataProviderType owner = get(p, doc, "Owner");
+                assertEq(("name", "id"), keys (owner.getFields() + {"id": True}), label + ": the type is complete");
+                AbstractDataProviderType holder = get(p, doc, "Holder");
+                assertTrue(member(holder, "owner") === owner, label + ": the second build uses the first one's type");
+                AbstractDataProviderType pair = get(p, doc, "Pair");
+                assertTrue(member(pair, "holder") === holder, label + ": the third build");
+                assertTrue(member(pair, "owner") === owner, label + ": one object for one schema object");
+                AbstractDataProviderType node = get(p, doc, "Node");
+                assertTrue(member(get(p, doc, "Tree"), "root") === node, label + ": a recursive type");
+                assertFalse(SandboxManager::isRegisteredObject(holder), label + ": not published");
+
+                # nothing of it is in the schema
+                AbstractDataProviderType host = get(NOTHING, doc, "Pair");
+                assertTrue(SandboxManager::isRegisteredObject(host), label + ": the host's type is published");
+                assertTrue(member(host, "owner") !== owner, label + ": the host has a type of its own");
+            }
+        }
+    }
+
+    responseTest() {
+        foreach string who in (Callers) {
+            AbstractRestSchemaValidator doc = published("Swagger");
+            Program p = makeTenant(who);
+            AbstractDataProviderType owner = response(p, doc, "Owner");
+            assertEq(("name", "id"), keys owner.getFields(), who + ": with the read-only property");
+            AbstractDataProviderType holder = response(p, doc, "Holder");
+            assertTrue(member(holder, "owner") === owner, who + ": the response type of the first build");
+            assertTrue(response(p, doc, "Owner") === owner, who + ": asked for again");
+            assertEq(("name",), keys get(p, doc, "Owner").getFields(), who + ": the request type is another one");
+        }
+    }
+
+    otherCallersTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            hash<string, Program> tenants = {
+                "a": makeTenant("isolated", "tenant-a"),
+                "b": makeTenant("isolated", "tenant-b"),
+                "a, another Program": makeTenant("isolated", "tenant-a"),
+                "restricted 1": makeTenant("restricted"),
+                "restricted 2": makeTenant("restricted"),
+            };
+            hash<string, AbstractDataProviderType> owners = map {$1.key: get($1.value, doc, "Owner")},
+                tenants.pairIterator();
+            hash<string, bool> ids = map {get_object_unique_hash($1): True}, owners.iterator();
+            assertEq(tenants.size(), ids.size(), kind + ": each Program has a type of its own");
+            foreach hash<auto> i in (tenants.pairIterator()) {
+                assertTrue(member(get(i.value, doc, "Holder"), "owner") === owners{i.key}, kind + ": " + i.key);
+            }
+            AbstractDataProviderType host = get(NOTHING, doc, "Owner");
+            assertFalse(ids{get_object_unique_hash(host)} ?? False, kind + ": the host gets none of them");
+            assertTrue(SandboxManager::isRegisteredObject(host), kind + ": the host's type is published");
+        }
+    }
+
+    optionsTest() {
+        AbstractRestSchemaValidator doc = published("Swagger");
+        Program p1 = makeTenant("options");
+        Program p2 = makeTenant("options");
+        AbstractDataProviderType o1 = p1.callFunction("schema_type", doc, "Owner");
+        AbstractDataProviderType o2 = p2.callFunction("schema_type", doc, "Owner");
+        assertFalse(SandboxManager::isRegisteredObject(o1), "not published");
+        assertTrue(o1 !== o2, "each Program has its own type");
+        assertTrue(member(p1.callFunction("schema_type", doc, "Holder"), "owner") === o1, "the first Program");
+        assertTrue(member(p2.callFunction("schema_type", doc, "Holder"), "owner") === o2, "the second Program");
+    }
+
+    callbackTest() {
+        # code of a sandbox that allows uncontrolled APIs uses the cache of the host's Program: a callback of the
+        # host does not say for which sandbox it runs, so nothing is kept
+        AbstractRestSchemaValidator doc = published("Swagger");
+        Program p1 = makeTenant("trusted");
+        Program p2 = makeTenant("trusted");
+        AbstractDataProviderType t1 = get(p1, doc, "Owner");
+        assertTrue(t1 !== get(p2, doc, "Owner"), "a callback");
+        assertTrue(t1 !== member(get(p2, doc, "Holder"), "owner"), "a callback, a type that refers to it");
+
+        # the code of the sandboxes itself
+        AbstractDataProviderType o1 = p1.callFunction("schema_type", doc, "Owner");
+        AbstractDataProviderType o2 = p2.callFunction("schema_type", doc, "Owner");
+        assertTrue(o1 !== o2, "own code");
+        assertTrue(member(p1.callFunction("schema_type", doc, "Holder"), "owner") === o1, "own code, first sandbox");
+        assertTrue(member(p2.callFunction("schema_type", doc, "Holder"), "owner") === o2, "own code, second sandbox");
+    }
+
+    frozenTest() {
+        foreach string who in (Callers) {
+            AbstractRestSchemaValidator doc = published("Swagger");
+            Program p = makeTenant(who);
+            foreach string name in ("Owner", "Holder") {
+                HashDataType t = cast<HashDataType>(get(p, doc, name));
+                code change = sub () { t.addField(new QoreDataField("more", "more", StringType)); };
+                assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("call_fn", change); }, NOTHING,
+                    who + ": the caller changes " + name);
+                assertThrows("SANDBOX-REGISTRATION-ERROR", change, NOTHING, who + ": the host changes " + name);
+                assertFalse(t.getFields().hasKey("more"), who + ": unchanged");
+            }
+        }
+    }
+
+    publicationTest() {
+        foreach string kind in (Kinds) {
+            foreach string who in (Callers) {
+                string label = kind + ", " + who;
+                AbstractRestSchemaValidator doc = published(kind);
+                Program p = makeTenant(who);
+                AbstractDataProviderType holder = get(p, doc, "Holder");
+                AbstractDataProviderType host = get(NOTHING, doc, "Owner");
+                assertTrue(member(holder, "owner") !== host, label);
+                # the kept Holder refers to an Owner that is not the published one
+                AbstractDataProviderType pair = get(p, doc, "Pair");
+                assertTrue(member(pair, "owner") === host, label + ": the published type");
+                assertTrue(member(member(pair, "holder"), "owner") === host, label + ": no type of before");
+                # a read by the host that publishes nothing changes nothing
+                assertTrue(get(NOTHING, doc, "Owner") === host);
+                assertTrue(member(get(p, doc, "Pairs"), "pair") === pair, label + ": kept again");
+            }
+        }
+    }
+
+    batchTest() {
+        AbstractRestSchemaValidator doc = published("Swagger");
+        Program p = makeTenant("restricted");
+        AbstractDataProviderType holder = get(p, doc, "Holder");
+        string app = "KeptCallerTypesBatch";
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "test app",
+            "desc": "test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_file_name": "test.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "scheme": NOTHING,
+            "dynamic": True,
+        });
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": "owner",
+            "display_name": "owner",
+            "short_desc": "test action",
+            "desc": "test action",
+            "action_code": DPAT_API,
+            "path": "/owner",
+            "get_output_type": AbstractDataProviderType sub () { return doc.getTypeForReference("Owner"); },
+        });
+        AbstractDataProviderType host = DataProviderActionCatalog::getActions(app)[0].output_type;
+        assertTrue(host === get(NOTHING, doc, "Owner"), "the batch published the type");
+        AbstractDataProviderType pair = get(p, doc, "Pair");
+        assertTrue(member(pair, "holder") !== holder, "the type of before is not used");
+        assertTrue(member(member(pair, "holder"), "owner") === host, "the published type is");
+    }
+
+    restDefaultsTest() {
+        foreach string who in (Callers) {
+            AbstractRestSchemaValidator doc = published("Swagger");
+            AbstractRestSchemaObject so = cast<SwaggerSchema>(doc).definitions.Owner;
+            Program p = makeTenant(who);
+            AbstractDataProviderType with = p.callFunction("call_fn", AbstractDataProviderType sub () {
+                return so.getDataType(True, new DefaultsRest());
+            });
+            assertEq("default-name", with.getFields().name.getDefaultValue(), who + ": the client's default");
+            assertEq(NOTHING, get(p, doc, "Owner").getFields().name.getDefaultValue(), who + ": without the client");
+            assertEq(NOTHING, member(get(p, doc, "Holder"), "owner").getFields().name.getDefaultValue(),
+                who + ": in another type");
+        }
+    }
+
+    failedBuildTest() {
+        foreach string who in (Callers) {
+            AbstractRestSchemaValidator doc = published("OpenAPI 3");
+            Program p = makeTenant(who);
+            AbstractDataProviderType owner = get(p, doc, "Owner");
+            for (int i = 0; i < 2; ++i) {
+                assertThrows("TYPE-VALUE-ERROR", \KeptCallerTypesTest::get(), (p, doc, "Bad"));
+            }
+            AbstractDataProviderType holder = get(p, doc, "Holder");
+            assertTrue(member(holder, "owner") === owner, who + ": the types of before are still kept");
+            assertEq(("owner",), keys holder.getFields(), who + ": a type of the failed build is complete");
+            assertTrue(SandboxManager::isRegisteredObject(get(NOTHING, doc, "Holder")), who + ": the host's");
+        }
+    }
+
+    failedKeepTest() {
+        CountedSchema doc = counted();
+        on_exit remove CountedSchema::fail;
+        Program p = makeTenant("restricted");
+        AbstractDataProviderType owner = get(p, doc, "Owner");
+        CountedSchema::fail = "KEEP-ERROR";
+        assertThrows("KEEP-ERROR", \KeptCallerTypesTest::get(), (p, doc, "Holder"));
+        remove CountedSchema::fail;
+        AbstractDataProviderType holder = get(p, doc, "Holder");
+        assertTrue(member(holder, "owner") === owner, "the types of before are still kept");
+        AbstractDataProviderType host = get(NOTHING, doc, "Holder");
+        assertTrue(SandboxManager::isRegisteredObject(host), "the schema kept nothing of the failed build");
+        assertTrue(host !== holder);
+    }
+
+    cancelTest() {
+        CountedSchema doc = counted();
+        Program p = makeTenant("restricted");
+        AbstractDataProviderType owner = get(p, doc, "Owner");
+        # the request comes from a thread that no sandbox governs: one of the sandbox itself ends with its code
+        Queue to_cancel();
+        Queue cancelled();
+        background sub () {
+            while (*int tid = to_cancel.get()) {
+                cancel_thread(tid);
+                cancelled.push(True);
+            }
+        }();
+        on_exit to_cancel.push(NOTHING);
+        CountedSchema::cancel = sub (int tid) {
+            to_cancel.push(tid);
+            cancelled.get();
+        };
+        on_exit remove CountedSchema::cancel;
+        Queue result();
+        background sub () {
+            try {
+                get(p, doc, "Pair");
+                # the build can end before the request is delivered
+                usleep(1ms);
+                result.push("not cancelled");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", result.get());
+        remove CountedSchema::cancel;
+        AbstractDataProviderType pair = get(p, doc, "Pair");
+        AbstractDataProviderType holder = get(p, doc, "Holder");
+        assertTrue(member(pair, "holder") === holder, "all types of the build or none");
+        assertTrue(member(holder, "owner") === owner, "the types of before are still kept");
+        assertTrue(member(pair, "owner") === owner);
+        assertTrue(SandboxManager::isRegisteredObject(get(NOTHING, doc, "Pair")), "the schema can be used");
+    }
+
+    limitTest() {
+        CountedSchema doc = counted();
+        on_exit CountedSchema::max = AbstractRestSchemaValidator::CallerTypesMax;
+        Program p = makeTenant("restricted");
+        CountedSchema::max = 0;
+        AbstractDataProviderType owner = get(p, doc, "Owner");
+        AbstractDataProviderType holder = get(p, doc, "Holder");
+        assertEq(("owner",), keys holder.getFields(), "the build goes on");
+        assertTrue(member(holder, "owner") !== owner, "nothing is kept");
+
+        # room for the types of the first build only
+        p = makeTenant("restricted");
+        CountedSchema::max = AbstractRestSchemaValidator::CallerTypesMax;
+        owner = get(p, doc, "Owner");
+        CountedSchema::max = 1;
+        holder = get(p, doc, "Holder");
+        assertEq(("owner",), keys holder.getFields(), "over the limit: the build goes on");
+        assertTrue(member(holder, "owner") === owner, "over the limit: the types of before are used");
+        AbstractDataProviderType pair = get(p, doc, "Pair");
+        assertTrue(member(pair, "owner") === owner, "over the limit: they are still kept");
+        assertTrue(member(pair, "holder") !== holder, "over the limit: the new type was not kept");
+        assertEq(20000, AbstractRestSchemaValidator::CallerTypesMax);
+    }
+
+    #! Returns the number of types and fields that are kept after one build of the type "Pair"
+    private static int getPairSize() {
+        on_exit CountedSchema::max = AbstractRestSchemaValidator::CallerTypesMax;
+        for (int n = 1; n < 100; ++n) {
+            CountedSchema::max = n;
+            CountedSchema doc = counted();
+            Program p = makeTenant("restricted");
+            if (get(p, doc, "Pair") === get(p, doc, "Pair")) {
+                return n;
+            }
+        }
+        throw "TEST-ERROR", "the type is not kept with any limit";
+    }
+
+    allSchemasLimitTest() {
+        int size = getPairSize();
+        assertGt(1, size, "the build makes several types");
+        on_exit CountedSchema::max = AbstractRestSchemaValidator::CallerTypesMax;
+        foreach string who in (Callers) {
+            # room for the types of two schemas
+            CountedSchema::max = size * 2;
+            CountedSchema first = counted();
+            CountedSchema second = counted();
+            CountedSchema third = counted();
+            Program p = makeTenant(who);
+            Program other = makeTenant(who, "tenant-b");
+            object first_ref := get(p, first, "Pair");
+            AbstractDataProviderType others_pair = get(other, first, "Pair");
+            object second_ref := get(p, second, "Pair");
+            assertEq("Pair", first_ref.getName(), who + ": two schemas fit");
+            assertTrue(get(p, first, "Pair") === first_ref, who + ": the first one is used again");
+
+            AbstractDataProviderType third_pair = get(p, third, "Pair");
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { first_ref.getName(); }, NOTHING,
+                who + ": the types of the schema that was used first are released");
+            assertTrue(get(p, second, "Pair") === second_ref, who + ": those of the second one stay");
+            assertTrue(get(p, third, "Pair") === third_pair, who + ": those of the third one stay");
+            assertTrue(get(other, first, "Pair") === others_pair, who + ": another caller has a limit of its own");
+
+            # the schema whose types were released is used again: it is the newest one now
+            AbstractDataProviderType first_pair = get(p, first, "Pair");
+            assertTrue(get(p, first, "Pair") === first_pair, who + ": kept again");
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { second_ref.getName(); }, NOTHING,
+                who + ": the types of the second one are released");
+            assertTrue(get(p, third, "Pair") === third_pair, who + ": those of the third one stay again");
+
+            # a schema that ended does not count
+            remove third_pair;
+            remove third;
+            assertTrue(get(p, first, "Pair") === first_pair, who);
+            CountedSchema fourth = counted();
+            AbstractDataProviderType fourth_pair = get(p, fourth, "Pair");
+            assertTrue(get(p, first, "Pair") === first_pair, who + ": the types of the ended schema made room");
+            assertTrue(get(p, fourth, "Pair") === fourth_pair, who);
+
+            # the schema in use keeps its types, also if the caller used it first
+            CountedSchema::max = size * 2 - 1;
+            p = makeTenant(who);
+            get(p, first, "Owner");
+            second_ref := get(p, second, "Pair");
+            assertEq("Pair", second_ref.getName(), who + ": both fit");
+            first_pair = get(p, first, "Pair");
+            assertTrue(get(p, first, "Pair") === first_pair, who + ": the types of the build in progress stay");
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { second_ref.getName(); }, NOTHING,
+                who + ": those of the other schema are released");
+        }
+    }
+
+    memoryTest() {
+        int size = getPairSize();
+        on_exit CountedSchema::max = AbstractRestSchemaValidator::CallerTypesMax;
+        CountedSchema::max = size * 2;
+        list<CountedSchema> docs = map counted(), xrange(12);
+        Program p = makeTenant("restricted");
+        SandboxManager sm = p.getSandboxManager();
+        # the memory is counted only with a limit
+        sm.setMemoryLimit(1024 * 1024 * 1024);
+        list<int> usage = ();
+        foreach CountedSchema doc in (docs) {
+            get(p, doc, "Pair");
+            usage += sm.getMemoryUsage();
+        }
+        assertGt(usage[0], usage[1], "the types are charged to the sandbox");
+        # what stays for each schema whose types were released is small
+        int one = usage[1] - usage[0];
+        assertLt(usage[1] + one, usage.last(), sprintf("the charge does not grow with each schema: %y", usage));
+    }
+
+    #! Returns a published schema with many types; the type "All" refers to all of them
+    private static CountedSchema makeLarge(int size) {
+        hash<auto> schemas = map {"S" + $1: {"type": "object", "properties": {
+            "a": {"type": "string"},
+            "b": {"type": "integer"},
+        }}}, xrange(size);
+        schemas.All = {"type": "object", "properties": map {"m" + $1: {"$ref": "#/components/schemas/S" + $1}},
+            xrange(size)};
+        CountedSchema rv(make_json({
+            "openapi": "3.0.0",
+            "info": {"title": "Large", "version": "1"},
+            "paths": {},
+            "components": {"schemas": schemas},
+        }));
+        DataProvider::freezePublishedObjects(rv);
+        return rv;
+    }
+
+    smallMemoryTest() {
+        list<CountedSchema> docs = map makeLarge(200), xrange(8);
+        Program p = makeTenant("restricted");
+        SandboxManager sm = p.getSandboxManager();
+        int limit = 10 * 1024 * 1024;
+        sm.setMemoryLimit(limit);
+        foreach CountedSchema doc in (docs) {
+            assertEq(200, get(p, doc, "All").getFields().size(), sprintf("schema %d", $#));
+            assertLt(limit / 5, sm.getMemoryUsage(), sprintf("schema %d", $#));
+        }
+
+        # small schemas are kept in this sandbox, too
+        CountedSchema doc = counted();
+        assertTrue(get(p, doc, "Pair") === get(p, doc, "Pair"), "the types of a small schema are kept");
+
+        # the types are charged to an enclosing sandbox, too
+        foreach *int inner_limit in ((NOTHING, 1024 * 1024 * 1024)) {
+            Program outer = makeTenant("restricted");
+            SandboxManager outer_sm = outer.getSandboxManager();
+            outer_sm.setMemoryLimit(limit);
+            Program inner = makeTenant("restricted");
+            if (inner_limit) {
+                inner.getSandboxManager().setMemoryLimit(inner_limit);
+            }
+            foreach CountedSchema large in (docs) {
+                AbstractDataProviderType all = outer.callFunction("call_fn", AbstractDataProviderType sub () {
+                    return get(inner, large, "All");
+                });
+                assertEq(200, all.getFields().size(), sprintf("inner limit %y, schema %d", inner_limit, $#));
+                remove all;
+                assertLt(limit / 5, outer_sm.getMemoryUsage(), sprintf("inner limit %y, schema %d", inner_limit,
+                    $#));
+            }
+        }
+    }
+
+    sharedCacheLimitTest() {
+        int size = getPairSize();
+        on_exit CountedSchema::max = AbstractRestSchemaValidator::CallerTypesMax;
+        CountedSchema::max = size * 2;
+        # their code is not restricted, so both use the cache of the host's Program
+        Program p = makeTenant("trusted");
+        Program other = makeTenant("trusted");
+        list<CountedSchema> docs = map counted(), xrange(3);
+        object first_ref := p.callFunction("schema_type", docs[0], "Pair");
+        object others_ref := other.callFunction("schema_type", docs[0], "Pair");
+        assertEq("Pair", first_ref.getName());
+        assertTrue(first_ref !== others_ref, "each caller has its own types");
+        # two schemas for the one caller, one for the other
+        p.callFunction("schema_type", docs[1], "Pair");
+        assertEq("Pair", first_ref.getName(), "the types of the other caller do not count");
+        p.callFunction("schema_type", docs[2], "Pair");
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { first_ref.getName(); }, NOTHING, "the limit of the one caller");
+        assertEq("Pair", others_ref.getName(), "the types of the other caller stay");
+        assertTrue(other.callFunction("schema_type", docs[0], "Pair") === others_ref);
+    }
+
+    interruptedLimitTest() {
+        int size = getPairSize();
+        on_exit CountedSchema::max = AbstractRestSchemaValidator::CallerTypesMax;
+        CountedSchema::max = size;
+        Program p = makeTenant("restricted");
+        CountedSchema first = counted();
+        CountedSchema second = counted();
+        object first_ref := get(p, first, "Pair");
+        assertEq("Pair", first_ref.getName());
+        # the first call is for the types that are added, the second one enforces the limit
+        int calls = 0;
+        CountedSchema::cancel = sub (int tid) {
+            if (++calls == 2) {
+                throw "TEST-INTERRUPT", "interrupted";
+            }
+        };
+        {
+            on_exit remove CountedSchema::cancel;
+            assertThrows("TEST-INTERRUPT", sub () { get(p, second, "Pair"); });
+        }
+        assertEq(2, calls);
+        assertEq("Pair", first_ref.getName(), "nothing is released yet");
+        # this build adds nothing
+        AbstractDataProviderType pair = get(p, second, "Pair");
+        assertTrue(get(p, second, "Pair") === pair, "the types of the build are kept");
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { first_ref.getName(); }, NOTHING,
+            "the next build enforces the limit");
+    }
+
+    publishedLimitTest() {
+        int size = getPairSize();
+        on_exit CountedSchema::max = AbstractRestSchemaValidator::CallerTypesMax;
+        CountedSchema::max = size * 2;
+        Program p = makeTenant("restricted");
+        list<CountedSchema> docs = map counted(), xrange(3);
+        get(p, docs[0], "Pair");
+        # the host publishes one of the types: those that are kept are not used any more
+        get(NOTHING, docs[0], "Owner");
+        AbstractDataProviderType pair = get(p, docs[0], "Pair");
+        assertTrue(get(p, docs[0], "Pair") === pair, "kept again");
+        object ref := pair;
+        remove pair;
+        get(p, docs[1], "Pair");
+        assertEq("Pair", ref.getName(), "two schemas fit");
+        CountedSchema::max = size;
+        get(p, docs[2], "Pair");
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { ref.getName(); }, NOTHING, "the limit holds");
+    }
+
+    threadsLimitTest() {
+        int size = getPairSize();
+        on_exit CountedSchema::max = AbstractRestSchemaValidator::CallerTypesMax;
+        CountedSchema::max = size * 2;
+        Program p = makeTenant("restricted");
+        SandboxManager sm = p.getSandboxManager();
+        sm.setMemoryLimit(1024 * 1024 * 1024);
+        CountedSchema doc = counted();
+        get(p, doc, "Pair");
+        int one = sm.getMemoryUsage();
+        list<CountedSchema> docs = map counted(), xrange(Threads * 2);
+        Queue result();
+        for (int t = 0; t < Threads; ++t) {
+            background sub (int n) {
+                try {
+                    for (int i = 0; i < Rounds; ++i) {
+                        AbstractDataProviderType pair = get(p, docs[(n + i) % docs.size()], "Pair");
+                        if (member(pair, "holder").getName() != "Holder") {
+                            throw "TEST-ERROR", "wrong type";
+                        }
+                    }
+                    result.push("OK");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err + ": " + ex.desc);
+                }
+            }(t);
+        }
+        for (int t = 0; t < Threads; ++t) {
+            assertEq("OK", result.get());
+        }
+        assertLt(one * 5, sm.getMemoryUsage(), "the types of two schemas are kept, not those of eight");
+
+        # a thread that has ended releases its schemas after it gave its result
+        remove doc;
+        remove docs;
+        assertEq(0, CountedSchema::alive.waitForZero(60s), "nothing keeps the schemas");
+    }
+
+    lifetimeTest() {
+        foreach string who in (Callers) {
+            # the schema ends first
+            assertEq(0, CountedSchema::alive.getCount());
+            CountedSchema doc = counted();
+            Program p = makeTenant(who);
+            AbstractDataProviderType pair = get(p, doc, "Pair");
+            assertEq(1, CountedSchema::alive.getCount());
+            remove doc;
+            assertEq(0, CountedSchema::alive.getCount(), who + ": the kept types do not keep the schema");
+            assertEq(("holder", "owner"), keys pair.getFields(), who + ": a type that the caller has stays valid");
+            remove pair;
+            remove p;
+
+            # the Program ends first
+            doc = counted();
+            p = makeTenant(who);
+            object ref := get(p, doc, "Owner");
+            assertEq("Owner", ref.getName(), who + ": kept while nobody else holds the type");
+            remove p;
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { ref.getName(); }, NOTHING, who + ": gone with the Program");
+            assertTrue(SandboxManager::isRegisteredObject(get(NOTHING, doc, "Owner")), who + ": the schema goes on");
+            remove doc;
+            assertEq(0, CountedSchema::alive.getCount());
+        }
+
+        # the values that code without a sandbox has are released with the schema, not only at the next change of the
+        # cache
+        CountedSchema doc = counted();
+        Program p = makeTenant("options");
+        object ref := p.callFunction("schema_type", doc, "Owner");
+        assertEq("Owner", ref.getName());
+        remove doc;
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { ref.getName(); }, NOTHING, "gone with the schema");
+    }
+
+    destructorTest() {
+        # a value of a schema that ended is released when the sandboxed Program uses its cache the next time, which can
+        # run a destructor of the Program's code: it must not hold up the other users of the schema
+        foreach string how in ("a build", "a build in the build of another schema") {
+            AbstractRestSchemaValidator doc = published("Swagger");
+            AbstractRestSchemaValidator outer = published("Swagger");
+            AbstractRestSchemaValidator gone = published("Swagger");
+            Program p(PO_DEFAULT);
+            p.setSandboxManager(new SandboxManager());
+            p.parse(TenantSource + DestructorSource, "tenant");
+            AbstractDataProviderType owner = get(p, doc, "Owner");
+            list<bool> active = ();
+            p.callFunction("plant", gone, sub () {
+                active += doc.isTypeBuildActive() || outer.isTypeBuildActive();
+            });
+            # the call released the type itself; the schema keeps a copy of it
+            active = ();
+            remove gone;
+            assertEq((), active, how + ": not released yet");
+            AbstractDataProviderType holder = how == "a build" ? get(p, doc, "Holder")
+                : p.callFunction("call_fn", AbstractDataProviderType sub () {
+                    return outer.runTypeBuild(AbstractDataProviderType sub () {
+                        return doc.getTypeForReference("Holder");
+                    });
+                });
+            assertEq(("owner",), keys holder.getFields(), how + ": the type is complete");
+            assertEq(how == "a build", member(holder, "owner") === owner, how + ": kept types");
+            # the next use of the cache
+            assertTrue(member(get(p, doc, "Pair"), "owner") === owner, how + ": kept types afterwards");
+            assertEq((False,), active, how + ": released without a lock");
+        }
+    }
+
+    copyTest() {
+        CountedSchema doc = counted();
+        Program p = makeTenant("restricted");
+        AbstractDataProviderType owner = get(p, doc, "Owner");
+        AbstractRestSchemaValidator other = doc.copy();
+        DataProvider::freezePublishedObjects(other);
+        AbstractDataProviderType holder = get(p, other, "Holder");
+        assertEq(("owner",), keys holder.getFields(), "a type of the copy");
+        assertTrue(member(get(p, doc, "Holder"), "owner") === owner, "the schema's own types are still kept");
+        remove other;
+        assertTrue(member(get(p, doc, "Pair"), "owner") === owner, "also when the copy is gone");
+        # counted in the destructor only
+        CountedSchema::alive.inc();
+    }
+
+    manyTypesTest() {
+        # the types that the schema keeps under its own name in the Program's cache, of which there are at most 256,
+        # do not take the place of the kept ones
+        const int Count = 300;
+        AbstractRestSchemaValidator doc = published("Swagger", Count);
+        Program p = makeTenant("restricted");
+        AbstractDataProviderType owner = get(p, doc, "Owner");
+        AbstractDataProviderType last;
+        for (int i = 0; i < Count; ++i) {
+            last = get(p, doc, "Extra" + i);
+        }
+        assertTrue(member(last, "owner") === owner, "the last type");
+        for (int i = 0; i < Count; ++i) {
+            p.callFunction("call_fn", sub () { cast<SwaggerSchema>(doc).getType("/p" + i, "string"); });
+        }
+        assertTrue(member(get(p, doc, "Holder"), "owner") === owner, "after " + Count + " types");
+    }
+
+    threadsTest() {
+        list<string> names = ("Holder", "Pair", "Pairs", "Tree");
+        for (int round = 0; round < Rounds; ++round) {
+            AbstractRestSchemaValidator doc = published(Kinds[round % 2]);
+            Program p = makeTenant(Callers[(round / 2) % 2]);
+            # threads that start the first build at the same time can keep the types apart
+            bool first = !(round % 5);
+            if (!first) {
+                get(p, doc, "Node");
+            }
+            Counter ready(Threads);
+            Queue results();
+            for (int i = 0; i < Threads; ++i) {
+                string name = names[i];
+                background sub () {
+                    try {
+                        ready.dec();
+                        ready.waitForZero();
+                        results.push({"name": name, "type": get(p, doc, name)});
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push({"name": name, "err": ex.err + ": " + ex.desc});
+                    }
+                }();
+            }
+            list<hash<auto>> all = map results.get(), xrange(Threads);
+            assertEq((), (map $1.name + " " + $1.err, all, $1.err) ?? (), "no thread is refused");
+            hash<string, AbstractDataProviderType> types = map {$1.name: $1.type}, all;
+            AbstractDataProviderType owner = get(p, doc, "Owner");
+            foreach AbstractDataProviderType pair in ((types.Pair, member(types.Pairs, "pair"))) {
+                assertTrue(member(pair, "owner") === member(member(pair, "holder"), "owner"), "one Owner in a type");
+            }
+            assertTrue(member(get(p, doc, "Holder"), "owner") === owner, "kept afterwards");
+            if (first) {
+                continue;
+            }
+            assertTrue(member(types.Holder, "owner") === owner, "one Owner in all threads");
+            assertTrue(member(types.Pair, "owner") === owner, "one Owner in all threads");
+            assertTrue(member(types.Pairs, "pair") === types.Pair, "one Pair in all threads");
+        }
+    }
+
+    private static CountedSchema counted() {
+        CountedSchema doc(source("OpenAPI 3"));
+        DataProvider::freezePublishedObjects(doc);
+        return doc;
+    }
+
+    private static AbstractRestSchemaValidator published(string kind, int extra = 0) {
+        AbstractRestSchemaValidator doc = kind == "Swagger"
+            ? SwaggerLoader::fromString(source(kind, extra), True)
+            : OpenApi3Loader::fromString(source(kind, extra), True);
+        DataProvider::freezePublishedObjects(doc);
+        return doc;
+    }
+
+    private static string source(string kind, int extra = 0) {
+        bool swagger = kind == "Swagger";
+        string ref = swagger ? "#/definitions/" : "#/components/schemas/";
+        hash<auto> info = {"info": {"title": "Kept", "version": "1"}, "paths": {}};
+        hash<auto> schemas = {
+            "Owner": {"type": "object", "properties": {
+                "name": {"type": "string"},
+                "id": {"type": "string", "readOnly": True},
+            }},
+            "Holder": {"type": "object", "properties": {"owner": {"$ref": ref + "Owner"}}, "required": ("owner",)},
+            "Pair": {"type": "object", "properties": {
+                "holder": {"$ref": ref + "Holder"},
+                "owner": {"$ref": ref + "Owner"},
+            }, "required": ("holder", "owner")},
+            "Pairs": {"type": "object", "properties": {"pair": {"$ref": ref + "Pair"}}, "required": ("pair",)},
+            "Node": {"type": "object", "properties": {
+                "name": {"type": "string"},
+                "next": {"$ref": ref + "Node"},
+            }},
+            "Tree": {"type": "object", "properties": {"root": {"$ref": ref + "Node"}}, "required": ("root",)},
+        };
+        if (!swagger) {
+            # cannot be built, as a boolean enumerates a value that is none
+            schemas.Bad = {"type": "object", "properties": {
+                "holder": {"$ref": ref + "Holder"},
+                "flag": {"type": "boolean", "enum": ("maybe",)},
+            }, "required": ("holder",)};
+        }
+        for (int i = 0; i < extra; ++i) {
+            schemas{"Extra" + i} = {"type": "object", "properties": {"owner": {"$ref": ref + "Owner"}},
+                "required": ("owner",)};
+        }
+        return make_json(swagger
+            ? {"swagger": "2.0", "definitions": schemas} + info
+            : {"openapi": "3.0.3", "components": {"schemas": schemas}} + info);
+    }
+}

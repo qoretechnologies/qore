@@ -947,8 +947,11 @@ getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaObject::g
 entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaObject::replaceType rest-schema-types  # stores no object: refuses published schemas (checkNotPublished()) and delegates unpublished shared schemas to runTypeBuild()
 gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::buildsTenantTypes
 getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getCallerTypes  # returns to the schema's own build the types that the caller built earlier, kept in the caller's per-Program cache; they are never published, and trusted code that may publish gets none
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getCallerTypesKey  # decides only under which key the types that a caller built, which are never published, are kept in the caller's per-Program cache, or that they are not kept
 getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
 entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild rest-schema-types
+entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runTypeBuildIntern rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild

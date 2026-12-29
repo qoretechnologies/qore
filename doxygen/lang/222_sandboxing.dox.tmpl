@@ -2378,10 +2378,15 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     response types of types that the schema did not build, and, for every caller, the variants of the schema's types
     with the request body defaults of a REST client: such a variant is a copy of the schema's own type that shares
     every field and type of it but the fields with a default, and the code of the REST client runs before any type
-    build of the schema, never in one.  What the per-%Program cache keeps is frozen, as trusted code that sandboxed
-    code calls back uses the sandboxed %Program's cache: no code of the %Program can change it.  A schema object whose
-    document has been destroyed reads what it cached and builds nothing, and a schema that trusted code deserializes is
-    shared as one that it creates, and restores no type in its caches.  Setting the environment variable
+    build of the schema, never in one.  The types that such a build needs on the way are kept there, too, for the next
+    builds of the same caller; they are charged to the @ref sandbox_memory_limit "memory limit" of the sandbox and of
+    every enclosing one, so there are at most 20,000 types and fields for all schemas together, and fewer if the
+    smallest of these limits is below 1 GiB: the types take about one tenth of it at most.  The types of the schema
+    that the caller used first are released first.  What the per-%Program cache keeps is frozen, as trusted code that
+    sandboxed code calls back uses the sandboxed %Program's cache: no code of the %Program can change it.  A schema
+    object whose document has been destroyed reads what it cached and builds nothing, and a schema that trusted code
+    deserializes is shared as one that it creates, and restores no type in its caches.  Setting the environment
+    variable
     \c QORE_SHARED_OBJECT_TRACE reports each refused change of a shared object, and each refused mark, on standard
     error, to find the changes that a class must make in an update scope.
 
@@ -6185,6 +6190,8 @@ sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
       code created and passes to the sandbox is not charged unless the sandbox grows it.
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
+      @ref Qore::SandboxManager::getThreadMemoryLimit() "SandboxManager::getThreadMemoryLimit()" returns the smallest
+      limit that applies to a call.
     - <b>What is not counted.</b>  Memory allocated inside third-party libraries, by modules that do not use
       \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).  The working memory of the scrypt and
       Argon2 password hashes and KDFs, which OpenSSL allocates, is an exception: it is charged while the derivation

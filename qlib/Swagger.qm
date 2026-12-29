@@ -1786,19 +1786,21 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     #! Returns the code that commits a deferred record of getType(); it binds no variable of a caller
     private:internal code getTypeApply() {
-        return sub (hash<auto> record) { applyCachedType(record); };
+        return bool sub (hash<auto> record) { return applyCachedType(record); };
     }
 
     #! Commits an entry of the type cache after the enclosing publication batch succeeded (qore#6947, qore#8245)
-    private:internal applyCachedType(hash<auto> record) {
+    private:internal bool applyCachedType(hash<auto> record) {
         if (!isCommittingTypeBuild(record.build) || !exists record.val
                 || !SandboxManager::isRegisteredObject(record.val)) {
-            return;
+            return False;
         }
-        update_shared_cache(self, sub () {
+        return update_shared_cache(self, bool sub () {
             if (!typemap{record.id}{record.key}) {
                 typemap{record.id}{record.key} = record.val;
+                return True;
             }
+            return False;
         });
     }
 
@@ -2121,18 +2123,20 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     #! Returns the code that commits a deferred record of getResponseDataType(); it binds no variable of a caller
     private:internal code getResponseApply() {
-        return sub (hash<auto> record) { applyResponseType(record); };
+        return bool sub (hash<auto> record) { return applyResponseType(record); };
     }
 
     #! Commits a response copy after the enclosing publication batch succeeded; see applyCachedType()
-    private:internal applyResponseType(hash<auto> record) {
+    private:internal bool applyResponseType(hash<auto> record) {
         if (!isCommittingTypeBuild(record.build) || !SandboxManager::isRegisteredObject(record.val)) {
-            return;
+            return False;
         }
-        update_shared_cache(self, sub () {
+        return update_shared_cache(self, bool sub () {
             if (!response_types.hasKey(record.key)) {
                 response_types{record.key} = record.val;
+                return True;
             }
+            return False;
         });
     }
 
