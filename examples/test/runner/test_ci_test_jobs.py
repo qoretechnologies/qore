@@ -121,7 +121,7 @@ class CiTestJobsTest(unittest.TestCase):
         jobs = {}
         for name, block in blocks.items():
             parallel = re.search(r"(?m)^  parallel: (\d+)$", block)
-            if name.startswith("test-") and name not in ("test-macos", "test-macos-trial") and parallel:
+            if name.startswith("test-") and name != "test-macos" and parallel:
                 self.assertIn("  extends: .parallel-tests\n", block, name)
                 jobs[name] = int(parallel[1])
                 if name.endswith("-arm64"):
