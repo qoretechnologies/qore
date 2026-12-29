@@ -1365,6 +1365,39 @@ int SandboxManager::getMemoryUsage() {
     return sm->getMemoryUsage();
 }
 
+//! Returns how many times the memory limit of the sandbox refused an allocation or stopped code
+/** The number counts each \c SANDBOX-MEMORY-LIMIT exception raised for the limit of this sandbox, whether code handled
+    it or not, and never decreases.  Sandboxed code can handle the exception of a refused allocation and go on without
+    the data, or throw an exception of its own with the same code; the host compares the number before and after a call
+    to see if the limit was reached.  Only "more than before" has a meaning: code over the limit gets the exception
+    again at each cancellation point until it gives memory back, so the number does not say how often the limit was
+    exceeded.
+
+    @par Example:
+    @code{.py}
+int before = sm.getMemoryRefusals();
+auto result = p.callFunction("report");
+if (sm.getMemoryRefusals() > before) {
+    printf("the report can be incomplete: the memory limit was reached\n");
+}
+    @endcode
+
+    @return the number of \c SANDBOX-MEMORY-LIMIT exceptions raised for this sandbox since it was created
+
+    @note
+    - an exception raised for the limit of another sandbox, such as an enclosing one or one that the code creates, is
+      not counted here
+    - use @ref Qore::Option::HAVE_SANDBOX_MEMORY_REFUSALS "HAVE_SANDBOX_MEMORY_REFUSALS" to check for the method
+      (\c %ifdef HAVE_SANDBOX_MEMORY_REFUSALS)
+
+    @see setMemoryLimit()
+
+    @since %Qore 3.0
+*/
+int SandboxManager::getMemoryRefusals() {
+    return sm->getMemoryRefusals();
+}
+
 //! Sets the stack size that each call into the sandbox may use
 /** @param max_stack_bytes the limit in bytes; 0 = unlimited
 

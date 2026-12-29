@@ -32710,7 +32710,7 @@ static bool qore_check_sandbox_limits(ThreadData* td, int tid, ExceptionSink* xs
         return true;
     }
     // a memory limit: raised until the memory in use is below the limit again
-    if (const QoreSandboxMemoryAccount* account = qore_sb_find_over_limit()) {
+    if (QoreSandboxMemoryAccount* account = qore_sb_find_over_limit()) {
         if (xsink) {
             qore_sb_raise_memory_limit(account, xsink, operation);
         }
