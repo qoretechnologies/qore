@@ -213,13 +213,13 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         @param start_date do not deliver records earlier than this timestamp; a record at exactly
         this timestamp <i>is</i> delivered, because nothing has been delivered at that position yet.
         When not given, the cursor starts at the current time, so only records that arrive after the
-        provider starts are delivered
+        provider starts are delivered.  A date that is a value of the action that the provider is made for is used as in
+        the other constructor
 
-        @throw WATCH-CHECKPOINT-ERROR the start date is a relative date/time value
+        @throw WATCH-CHECKPOINT-ERROR the start date is no absolute date/time value and no text with one
     */
-    constructor(int poll_interval_secs, *date start_date) : AbstractOrderedWatchDataProvider(poll_interval_secs) {
-        configured_start_date = AbstractTimestampWatchDataProvider::getStartDate(start_date);
-        last_check = configured_start_date ?? now_us();
+    constructor(int poll_interval_secs, auto start_date) : AbstractOrderedWatchDataProvider(poll_interval_secs) {
+        setStartDate(start_date);
     }
 
     #! Creates the object with the polling interval and the start date of its options
@@ -248,41 +248,19 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     */
     constructor(*hash<auto> options, int default_interval_secs, int min_interval_secs)
             : AbstractOrderedWatchDataProvider(options, default_interval_secs, min_interval_secs) {
-        configured_start_date = AbstractTimestampWatchDataProvider::getStartDate(options.start_date);
-        if (!exists configured_start_date) {
-            action_start_date = AbstractTimestampWatchDataProvider::getStartDate(
-                DataProviderDataContextHelper::getHash().start_date);
-        }
-        last_check = configured_start_date ?? action_start_date ?? now_us();
+        setStartDate(AbstractWatchDataProviderBase::getStartDate(options.start_date)
+            ?? DataProviderDataContextHelper::getHash().start_date);
     }
 
-    #! Returns the date/time value of a start date
-    /** A text is converted strictly.  A soft conversion makes 1970 of a text that is no date, and the trigger would
-        deliver everything that the service has.
-
-        @param value the start date; @ref NOTHING, @ref NULL, and an empty string mean that there is none
-
-        @throw WATCH-CHECKPOINT-ERROR the value is no absolute date/time value and no text with one
-    */
-    private:internal static *date getStartDate(auto value) {
-        if (!exists value || value === NULL || value === "") {
-            return;
+    #! Enters the feed at the given start date, or at the current time if there is none
+    private:internal setStartDate(auto value) {
+        *date start_date = AbstractWatchDataProviderBase::getStartDate(value);
+        if (AbstractWatchDataProviderBase::isActionStartDate(start_date)) {
+            action_start_date = start_date;
+        } else {
+            configured_start_date = start_date;
         }
-        *date rv;
-        if (value.typeCode() == NT_DATE) {
-            rv = value;
-        } else if (value.typeCode() == NT_STRING) {
-            try {
-                rv = date(value);
-            } catch (hash<ExceptionInfo> ex) {
-                # ex: INVALID-DATE; the error below names the value
-            }
-        }
-        if (!exists rv || !rv.absolute()) {
-            throw "WATCH-CHECKPOINT-ERROR", sprintf("the watch start date must be an absolute date/time value; got "
-                "%y", value);
-        }
-        return rv;
+        last_check = start_date ?? now_us();
     }
 
     #! Returns the configuration that defines which scan this provider follows
@@ -535,10 +513,6 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 
     #! Returns @ref True if the provider goes on at the checkpoint
-    /** A start date that is the same or a later one than that of the checkpoint does not count: it can be computed at
-        each start, such as "a week ago", and the records since the last delivery must not be lost.  An earlier one, or
-        the first one, takes the provider back to that date.  A date after the last delivery never skips records.
-    */
     private:internal bool continuesCheckpoint(hash<auto> checkpoint) {
         if (!checkpoint.hasKey("choice")) {
             return followsEarlierPosition();
@@ -546,8 +520,8 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         if (getWatchChoiceImpl() != checkpoint.choice) {
             return False;
         }
-        return !exists action_start_date || action_start_date >= checkpoint.last_check
-            || (checkpoint.start_date.typeCode() == NT_DATE && action_start_date >= checkpoint.start_date);
+        return AbstractWatchDataProviderBase::keepsPosition(action_start_date, checkpoint.last_check,
+            checkpoint.start_date);
     }
 
     #! Durably advances the timestamp cursor

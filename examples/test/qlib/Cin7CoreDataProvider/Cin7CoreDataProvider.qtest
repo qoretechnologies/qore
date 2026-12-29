@@ -139,7 +139,8 @@ class WatchObserver inherits Observer {
 
 class LookCin7CoreCustomerUpdatedWatchDataProvider inherits
         Cin7CoreDataProvider::Cin7CoreCustomerUpdatedWatchDataProvider {
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreCustomerUpdatedWatchDataProvider(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreCustomerUpdatedWatchDataProvider(rest, options) {
     }
 
     look() {
@@ -237,6 +238,7 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         addTestCase("update a sale payment", \updateSalePaymentTest());
         addTestCase("update a stock adjustment", \updateStockAdjustmentTest());
         addTestCase("changed records", \changedRecordsTest());
+        addTestCase("the start date of the form", \startDateTest());
 
         # Integration tests (require CIN7CORE_ACCOUNT_ID and CIN7CORE_API_KEY)
         addTestCase("integration tests", \integrationTests());
@@ -614,6 +616,106 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
             assertEq(400, ex.arg.status_code);
             assertEq("invalid customer ID", ex.arg.body.ErrorMessage);
         }
+    }
+
+    #! The start date of the form is stored in the position, and an earlier one takes the trigger back once
+    startDateTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeCin7CoreHandler handler();
+        server.setHandler("test", "", NOTHING, handler);
+        server.setDefaultHandler("test", handler);
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest({
+            "url": "http://127.0.0.1:" + port + "/ExternalApi/v2",
+            "account_id": "test-account",
+            "apikey": "test-key",
+        });
+        code record = hash<auto> sub (string id, date changed) {
+            return {"ID": id, "LastModifiedOn": gmtime(changed).format("YYYY-MM-DDTHH:mm:SS")};
+        };
+        *hash<auto> position;
+        code saver = sub (hash<auto> checkpoint) { position = checkpoint; };
+        WatchObserver obs();
+        # starts the trigger with the start date of its form, and returns the IDs of the records that one look reports
+        code start = list<auto> sub (auto since, list<auto> records) {
+            DataProviderDataContextHelper dch({"since": since});
+            LookCin7CoreCustomerUpdatedWatchDataProvider watch(rest, {"since": since});
+            # the position is found again, also with a date that is computed at each start
+            assertEq({"since": NOTHING}, watch.getWatchStreamIdentity(), sprintf("%y", since));
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(position, saver);
+            handler.answer = {"CustomerList": records};
+            watch.look();
+            return map $1.ID, obs.take();
+        };
+        code requested = *string sub () {
+            return (decode_url(handler.requests.last().path) =~ x/odifiedSince=([-0-9T:]+)/)[0];
+        };
+        date d = 2026-04-01T10:00:00Z;
+        hash<auto> g1 = record("g1", d + 1h);
+        hash<auto> g2 = record("g2", d + 2h);
+
+        # a position from before the date was used: the trigger goes on there
+        hash<auto> earlier = {"version": 1, "since": d + 3h, "seen_ids": ("g1",)};
+        foreach date since in (d - 10D, d + 2h, d + 5h) {
+            position = earlier;
+            assertEq(("g2",), start(since, (g1, g2)), sprintf("%y", since));
+            assertEq("2026-04-01T13:00:00", requested(), sprintf("%y", since));
+            assertEq(since, position.start_date);
+        }
+
+        # the same or a later date changes nothing, however often the trigger is started
+        position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": d};
+        foreach date since in (d, d + 1D, d + 2D, 2026-04-01T13:00:00+02:00) {
+            assertEq((), start(since, (g1,)), sprintf("%y", since));
+            assertGt(d + 1D, position.since, sprintf("%y", since));
+        }
+
+        # an earlier date takes the trigger back once: the records that it has reported are still known
+        foreach *date stored in ((d, NOTHING)) {
+            position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": stored};
+            hash<auto> old = record("old", d - 2D);
+            hash<auto> before = record("before", d - 3D - 1h);
+            assertEq(("before", "old"), start(d - 3D, (before, old, g1)), sprintf("%y", stored));
+            assertEq("2026-03-29T10:00:00", requested(), sprintf("%y", stored));
+            assertEq((), start(d - 3D, (before, old, g1)), sprintf("%y, next start", stored));
+            assertGt(d + 1D, date(requested() + "Z"), sprintf("%y, next start", stored));
+        }
+
+        # records that changed before a date that is computed anew are not left out after a long pause
+        position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": d};
+        assertEq(("g2",), start(d + 20D, (g1, g2)));
+
+        # a new trigger; the date can be a text
+        foreach auto since in ((d, "2026-04-01T10:00:00Z", "2026-04-01T12:00:00+02:00")) {
+            position = NOTHING;
+            assertEq(("g1", "g2"), start(since, (g1, g2)), sprintf("%y", since));
+            assertEq("2026-04-01T10:00:00", requested(), sprintf("%y", since));
+            assertEq(d, position.start_date, sprintf("%y", since));
+        }
+
+        # a date that is still to come is waited for
+        position = NOTHING;
+        date next = now_us() + 7D;
+        for (int i = 0; i < 2; ++i) {
+            assertEq((), start(next, ()));
+            assertEq(next, position.since);
+        }
+
+        # a date that is not from a form is part of the identity
+        {
+            LookCin7CoreCustomerUpdatedWatchDataProvider watch(rest, {"since": d});
+            assertEq({"since": d}, watch.getWatchStreamIdentity());
+            DataProviderDataContextHelper dch({"since": d + 1D});
+            assertEq({"since": d},
+                (new LookCin7CoreCustomerUpdatedWatchDataProvider(rest, {"since": d})).getWatchStreamIdentity());
+        }
+        assertThrows("WATCH-CHECKPOINT-ERROR", "absolute date/time value", sub () {
+            new LookCin7CoreCustomerUpdatedWatchDataProvider(rest, {"since": "last week"});
+        });
     }
 
     #! A trigger for changes reports each change of a record once, also when it is started again

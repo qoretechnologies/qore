@@ -242,6 +242,83 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
     }
 
+    #! Returns the date/time value of a start date
+    /** A text is converted strictly.  A soft conversion makes 1970 of a text that is no date, and the trigger would
+        deliver everything that the service has.
+
+        @param value the start date; @ref NOTHING, @ref NULL, and an empty string mean that there is none
+
+        @throw WATCH-CHECKPOINT-ERROR the value is no absolute date/time value and no text with one
+
+        @since DataProvider 3.63
+    */
+    private static *date getStartDate(auto value) {
+        if (!exists value || value === NULL || value === "") {
+            return;
+        }
+        *date rv;
+        if (value.typeCode() == NT_DATE) {
+            rv = value;
+        } else if (value.typeCode() == NT_STRING) {
+            try {
+                rv = date(value);
+            } catch (hash<ExceptionInfo> ex) {
+                # ex: INVALID-DATE; the error below names the value
+            }
+        }
+        if (!exists rv || !rv.absolute()) {
+            throw "WATCH-CHECKPOINT-ERROR", sprintf("the watch start date must be an absolute date/time value; got "
+                "%y", value);
+        }
+        return rv;
+    }
+
+    #! Returns @ref True if the start date is a value of the action that the provider is made for
+    /** Such a date belongs in the checkpoint and not in the stream identity (@ref getWatchStreamIdentityImpl()): with
+        it, a trigger would not find the checkpoint any more that it stored before it used the date, and a date that is
+        computed at each start would never find one.  An action has its start date under the name \c start_date or
+        \c since.
+
+        @param start_date the start date that the provider was created with
+
+        @see keepsPosition()
+
+        @since DataProvider 3.63
+    */
+    private static bool isActionStartDate(*date start_date) {
+        if (!exists start_date) {
+            return False;
+        }
+        *hash<auto> values = DataProviderDataContextHelper::getHash();
+        foreach auto value in ((values.start_date, values.since)) {
+            try {
+                *date action_date = AbstractWatchDataProviderBase::getStartDate(value);
+                if (exists action_date && action_date == start_date) {
+                    return True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # ex: WATCH-CHECKPOINT-ERROR; the action has another value with this name
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a provider goes on at its stored position, whatever start date its action has now
+    /** A start date that is the same or a later one than the stored one does not count: it can be computed at each
+        start, such as "a week ago", and the records since the last delivery must not be lost.  An earlier one, or the
+        first one, takes the provider back to that date.  A date after the position never skips records.
+
+        @param start_date the start date of the action
+        @param position the stored position
+        @param stored_start_date the start date that was stored with the position
+
+        @since DataProvider 3.63
+    */
+    private static bool keepsPosition(*date start_date, date position, auto stored_start_date) {
+        return !exists start_date || start_date >= position
+            || (stored_start_date.typeCode() == NT_DATE && start_date >= stored_start_date);
+    }
+
     #! Returns the polling interval in seconds
     int getPollIntervalSeconds() {
         return poll_interval_secs;

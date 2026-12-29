@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.63
 %requires(reexport) Cin7CoreRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -842,6 +842,10 @@ printf("Created customer: %s\n", new_customer.ID);
     - a trigger that is running when it is updated to this version learns the state of the records that it has already
       reported with its first poll that succeeds: a change that such a record had before this poll is not reported
     - a trigger that is stopped while it reports records does not report the same records again when it is started
+    - a trigger keeps its position when it uses the start date of its form: a trigger that ran before goes on where it
+      was.  An earlier start date than before takes it back to that date once; what it has reported already is not
+      reported again.  A start date that is computed anew at each start does not change the position
+    - a trigger waits for a start date that is still to come; before, it reported every change after its first poll
     - dates in searches and triggers are sent in UTC; before, a trigger on a server with a time zone ahead of UTC asked
       for the changes of a time in the future and did not report any
 

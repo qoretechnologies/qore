@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.63
 %requires(reexport) UnleashedRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -584,6 +584,9 @@ printf("Created customer: %s\n", new_customer.CustomerCode);
     - a trigger with a start date does not report the changes made before this time on the same day; before, it reported
       all changes of the day
     - a trigger that is stopped while it reports records does not report the same records again when it is started
+    - a trigger keeps its position when it uses the start date of its form: a trigger that ran before goes on where it
+      was.  An earlier start date than before takes it back to that date once; what it has reported already is not
+      reported again.  A start date that is computed anew at each start does not change the position
     - the triggers and the searches ask for the changes of the day in UTC; before, a change made between midnight on a
       server with a time zone ahead of UTC and midnight in UTC could be missed.  Unleashed takes a whole day, so the
       list of a search can also have records that were changed earlier on that day

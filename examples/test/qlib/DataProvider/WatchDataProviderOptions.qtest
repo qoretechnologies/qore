@@ -67,6 +67,9 @@ class TimestampWatch inherits DataProvider::AbstractTimestampWatchDataProvider {
             PlainWatch::MinInterval) {
     }
 
+    constructor(int interval, auto start_date) : AbstractTimestampWatchDataProvider(interval, start_date) {
+    }
+
     destructor() {
         stopEventsIntern();
     }
@@ -91,6 +94,12 @@ class TimestampWatch inherits DataProvider::AbstractTimestampWatchDataProvider {
     }
 
     private logWatchInfo(string fmt, ...) {
+    }
+}
+
+#! A watch provider that gives its start date to the constructor with the polling interval
+class DateWatch inherits TimestampWatch {
+    constructor(auto start_date) : TimestampWatch(PlainWatch::DefaultInterval, start_date) {
     }
 }
 
@@ -157,6 +166,7 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
         addTestCase("the values of the action", \actionValuesTest());
         addTestCase("an option goes before the value of the action", \optionFirstTest());
         addTestCase("the options with the values of the action", \getOptionsTest());
+        addTestCase("a given start date that is the one of the action", \givenStartDateTest());
         addTestCase("a start date that is no date", \invalidStartDateTest());
         addTestCase("the stored position and the values of the action", \positionTest());
         addTestCase("the stored position over several starts", \restartTest());
@@ -299,6 +309,44 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
         {
             DataProviderDataContextHelper other("text");
             assertEq({"prefix": "p"}, DataProviderDataContextHelper::getOptions(declared, {"prefix": "p"}));
+        }
+    }
+
+    givenStartDateTest() {
+        date d = 2026-01-02T03:04:05Z;
+        foreach string name in ("start_date", "since") {
+            foreach auto value in ((d, "2026-01-02T03:04:05Z", "2026-01-02T05:04:05+02:00")) {
+                DataProviderDataContextHelper dch({name: value});
+                foreach AbstractTimestampWatchDataProvider watch in
+                        (new DateWatch(value), new DateWatch(d), new TimestampWatch({"start_date": value})) {
+                    string label = sprintf("%s: %s %y", watch.className(), name, value);
+                    assertEq(d, watch.getLastCheck(), label);
+                    # the trigger finds the position that it stored without the date
+                    assertEq({"start_date": NOTHING}, watch.getWatchStreamIdentity(), label);
+                }
+                # another date than the one of the action
+                assertEq({"start_date": d + 1D}, (new DateWatch(d + 1D)).getWatchStreamIdentity());
+            }
+        }
+        # an action with another value that has this name
+        foreach auto value in (("the first page", 7D, 12, {"id": 1})) {
+            foreach string name in ("start_date", "since") {
+                DataProviderDataContextHelper dch({name: value});
+                assertEq({"start_date": d}, (new DateWatch(d)).getWatchStreamIdentity(), sprintf("%s %y", name,
+                    value));
+            }
+        }
+        # the beginning of 1970 is a date as any other one
+        assertEq({"start_date": 1970-01-01Z}, (new DateWatch(1970-01-01Z)).getWatchStreamIdentity());
+        # without an action, and for an action without a start date
+        assertEq({"start_date": d}, (new DateWatch(d)).getWatchStreamIdentity());
+        DataProviderDataContextHelper dch({"poll_interval": 300});
+        assertEq({"start_date": d}, (new DateWatch(d)).getWatchStreamIdentity());
+        foreach auto value in ((NOTHING, NULL, "")) {
+            date before = now_us();
+            DateWatch watch(value);
+            assertEq(True, watch.getLastCheck() >= before, sprintf("%y", value));
+            assertEq({"start_date": NOTHING}, watch.getWatchStreamIdentity(), sprintf("%y", value));
         }
     }
 

@@ -69,6 +69,12 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         */
         *date configured_since;
 
+        #! The start date of the action that the provider is made for
+        /** It is stored in the checkpoint and is not part of the stream identity; see
+            @ref DataProvider::AbstractWatchDataProviderBase::isActionStartDate() "isActionStartDate()"
+        */
+        *date action_since;
+
         #! The delivered records: the ID and the change that the record was delivered with
         /** The change is the return value of @ref getRecordChange(); it is an empty string for an ID from a checkpoint
             of an earlier version, which did not store it
@@ -86,29 +92,43 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
     constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
             : Cin7CoreDataProviderBase(rest),
               AbstractWatchDataProviderBase(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
-        configured_since = options.since;
-        since = options.since ?? now_us();
+        setStartDate(options.since);
     }
 
     #! Creates the object with a connection
     constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn, *hash<auto> options)
             : Cin7CoreDataProviderBase(conn),
               AbstractWatchDataProviderBase(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
-        configured_since = options.since;
-        since = options.since ?? now_us();
+        setStartDate(options.since);
     }
 
     #! Creates the object with options
     constructor(*hash<auto> options)
             : Cin7CoreDataProviderBase(options),
               AbstractWatchDataProviderBase(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
-        configured_since = options.since;
-        since = options.since ?? now_us();
+        setStartDate(options.since);
     }
 
     #! Destructor
     destructor() {
         stopEventsIntern();
+    }
+
+    #! Sets the start date; without one, the provider starts from now
+    private:internal setStartDate(auto value) {
+        *date start_date = AbstractWatchDataProviderBase::getStartDate(value);
+        if (AbstractWatchDataProviderBase::isActionStartDate(start_date)) {
+            action_since = start_date;
+        } else {
+            configured_since = start_date;
+        }
+        since = start_date ?? now_us();
+    }
+
+    #! Returns @ref True if the provider has a start date and has not gone on from there yet
+    private:internal bool isAtStartDate() {
+        *date start_date = configured_since ?? action_since;
+        return exists start_date && since == start_date;
     }
 
     #! Performs a single polling operation
@@ -131,7 +151,7 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         feed is polled, not which records it covers.
 
         @return the lower bound as configured, which is @ref NOTHING when the provider starts from
-        the time it was created
+        the time it was created or from the start date of its action
 
         @since Cin7CoreDataProvider 1.0
     */
@@ -173,6 +193,12 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         since = checkpoint.since;
         seen_ids = restored;
         learn_changes = !exists changes;
+        # a checkpoint of an earlier version has no start date, as the one of the action was not used; the known records
+        # stay known, so that nothing is reported again
+        if (checkpoint.hasKey("start_date")
+                && !AbstractWatchDataProviderBase::keepsPosition(action_since, since, checkpoint.start_date)) {
+            since = action_since;
+        }
     }
 
     #! Durably advances the poll-boundary cursor
@@ -198,6 +224,7 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
             "version": 1,
             "since": poll_start,
             "seen_ids": keys delivered,
+            "start_date": action_since,
         } + (learning ? {} : {"seen_changes": delivered.values()}));
         since = poll_start;
         seen_ids = delivered;
@@ -234,7 +261,8 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
             remove delivered{id};
             delivered{id} = change;
         }
-        boundary = poll_start;
+        # a start date that is still to come remains the boundary
+        boundary = isAtStartDate() ? max(since, poll_start) : poll_start;
         learning = False;
     }
 
