@@ -421,8 +421,9 @@ hash schema = (
     - opening a table name that matches a quoted mixed-case or lowercase table in Oracle's data dictionary now raises
       \c TABLE-ERROR instead of silently opening the upper-case table of the same folded name
       (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
-    - describing an Oracle table containing a quoted mixed-case or lowercase column now raises \c COLUMN-ERROR instead
-      of silently folding the column name to upper case
+    - naming a quoted mixed-case or lowercase column of an Oracle table in a statement, index, or constraint now raises
+      \c COLUMN-ERROR instead of silently folding the column name to upper case, while operations using only ordinary
+      columns or no column list continue to work
       (<a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
 
     @section oracle116 OracleSqlUtilBase v1.16
@@ -4467,6 +4468,11 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return sql ? exp + " in (" + sql.join(" union all ") + ")" : NOTHING;
     }
 
+    private:internal {
+        #! Map of quoted mixed-case or lowercase Oracle catalog columns -> exact catalog name (qore#10444)
+        *hash<string, string> quoted_mixed_case_columns;
+    }
+
     #! creates the object, reads the server version and checks which system catalog views it can read
     /** @param nds the datasource of the table
         @param nname the name of the table, optionally with a schema prefix (\c schema.table) or a database link
@@ -5951,6 +5957,13 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         }
 
         hash rv;
+        *hash<string, string> new_quoted_cols;
+        hash<string, bool> upper_cols;
+        foreach hash<auto> row in (qh.contextIterator()) {
+            if (row.column_name == row.column_name.upr()) {
+                upper_cols{row.column_name.lwr()} = True;
+            }
+        }
         foreach hash<auto> row in (qh.contextIterator()) {
             #if (row.column_name == "TAX_AMOUNT")
             #    printf("DBG: %y\n", row);
@@ -5983,11 +5996,12 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             if (identity) {
                 remove row.data_default;
             }
-            # refuse quoted mixed-case or lowercase catalog columns instead of silently folding them (qore#10444)
-            if (row.column_name != row.column_name.upr()) {
-                throw "COLUMN-ERROR", sprintf("Oracle: table %s column %y is a quoted mixed-case or lowercase column, "
-                    "which OracleSqlUtilBase does not support (%s)", getSchemaMessageName(schema, name),
-                    row.column_name, getDBString()), "QUOTED-MIXED-CASE";
+            string orig_col_name = row.column_name;
+            if (orig_col_name != orig_col_name.upr()) {
+                new_quoted_cols{orig_col_name} = orig_col_name;
+                if (!native_case && !upper_cols{orig_col_name.lwr()}) {
+                    new_quoted_cols{orig_col_name.lwr()} = orig_col_name;
+                }
             }
             bool nullable = row.nullable == "Y" && !cnh{row.column_name};
             if (!native_case) {
@@ -6024,6 +6038,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             rv.(row.column_name) = c;
         }
 
+        quoted_mixed_case_columns = new_quoted_cols;
         return new Columns(rv);
     }
 
@@ -6474,6 +6489,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private AbstractPrimaryKey addPrimaryKeyImpl(string cname, hash ch, *hash opt) {
+        map checkNotQuotedMixedCaseColumn($1), keys ch;
         OraclePrimaryKey pk(cname, ch, opt.index_tablespace, opt.partition_scope, opt.compute_statistics,
             getPartitionKeyColumns());
         if (opt.index) {
@@ -6523,6 +6539,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private AbstractIndex addIndexImpl(string iname, bool enabled, hash ch, *hash opt) {
+        map checkNotQuotedMixedCaseColumn($1), keys ch;
         # Oracle has no per-column operator class concept (domain indexes bind operators differently);
         # reject the generic opclass option with a clear message
         if (opt.opclass) {
@@ -6540,6 +6557,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private AbstractForeignConstraint addForeignConstraintImpl(string cname, hash ch, string table, hash tch, *hash opt) {
+        map checkNotQuotedMixedCaseColumn($1), keys ch;
         ForeignConstraintTarget fct(table, new Columns(tch));
         return new OracleForeignConstraint(cname, new Columns(ch), fct, True, opt.deferrable,
             opt.initially_deferred, opt.on_delete, opt.on_update);
@@ -6550,6 +6568,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private AbstractUniqueConstraint addUniqueConstraintImpl(string cname, hash ch, *hash opt) {
+        map checkNotQuotedMixedCaseColumn($1), keys ch;
         OracleUniqueConstraint uk(cname, ch, True, opt.index_tablespace, opt.partition_scope,
             opt.compute_statistics, getPartitionKeyColumns());
         if (opt.index) {
@@ -7104,14 +7123,30 @@ group by p.index_name", schema.upr(), name.upr());
         }
     }
 
+    private:internal checkNotQuotedMixedCaseColumn(string col) {
+        if (!quoted_mixed_case_columns || col.find("\0") >= 0) {
+            return;
+        }
+        *string orig = quoted_mixed_case_columns{col};
+        if (!exists orig && !native_case) {
+            orig = quoted_mixed_case_columns{col.lwr()};
+        }
+        if (exists orig) {
+            throw "COLUMN-ERROR", sprintf("Oracle: table %s column %y is a quoted mixed-case or lowercase column, "
+                "which OracleSqlUtilBase does not support (%s)", getSchemaMessageName(schema, name), orig,
+                getDBString()), "QUOTED-MIXED-CASE";
+        }
+    }
+
     #! returns the column name for use in SQL strings; subclasses can return a special string in case the column name is a reserved word
     string getColumnSqlName(string col) {
+        checkNotQuotedMixedCaseColumn(col);
         return oracle_get_sql_identifier(col);
     }
 
     #! returns a list of column names for use in SQL strings; subclasses can process the argument list in case a column name is a reserved word
     list getColumnSqlNames(softlist cols) {
-        return map oracle_get_sql_identifier($1), cols;
+        return map getColumnSqlName($1), cols;
     }
 
     private bool supportsPartitionsImpl() {
@@ -7986,8 +8021,14 @@ group by p.index_name", schema.upr(), name.upr());
         return True;
     }
 
+    #! clears Oracle-specific cached table metadata
+    private clearImpl() {
+        delete quoted_mixed_case_columns;
+    }
+
     #! db-specific copy actions
     private copyImpl(AbstractTable old) {
+        quoted_mixed_case_columns = cast<OracleTable>(old).quoted_mixed_case_columns;
     }
 
     #! returns the type for number / numeric columns for the database so that data conversions can be handled properly
