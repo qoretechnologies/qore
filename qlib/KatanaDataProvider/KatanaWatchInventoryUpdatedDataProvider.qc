@@ -44,10 +44,9 @@ public class KatanaWatchInventoryUpdatedDataProvider inherits KatanaWatchDataPro
     list<hash<auto>> fetchRecords(date since) {
         hash<auto> params = {
             "updated_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
-            "limit": MaxPageSize,
         };
         try {
-            list<hash<auto>> rows = doGetList(getEndpoint(), params);
+            list<hash<auto>> rows = fetchAllPages(getEndpoint(), params);
             list<hash<auto>> out = ();
             foreach hash<auto> r in (rows) {
                 push out, tagRecord(r);

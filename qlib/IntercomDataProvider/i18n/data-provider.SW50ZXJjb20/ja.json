@@ -4347,126 +4347,6 @@
           "source": "The unique identifier of a given tag",
           "message": "指定したタグの一意な識別子"
         },
-        "app.SW50ZXJjb20.action.c2VhcmNo.display_name": {
-          "source": "Search records",
-          "message": "レコードの検索"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.short_desc": {
-          "source": "Search for matching records in the given table",
-          "message": "指定テーブル内の一致するレコードを検索"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.desc": {
-          "source": "Returns every record in the given table matching the search criteria",
-          "message": "検索条件に一致する指定テーブルのすべてのレコードを返します"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "表"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "操作対象のテーブル名"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.display_name": {
-          "source": "Find a single record",
-          "message": "単一レコードの検索"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.short_desc": {
-          "source": "Search for a single matching record in the given table",
-          "message": "指定テーブル内の一致する単一レコードを検索"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.desc": {
-          "source": "Returns the one record in the given table matching the search criteria; it is an error if more than one matches",
-          "message": "検索条件に一致する指定テーブルの1件のレコードを返します。複数一致した場合はエラーになります"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "表"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "操作対象のテーブル名"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.display_name": {
-          "source": "Create records",
-          "message": "レコードを作成"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.short_desc": {
-          "source": "Create new records in the given table",
-          "message": "指定されたテーブルに新しいレコードを作成"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.desc": {
-          "source": "Creates new records in the given table",
-          "message": "指定されたテーブルに新しいレコードを作成します"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "表"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "操作対象のテーブル名"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.display_name": {
-          "source": "Update records",
-          "message": "レコードを更新"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.short_desc": {
-          "source": "Update the records matching the search criteria",
-          "message": "検索条件に一致するレコードを更新"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.desc": {
-          "source": "Updates every record in the given table matching the search criteria",
-          "message": "指定されたテーブル内で検索条件に一致するすべてのレコードを更新します"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "表"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "操作対象のテーブル名"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.display_name": {
-          "source": "Delete records",
-          "message": "レコードを削除"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.short_desc": {
-          "source": "Delete the records matching the search criteria",
-          "message": "検索条件に一致するレコードを削除"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.desc": {
-          "source": "Deletes every record in the given table matching the search criteria",
-          "message": "検索条件に一致する指定テーブルのすべてのレコードを削除します"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "表"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "操作対象のテーブル名"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
-        },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.display_name": {
           "source": "Reply to conversation",
           "message": "会話に返信"
@@ -4587,6 +4467,58 @@
           "source": "Fires for each contact created in the workspace.\n\n`role` narrows the feed to users (a contact who has signed up) or to leads (one who has not); left unset, both are reported. The event carries the contact record Intercom returns.\n\nA contact that is edited later does **not** fire this again: the feed is positioned by `created_at`.",
           "message": "ワークスペースでコンタクトが作成されるたびにトリガーされます。\n\n`role` により、フィードをユーザー（サインアップ済みのコンタクト）またはリード（未サインアップのコンタクト）に絞り込めます。未設定の場合は両方が通知されます。イベントにはIntercomから返されるコンタクトレコードが含まれます。\n\n後からコンタクトが編集されても、このトリガーは再発火**しません**。フィードは `created_at` に基づいて位置決めされます。"
         },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Intercom をポーリングする間隔(秒、最小 60)。\n\nIntercom はワークスペースごとにリクエスト数を制限しており、その上限は同じ認証情報による他のすべての処理と共有されます。最小値はそのためのものです。"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "この時刻以降に作成されたレコードを配信します"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "この時刻以降に作成されたレコードを配信します。\n\n指定しない場合、位置はサブスクリプションの開始時点から始まるため、ワークスペースに既にあるものは配信されません"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.display_name": {
+          "source": "Role",
+          "message": "役割"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.short_desc": {
+          "source": "Report only contacts with this role",
+          "message": "このロールの連絡先のみを報告します"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.desc": {
+          "source": "Report only contacts with this role.\n\nA `user` has signed up and a `lead` has not. Leave this unset to report both.",
+          "message": "このロールの連絡先のみを報告します。\n\n`user` は登録済み、`lead` は未登録です。両方を報告するには未設定のままにします。"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.display_name": {
+          "source": "User",
+          "message": "ユーザー"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.desc": {
+          "source": "A contact who has signed up",
+          "message": "登録済みの連絡先"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.display_name": {
+          "source": "Lead",
+          "message": "リード"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.desc": {
+          "source": "A contact who has not signed up",
+          "message": "未登録の連絡先"
+        },
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.display_name": {
           "source": "New conversation",
           "message": "新規会話"
@@ -4598,6 +4530,150 @@
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.desc": {
           "source": "Fires for each conversation created in the workspace.\n\nThe event carries the conversation record Intercom returns, which includes its source - who started it and what they said.\n\nA reply to an existing conversation does **not** fire this: the feed is positioned by `created_at`, so a conversation is reported once, when it starts.",
           "message": "ワークスペースで会話が作成されるたびにトリガーされます。\n\nイベントには、開始者とその発言内容を含むソース情報など、Intercomから返される会話レコードが含まれます。\n\n既存の会話への返信ではこのトリガーは発火**しません**。フィードは `created_at` に基づいて位置決めされるため、会話は開始時に1回だけ通知されます。"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Intercom をポーリングする間隔(秒、最小 60)。\n\nIntercom はワークスペースごとにリクエスト数を制限しており、その上限は同じ認証情報による他のすべての処理と共有されます。最小値はそのためのものです。"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "この時刻以降に作成されたレコードを配信します"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "この時刻以降に作成されたレコードを配信します。\n\n指定しない場合、位置はサブスクリプションの開始時点から始まるため、ワークスペースに既にあるものは配信されません"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.display_name": {
+          "source": "Search records",
+          "message": "レコードの検索"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.short_desc": {
+          "source": "Search for matching records in the given table",
+          "message": "指定テーブル内の一致するレコードを検索"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.desc": {
+          "source": "Returns every record in the given table matching the search criteria",
+          "message": "検索条件に一致する指定テーブルのすべてのレコードを返します"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "表"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "操作対象のテーブル名"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.display_name": {
+          "source": "Find a single record",
+          "message": "単一レコードの検索"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.short_desc": {
+          "source": "Search for a single matching record in the given table",
+          "message": "指定テーブル内の一致する単一レコードを検索"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.desc": {
+          "source": "Returns the one record in the given table matching the search criteria; it is an error if more than one matches",
+          "message": "検索条件に一致する指定テーブルの1件のレコードを返します。複数一致した場合はエラーになります"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "表"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "操作対象のテーブル名"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.display_name": {
+          "source": "Create records",
+          "message": "レコードを作成"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.short_desc": {
+          "source": "Create new records in the given table",
+          "message": "指定されたテーブルに新しいレコードを作成"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.desc": {
+          "source": "Creates new records in the given table",
+          "message": "指定されたテーブルに新しいレコードを作成します"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "表"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "操作対象のテーブル名"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.display_name": {
+          "source": "Update records",
+          "message": "レコードを更新"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.short_desc": {
+          "source": "Update the records matching the search criteria",
+          "message": "検索条件に一致するレコードを更新"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.desc": {
+          "source": "Updates every record in the given table matching the search criteria",
+          "message": "指定されたテーブル内で検索条件に一致するすべてのレコードを更新します"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "表"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "操作対象のテーブル名"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.display_name": {
+          "source": "Delete records",
+          "message": "レコードを削除"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.short_desc": {
+          "source": "Delete the records matching the search criteria",
+          "message": "検索条件に一致するレコードを削除"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.desc": {
+          "source": "Deletes every record in the given table matching the search criteria",
+          "message": "検索条件に一致する指定テーブルのすべてのレコードを削除します"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "表"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "操作対象のテーブル名"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "操作対象のテーブル: `contacts`、`conversations`、`companies`、`articles`、`collections`、`tags`、または `teammates`"
         }
       }
     }

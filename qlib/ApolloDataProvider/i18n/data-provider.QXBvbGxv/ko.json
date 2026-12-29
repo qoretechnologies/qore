@@ -1259,6 +1259,30 @@
           "source": "Triggers when a new contact is created in Apollo",
           "message": "Apollo에서 새 연락처가 생성될 때 트리거됩니다"
         },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+        },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
           "message": "연락처 업데이트됨"
@@ -1270,6 +1294,30 @@
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.desc": {
           "source": "Triggers when a contact is updated in Apollo",
           "message": "Apollo에서 연락처가 업데이트될 때 트리거됩니다"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.display_name": {
           "source": "Account created",
@@ -1283,6 +1331,30 @@
           "source": "Triggers when a new account is created in Apollo",
           "message": "Apollo에서 새 계정이 생성될 때 트리거됨"
         },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+        },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.display_name": {
           "source": "Deal created",
           "message": "거래 생성됨"
@@ -1294,6 +1366,30 @@
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.desc": {
           "source": "Triggers when a new deal is created in Apollo",
           "message": "Apollo에서 새 거래가 생성될 때 트리거됨"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
         }
       }
     }

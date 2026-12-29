@@ -65,35 +65,32 @@ public class BigCommerceWatchNewShipmentDataProvider inherits BigCommerceWatchDa
         hash<auto> params = {
             "sort": "date_modified:desc",
             "min_date_modified": formatDateTimeV2(since),
-            "limit": string(DefaultPageSize),
         };
-        auto orders_response = doGetV2("orders", params);
+        list<hash<auto>> orders = fetchAllPagesV2("orders", params);
 
         list<hash<auto>> results = ();
-        list<auto> orders;
-        if (orders_response.typeCode() == NT_LIST) {
-            orders = orders_response;
-        } else {
-            return ();
-        }
 
         foreach hash<auto> order in (orders) {
             try {
                 auto shipments = doGetV2(sprintf("orders/%d/shipments", order.id));
                 if (shipments.typeCode() == NT_LIST) {
                     foreach hash<auto> shipment in (shipments) {
-                        # Filter shipments by date_created > since
+                        # Leave out shipments created before the given time
                         *string ts = shipment.date_created;
                         if (ts) {
                             date shipment_date = date(ts);
-                            if (shipment_date > since) {
+                            if (shipment_date >= since) {
                                 results += shipment;
                             }
                         }
                     }
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # Skip orders where shipment fetch fails (e.g., 404)
+                # only an order that does not exist any more is left out; with any other error, the whole poll is
+                # repeated, as the later records would move the position of the event beyond this order's shipments
+                if (get_exception_arg_hash(ex.arg).status_code != 404) {
+                    rethrow;
+                }
                 log(LoggerLevel::DEBUG, "Error fetching shipments for order %d: %s",
                     order.id, log_get_masked_exception_summary(ex));
             }

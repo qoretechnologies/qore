@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) ConstantContactRestClient
 %requires RestClientIo
 %requires Logger >= 1.12
@@ -38,7 +38,7 @@
 module ConstantContactDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Constant Contact email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1495,15 +1495,9 @@ module ConstantContactDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ConstantContactEventsDataProvider::ChildMap{EVENT_NEW_CONTACT},
+                ConstantContactEventsDataProvider::ConnectionOptions),
         };
 
         # New Email Campaign
@@ -1518,15 +1512,9 @@ module ConstantContactDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_EMAIL_CAMPAIGN,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ConstantContactEventsDataProvider::ChildMap{EVENT_NEW_EMAIL_CAMPAIGN},
+                ConstantContactEventsDataProvider::ConnectionOptions),
         };
 
         # New Contact List
@@ -1541,15 +1529,9 @@ module ConstantContactDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT_LIST,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ConstantContactEventsDataProvider::ChildMap{EVENT_NEW_CONTACT_LIST},
+                ConstantContactEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -1575,6 +1557,11 @@ module ConstantContactDataProvider {
       the data provider factory for Constant Contact
 
     @section constantcontactdataproviderrelnotes Release Notes
+
+    @subsection constantcontactdataproviderv1_7 ConstantContactDataProvider v1.7
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval, also if another one was set
 
     @subsection constantcontactdataproviderv1_6 ConstantContactDataProvider v1.6
     - the action "Update a contact" keeps the values of the fields that are left out; before, the service emptied the

@@ -3455,6 +3455,30 @@
           "source": "Fires when a new order is created in BaseLinker. (Polled from `getJournalList` `log_type` 1.)",
           "message": "當在 BaseLinker 中建立新訂單時觸發。（輪詢自 `getJournalList` `log_type` 1。）"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.display_name": {
           "source": "Order downloaded",
           "message": "訂單已下載"
@@ -3466,6 +3490,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.desc": {
           "source": "Fires when an order is downloaded from a connected shop. (Polled from `getJournalList` `log_type` 2.)",
           "message": "當從連線的商店下載訂單時觸發。（輪詢自 `getJournalList` `log_type` 2。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.display_name": {
           "source": "Order paid",
@@ -3479,6 +3527,30 @@
           "source": "Fires when an order is marked paid. (Polled from `getJournalList` `log_type` 3.)",
           "message": "當訂單被標記為已付款時觸發。（輪詢自 `getJournalList` `log_type` 3。）"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.display_name": {
           "source": "Order removed",
           "message": "訂單已移除"
@@ -3490,6 +3562,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.desc": {
           "source": "Fires when an order is removed. (Polled from `getJournalList` `log_type` 4.)",
           "message": "當訂單被移除時觸發。（輪詢自 `getJournalList` `log_type` 4。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.display_name": {
           "source": "Orders merged",
@@ -3503,6 +3599,30 @@
           "source": "Fires when two or more orders are merged. (Polled from `getJournalList` `log_type` 5.)",
           "message": "當兩個或多個訂單合併時觸發。（輪詢自 `getJournalList` `log_type` 5。）"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.display_name": {
           "source": "Order split",
           "message": "訂單拆分"
@@ -3514,6 +3634,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.desc": {
           "source": "Fires when an order is split. (Polled from `getJournalList` `log_type` 6.)",
           "message": "當訂單被拆分時觸發。（輪詢自 `getJournalList` `log_type` 6。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.display_name": {
           "source": "Invoice issued",
@@ -3527,6 +3671,30 @@
           "source": "Fires when an invoice is issued. (Polled from `getJournalList` `log_type` 7.)",
           "message": "當開立發票時觸發。（輪詢自 `getJournalList` `log_type` 7。）"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.display_name": {
           "source": "Receipt issued",
           "message": "收據已開立"
@@ -3538,6 +3706,30 @@
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.desc": {
           "source": "Fires when a receipt is issued. (Polled from `getJournalList` `log_type` 8.)",
           "message": "當開立收據時觸發。（從 `getJournalList` `log_type` 8 輪詢。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.display_name": {
           "source": "Package created",
@@ -3551,6 +3743,30 @@
           "source": "Fires when a courier package is created. (Polled from `getJournalList` `log_type` 9.)",
           "message": "當建立快遞包裹時觸發。（從 `getJournalList` `log_type` 9 輪詢。）"
         },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.display_name": {
           "source": "Package deleted",
           "message": "包裹已刪除"
@@ -3562,6 +3778,30 @@
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.desc": {
           "source": "Fires when a courier package is deleted. (Polled from `getJournalList` `log_type` 10.)",
           "message": "當刪除快遞包裹時觸發。（從 `getJournalList` `log_type` 10 輪詢。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Delivery data edited",
@@ -3575,6 +3815,30 @@
           "source": "Fires when delivery data on an order is edited. (Polled from `getJournalList` `log_type` 11.)",
           "message": "當訂單上的配送資料被編輯時觸發。（輪詢自 `getJournalList` `log_type` 11。）"
         },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.display_name": {
           "source": "Order product added",
           "message": "訂單商品已新增"
@@ -3586,6 +3850,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.desc": {
           "source": "Fires when a product is added to an order. (Polled from `getJournalList` `log_type` 12.)",
           "message": "當商品被新增至訂單時觸發。（輪詢自 `getJournalList` `log_type` 12。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.display_name": {
           "source": "Order product edited",
@@ -3599,6 +3887,30 @@
           "source": "Fires when a product line on an order is edited. (Polled from `getJournalList` `log_type` 13.)",
           "message": "當訂單上的商品品項被編輯時觸發。（輪詢自 `getJournalList` `log_type` 13。）"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.display_name": {
           "source": "Order product removed",
           "message": "訂單商品已移除"
@@ -3610,6 +3922,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.desc": {
           "source": "Fires when a product line is removed from an order. (Polled from `getJournalList` `log_type` 14.)",
           "message": "當商品品項從訂單中移除時觸發。（輪詢自 `getJournalList` `log_type` 14。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.display_name": {
           "source": "Blacklist entry added",
@@ -3623,6 +3959,30 @@
           "source": "Fires when a buyer is added to the blacklist. (Polled from `getJournalList` `log_type` 15.)",
           "message": "當買家被新增至黑名單時觸發。（從 `getJournalList` `log_type` 15 輪詢。）"
         },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Order data edited",
           "message": "訂單資料已編輯"
@@ -3634,6 +3994,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.desc": {
           "source": "Fires when general order data is edited. (Polled from `getJournalList` `log_type` 16.)",
           "message": "當一般訂單資料被編輯時觸發。（輪詢自 `getJournalList` `log_type` 16。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.display_name": {
           "source": "Order copied",
@@ -3647,6 +4031,30 @@
           "source": "Fires when an order is copied. (Polled from `getJournalList` `log_type` 17.)",
           "message": "當訂單被複製時觸發。（輪詢自 `getJournalList` `log_type` 17。）"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.display_name": {
           "source": "Order status changed",
           "message": "訂單狀態已變更"
@@ -3658,6 +4066,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.desc": {
           "source": "Fires when an order's status changes. (Polled from `getJournalList` `log_type` 18.)",
           "message": "當訂單狀態變更時觸發。（輪詢自 `getJournalList` `log_type` 18。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.display_name": {
           "source": "Invoice deleted",
@@ -3671,6 +4103,30 @@
           "source": "Fires when an invoice is deleted. (Polled from `getJournalList` `log_type` 19.)",
           "message": "當發票被刪除時觸發。（輪詢自 `getJournalList` `log_type` 19。）"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.display_name": {
           "source": "Receipt deleted",
           "message": "收據已刪除"
@@ -3682,6 +4138,30 @@
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.desc": {
           "source": "Fires when a receipt is deleted. (Polled from `getJournalList` `log_type` 20.)",
           "message": "當刪除收據時觸發。（從 `getJournalList` `log_type` 20 輪詢。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.display_name": {
           "source": "Invoice edited",
@@ -3695,6 +4175,30 @@
           "source": "Fires when an invoice is edited. (Polled from `getJournalList` `log_type` 21.)",
           "message": "當發票被編輯時觸發。（輪詢自 `getJournalList` `log_type` 21。）"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
+        },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.display_name": {
           "source": "Package status changed",
           "message": "包裹狀態已變更"
@@ -3706,6 +4210,30 @@
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.desc": {
           "source": "Fires when a courier package's status changes. (Polled from `getJournalList` `log_type` 22.)",
           "message": "當快遞包裹狀態變更時觸發。（從 `getJournalList` `log_type` 22 輪詢。）"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "輪詢間隔(秒,最少 30,預設 120)。BaseLinker 僅保留日誌 3 天,因此間隔必須遠小於此,且每分鐘最多接受 100 個請求。"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "僅回報此日期/時間起的日誌項目"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的日誌項目。若未提供,則從現在開始。"
         }
       }
     }

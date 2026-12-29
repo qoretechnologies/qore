@@ -2879,6 +2879,30 @@
           "source": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details including dimensions and weight.",
           "message": "Спрацьовує, коли в Shippo виявлено нову посилку через опитування. Надає деталі посилки, включно з розмірами та вагою."
         },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
+        },
         "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.display_name": {
           "source": "New shipment",
           "message": "Нове відправлення"
@@ -2890,6 +2914,30 @@
         "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.desc": {
           "source": "Fires when a new shipment is detected in Shippo via polling. Provides shipment details including addresses, parcels, and available rates.",
           "message": "Спрацьовує, коли в Shippo виявлено нове відправлення через опитування. Надає деталі відправлення, включно з адресами, посилками та доступними тарифами."
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.U2hpcHBv.action.bmV3LWxhYmVs.display_name": {
           "source": "New shipping label",
@@ -2903,6 +2951,30 @@
           "source": "Fires when a new shipping label (transaction) is detected in Shippo via polling. Provides label details including tracking number and label URL.",
           "message": "Спрацьовує, коли в Shippo виявлено нову транспортну етикетку (транзакцію) через опитування. Надає деталі етикетки, включно з номером відстеження та URL-адресою етикетки."
         },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
+        },
         "app.U2hpcHBv.action.bmV3LW9yZGVy.display_name": {
           "source": "New order",
           "message": "Нове замовлення"
@@ -2914,6 +2986,30 @@
         "app.U2hpcHBv.action.bmV3LW9yZGVy.desc": {
           "source": "Fires when a new order is detected in Shippo via polling. Provides order details including shipping address, line items, and order status.",
           "message": "Спрацьовує, коли в Shippo виявлено нове замовлення через опитування. Надає деталі замовлення, включно з адресою доставки, позиціями замовлення та статусом замовлення."
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         }
       }
     }

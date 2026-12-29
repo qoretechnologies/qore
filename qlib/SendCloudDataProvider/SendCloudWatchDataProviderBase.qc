@@ -41,10 +41,9 @@ public class SendCloudWatchDataProviderBase inherits SendCloudDataProviderBase,
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Start watching from this date",
+                "short_desc": "Only report events after this date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only emit events for records updated on or after this timestamp "
-                    "(default: now at construction time)",
+                "desc": "Only report events after this date/time. If not provided, starts from now.",
             },
         };
     }

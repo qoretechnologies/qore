@@ -4227,6 +4227,30 @@
           "source": "Fires when a new payment is detected on a sale via polling.",
           "message": "폴링을 통해 판매에서 새 결제가 감지되면 실행됩니다."
         },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.display_name": {
           "source": "New sale credit note authorized",
           "message": "새 판매 크레딧 노트 승인됨"
@@ -4238,6 +4262,30 @@
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.desc": {
           "source": "Fires when a new sale credit note is authorized via polling.",
           "message": "폴링을 통해 새 판매 크레딧 노트가 승인되면 실행됩니다."
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.display_name": {
           "source": "New sale invoice authorized",
@@ -4251,6 +4299,30 @@
           "source": "Fires when a new sale invoice is authorized via polling.",
           "message": "폴링을 통해 새 판매 송장이 승인되면 실행됩니다."
         },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.display_name": {
           "source": "Sale tracking changed",
           "message": "판매 배송 추적 변경됨"
@@ -4262,6 +4334,30 @@
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.desc": {
           "source": "Fires when sale tracking or shipment information changes via polling.",
           "message": "폴링을 통해 판매 배송 추적 또는 배송 정보가 변경되면 실행됩니다."
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.display_name": {
           "source": "Sale voided",
@@ -4275,6 +4371,30 @@
           "source": "Fires when a sale order is voided via polling.",
           "message": "폴링을 통해 판매 주문이 무효화되면 실행됩니다."
         },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.display_name": {
           "source": "Stock level update",
           "message": "재고 수준 업데이트"
@@ -4286,6 +4406,30 @@
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.desc": {
           "source": "Fires when product stock/inventory levels change via polling.",
           "message": "폴링을 통해 제품 재고 수준이 변경될 때 실행됩니다."
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",
@@ -4299,6 +4443,30 @@
           "source": "Fires when a customer is created or modified via polling.",
           "message": "폴링을 통해 고객이 생성되거나 수정될 때 트리거됩니다."
         },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.display_name": {
           "source": "Supplier updated",
           "message": "공급업체 업데이트됨"
@@ -4310,6 +4478,30 @@
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.desc": {
           "source": "Fires when a supplier is created or modified via polling.",
           "message": "폴링을 통해 공급업체가 생성되거나 수정될 때 실행됩니다."
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         }
       }
     }

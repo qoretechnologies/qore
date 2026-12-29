@@ -1451,6 +1451,30 @@
           "source": "Fires when a sheet is updated in the Smartsheet account",
           "message": "當 Smartsheet 帳戶中的工作表更新時觸發"
         },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "輪詢事件的頻率(秒)"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "輪詢間隔(秒,最少 60 秒)。Smartsheet 的速率限制為每分鐘 300 個請求"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "工作表 ID"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "要監看事件的工作表"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "要監看事件的工作表 ID;若未設定,則回報所有工作表的事件"
+        },
         "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.display_name": {
           "source": "Row created",
           "message": "列已建立"
@@ -1462,6 +1486,30 @@
         "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.desc": {
           "source": "Fires when a new row is created in a Smartsheet sheet",
           "message": "當在 Smartsheet 工作表中建立新列時觸發"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "輪詢事件的頻率(秒)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "輪詢間隔(秒,最少 60 秒)。Smartsheet 的速率限制為每分鐘 300 個請求"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "工作表 ID"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "要監看事件的工作表"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "要監看事件的工作表 ID;若未設定,則回報所有工作表的事件"
         },
         "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.display_name": {
           "source": "Row updated",
@@ -1475,6 +1523,30 @@
           "source": "Fires when a row is updated in a Smartsheet sheet",
           "message": "在 Smartsheet 工作表中更新資料列時引發"
         },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "輪詢事件的頻率(秒)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "輪詢間隔(秒,最少 60 秒)。Smartsheet 的速率限制為每分鐘 300 個請求"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "工作表 ID"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "要監看事件的工作表"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "要監看事件的工作表 ID;若未設定,則回報所有工作表的事件"
+        },
         "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.display_name": {
           "source": "Row deleted",
           "message": "列已刪除"
@@ -1486,6 +1558,30 @@
         "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.desc": {
           "source": "Fires when a row is deleted from a Smartsheet sheet",
           "message": "當從 Smartsheet 工作表中刪除列時觸發"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "輪詢事件的頻率(秒)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "輪詢間隔(秒,最少 60 秒)。Smartsheet 的速率限制為每分鐘 300 個請求"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "工作表 ID"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "要監看事件的工作表"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "要監看事件的工作表 ID;若未設定,則回報所有工作表的事件"
         }
       }
     }

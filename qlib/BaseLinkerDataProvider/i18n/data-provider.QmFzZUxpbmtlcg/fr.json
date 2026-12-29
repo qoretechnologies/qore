@@ -3455,6 +3455,30 @@
           "source": "Fires when a new order is created in BaseLinker. (Polled from `getJournalList` `log_type` 1.)",
           "message": "Se déclenche lorsqu'une nouvelle commande est créée dans BaseLinker. (Interrogé depuis `getJournalList` `log_type` 1.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.display_name": {
           "source": "Order downloaded",
           "message": "Commande téléchargée"
@@ -3466,6 +3490,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.desc": {
           "source": "Fires when an order is downloaded from a connected shop. (Polled from `getJournalList` `log_type` 2.)",
           "message": "Se déclenche lorsqu'une commande est téléchargée depuis une boutique connectée. (Interrogé depuis `getJournalList` `log_type` 2.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.display_name": {
           "source": "Order paid",
@@ -3479,6 +3527,30 @@
           "source": "Fires when an order is marked paid. (Polled from `getJournalList` `log_type` 3.)",
           "message": "Se déclenche lorsqu'une commande est marquée comme payée. (Interrogé depuis `getJournalList` `log_type` 3.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.display_name": {
           "source": "Order removed",
           "message": "Commande supprimée"
@@ -3490,6 +3562,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.desc": {
           "source": "Fires when an order is removed. (Polled from `getJournalList` `log_type` 4.)",
           "message": "Se déclenche lorsqu'une commande est supprimée. (Interrogé depuis `getJournalList` `log_type` 4.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.display_name": {
           "source": "Orders merged",
@@ -3503,6 +3599,30 @@
           "source": "Fires when two or more orders are merged. (Polled from `getJournalList` `log_type` 5.)",
           "message": "Se déclenche lorsque deux commandes ou plus sont fusionnées. (Interrogé depuis `getJournalList` `log_type` 5.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.display_name": {
           "source": "Order split",
           "message": "Commande scindée"
@@ -3514,6 +3634,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.desc": {
           "source": "Fires when an order is split. (Polled from `getJournalList` `log_type` 6.)",
           "message": "Se déclenche lorsqu'une commande est scindée. (Interrogé depuis `getJournalList` `log_type` 6.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.display_name": {
           "source": "Invoice issued",
@@ -3527,6 +3671,30 @@
           "source": "Fires when an invoice is issued. (Polled from `getJournalList` `log_type` 7.)",
           "message": "Se déclenche lorsqu'une facture est émise. (Interrogé depuis `getJournalList` `log_type` 7.)"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.display_name": {
           "source": "Receipt issued",
           "message": "Reçu émis"
@@ -3538,6 +3706,30 @@
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.desc": {
           "source": "Fires when a receipt is issued. (Polled from `getJournalList` `log_type` 8.)",
           "message": "Se déclenche lorsqu'un reçu est émis. (Interrogé depuis `getJournalList` `log_type` 8.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.display_name": {
           "source": "Package created",
@@ -3551,6 +3743,30 @@
           "source": "Fires when a courier package is created. (Polled from `getJournalList` `log_type` 9.)",
           "message": "Se déclenche lorsqu'un colis transporteur est créé. (Interrogé depuis `getJournalList` `log_type` 9.)"
         },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.display_name": {
           "source": "Package deleted",
           "message": "Colis supprimé"
@@ -3562,6 +3778,30 @@
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.desc": {
           "source": "Fires when a courier package is deleted. (Polled from `getJournalList` `log_type` 10.)",
           "message": "Se déclenche lorsqu'un colis transporteur est supprimé. (Interrogé depuis `getJournalList` `log_type` 10.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Delivery data edited",
@@ -3575,6 +3815,30 @@
           "source": "Fires when delivery data on an order is edited. (Polled from `getJournalList` `log_type` 11.)",
           "message": "Se déclenche lorsque les données de livraison d'une commande sont modifiées. (Interrogé depuis `getJournalList` `log_type` 11.)"
         },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.display_name": {
           "source": "Order product added",
           "message": "Produit ajouté à la commande"
@@ -3586,6 +3850,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.desc": {
           "source": "Fires when a product is added to an order. (Polled from `getJournalList` `log_type` 12.)",
           "message": "Se déclenche lorsqu'un produit est ajouté à une commande. (Interrogé depuis `getJournalList` `log_type` 12.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.display_name": {
           "source": "Order product edited",
@@ -3599,6 +3887,30 @@
           "source": "Fires when a product line on an order is edited. (Polled from `getJournalList` `log_type` 13.)",
           "message": "Se déclenche lorsqu'une ligne de produit d'une commande est modifiée. (Interrogé depuis `getJournalList` `log_type` 13.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.display_name": {
           "source": "Order product removed",
           "message": "Produit supprimé de la commande"
@@ -3610,6 +3922,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.desc": {
           "source": "Fires when a product line is removed from an order. (Polled from `getJournalList` `log_type` 14.)",
           "message": "Se déclenche lorsqu'une ligne de produit est supprimée d'une commande. (Interrogé depuis `getJournalList` `log_type` 14.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.display_name": {
           "source": "Blacklist entry added",
@@ -3623,6 +3959,30 @@
           "source": "Fires when a buyer is added to the blacklist. (Polled from `getJournalList` `log_type` 15.)",
           "message": "Se déclenche lorsqu'un acheteur est ajouté à la liste noire. (Interrogé depuis `getJournalList` `log_type` 15.)"
         },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Order data edited",
           "message": "Données de la commande modifiées"
@@ -3634,6 +3994,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.desc": {
           "source": "Fires when general order data is edited. (Polled from `getJournalList` `log_type` 16.)",
           "message": "Se déclenche lorsque les données générales d'une commande sont modifiées. (Interrogé depuis `getJournalList` `log_type` 16.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.display_name": {
           "source": "Order copied",
@@ -3647,6 +4031,30 @@
           "source": "Fires when an order is copied. (Polled from `getJournalList` `log_type` 17.)",
           "message": "Se déclenche lorsqu'une commande est copiée. (Interrogé depuis `getJournalList` `log_type` 17.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.display_name": {
           "source": "Order status changed",
           "message": "Statut de la commande modifié"
@@ -3658,6 +4066,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.desc": {
           "source": "Fires when an order's status changes. (Polled from `getJournalList` `log_type` 18.)",
           "message": "Se déclenche lorsque le statut d'une commande change. (Interrogé depuis `getJournalList` `log_type` 18.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.display_name": {
           "source": "Invoice deleted",
@@ -3671,6 +4103,30 @@
           "source": "Fires when an invoice is deleted. (Polled from `getJournalList` `log_type` 19.)",
           "message": "Se déclenche lorsqu'une facture est supprimée. (Interrogé depuis `getJournalList` `log_type` 19.)"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.display_name": {
           "source": "Receipt deleted",
           "message": "Reçu supprimé"
@@ -3682,6 +4138,30 @@
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.desc": {
           "source": "Fires when a receipt is deleted. (Polled from `getJournalList` `log_type` 20.)",
           "message": "Se déclenche lorsqu'un reçu est supprimé. (Interrogé depuis `getJournalList` `log_type` 20.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.display_name": {
           "source": "Invoice edited",
@@ -3695,6 +4175,30 @@
           "source": "Fires when an invoice is edited. (Polled from `getJournalList` `log_type` 21.)",
           "message": "Se déclenche lorsqu'une facture est modifiée. (Interrogé depuis `getJournalList` `log_type` 21.)"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.display_name": {
           "source": "Package status changed",
           "message": "Statut du colis modifié"
@@ -3706,6 +4210,30 @@
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.desc": {
           "source": "Fires when a courier package's status changes. (Polled from `getJournalList` `log_type` 22.)",
           "message": "Se déclenche lorsque le statut d'un colis transporteur change. (Interrogé depuis `getJournalList` `log_type` 22.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120). BaseLinker ne conserve son journal que 3 jours ; l'intervalle doit donc être nettement plus court. Il accepte au plus 100 requêtes par minute."
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.desc": {
+          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
+          "message": "Signaler uniquement les entrées du journal à partir de cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         }
       }
     }

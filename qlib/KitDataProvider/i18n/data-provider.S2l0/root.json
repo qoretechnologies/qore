@@ -1931,6 +1931,30 @@
           "source": "Triggers when a subscriber is activated in Kit",
           "message": "Triggers when a subscriber is activated in Kit"
         },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Polling interval in seconds (minimum 30)"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.display_name": {
           "source": "Subscriber unsubscribed",
           "message": "Subscriber unsubscribed"
@@ -1942,6 +1966,30 @@
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.desc": {
           "source": "Triggers when a subscriber unsubscribes in Kit",
           "message": "Triggers when a subscriber unsubscribes in Kit"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Polling interval in seconds (minimum 30)"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.display_name": {
           "source": "Subscriber bounced",
@@ -1955,6 +2003,30 @@
           "source": "Triggers when a subscriber's email bounces in Kit",
           "message": "Triggers when a subscriber's email bounces in Kit"
         },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Polling interval in seconds (minimum 30)"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.display_name": {
           "source": "Subscriber complained",
           "message": "Subscriber complained"
@@ -1966,6 +2038,30 @@
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.desc": {
           "source": "Triggers when a subscriber marks an email as spam in Kit",
           "message": "Triggers when a subscriber marks an email as spam in Kit"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Polling interval in seconds (minimum 30)"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.display_name": {
           "source": "Form subscription",
@@ -1979,6 +2075,30 @@
           "source": "Triggers when a subscriber signs up through a form in Kit",
           "message": "Triggers when a subscriber signs up through a form in Kit"
         },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Polling interval in seconds (minimum 30)"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.display_name": {
           "source": "Course subscription",
           "message": "Course subscription"
@@ -1990,6 +2110,30 @@
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.desc": {
           "source": "Triggers when a subscriber enrolls in a course in Kit",
           "message": "Triggers when a subscriber enrolls in a course in Kit"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Polling interval in seconds (minimum 30)"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         }
       }
     }

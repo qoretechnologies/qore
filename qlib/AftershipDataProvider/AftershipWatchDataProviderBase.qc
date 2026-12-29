@@ -38,6 +38,13 @@ public class AftershipWatchDataProviderBase inherits AftershipDataProviderBase,
                     + DefaultPollInterval + "`)",
                 "default_value": DefaultPollInterval,
             },
+            "start_date": <DataProviderOptionInfo>{
+                "display_name": "Start date",
+                "short_desc": "Follow trackings updated after this date",
+                "type": AbstractDataProviderType::get(SoftDateOrNothingType),
+                "desc": "Follow trackings that were updated after this date/time. The first status found for a "
+                    "tracking is only recorded, and each later change is reported. If not provided, starts from now.",
+            },
         };
 
         #! Maximum number of seen IDs to track before pruning

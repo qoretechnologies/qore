@@ -38,6 +38,12 @@ public class BitlyWatchDataProviderBase inherits BitlyDataProviderBase,
                 "desc": "Polling interval in seconds (minimum " + MinPollInterval + ")",
                 "default_value": DefaultPollInterval,
             },
+            "start_date": <DataProviderOptionInfo>{
+                "display_name": "Start date",
+                "short_desc": "Only detect records created after this date",
+                "type": AbstractDataProviderType::get(SoftDateOrNothingType),
+                "desc": "Only detect records created after this date/time",
+            },
         };
     }
 
