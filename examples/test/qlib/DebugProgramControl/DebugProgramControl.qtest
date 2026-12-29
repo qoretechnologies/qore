@@ -59,6 +59,10 @@ class HeldStopDebugProgramControl inherits DebugProgramControl {
     public {
         #! the stops broadcast to the clients
         list<auto> broadcastMessages = ();
+        #! the answers of the stopped thread
+        Queue answers();
+        #! the number of answers to refuse
+        int refuse = 0;
     }
 
     private {
@@ -104,6 +108,10 @@ class HeldStopDebugProgramControl inherits DebugProgramControl {
     }
 
     public sendDataImpl(hash<auto> cx, auto data) {
+        if (refuse && refuse--) {
+            throw "ENCODE-ERROR", "cannot encode the data", {"object": self};
+        }
+        answers.push(data);
     }
 
     public broadcastDataImpl(auto data) {
@@ -207,6 +215,7 @@ public class DebugProgramControlTest inherits QUnit::Test {
         addTestCase("shutdown", \shutdownTests());
         addTestCase("a thread stops with a client: it waits until it is resumed", \stopWithClientTest());
         addTestCase("a thread stops as the last client disconnects: it continues", \stopAsClientDisconnectsTest());
+        addTestCase("an answer of a stopped thread that cannot be sent", \refusedAnswerTest());
         addTestCase("integration", \integrationTests());
         addTestCase("a created program is returned when its thread has entered it", \createEntersProgramTest());
         addTestCase("a program ended while the create command waits for its thread ends", \terminateWhileCreateTest());
@@ -602,6 +611,38 @@ public class DebugProgramControlTest inherits QUnit::Test {
         d.unregisterConnection(CX);
         h.done.waitForZero();
         assertEq(0, h.done.getCount(), "the thread continues when the client disconnects");
+    }
+
+    #! The client gets an error for an answer that cannot be encoded, and the thread stays stopped
+    refusedAnswerTest() {
+        hash<auto> h = startHeldStop();
+        HeldStopDebugProgramControl d = h.dpc;
+        int tid;
+        on_exit {
+            d.shutdown();
+            h.done.waitForZero();
+            d.removeProgram(h.pc);
+        }
+        h.release.dec();
+        h.stopped.waitForZero();
+        tid = d.broadcastMessages[0].tid;
+        d.refuse = 1;
+        d.processCommand(CX, {"cmd": "thread/debug/list", "tid": tid, "uid": "u1"});
+        hash<auto> answer = d.answers.get(60s);
+        assertEq(DebugResponseType::Error, answer.type);
+        assertEq({"err": "ENCODE-ERROR", "desc": "cannot encode the data"}, answer.result);
+        assertEq(("thread/debug/list", "u1", tid), (answer.cmd, answer.uid, answer.tid));
+
+        d.processCommand(CX, {"cmd": "thread/debug/list", "tid": tid, "uid": "u2"});
+        answer = d.answers.get(60s);
+        assertEq(DebugResponseType::Response, answer.type, "the thread is still stopped");
+        assertEq("u2", answer.uid);
+
+        # neither answer can be sent: the thread continues
+        d.refuse = 2;
+        d.processCommand(CX, {"cmd": "thread/debug/list", "tid": tid, "uid": "u3"});
+        h.done.waitForZero();
+        assertEq(0, d.answers.size());
     }
 
     #! A thread that stops while the last client disconnects continues instead of waiting for a client
