@@ -447,7 +447,10 @@ A retired declaration is freed when:
    base classes (`Box<Foo>`), which its tombstone and the type checks read (`type_owner_get_kept_names()`); and so does
    each declaration that they reach through these names, through parents and base classes and through the source of a
    copy (`type_owner_walk_names()`; see below).  What a declaration keeps is counted per keeper and released when the keeper
-   is freed.  A concrete declaration of a generic hashdecl (`HD<Foo>`) keeps its generic hashdecl and the declarations
+   is freed.  What it held by reference before it was retired (`type_owner_retired_held`: its base classes, for
+   example) is referenced again before `type_owner_kept_by` is lowered, under the same hold of the type lock
+   (`type_owner_release_keeps()`), so that it is always either kept or referenced until the keeper's destructor
+   releases it.  A concrete declaration of a generic hashdecl (`HD<Foo>`) keeps its generic hashdecl and the declarations
    that own its type arguments and the types of its own members, or that those types are built on, from before it is
    published (`qore_type_owner_keep_names()`);
 3. only its retirement holds a reference to it (the reflection API and #6489's references keep it).
