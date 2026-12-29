@@ -30,15 +30,15 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         # the statement being iterated; private:internal, as a subclass that restricted code declares over a table
         # that it was lent would read it, and the statement of the table's connection runs any SQL (qore#8977)
         AbstractSQLStatement stmt;
+
+        # the transaction of the search
+        DbSearchTransaction tx;
     }
 
     private {
         # SQLite table fields to convert on read, also when the iterator hands off its statement
         *hash<string, int> sqlite_fields;
         *hash<DataProviderExpression> sqlite_condition;
-
-        #! release the transaction with a rollback in the destructor?
-        bool release_transaction;
 
         #! True once the statement has returned its last row
         /** the iterator then stays at the end: calling next() on an exhausted SQL statement would execute the
@@ -58,24 +58,27 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
     /** @param release_transaction release the transaction with a rollback in the destructor?
         @param stmt the SQL statement to iterate
         @param search_options search options
+        @param ds the datasource of the statement; without it, the changes that data providers make in the transaction
+        of the search are not committed with its end
     */
-    constructor(bool release_transaction, AbstractSQLStatement stmt, *hash<auto> search_options)
+    constructor(bool release_transaction, AbstractSQLStatement stmt, *hash<auto> search_options,
+            *AbstractDatasource ds)
             : AbstractDataProviderRecordIterator(search_options.requires_result,
                 search_options.max_records, search_options.limit) {
         # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
         SqlUtil::sqlutil_check_sql_object_class(self);
-        self.release_transaction = release_transaction;
         self.stmt = stmt;
+        tx = new DbSearchTransaction(ds, stmt, release_transaction);
     }
 
-    #! Rolls back the transaction autoomatically if applicable
-    /** Rolls back the transaction if a transaction lock was acquired in the constructor and keepTransactionLock()
-        was not called
+    #! Ends the transaction automatically if applicable
+    /** Ends the transaction if this search began it, it is still open, and keepTransactionLock() was not called; see
+        @ref dbdataprovider_search_transactions
+
+        @throw SEARCH-CHANGES-LOST changes that data providers made in the transaction were not stored
     */
     destructor() {
-        if (release_transaction) {
-            stmt.rollback();
-        }
+        tx.end();
     }
 
     #! Returns @ref True if the iterator is valid
@@ -104,6 +107,10 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
             # reading the statement after its end would start a new transaction
             throw "INVALID-ITERATOR", "This object has no current record as the search has ended";
         }
+        # after a commit or a rollback, the statement would be executed again
+        if (!stmt.active()) {
+            tx.check();
+        }
         if (!sqlite_fields) {
             return stmt.getValue();
         }
@@ -118,17 +125,23 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
 
     #! Ensures that no rollback is performed when the object is destroyed
     /** Call this method before the last record is read: the search then keeps its transaction, which is otherwise
-        released with the last record that it returns
+        released with the last record that it returns.  The transaction is then the caller's, who commits it or rolls
+        it back, also with the changes that data providers made in it while the search was open
     */
     keepTransactionLock() {
-        release_transaction = False;
+        tx.giveUp();
     }
 
     #! Returns the record description, if available
     /** @return the record type of the query results
     */
     *hash<string, AbstractDataField> getRecordType() {
-        return DbDataProvider::getRecordTypeFromDescribeHash(record_desc ?? describeRecordColumns(stmt));
+        if (!record_desc) {
+            tx.check();
+            on_exit tx.claim();
+            return DbDataProvider::getRecordTypeFromDescribeHash(describeRecordColumns(stmt));
+        }
+        return DbDataProvider::getRecordTypeFromDescribeHash(record_desc);
     }
 
     #! Returns the bulk data interface
@@ -151,8 +164,10 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         if (done || getRecordCount()) {
             return new DbRowBulkRecordInterface(block_size, self);
         }
-        return new DbSelectBulkRecordInterface(block_size, remove release_transaction, remove stmt, requiresResult(),
-            getMaxRecords(), getLimit(), sqlite_fields);
+        bool release_transaction = tx.releases();
+        tx.giveUp(True);
+        return new DbSelectBulkRecordInterface(block_size, release_transaction, remove stmt, requiresResult(),
+            getMaxRecords(), getLimit(), sqlite_fields, tx.getDatasource());
     }
 
     #! Increments the row pointer when retrieving rows from a select statement
@@ -171,7 +186,20 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
             remove last_record;
             return False;
         }
-        bool result = stmt.next();
+        bool result;
+        if (stmt.active()) {
+            # the usual row: the statement was executed, and its transaction is open; no further call, as each one adds
+            # a tenth to the cost of a row
+            try {
+                result = stmt.next();
+            } catch (hash<ExceptionInfo> ex) {
+                # an error of the end follows the error of the database in the exception
+                on_exit endFailedRead();
+                rethrow;
+            }
+        } else {
+            result = nextRow();
+        }
         # Only the predicate sees NULL for an unrecognized SQLite value. The row returned by
         # getValue() keeps the stored value, including when a different branch of an OR matches.
         while (result && sqlite_condition) {
@@ -184,7 +212,7 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
             if (matchGeneric(row, sqlite_condition, NOTHING)) {
                 break;
             }
-            result = stmt.next();
+            result = nextRow();
         }
         if (!result) {
             done = True;
@@ -193,36 +221,48 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         return result;
     }
 
+    #! Reads the first or the next row; an error of the database ends the search and its implicit transaction
+    private:internal bool nextRow() {
+        tx.check();
+        on_exit tx.claim();
+        on_error endFailedRead();
+        return stmt.next();
+    }
+
+    #! Ends the search and its implicit transaction after an error of the database
+    private:internal endFailedRead() {
+        if (tx.failed()) {
+            done = True;
+            tx.end();
+        }
+    }
+
     #! Releases an implicit transaction with the last record, which is kept
     /** The caller can keep this object without another call to next(), and a transaction that is still open would then
         take in the caller's next changes and roll them back (qore#10446)
     */
     private lastRecordImpl() {
-        if (!release_transaction) {
+        if (!tx.releases()) {
             return;
         }
         last_record = getValue();
         done = True;
-        try {
-            releaseTransaction();
-        } catch (hash<ExceptionInfo> ex) {
-            # MAX-RECORDS-EXCEEDED is the error to report
-            if (max_records <= 0 || record_count <= max_records) {
-                rethrow;
-            }
-        }
+        releaseTransaction();
+    }
+
+    #! Returns @ref True if the end of the search ends its transaction
+    private bool releasesTransaction() {
+        return tx.releases();
     }
 
     #! Releases the implicit transaction, if any
     private:internal releaseTransaction() {
-        if (!release_transaction) {
+        if (!tx.releases()) {
             return;
         }
         # a description after the rollback would prepare the statement again, which starts a new transaction
         record_desc = getReleasedDescription();
-        # not rolled back a second time, also not after an error: the next transaction would be the caller's
-        release_transaction = False;
-        stmt.rollback();
+        tx.end();
     }
 
     #! Returns the description of the columns to keep when the transaction is released

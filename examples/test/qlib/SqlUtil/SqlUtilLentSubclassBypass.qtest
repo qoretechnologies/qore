@@ -154,7 +154,7 @@ class EvilBulkUps inherits DbDataProvider::DbTableBulkUpserter {
 
 class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
     static auto stealReleaseFlag(DbTableRecordIterator it) {
-        return it.release_transaction;
+        return it.done;
     }
 }
 
@@ -1539,7 +1539,7 @@ class EvilBulkIns inherits DbDataProvider::DbTableBulkInserter {
     static AbstractTable stealTable(DbTableBulkInserter bi) { return bi.bulk.getTable(); }
 }
 class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
-    static auto stealFlag(DbTableRecordIterator it) { return it.release_transaction; }
+    static auto stealFlag(DbTableRecordIterator it) { return it.done; }
 }
 
 string sub run_vec(string vec, AbstractTable pub, AbstractDatabase pdb, DbDataProvider hddp, DbTableDataProvider htdp) {

@@ -1231,7 +1231,8 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
         if (rv) {
             ++record_count;
             if ((max_records > 0) && (record_count > max_records)) {
-                lastRecordImpl();
+                # an error of the release follows the error of the stream in the exception
+                on_exit lastRecordImpl();
                 throw "MAX-RECORDS-EXCEEDED", sprintf("The maximum number of records (max_records = %d) has been "
                     "exceeded", max_records);
             }

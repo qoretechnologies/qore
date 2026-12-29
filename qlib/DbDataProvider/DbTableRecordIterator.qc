@@ -50,10 +50,10 @@ public class DbTableRecordIterator inherits AbstractDbRecordIterator {
             # released there
             DbTableReadHelper::getTableStatement(table, search_options - ("requires_result", "max_records")
                 + {"where": where_cond}),
-            search_options) {
+            search_options, table.getDatasource()) {
         self.table = table;
         recursive = search_options.recursive;
-        on_error DbTableReadHelper::releaseImplicitTransaction(table.getDatasource(), !release_transaction);
+        on_error DbTableReadHelper::releaseImplicitTransaction(table.getDatasource(), !releasesTransaction());
         sqlite_fields = DbTableReadHelper::sqliteFields(table, search_options);
         if (residual) {
             sqlite_condition = AbstractDataProvider::prepareExpression(sqlite_fields

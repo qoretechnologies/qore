@@ -1071,10 +1071,12 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
             rows = table.update(set, where_cond);
         } catch (hash<ExceptionInfo> ex) {
             sp.rollback();
+            trans.setUndone();
             rethrow;
         }
         if (rows > 1) {
             sp.rollback();
+            trans.setUndone();
             throw "UPDATE-SINGLE-RECORD-ERROR", sprintf("%d records matched; the update has been rolled back; "
                 "search args: %y (set: %y)", rows, search_options, set);
         }
@@ -1106,10 +1108,12 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
                 rows = table.update(set, where_cond);
             } catch (hash<ExceptionInfo> ex) {
                 sp.rollback();
+                trans.setUndone();
                 rethrow;
             }
             if (rows > max_records) {
                 sp.rollback();
+                trans.setUndone();
                 throw "MAX-RECORDS-EXCEEDED", sprintf("The maximum number of records (max_records = %d) has been "
                     "exceeded by an update affecting %d records; the update has been rolled back", max_records, rows);
             }
@@ -1145,10 +1149,12 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
                 rows = table.del(where_cond);
             } catch (hash<ExceptionInfo> ex) {
                 sp.rollback();
+                trans.setUndone();
                 rethrow;
             }
             if (rows > max_records) {
                 sp.rollback();
+                trans.setUndone();
                 throw "MAX-RECORDS-EXCEEDED", sprintf("The maximum number of records (max_records = %d) has been "
                     "exceeded by a delete affecting %d records; the delete has been rolled back", max_records, rows);
             }
@@ -1260,17 +1266,7 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
     private:internal execDdlSql(list<auto> sqll) {
         AbstractDatasource ds = table.getDatasource();
         {
-            bool in_trans = ds.currentThreadInTransaction();
-            on_error {
-                if (!in_trans) {
-                    ds.rollback();
-                }
-            }
-            on_success {
-                if (!in_trans) {
-                    ds.commit();
-                }
-            }
+            DbOperationTransactionHelper trans(ds);
             # execute alignment
             string sql;
             on_error {
