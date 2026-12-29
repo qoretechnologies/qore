@@ -240,6 +240,11 @@ public:
     }
 
     DLLLOCAL FunctionEntry* add(QoreFunction* func, qore_ns_private* ns);
+    //! Adds \a func, the copy of a function of another Program, under \a name; takes over the reference to \a func
+    /** The copy references the declarations that its signatures name before it is added
+        (QoreFunction::refImportedDecls()).  If std::bad_alloc is thrown, nothing is added or left referenced
+    */
+    DLLLOCAL FunctionEntry* addImported(QoreFunction* func, const char* name, qore_ns_private* ns);
     DLLLOCAL FunctionEntry* import(QoreFunction* func, qore_ns_private* ns);
     DLLLOCAL FunctionEntry* import(const char* new_name, QoreFunction* func, qore_ns_private* ns, bool inject);
     DLLLOCAL QoreFunction* find(const char* name, bool runtime) const;

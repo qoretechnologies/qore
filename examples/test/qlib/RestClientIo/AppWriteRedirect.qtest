@@ -195,11 +195,14 @@ class AppWriteRedirectTest inherits QUnit::Test {
         StripeRestClient::StripeRestClientIo client = writeClient();
         client.addSensitiveHeaders("X-Private-Reply");
         source.query = "?signature=hidden-query-value";
-        foreach string mode in (("blocking", "timed", "poll")) {
+        foreach string mode in (("blocking", "timed", "poll", "stream")) {
             try {
                 switch (mode) {
                     case "blocking": client.restPost("change", {}); break;
                     case "timed": client.restDoRequestWithTimeout("POST", "change", {}, NOTHING, 3000); break;
+                    case "stream":
+                        client.restDoRawRequestInputStream("POST", "change", binary("abc"), NOTHING, NOTHING);
+                        break;
                     case "poll": runPoller(client.startPollRequest("POST", "change", {})); break;
                 }
             } catch (hash<ExceptionInfo> ex) {
@@ -229,7 +232,13 @@ class AppWriteRedirectTest inherits QUnit::Test {
         assertThrows("REST-RESPONSE-ERROR", "HTTP 307 response received", sub () {
             normal.restDoRequestWithOptions("POST", "change", {}, NOTHING, {"redirect_passthru": True});
         });
-        assertEq(5, source.seen.size());
+        assertEq(307, client.restDoRawRequestInputStream("POST", "change", binary("abc"), NOTHING,
+            {"redirect_passthru": True}).info.status_code);
+        assertThrows("REST-RESPONSE-ERROR", "307", sub () {
+            explicit_client.restDoRawRequestInputStream("POST", "change", binary("abc"), NOTHING,
+                {"redirect_passthru": False});
+        });
+        assertEq(7, source.seen.size());
         assertEq(0, target.seen.size());
     }
 

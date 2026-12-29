@@ -35,15 +35,15 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.50
-%requires(reexport) RestClientIo >= 1.33
+%requires(reexport) RestClient >= 2.51
+%requires(reexport) RestClientIo >= 1.34
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AwsEventStream >= 1.1
 %requires Logger >= 1.8
 %requires Util >= 3.13
 
 module AwsRestClient {
-    version = "1.18";
+    version = "1.19";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -158,6 +158,11 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_19 AwsRestClient v1.19
+    - the prepared path of an asynchronous request is signed as the path of a synchronous request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10318">issue 10318</a>)
+    - a connection with the \c openapi3 option returns the data provider of that schema instead of the general one
 
     @subsection awsrestclientv1_18 AwsRestClient v1.18
     - requests with a response size limit are signed
@@ -1868,13 +1873,14 @@ public class AwsRestConnection inherits RestClient::RestConnection {
     /** @param constructor_options any additional constructor options for the data provider
 
         @return a data provider object for this connection; the data provider is:
-        - \c SwaggerDataProvider: if an appropriate schema is configured
+        - the data provider of the schema, such as \c SwaggerDataProvider or \c OpenApi3DataProvider: if the options
+          have \c validator, \c swagger or \c openapi3
         - \c RestClientDataProvider: if there is no schema configured
 
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
-        if (opts.validator || opts.swagger) {
+        if (opts.validator || opts.swagger || opts.openapi3) {
             # get an async REST client object without connecting
             AwsRestClientIo rest = getAsync(False);
             # get any validator
@@ -2353,10 +2359,9 @@ hash<RestClient::RestResponseInfo> response = future.get();
             *code signer, *hash<RestClient::RestRequestContext> request_context) {
         hash<auto> prepared = RestClientIo::prepareAsyncRequestAttempt(method, \path, body, \hdr, raw,
             \negotiate_context, shdr, signer, request_context);
-        # a path of encoded variables (RestRequestContext::path_is_encoded) is canonicalized as the synchronous
-        # requests with encoded paths canonicalize it: it is not encoded once more as a path of unencoded variables
-        signRequest(method, path, prepared.serialized_body, \hdr,
-            prepared.request_context ? prepared.request_context.path_is_encoded : NOTHING);
+        # the prepared path is encoded as it is sent, whether the caller gave it encoded or not: it is signed as the
+        # path of a synchronous request
+        signRequest(method, path, prepared.serialized_body, \hdr);
         return prepared + {
             "request_headers": hdr,
         };

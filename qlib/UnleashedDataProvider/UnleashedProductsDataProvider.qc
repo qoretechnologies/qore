@@ -69,7 +69,8 @@ public class UnleashedProductsDataProvider inherits UnleashedDataProviderBase {
                 "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return products modified after this date/time",
+                "desc": "Return products modified after this date/time. Unleashed takes a whole day, in UTC, so the "
+                    "list can also have products that were changed earlier on that day.",
             },
             "includeObsolete": <DataProviderOptionInfo>{
                 "display_name": "Include obsolete",
@@ -147,7 +148,8 @@ public class UnleashedProductsDataProvider inherits UnleashedDataProviderBase {
             params.productGroup = search_options.productGroup;
         }
         if (search_options.modifiedSince) {
-            params.modifiedSince = formatDate(search_options.modifiedSince);
+            # the service expects UTC
+            params.modifiedSince = formatDate(gmtime(search_options.modifiedSince));
         }
         if (search_options.includeObsolete) {
             params.includeObsolete = search_options.includeObsolete ? "true" : "false";

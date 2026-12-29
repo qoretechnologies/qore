@@ -2596,8 +2596,8 @@
           "message": "폴링 간격(초)"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "폴링 간격(초 단위, 최소 `30`, 기본값 `60`)"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "폴링 간격(초 단위, 최소 `30`, 기본값 `60`).\n\nTally가 양식의 미완료 제출을 저장하는 경우, 각 폴링은 가장 오래된 미완료 제출 이후의 제출을 최대 1주일분까지 다시 읽습니다. 일주일에 수천 건이 제출되는 양식에는 더 긴 간격을 사용하십시오."
         }
       }
     }

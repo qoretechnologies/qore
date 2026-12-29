@@ -58,7 +58,7 @@ module QoreRepl {
     # its caller only as the constructor declares the domain itself; never otherwise a Program, Expression or
     # ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.7";
+    version = "1.8";
     desc = "Qore REPL (Read-Eval-Print Loop) module";
     author = "Qore Technologies, s.r.o.";
     url = "https://qoretechnologies.com";
@@ -385,6 +385,11 @@ server.waitStop();
     @endcode
 
     @section qorerepl_relnotes Release Notes
+
+    @subsection qorerepl_v1_8 v1.8
+    - a request over a WebSocket that has a value of a wrong type is answered with an error, and the connection stays
+      open
+      (<a href="https://github.com/qoretechnologies/qore/issues/10424">issue 10424</a>)
 
     @subsection qorerepl_v1_7 v1.7
     - the internal cleanup that takes a lock also completes in a thread that is canceled

@@ -68,7 +68,8 @@ class ForkLeafLocksTest inherits QUnit::Test {
             "node_watches", "opaque_target_shards", "owned_descriptors", "parse_options_values", "private_data_rules",
             "program_cache_create", "program_caches", "program_cleanup", "program_registry",
             "program_thread_containers", "quic_test_settings", "quic_ticket_cache", "registered_store_pins",
-            "sandbox_binary_charges", "sandbox_enforcement_level", "sandbox_slot_waiters",
+            "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks", "sandbox_enforcement_level",
+            "sandbox_slot_waiters",
             "sandbox_untrusted_creators", "scan_done_wait", "scan_wait_notify", "scan_waits", "ssl_trust_stores",
             "thread_cleanup_list", "thread_local_vars", "tpd_live_count", "u_tld_seq", "utc_offset_zones", "watchdog"
         );

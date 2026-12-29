@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-platform: macos - FTP control and passive and active data connections over loopback sockets, FTPS
-# test-timeout: 120
+# test-timeout: 600 - the server checks the owner of each of the 124 connections, which starts lsof on macOS
 
 /** The maximum size of a file or a listing that an FtpClient receives into memory (qore#10296)
 */
@@ -10,6 +10,7 @@
 %modern
 
 %requires ../../../TestConnectionCount.qm
+%requires ../../../TestCertificates.qm
 %include ../FtpServer.qc
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
@@ -27,6 +28,15 @@ class FtpClientMaxResponseBodySizeTest inherits QUnit::Test {
 
         #! the size of the file "data"
         const DataSize = 100000;
+
+        #! the data that a server sends before the operation receives them
+        const StepData = 700000;
+
+        #! the most data that a server sends without a pause
+        const TurnSize = 256 * 1024 * 1024;
+
+        #! the size of the data sent before the other connection has data too
+        const TurnStart = 1024 * 1024;
 
         #! the ways to make the data connection
         const Modes = ("EPSV", "PASV", "PORT");
@@ -55,6 +65,8 @@ class FtpClientMaxResponseBodySizeTest inherits QUnit::Test {
         addTestCase("listings", \listingTest());
         addTestCase("streams and local files are not limited", \streamTest());
         addTestCase("FtpDataPollOperation", \dataOperationTest());
+        addTestCase("FtpDataPollOperation: one step does not receive all data", \stepTest());
+        addTestCase("FtpDataPollOperation: other connections of the I/O thread have their turn", \turnTest());
         set_return_value(main());
     }
 
@@ -221,6 +233,106 @@ class FtpClientMaxResponseBodySizeTest inherits QUnit::Test {
                     assertEq(100, op.getOutput().size(), sprintf("limit %d", size));
                 }
             }
+        }
+    }
+
+    stepTest() {
+        # the server has sent more than one step of the operation receives: a step ends before the maximum size is
+        # reached, which the data exceed
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        foreach int limit in (StepData - 100000, 0) {
+            FtpDataPollOperation op(host: "127.0.0.1", port: listener.getSocketInfo().port,
+                max_response_body_size: limit);
+            # the first step starts the connection
+            assertEq(True, exists op.continuePoll(), sprintf("limit %d: the connection is started", limit));
+            Socket s = listener.accept(20s);
+            # the socket buffers take the data, as nothing is received yet
+            s.send(strmul("x", StepData), 20s);
+            s.close();
+            *hash<SocketPollInfo> info = op.continuePoll();
+            assertEq(True, exists info, sprintf("limit %d: a step ends before the data", limit));
+            if (limit) {
+                assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", \drive(), op);
+            } else {
+                drive(op);
+                assertEq(StepData, op.getOutput().size(), "all data are received");
+            }
+        }
+    }
+
+    turnTest() {
+        # a server that sends without a pause; the operation of another connection of the same I/O thread ends
+        # nevertheless, with and without a maximum size and with TLS
+        foreach list<int> c in ((0, 0), (TurnSize * 2, 0), (0, 1)) {
+            int limit = c[0];
+            bool tls = c[1].toBool();
+            string label = sprintf("limit %d, TLS %y", limit, tls);
+            Socket listener();
+            listener.bindINET("127.0.0.1", "0", True);
+            listener.listen();
+            if (tls) {
+                listener.setCertificate(TestCertificates::CertPem);
+                listener.setPrivateKey(TestCertificates::KeyPem);
+            }
+            int data_port = listener.getSocketInfo().port;
+
+            # the other connection; its operation waits for one byte
+            Socket other();
+            other.connect("127.0.0.1:" + data_port, 20s);
+            Socket other_peer = listener.accept(20s);
+            AbstractPollOperation other_op = other.startPollRecvBinary(1);
+            Queue other_result = AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": other,
+                "spop": other_op,
+                "key": "other",
+                "owner": "turn-test",
+            });
+
+            Counter ended(1);
+            Queue total();
+            bool other_done;
+            background sub () {
+                int sent = 0;
+                on_exit {
+                    total.push(sent);
+                    ended.dec();
+                }
+                Socket s = tls ? listener.acceptSSL(20s) : listener.accept(20s);
+                string data = strmul("0123456789abcdef", 4096);
+                while (!other_done && sent < TurnSize) {
+                    s.send(data);
+                    sent += data.size();
+                    if (sent == TurnStart) {
+                        # from now on both operations have data
+                        other_peer.send("x");
+                    }
+                }
+                s.shutdown();
+                s.close();
+            }();
+            on_exit ended.waitForZero();
+
+            FtpDataPollOperation op(host: "127.0.0.1", port: data_port, secure_data: tls,
+                ssl_verify_cert: False, max_response_body_size: limit);
+            Queue result = AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": op.continuePoll().socket,
+                "spop": op,
+                "key": "data",
+                "owner": "turn-test",
+            });
+            hash<auto> r = other_result.get(60s);
+            other_done = True;
+            assertNothing(r.ex, label + ": the other operation");
+            assertEq(<78>, other_op.getOutput(), label + ": the data of the other operation");
+            r = result.get(60s);
+            assertNothing(r.ex, label + ": the data operation");
+            int sent = total.get(60s);
+            assertTrue(sent < TurnSize, sprintf("%s: the other operation ends while data are sent (%d bytes)", label,
+                sent));
+            # nothing is lost where the operation gives way
+            assertEq(sent, op.getOutput().size(), label + ": all data are received");
         }
     }
 

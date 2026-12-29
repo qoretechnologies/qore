@@ -37,8 +37,8 @@
 #include "QC_AbstractClass.h"
 
 int check_call(const QoreReflectionCaller& caller, QoreObject* obj, const QoreMethod& m, ExceptionSink* xsink) {
-    // also a class inherited with private:internal, as the caller may use it (issue #6644)
-    if (!caller.canUseObjectElementClass(*obj, *m.getClass())) {
+    // also a class inherited with private:internal, as the caller may use it for calls (issue #6644, qore#7938)
+    if (!caller.canUseObjectElementClassForWrite(*obj, *m.getClass())) {
         xsink->raiseException("METHOD-ERROR", "object is of class '%s' which is not compatible with method '%s()' of class '%s'", obj->getClassName(), m.getName(), m.getClassName());
         return -1;
     }

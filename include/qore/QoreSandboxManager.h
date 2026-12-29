@@ -41,6 +41,7 @@
 
 #include <sys/socket.h>
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <vector>
@@ -1021,6 +1022,10 @@ public:
     /** Call this before starting a blocking operation that should be cancellable.
         The callback will be invoked when requestInterrupt() is called.
 
+        The callback is registered also with each other sandbox that the calling thread runs in, so call this in the
+        thread that makes the call that the operation belongs to.  With more than one sandbox, it is invoked at most
+        once for a registration: not again if another one of them is interrupted, or the same one once more.
+
         @param context Unique context pointer (used to unregister)
         @param callback The callback function to invoke on interrupt
 
@@ -1031,7 +1036,10 @@ public:
     DLLEXPORT void registerCancelCallback(void* context, cancel_callback_t callback);
 
     //! Unregisters a cancel callback
-    /** Call this after the blocking operation completes.
+    /** Call this after the blocking operation completes; it can be called from any thread.
+
+        A requestInterrupt() in another thread can have begun before this call: it can still invoke the callback after
+        this method has returned, so what the callback uses must remain valid (ex: held by the callback itself).
 
         @param context The context pointer used during registration
     */
@@ -1045,6 +1053,9 @@ public:
     //! Checks if interrupt has been requested and raises exception if so
     /** This is a convenience method for I/O operations that need to check
         for interrupts and raise an exception if interrupted.
+
+        It asks only this sandbox.  Code that can run inside of other sandboxes as well calls qore_check_cancel(),
+        which asks each of them and checks for the cancellation of the thread, too.
 
         @param xsink Exception sink for error reporting
         @param operation Description of the operation being interrupted (e.g., "reading file")
@@ -1281,7 +1292,7 @@ private:
     }
     QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
     if (governing) {
-        governing->checkIOInterrupt(xsink, "reading file");
+        governing->registerCancelCallback(this, cancel);
     }
     @endcode
 
@@ -1394,6 +1405,39 @@ DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::P
     @since %Qore 3.0 (qore#8320)
 */
 DLLEXPORT bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose);
+
+//! Returns a number for each sandbox that governs the code running on the current thread
+/** For library code that counts something for each sandbox, such as the programs that it started for it: if more than
+    one sandbox governs the code, QoreSandboxManagerHelper gives a combination of them that is made for each lookup, so
+    neither its address nor anything that is kept for it stands for a sandbox.  A module that counts must count for each
+    number returned here, and apply its limit to each of them.
+
+    The number of a sandbox is the same in each call and on each thread, and is never given to another sandbox in the
+    process, also after the sandbox was deleted.  It has no other meaning; it is not one to show to sandboxed code.
+
+    Keep the numbers with what was counted, and give it back for exactly these; do not call the function again for that:
+    a destructor can run on another thread or in host code, for which the list is another one or empty.
+
+    The sandboxes are those that QoreSandboxManagerHelper gives for QoreSandboxManagerHelper::All.  There is no list for
+    a check of a policy, as library code can add a sandbox to the policy for one call.
+
+    A copy of a SandboxManager object is another sandbox, with a number of its own.  A Program that sandboxed code has
+    created keeps the sandbox of that code, so its code has the same numbers wherever it runs.  Whether code is
+    sandboxed at all is a question for QoreModuleCommandRestrictions::isSandboxed(), not for this list.
+
+    @return the numbers in ascending order, each once and none of them 0; empty if no sandbox governs the code, which
+    does not mean that the code is not restricted (see qore_caller_restricts_domain())
+
+    @throw std::bad_alloc if there is no memory for the list
+
+    @see @ref QORE_HAVE_SANDBOX_MEMBER_IDS
+
+    @since %Qore 3.0
+*/
+DLLEXPORT std::vector<uint64_t> qore_sandbox_member_ids();
+
+//! defined if qore_sandbox_member_ids() is available
+#define QORE_HAVE_SANDBOX_MEMBER_IDS 1
 
 //! Returns true if the code that the library acts for may give SQL text, as the sandboxes that govern its %Program
 //! decide (QoreSandboxManager::getRawSqlPolicy())
@@ -2600,7 +2644,8 @@ public:
     //! Returns true if both objects captured the same sandbox (or both captured none) for code with the same
     //! functional-domain restrictions
     /** Work captured under the same sandbox can be combined, for example into one batch, and run under either
-        capture: the work of either then runs with the same restrictions (see QoreSandboxCaptureHelper).
+        capture: the work of either then runs with the same restrictions (see QoreSandboxCaptureHelper), and the same
+        interrupts end it: the sandboxes of the calls that enclose the capturing code must be the same as well.
     */
     DLLEXPORT bool sameSandbox(const QoreSandboxCapture& other) const;
 
@@ -2649,6 +2694,7 @@ private:
     QoreSandboxContext* ctx;
 
     friend class QoreSandboxCaptureHelper;
+    friend class QoreCallContextScope;
 
     // not assignable
     QoreSandboxCapture& operator=(const QoreSandboxCapture&) = delete;

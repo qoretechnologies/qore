@@ -70,6 +70,11 @@ int reflection_check_program_access(const QoreReflectionCaller& caller, const Qo
     return caller.checkProgramAccess(pgm, what, xsink);
 }
 
+int reflection_check_program_write_access(const QoreReflectionCaller& caller, const QoreProgram* pgm, const char* what,
+        ExceptionSink* xsink) {
+    return caller.checkProgramAccess(pgm, what, QoreReflectionCaller::Access::Write, xsink);
+}
+
 int reflection_check_structural_access(const QoreReflectionCaller& caller, const QoreProgram* pgm, const char* what,
         ExceptionSink* xsink) {
     return caller.checkProgramAccess(pgm, what, QoreReflectionCaller::Access::Structural, xsink);
@@ -162,8 +167,9 @@ int reflection_check_class_call(const QoreReflectionCaller& caller, const QoreCl
 }
 
 int reflection_check_class_export(const QoreReflectionCaller& caller, const QoreClass* cls,
-        const QoreProgram* target, ExceptionSink* xsink) {
-    return caller.checkModuleExport(caller.canSeeClass(target, cls), "class", cls->getName(), xsink);
+        const QoreProgram* target, ExceptionSink* xsink, bool for_write) {
+    bool visible = for_write ? caller.canSeeClassForWrite(target, cls) : caller.canSeeClass(target, cls);
+    return caller.checkModuleExport(visible, "class", cls->getName(), xsink);
 }
 
 //! returns true if code in \a pgm could name the typed hash in the language
@@ -194,18 +200,20 @@ bool reflection_can_see_typed_hash(const QoreReflectionCaller& caller, const Typ
 }
 
 int reflection_check_typed_hash_init(const QoreReflectionCaller& caller, const QoreProgram* target,
-        const TypedHashDecl* th, ExceptionSink* xsink) {
+        const TypedHashDecl* th, ExceptionSink* xsink, bool for_write) {
     // a typed hash that the caller could name: a cast that it could make itself in the language
     if (reflection_can_see_typed_hash(caller, th)) {
         return 0;
     }
-    // otherwise the caller must have access to the Program of the handle, as for any initializer
+    // otherwise the caller must have access to the Program of the handle, as for any initializer (MemberDefault keeps
+    // the base condition for PO-restricted callers while retaining the trusted user-module exception for
+    // explicitly-allowed domains, qore#7938)
     if (caller.checkProgramAccess(target, "evaluate typed hash initializers in",
             QoreReflectionCaller::Access::MemberDefault, xsink)) {
         return -1;
     }
     // and a caller to which the language's access rules apply must be able to name it
-    if (!caller.appliesMemberAccess()) {
+    if (!(for_write ? caller.appliesWriteMemberAccess() : caller.appliesMemberAccess())) {
         return 0;
     }
     // library module code acts for the application Program that calls it: through a handle of that Program, a typed
@@ -244,8 +252,10 @@ int reflection_check_typed_hash_init(const QoreReflectionCaller& caller, const Q
         // the thread (qore_program_private::del()); canSeeDeclaration() answers that a null namespace is visible, so
         // the check fails closed should that ever break
         assert(ns);
-        return caller.checkModuleExport(ns && caller.canSeeDeclaration(*decl_pgm, ns, reflection_exported(th)),
-            "typed hash", th->getName(), xsink);
+        bool visible = ns && (for_write
+            ? caller.canSeeDeclarationForWrite(*decl_pgm, ns, reflection_exported(th))
+            : caller.canSeeDeclaration(*decl_pgm, ns, reflection_exported(th)));
+        return caller.checkModuleExport(visible, "typed hash", th->getName(), xsink);
     }
     // a typed hash of another Program that the caller's Program does not inherit or import
     xsink->raiseException("REFLECTION-ACCESS-ERROR", "typed hash '%s' is not visible in the Program of the calling "
@@ -286,13 +296,13 @@ int reflection_check_method_access(const QoreReflectionCaller& caller, const Qor
             return -1;
         }
     }
-    if (!caller.appliesMemberAccess()) {
+    if (!caller.appliesWriteMemberAccess()) {
         return 0;
     }
     QoreExternalFunctionIterator i(*m->getFunction());
     while (i.next()) {
         const QoreExternalMethodVariant* v = reinterpret_cast<const QoreExternalMethodVariant*>(i.getVariant());
-        if (caller.checkClassElementAccess(m->getClass(), v->getAccess(), "method", m->getName(), xsink)) {
+        if (caller.checkClassElementWriteAccess(m->getClass(), v->getAccess(), "method", m->getName(), xsink)) {
             return -1;
         }
     }
@@ -326,10 +336,10 @@ static int64 reflection_denied_class_domains(const QoreReflectionCaller& caller,
 
 int reflection_check_variant_call(const QoreReflectionCaller& caller, const QoreExternalVariant* variant,
         const char* cname, const char* fname, const QoreProgram* target, ExceptionSink* xsink) {
-    // a method variant that is not public, used by a caller to which member access applies
+    // a method variant that is not public, used by a caller to which write/call member access applies (qore#7938)
     if (const QoreClass* cls = variant->getClass()) {
         const QoreExternalMethodVariant* mv = reinterpret_cast<const QoreExternalMethodVariant*>(variant);
-        if (caller.checkClassElementAccess(cls, mv->getAccess(), "method", fname, xsink)) {
+        if (caller.checkClassElementWriteAccess(cls, mv->getAccess(), "method", fname, xsink)) {
             return -1;
         }
     }

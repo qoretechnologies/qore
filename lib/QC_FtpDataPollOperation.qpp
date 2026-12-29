@@ -362,8 +362,13 @@ void FtpDataPollOperationPriv::setClosed() {
     data_state = FtpDataState::CLOSED;
 }
 
-int FtpDataPollOperationPriv::startRecvData(ExceptionSink* xsink) {
+// The data that are received into memory in one call before the operation returns a poll info, so that the other
+// connections of the I/O thread have their turn also while a server sends without a pause
+static constexpr size_t FTP_DATA_RECV_YIELD_SIZE = 256 * 1024;
+
+int FtpDataPollOperationPriv::startRecvData(ExceptionSink* xsink, size_t received) {
     assert(!current_op);
+    assert(received <= FTP_DATA_RECV_YIELD_SIZE);
     if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
         qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->beginRecvScope(this);
     }
@@ -372,14 +377,17 @@ int FtpDataPollOperationPriv::startRecvData(ExceptionSink* xsink) {
         recv_output_stream->ref();
         current_op = new SocketRecvOutputStreamPollOperation(xsink, data_sock, *recv_output_stream, nullptr,
             -1, -1, false, true);
-    } else if (max_recv_size) {
-        // one byte more than may be received tells that there are more data; no more than that is read, as an operation
-        // without a maximum goes on as long as the peer sends (qore#10296)
-        assert((*recv_data)->size() <= static_cast<size_t>(max_recv_size));
-        current_op = new SocketRecvAvailablePollOperation(xsink,
-            static_cast<size_t>(max_recv_size) - (*recv_data)->size() + 1, data_sock, false, true);
     } else {
-        current_op = new SocketRecvDataPollOperation(xsink, data_sock, false, true);
+        // an operation without a maximum goes on as long as the peer sends (qore#10296)
+        size_t max_size = received < FTP_DATA_RECV_YIELD_SIZE
+            ? FTP_DATA_RECV_YIELD_SIZE - received
+            : FTP_DATA_RECV_YIELD_SIZE;
+        if (max_recv_size) {
+            // one byte more than may be received tells that there are more data; no more than that is read
+            assert((*recv_data)->size() <= static_cast<size_t>(max_recv_size));
+            max_size = QORE_MIN(max_size, static_cast<size_t>(max_recv_size) - (*recv_data)->size() + 1);
+        }
+        current_op = new SocketRecvAvailablePollOperation(xsink, max_size, data_sock, false, true);
     }
     if (*xsink) {
         releaseCurrentOp(xsink);
@@ -567,6 +575,7 @@ QoreHashNode* FtpDataPollOperationPriv::handleSslUpgrade(ExceptionSink* xsink) {
 
 QoreHashNode* FtpDataPollOperationPriv::handleReceiving(ExceptionSink* xsink) {
     // each piece of data is released before the next one is read
+    size_t received = 0;
     while (true) {
         assert(current_op);
         ExceptionSink poll_xsink;
@@ -620,12 +629,19 @@ QoreHashNode* FtpDataPollOperationPriv::handleReceiving(ExceptionSink* xsink) {
                         return nullptr;
                     }
                     (*recv_data)->append(bin->getPtr(), bin->size());
+                    received += bin->size();
                     // Try to read more
-                    if (startRecvData(xsink)) {
+                    if (startRecvData(xsink, received)) {
                         return nullptr;
                     }
                     if (data_state == FtpDataState::DONE) {
                         return nullptr;
+                    }
+                    if (received >= FTP_DATA_RECV_YIELD_SIZE) {
+                        // The last operation got all that it asked for, so it saw neither the end of the data nor an
+                        // error: the poll reports both.  Data that is still in a buffer of the socket is found with
+                        // hasPendingData().
+                        return getSocketPollInfoHash(xsink, SOCK_POLLIN);
                     }
                     continue;
                 }

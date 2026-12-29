@@ -983,6 +983,18 @@
           "source": "The maximum number of rows read and profiled; the total row count is still reported, and a `partial_profile` finding notes that the file has more rows",
           "message": "읽고 프로파일링할 최대 행 수, 전체 행 수는 그래도 보고되며 `partial_profile` 결과로 파일에 행이 더 있음을 알림"
         },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.display_name": {
+          "source": "Timeout",
+          "message": "시간 제한"
+        },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.short_desc": {
+          "source": "Time limit for CSV profiling",
+          "message": "CSV 프로파일링 시간 제한"
+        },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.desc": {
+          "source": "Positive time limit in milliseconds or as a relative time for reading and profiling the CSV data, including counting rows beyond the row limit",
+          "message": "CSV 데이터를 읽고 프로파일링하는 시간 제한을 양의 밀리초 값이나 양의 상대 시간으로 지정합니다. 행 제한을 초과한 행을 세는 시간도 포함됩니다"
+        },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.display_name": {
           "source": "Sample rows",
           "message": "샘플 행"

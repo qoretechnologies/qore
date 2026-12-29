@@ -4347,126 +4347,6 @@
           "source": "The unique identifier of a given tag",
           "message": "지정한 태그의 고유 식별자"
         },
-        "app.SW50ZXJjb20.action.c2VhcmNo.display_name": {
-          "source": "Search records",
-          "message": "레코드 검색"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.short_desc": {
-          "source": "Search for matching records in the given table",
-          "message": "지정된 테이블에서 일치하는 레코드 검색"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.desc": {
-          "source": "Returns every record in the given table matching the search criteria",
-          "message": "검색 기준과 일치하는 지정된 테이블의 모든 레코드를 반환합니다"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "테이블"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "작업할 테이블의 이름"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.display_name": {
-          "source": "Find a single record",
-          "message": "단일 레코드 찾기"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.short_desc": {
-          "source": "Search for a single matching record in the given table",
-          "message": "지정된 테이블에서 일치하는 단일 레코드 검색"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.desc": {
-          "source": "Returns the one record in the given table matching the search criteria; it is an error if more than one matches",
-          "message": "검색 기준과 일치하는 지정된 테이블의 단일 레코드를 반환합니다. 둘 이상이 일치하면 오류가 발생합니다"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "테이블"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "작업할 테이블의 이름"
-        },
-        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.display_name": {
-          "source": "Create records",
-          "message": "레코드 생성"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.short_desc": {
-          "source": "Create new records in the given table",
-          "message": "지정된 테이블에 새 레코드 생성"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.desc": {
-          "source": "Creates new records in the given table",
-          "message": "지정된 테이블에 새 레코드를 생성합니다"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "테이블"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "작업할 테이블의 이름"
-        },
-        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.display_name": {
-          "source": "Update records",
-          "message": "레코드 업데이트"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.short_desc": {
-          "source": "Update the records matching the search criteria",
-          "message": "검색 기준과 일치하는 레코드 업데이트"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.desc": {
-          "source": "Updates every record in the given table matching the search criteria",
-          "message": "검색 기준과 일치하는 지정된 테이블의 모든 레코드를 업데이트합니다"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "테이블"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "작업할 테이블의 이름"
-        },
-        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.display_name": {
-          "source": "Delete records",
-          "message": "레코드 삭제"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.short_desc": {
-          "source": "Delete the records matching the search criteria",
-          "message": "검색 조건과 일치하는 레코드 삭제"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.desc": {
-          "source": "Deletes every record in the given table matching the search criteria",
-          "message": "지정된 테이블에서 검색 조건과 일치하는 모든 레코드를 삭제합니다"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.display_name": {
-          "source": "Table",
-          "message": "테이블"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.short_desc": {
-          "source": "The name of the table to work with",
-          "message": "작업할 테이블의 이름"
-        },
-        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.desc": {
-          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
-          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
-        },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.display_name": {
           "source": "Reply to conversation",
           "message": "대화에 답글 달기"
@@ -4587,6 +4467,58 @@
           "source": "Fires for each contact created in the workspace.\n\n`role` narrows the feed to users (a contact who has signed up) or to leads (one who has not); left unset, both are reported. The event carries the contact record Intercom returns.\n\nA contact that is edited later does **not** fire this again: the feed is positioned by `created_at`.",
           "message": "워크스페이스에 연락처가 생성될 때마다 실행됩니다.\n\n`role`을 통해 피드를 사용자(가입한 연락처) 또는 리드(가입하지 않은 연락처)로 좁힐 수 있으며, 설정하지 않으면 둘 다 보고됩니다. 이벤트에는 Intercom이 반환하는 연락처 레코드가 포함됩니다.\n\n나중에 수정된 연락처는 이 이벤트를 다시 트리거하지 **않습니다**. 피드는 `created_at`을 기준으로 위치가 지정됩니다."
         },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Intercom을 폴링하는 간격(초, 최소 60)입니다.\n\nIntercom은 워크스페이스별로 요청 수를 제한하며, 이 한도는 같은 자격 증명을 쓰는 다른 모든 작업과 공유됩니다. 최솟값은 이를 보호하기 위한 것입니다."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "이 시각 또는 그 이후에 만든 레코드를 전달합니다.\n\n지정하지 않으면 위치가 구독이 시작되는 순간부터 시작되므로 워크스페이스에 이미 있는 것은 전달되지 않습니다"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.display_name": {
+          "source": "Role",
+          "message": "역할"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.short_desc": {
+          "source": "Report only contacts with this role",
+          "message": "이 역할의 연락처만 보고합니다"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.desc": {
+          "source": "Report only contacts with this role.\n\nA `user` has signed up and a `lead` has not. Leave this unset to report both.",
+          "message": "이 역할의 연락처만 보고합니다.\n\n`user`는 가입한 연락처이고 `lead`는 가입하지 않은 연락처입니다. 둘 다 보고하려면 설정하지 마십시오."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.display_name": {
+          "source": "User",
+          "message": "사용자"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.desc": {
+          "source": "A contact who has signed up",
+          "message": "가입한 연락처"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.display_name": {
+          "source": "Lead",
+          "message": "리드"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.desc": {
+          "source": "A contact who has not signed up",
+          "message": "가입하지 않은 연락처"
+        },
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.display_name": {
           "source": "New conversation",
           "message": "새 대화"
@@ -4598,6 +4530,150 @@
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.desc": {
           "source": "Fires for each conversation created in the workspace.\n\nThe event carries the conversation record Intercom returns, which includes its source - who started it and what they said.\n\nA reply to an existing conversation does **not** fire this: the feed is positioned by `created_at`, so a conversation is reported once, when it starts.",
           "message": "워크스페이스에 대화가 생성될 때마다 실행됩니다.\n\n이벤트에는 Intercom이 반환하는 대화 레코드가 포함되며, 여기에는 시작한 사람과 발언 내용 등 대화의 소스가 포함됩니다.\n\n기존 대화에 대한 답장은 이 이벤트를 트리거하지 **않습니다**. 피드는 `created_at`을 기준으로 위치가 지정되므로 대화가 시작될 때 한 번만 보고됩니다."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Intercom을 폴링하는 간격(초, 최소 60)입니다.\n\nIntercom은 워크스페이스별로 요청 수를 제한하며, 이 한도는 같은 자격 증명을 쓰는 다른 모든 작업과 공유됩니다. 최솟값은 이를 보호하기 위한 것입니다."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "이 시각 또는 그 이후에 만든 레코드를 전달합니다.\n\n지정하지 않으면 위치가 구독이 시작되는 순간부터 시작되므로 워크스페이스에 이미 있는 것은 전달되지 않습니다"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.display_name": {
+          "source": "Search records",
+          "message": "레코드 검색"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.short_desc": {
+          "source": "Search for matching records in the given table",
+          "message": "지정된 테이블에서 일치하는 레코드 검색"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.desc": {
+          "source": "Returns every record in the given table matching the search criteria",
+          "message": "검색 기준과 일치하는 지정된 테이블의 모든 레코드를 반환합니다"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "테이블"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "작업할 테이블의 이름"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNo.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.display_name": {
+          "source": "Find a single record",
+          "message": "단일 레코드 찾기"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.short_desc": {
+          "source": "Search for a single matching record in the given table",
+          "message": "지정된 테이블에서 일치하는 단일 레코드 검색"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.desc": {
+          "source": "Returns the one record in the given table matching the search criteria; it is an error if more than one matches",
+          "message": "검색 기준과 일치하는 지정된 테이블의 단일 레코드를 반환합니다. 둘 이상이 일치하면 오류가 발생합니다"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "테이블"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "작업할 테이블의 이름"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoLXNpbmdsZQ.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.display_name": {
+          "source": "Create records",
+          "message": "레코드 생성"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.short_desc": {
+          "source": "Create new records in the given table",
+          "message": "지정된 테이블에 새 레코드 생성"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.desc": {
+          "source": "Creates new records in the given table",
+          "message": "지정된 테이블에 새 레코드를 생성합니다"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "테이블"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "작업할 테이블의 이름"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.display_name": {
+          "source": "Update records",
+          "message": "레코드 업데이트"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.short_desc": {
+          "source": "Update the records matching the search criteria",
+          "message": "검색 기준과 일치하는 레코드 업데이트"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.desc": {
+          "source": "Updates every record in the given table matching the search criteria",
+          "message": "검색 기준과 일치하는 지정된 테이블의 모든 레코드를 업데이트합니다"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "테이블"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "작업할 테이블의 이름"
+        },
+        "app.SW50ZXJjb20.action.dXBkYXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.display_name": {
+          "source": "Delete records",
+          "message": "레코드 삭제"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.short_desc": {
+          "source": "Delete the records matching the search criteria",
+          "message": "검색 조건과 일치하는 레코드 삭제"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.desc": {
+          "source": "Deletes every record in the given table matching the search criteria",
+          "message": "지정된 테이블에서 검색 조건과 일치하는 모든 레코드를 삭제합니다"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.display_name": {
+          "source": "Table",
+          "message": "테이블"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.short_desc": {
+          "source": "The name of the table to work with",
+          "message": "작업할 테이블의 이름"
+        },
+        "app.SW50ZXJjb20.action.ZGVsZXRl.option.dGFibGU.desc": {
+          "source": "The table to work with: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` or `teammates`",
+          "message": "작업할 테이블: `contacts`, `conversations`, `companies`, `articles`, `collections`, `tags` 또는 `teammates`"
         }
       }
     }

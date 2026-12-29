@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    qoretechnologies/qore#10238: the code of an error that a server reports is the code of an exception only if it has
+    the form of one
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpUtil
+
+%exec-class HttpRemoteErrorTest
+
+class HttpRemoteErrorTest inherits QUnit::Test {
+    constructor() : Test("HttpRemoteError", "1.0", \ARGV) {
+        addTestCase("codes", \codeTest());
+        addTestCase("codes of database drivers", \driverCodeTest());
+        addTestCase("codes of web services", \serviceCodeTest());
+        addTestCase("names of exception classes", \classNameTest());
+        addTestCase("codes that tell that the calling code was stopped", \callerEndTest());
+        addTestCase("texts that are no code", \textTest());
+        addTestCase("descriptions", \descriptionTest());
+        addTestCase("a text that is not valid in its encoding", \encodingTest());
+        set_return_value(main());
+    }
+
+    codeTest() {
+        foreach string code in (("REST-RESPONSE-ERROR", "A", "HTTP_404", "E2-B_",
+                strmul("A", RemoteErrorCodeMaxLength))) {
+            foreach RemoteErrorCodeForm form in ((RemoteErrorCodeForm::Standard, RemoteErrorCodeForm::Service)) {
+                assertEq(<RemoteErrorInfo>{"code": code, "desc": "text"},
+                    http_get_remote_error(code, "text", form), code);
+            }
+        }
+        # a code in another encoding
+        assertEq("SOME-ERROR", http_get_remote_error(convert_encoding("SOME-ERROR", "UTF-16LE"), "text").code);
+    }
+
+    #! A server that is written in Qore reports the errors of its database drivers with their codes
+    driverCodeTest() {
+        foreach string code in (("DBI:PGSQL:ERROR", "DBI:ORACLE:TRANSACTION-ERROR", "DBI:SELECT-ROW-ERROR",
+                "DBI:A:B2:C_D")) {
+            assertEq(<RemoteErrorInfo>{"code": code, "desc": "text"}, http_get_remote_error(code, "text"), code);
+        }
+        foreach string text in (("DBI:", "DBI::ERROR", "DBI:PGSQL:", "DBI:pgsql:ERROR", "DBI:A:B:C:D", "DBI: ERROR",
+                "DBI:PGSQL:ERROR\n", "DBI:0", "XDBI:PGSQL:ERROR", "DBI:" + strmul("A", RemoteErrorCodeMaxLength))) {
+            assertEq(<RemoteErrorInfo>{"desc": text + ": text"}, http_get_remote_error(text, "text"),
+                sprintf("%y", text));
+        }
+    }
+
+    serviceCodeTest() {
+        foreach string code in (("itemNotFound", "Request_BadRequest", "invalid_grant", "0x80060888", "0xAbC",
+                "Error.Nested-1")) {
+            assertEq(code, http_get_remote_error(code, "text", RemoteErrorCodeForm::Service).code, code);
+            assertEq(<RemoteErrorInfo>{"desc": code + ": text"}, http_get_remote_error(code, "text"), code);
+        }
+        foreach string text in (("0x", "0xg", "1a", "_a", "a b", "a:b", "item\n", "", strmul("a", 129))) {
+            assertEq(<RemoteErrorInfo>{"desc": text + ": text"},
+                http_get_remote_error(text, "text", RemoteErrorCodeForm::Service), sprintf("%y", text));
+        }
+    }
+
+    #! Services in other languages report the names of their exception classes
+    classNameTest() {
+        foreach string code in (("ValueError", "requests.exceptions.ConnectionError", "Error", "Exception",
+                "java.lang.IllegalStateException", "my_module.Http2_Error", strmul("a", 123) + "Error")) {
+            foreach RemoteErrorCodeForm form in ((RemoteErrorCodeForm::Standard, RemoteErrorCodeForm::Service)) {
+                assertEq(<RemoteErrorInfo>{"code": code, "desc": "text"},
+                    http_get_remote_error(code, "text", form), code);
+            }
+        }
+        foreach string text in (("Unauthorized", "Not found", "error", "Value Error", "Some-Error", ".Error", "_Error",
+                "1Error", "ValueErrors", "ValueError\n", "ValueError\0", "ValueError: x", "java.lang.Exception:",
+                "\xc3\x84Error", "A:Error", strmul("a", 124) + "Error")) {
+            assertEq(<RemoteErrorInfo>{"desc": text + ": text"}, http_get_remote_error(text, "text"),
+                sprintf("%y", text));
+        }
+    }
+
+    callerEndTest() {
+        foreach string text in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "LLM-CANCELLED", "SANDBOX-TIMEOUT",
+                "SANDBOX-MEMORY-LIMIT", "STACK-LIMIT-EXCEEDED")) {
+            foreach RemoteErrorCodeForm form in ((RemoteErrorCodeForm::Standard, RemoteErrorCodeForm::Service)) {
+                assertEq(<RemoteErrorInfo>{"desc": text + ": text"}, http_get_remote_error(text, "text", form), text);
+                # in another encoding
+                assertNothing(http_get_remote_error(convert_encoding(text, "UTF-16LE"), "text", form).code, text);
+                # only these codes
+                assertEq(text + "-1", http_get_remote_error(text + "-1", "text", form).code);
+            }
+        }
+    }
+
+    textTest() {
+        foreach string text in (("the item was not found", "", " ", "0", "404", "-A", "_A", "A B", "A:B",
+                "A.B", "SOME-ERROR\n", "SOME-ERROR\nX", "\nSOME-ERROR", "SOME-ERROR\0",
+                "\xc3\x84RGER", "FEHLER-\xc3\x84", strmul("A", RemoteErrorCodeMaxLength + 1))) {
+            assertEq(<RemoteErrorInfo>{"desc": text + ": text"}, http_get_remote_error(text, "text"),
+                sprintf("%y", text));
+        }
+        # values of other types
+        assertEq(<RemoteErrorInfo>{"desc": "404: text"}, http_get_remote_error(404, "text"));
+        assertEq(<RemoteErrorInfo>{"desc": "{a: 1}: text"}, http_get_remote_error({"a": 1}, "text"));
+        assertEq(<RemoteErrorInfo>{"desc": "[\"A\"]: text"}, http_get_remote_error(("A",), "text"));
+    }
+
+    descriptionTest() {
+        # with a code, the description stays as it is
+        foreach auto desc in ((NOTHING, "", "text", {"a": 1}, 1)) {
+            assertEq(desc, http_get_remote_error("CODE", desc).desc, sprintf("%y", desc));
+        }
+        # without one, it is a text
+        assertEq("no code", http_get_remote_error("no code", NOTHING).desc);
+        assertEq("no code", http_get_remote_error("no code", NULL).desc);
+        assertEq("no code", http_get_remote_error("no code", "").desc);
+        assertEq("no code: 0", http_get_remote_error("no code", "0").desc);
+        assertEq("no code: 1", http_get_remote_error("no code", 1).desc);
+        assertEq("no code: {a: 1}", http_get_remote_error("no code", {"a": 1}).desc);
+    }
+
+    encodingTest() {
+        string invalid = binary_to_string(binary("CODE") + <ff>, "UTF-8");
+        foreach RemoteErrorCodeForm form in ((RemoteErrorCodeForm::Standard, RemoteErrorCodeForm::Service)) {
+            hash<RemoteErrorInfo> error = http_get_remote_error(invalid, "text", form);
+            assertNothing(error.code);
+            assertEq("<error code not valid in its encoding>: text", error.desc);
+        }
+    }
+}

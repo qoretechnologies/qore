@@ -194,6 +194,25 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
             sendMsg({"type": "error", "payload": ({"message": "invalid JSON message"},)});
             return;
         }
+        try {
+            handleMessage(m);
+        } catch (hash<ExceptionInfo> ex) {
+            # a value of the message has a wrong type; any other exception closes the connection
+            if (ex.err != "RUNTIME-TYPE-ERROR" && ex.err != "RUNTIME-OVERLOAD-ERROR") {
+                rethrow;
+            }
+            sendMsg({"type": "error", "id": m.id,
+                "payload": ({"message": "a value of the message has a wrong type"},)});
+        }
+    }
+
+    #! handles a decoded protocol message
+    /** @param m the message
+
+        @throw RUNTIME-TYPE-ERROR a value of the message has a wrong type
+        @throw RUNTIME-OVERLOAD-ERROR a value given to a method has a wrong type
+    */
+    private handleMessage(hash<auto> m) {
         # per graphql-transport-ws, the only message allowed before connection_init is
         # connection_init itself; anything else is a protocol violation and the connection is closed
         if (!isInitialized() && m.type != "connection_init") {

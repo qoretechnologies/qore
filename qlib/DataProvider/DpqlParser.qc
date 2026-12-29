@@ -151,6 +151,9 @@ const DpqlHashEntryNeedsEqMessage = "This entry has no '=': write each key and i
 #! A date with a time after a space, which a list or hash literal reads as one value although it has a space
 const string DpqlSpacedDateTime = "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}";
 
+# The characters that end text without quotes in a list or hash literal
+const hash<string, bool> DpqlLiteralDelimiters = map {$1: True}, (",", "=", "\"", "'", "(", "[", "{");
+
 #! The closing character of each opening bracket of a list or hash literal, as Util::parse_to_qore_value() reads them
 const hash<string, string> DpqlLiteralClosers = {
     "(": ")",
@@ -276,6 +279,16 @@ public class DpqlParser {
         list<int> field_type_warnings = ();
         #! Token stream for result
         list<hash<DpqlTokenInfo>> tokens = ();
+        #! True if the tokenizer raised an error, so that a token may be missing in "tokens"
+        bool read_failed = False;
+        #! The next token, once the tokenizer has been asked for it; it has not been read yet
+        *hash<DpqlTokenInfo> next_tok;
+        #! True if the next token is known not to be whitespace, or if there is none
+        bool whitespace_skipped = False;
+        #! The number of characters read to find the closing brackets in list and hash literals
+        int literal_chars_ahead = 0;
+        #! The usual start of the words that stand for the quoted values of a list or hash literal
+        const LiteralWord = "dpqlstr";
         #! Available expressions (for validation)
         *hash<string, hash<DataProviderExpressionInfo>> expressions;
         #! Map of DPQL symbol to expression name (for symbol-based lookup)
@@ -485,6 +498,9 @@ public class DpqlParser {
         has_first_value = False;
         remove first_value;
         remove word_list;
+        read_failed = False;
+        remove next_tok;
+        whitespace_skipped = False;
 
         # Initialize tokenizer
         tokenizer = new DpqlTokenizer(text, operator_words);
@@ -522,8 +538,8 @@ public class DpqlParser {
             }
         } catch (hash<ExceptionInfo> ex) {
             # a PERMISSION-DENIED error is not a syntax error; a literal raises none, as it is read as literal values
-            # only (qore#9695)
-            if (ex.err == "PERMISSION-DENIED") {
+            # only (qore#9695); an error that ended the work of the thread says nothing about the text
+            if (ex.err == "PERMISSION-DENIED" || isWorkEnded(ex.err)) {
                 rethrow;
             }
             parse_failed = True;
@@ -533,12 +549,17 @@ public class DpqlParser {
             }
         }
 
-        # Collect all tokens for syntax highlighting, also those that were not parsed after an error
-        DpqlTokenizer scanner(text, operator_words);
-        tokens = scanner.getAllTokens();
+        # Collect all tokens for syntax highlighting, also those that were not parsed after an error; those that were
+        # parsed are not read again, unless a token could not be read, as the stack ended or the text is not valid UTF-8
+        # there; the latter raises its error here
+        if (read_failed) {
+            tokenizer = new DpqlTokenizer(text, operator_words);
+            tokens = ();
+        }
+        tokens += tokenizer.getAllTokens();
 
-        # Get tokenizer errors from full scan (these should come first)
-        list<hash<DpqlDiagnostic>> tokenizer_errors = scanner.getErrors();
+        # Get the errors of all tokens (these should come first)
+        list<hash<DpqlDiagnostic>> tokenizer_errors = tokenizer.getErrors();
 
         # Prepend tokenizer errors (they should come first)
         errors = tokenizer_errors + errors;
@@ -1052,22 +1073,33 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
     }
 
+    #! Returns True if an error ended the work of the thread, so that it says nothing about the text
+    /** The thread was cancelled, its Program was interrupted, or a limit of a sandbox was reached.  A stack that is too
+        small for the nesting of the text is an error of the text.
+    */
+    private:internal static bool isWorkEnded(string err) {
+        return err != "STACK-LIMIT-EXCEEDED" && AbstractDataProviderType::isCheckEnded(err);
+    }
+
     #! Returns True if at end of input (ignoring whitespace)
     private bool atEnd() {
-        return tokenizer.atEnd();
+        return next_tok ? next_tok.type == DPQL_TOK_EOF : tokenizer.atEnd();
     }
 
     #! Peeks at the next non-whitespace token
     private hash<DpqlTokenInfo> peek() {
-        hash<DpqlTokenInfo> tok = tokenizer.peek();
-        line = tok.line;
-        column = tok.column;
-        return tok;
+        if (!next_tok) {
+            on_error read_failed = True;
+            next_tok = tokenizer.peek();
+        }
+        line = next_tok.line;
+        column = next_tok.column;
+        return next_tok;
     }
 
     #! Gets the next non-whitespace token
     private hash<DpqlTokenInfo> nextToken() {
-        hash<DpqlTokenInfo> tok = tokenizer.next();
+        hash<DpqlTokenInfo> tok = readToken();
         line = tok.line;
         column = tok.column;
         if (tok.type != DPQL_TOK_WHITESPACE && tok.type != DPQL_TOK_NEWLINE && tok.type != DPQL_TOK_EOF) {
@@ -1076,15 +1108,34 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         return tok;
     }
 
+    #! Reads the next token of the text and keeps it for the result
+    private hash<DpqlTokenInfo> readToken() {
+        on_error read_failed = True;
+        remove next_tok;
+        whitespace_skipped = False;
+        hash<DpqlTokenInfo> tok = tokenizer.next();
+        if (tok.type != DPQL_TOK_EOF) {
+            tokens += tok;
+        }
+        return tok;
+    }
+
     #! Skips whitespace tokens
     private skipWhitespace() {
-        while (!tokenizer.atEnd()) {
-            hash<DpqlTokenInfo> tok = tokenizer.peek();
-            if (tok.type != DPQL_TOK_WHITESPACE && tok.type != DPQL_TOK_NEWLINE) {
+        if (whitespace_skipped) {
+            return;
+        }
+        on_error read_failed = True;
+        while (!atEnd()) {
+            if (!next_tok) {
+                next_tok = tokenizer.peek();
+            }
+            if (next_tok.type != DPQL_TOK_WHITESPACE && next_tok.type != DPQL_TOK_NEWLINE) {
                 break;
             }
-            tokenizer.next();
+            readToken();
         }
+        whitespace_skipped = True;
     }
 
     #! Adds an error diagnostic
@@ -2918,6 +2969,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         try {
             return date(tok.value);
         } catch (hash<ExceptionInfo> ex) {
+            if (isWorkEnded(ex.err)) {
+                rethrow;
+            }
             addError(sprintf("'%s' can't be read as a date: write it as 2026-10-23, or with a time as "
                 "2026-10-23T14:30:00.", tok.value), "DPQL-E011", tok);
             throw "DPQL-PARSE-ERROR", "Invalid date literal";
@@ -2992,27 +3046,33 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads text without quotes up to the next \c ',' or
         \c '=' as one value; what it would read as something other than the text looks like is an error first (see
-        @ref checkStructuredLiteral())
+        @ref DpqlLiteralChecker)
     */
     private auto parseStructuredLiteral() {
         hash<DpqlTokenInfo> tok = nextToken();
         # a ':' between a key and its value is reported before the other errors, as its error says what to write
         # instead (qore#9596)
-        checkStructuredLiteral(tok, True);
+        DpqlLiteralChecker checker(tok.value);
+        hash<auto> issues = checker.getIssues();
+        literal_chars_ahead += checker.getCharactersAhead();
+        if (issues.colon) {
+            throwLiteralIssue(tok, issues.colon);
+        }
         auto rv;
         try {
             list<string> strings = ();
-            string prefix = "dpqlstr";
-            while (index(tok.value, prefix) >= 0) {
-                prefix += "x";
-            }
+            string prefix = DpqlParser::getLiteralWordPrefix(tok.value);
             string text = substituteQuotedValues(tok, prefix, \strings);
             checkLiteralItems(tok, text);
-            checkStructuredLiteral(tok);
+            if (issues.other) {
+                throwLiteralIssue(tok, issues.other);
+            }
             rv = restoreQuotedValues(parse_to_qore_literal_value(text), prefix, strings);
         } catch (hash<ExceptionInfo> ex) {
-            # a PERMISSION-DENIED error is not a syntax error, and an error that was reported is not reported again
-            if (ex.err == "PERMISSION-DENIED" || ex.err == "DPQL-PARSE-ERROR") {
+            # a PERMISSION-DENIED error and an error that ended the work of the thread are not syntax errors, and an
+            # error that was reported is not reported again
+            if (ex.err == "PERMISSION-DENIED" || ex.err == "DPQL-PARSE-ERROR"
+                || isWorkEnded(ex.err)) {
                 rethrow;
             }
             # a form that a literal does not hold (%EVAL=, a placeholder of a file or a URL) or too deep a nesting:
@@ -3044,38 +3104,14 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         return rv;
     }
 
-    #! Adds an error for a list or hash literal that would be read as something other than it looks, and throws
-    /** A list or hash literal is read by @ref Util::parse_to_qore_value() "parse_to_qore_value()", which reads text
-        without quotes up to the next <tt>','</tt> or <tt>'='</tt> as one value; so these would silently give other
-        values than the text looks like, and are errors (qore#9596):
-        - a <tt>':'</tt> between a key and its value (\c DPQL-E014): <tt>{id: 1}</tt> would be the text
-          <tt>"id: 1"</tt>, and <tt>(id: 1, name: "Ada")</tt> a list of texts; a key without quotes that has a
-          <tt>':'</tt>, as in <tt>{a:b=1}</tt>, is also \c DPQL-E014
-        - an entry between braces without <tt>'='</tt> (\c DPQL-E013): <tt>{a, b=1}</tt> would be a list
-        - two values without a <tt>','</tt> between them (\c DPQL-E001): <tt>(1 2, 3)</tt> would have the text
-          <tt>"1 2"</tt>, and <tt>(a "b")</tt> two values; a date with a time after a space is one value
-
-        The lists and hashes in the literal are checked too, but not the text after <tt>\%STR=</tt>, which is taken as
-        it is, or after <tt>\%EVAL=</tt>, which is refused when the literal is read.  A <tt>':'</tt> between a key and
-        its value is reported before any other issue of the literal, as its error says what to write instead.
-
-        @param tok the list or hash literal token
-        @param colon_only True to report only a <tt>':'</tt> between a key and its value or in a key (\c DPQL-E014)
+    #! Adds the error for an issue of a list or hash literal and throws
+    /** @param tok the list or hash literal token
+        @param issue the issue (see @ref DpqlLiteralChecker::getIssues() "DpqlLiteralChecker::getIssues()")
 
         @throw DPQL-PARSE-ERROR the literal would be read as something else; the error has been added
-
-        @since %DataProvider 3.24
     */
-    private checkStructuredLiteral(hash<DpqlTokenInfo> tok, *bool colon_only) {
-        # the characters of the literal: positions in diagnostics count characters
+    private throwLiteralIssue(hash<DpqlTokenInfo> tok, hash<auto> issue) {
         list<string> chars = map $1, tok.value.iterator();
-        # the first DPQL-E014 issue (colon) and the first other issue (other) of the literal
-        hash<auto> found = {};
-        DpqlParser::checkLiteralGroup(chars, 0, chars.size(), False, "(", ")", \found);
-        *hash<auto> issue = found.colon ?? (colon_only ? NOTHING : found.other);
-        if (!issue) {
-            return;
-        }
         list<int> start = DpqlParser::getLiteralPosition(tok, chars, issue.start);
         list<int> end = DpqlParser::getLiteralPosition(tok, chars, issue.end);
         addError(issue.message, issue.code, start[0], start[1], end[0], end[1]);
@@ -3103,331 +3139,22 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         return (line, column);
     }
 
-    #! Records an issue of a literal: the first \c DPQL-E014 issue as \c colon, the first other one as \c other
-    private static addLiteralIssue(reference<hash<auto>> found, string code, string message, int start, int end) {
-        string key = code == "DPQL-E014" ? "colon" : "other";
-        if (!found{key}) {
-            found{key} = {"code": code, "message": message, "start": start, "end": end};
-        }
-    }
-
-    #! Checks the entries of a list or a hash of a literal
-    /** The entries are read as @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads them: separated by
-        <tt>','</tt>, each made of text without quotes, quoted text, brackets and their content, \c $type<...>
-        placeholders and <tt>'='</tt>; a quote in quoted text is escaped with a backslash, as in DPQL strings
-
-        @param chars the characters of the literal
-        @param start the offset of the first character of the entries
-        @param end the offset after the last character of the entries
-        @param is_hash True if the entries are between braces
-        @param open the opening bracket of the entries, as a diagnostic names it
-        @param close the closing bracket of the entries, as a diagnostic names it
-        @param found receives the issues (see @ref addLiteralIssue())
+    #! Returns the start of the words that stand for the quoted values of a literal; the text does not have it
+    /** Its length hardly depends on the text, as it is written for each quoted value: a number that does not follow the
+        usual start anywhere in the text makes it different
     */
-    private static checkLiteralGroup(list<string> chars, int start, int end, bool is_hash, string open,
-            string close, reference<hash<auto>> found, int level = 0) {
-        # brackets with more levels are refused when the literal is read
-        if (level > DpqlMaxExpressionLevels) {
-            return;
+    private:internal static string getLiteralWordPrefix(string text) {
+        list<string> parts = text.split(LiteralWord);
+        if (parts.size() < 2) {
+            return LiteralWord;
         }
-        # the text after %STR= or %EVAL= is taken as it is
-        string prefix = "";
-        for (int i = start; i < end && i < (start + 6); ++i) {
-            prefix += chars[i];
+        hash<string, bool> used = map {$1.toInt().toString(): True}, parts;
+        # one of the numbers up to the number of the words in the text is not used
+        int n = 0;
+        while (used{n}) {
+            ++n;
         }
-        if (prefix =~ /^%(STR|EVAL)=/) {
-            return;
-        }
-        # the items of the current entry
-        list<hash<auto>> items = ();
-        int i = start;
-        while (!found.colon) {
-            if (i >= end || chars[i] == ",") {
-                DpqlParser::checkLiteralEntry(chars, items, is_hash, open, close, \found, level);
-                if (i >= end) {
-                    break;
-                }
-                items = ();
-                ++i;
-                continue;
-            }
-            string c = chars[i];
-            if (c == "=") {
-                items += {"type": "=", "start": i, "end": i + 1};
-                ++i;
-                continue;
-            }
-            if (c == "\"" || c == "'") {
-                int j = DpqlParser::findLiteralQuoteEnd(chars, i, end);
-                if (j < 0) {
-                    # text that is not closed is refused when the literal is read
-                    break;
-                }
-                items += {"type": "quoted", "start": i, "end": j + 1};
-                i = j + 1;
-                continue;
-            }
-            if (*string closer = DpqlLiteralClosers{c}) {
-                int j = DpqlParser::findLiteralGroupEnd(chars, i, end);
-                if (j < 0) {
-                    # brackets that are not closed are refused when the literal is read
-                    break;
-                }
-                items += {"type": "group", "start": i, "end": j + 1, "is_hash": c == "{", "open": c,
-                    "close": closer};
-                i = j + 1;
-                continue;
-            }
-            if (DpqlParser::isLiteralPlaceholder(chars, i, end)) {
-                int j = i;
-                while (j < end && chars[j] != ">") {
-                    ++j;
-                }
-                if (j >= end) {
-                    # a placeholder that is not closed is refused when the literal is read
-                    break;
-                }
-                items += {"type": "placeholder", "start": i, "end": j + 1};
-                i = j + 1;
-                continue;
-            }
-            # text without quotes: up to the next separator, quote, bracket or placeholder, without the spaces around
-            int j = i;
-            while (j < end && chars[j] != "," && chars[j] != "=" && chars[j] != "\"" && chars[j] != "'"
-                && !DpqlLiteralClosers{chars[j]} && !DpqlParser::isLiteralPlaceholder(chars, j, end)) {
-                ++j;
-            }
-            int s = i;
-            while (s < j && DpqlParser::isLiteralSpace(chars[s])) {
-                ++s;
-            }
-            int e = j;
-            while (e > s && DpqlParser::isLiteralSpace(chars[e - 1])) {
-                --e;
-            }
-            if (s < e) {
-                items += {"type": "raw", "start": s, "end": e};
-            }
-            i = j;
-        }
-    }
-
-    #! Checks an entry of a list or a hash of a literal
-    /** @param chars the characters of the literal
-        @param items the items of the entry
-        @param is_hash True if the entry is between braces
-        @param open the opening bracket of the entry, as a diagnostic names it
-        @param close the closing bracket of the entry, as a diagnostic names it
-        @param found receives the issues (see @ref addLiteralIssue())
-    */
-    private static checkLiteralEntry(list<string> chars, list<hash<auto>> items, bool is_hash, string open,
-            string close, reference<hash<auto>> found, int level) {
-        if (!items) {
-            return;
-        }
-        # the items before and after the '='
-        list<hash<auto>> key = ();
-        list<hash<auto>> value = ();
-        int eq_count = 0;
-        foreach hash<auto> item in (items) {
-            if (item.type == "=") {
-                ++eq_count;
-            } else if (eq_count) {
-                push value, item;
-            } else {
-                push key, item;
-            }
-        }
-        if (eq_count > 1 || (eq_count && !key)) {
-            # more than one '=' and a '=' without a key are refused when the literal is read
-            return;
-        }
-        if (eq_count) {
-            if (key.size() > 1) {
-                DpqlParser::checkLiteralFollows(chars, key, open, close, \found);
-            } else if (key[0].type == "raw") {
-                for (int i = key[0].start; i < key[0].end; ++i) {
-                    if (chars[i] == ":") {
-                        DpqlParser::addLiteralIssue(\found, "DPQL-E014", DpqlColonKeyMessage, i, i + 1);
-                        return;
-                    }
-                }
-            }
-            if (value.size() > 1) {
-                DpqlParser::checkLiteralFollows(chars, value, open, close, \found);
-            }
-            # a key without quotes with a space in it is more than one value, as a value is
-            foreach hash<auto> item in (key + value) {
-                DpqlParser::checkLiteralItem(chars, item, open, close, \found, level);
-            }
-            return;
-        }
-        if (is_hash) {
-            # a ':' in the text without quotes of an entry without '=' is a ':' instead of '='
-            foreach hash<auto> item in (items) {
-                if (item.type != "raw") {
-                    continue;
-                }
-                for (int i = item.start; i < item.end; ++i) {
-                    if (chars[i] == ":") {
-                        DpqlParser::addLiteralIssue(\found, "DPQL-E014", DpqlColonSeparatorMessage, i, i + 1);
-                        return;
-                    }
-                }
-            }
-            DpqlParser::addLiteralIssue(\found, "DPQL-E013", DpqlHashEntryNeedsEqMessage, items[0].start,
-                items.last().end);
-        } else if (items.size() > 1) {
-            DpqlParser::checkLiteralFollows(chars, items, open, close, \found);
-        }
-        foreach hash<auto> item in (items) {
-            DpqlParser::checkLiteralItem(chars, item, open, close, \found, level);
-        }
-    }
-
-    #! Checks the values of an entry of a literal with more than one value before or after its '='
-    /** A ':' at the start or at the end of text without quotes is between it and another value, such as in
-        <tt>name: "Ada"</tt> (\c DPQL-E014); otherwise the second value follows the first one without a
-        <tt>','</tt> (\c DPQL-E001)
-
-        @param chars the characters of the literal
-        @param items the values: more than one
-        @param open the opening bracket of the entry, as a diagnostic names it
-        @param close the closing bracket of the entry, as a diagnostic names it
-        @param found receives the issues (see @ref addLiteralIssue())
-    */
-    private static checkLiteralFollows(list<string> chars, list<hash<auto>> items, string open, string close,
-            reference<hash<auto>> found) {
-        foreach hash<auto> item in (items) {
-            if (item.type != "raw") {
-                continue;
-            }
-            if (chars[item.start] == ":") {
-                DpqlParser::addLiteralIssue(\found, "DPQL-E014", DpqlColonSeparatorMessage, item.start,
-                    item.start + 1);
-                return;
-            }
-            if (chars[item.end - 1] == ":") {
-                DpqlParser::addLiteralIssue(\found, "DPQL-E014", DpqlColonSeparatorMessage, item.end - 1, item.end);
-                return;
-            }
-        }
-        DpqlParser::addLiteralIssue(\found, "DPQL-E001", DpqlParser::getLiteralFollowsMessage(open, close),
-            items[1].start, items[1].end);
-    }
-
-    #! Checks a value of a literal: the entries of brackets, and text without quotes with a space in it
-    /** @param chars the characters of the literal
-        @param item the value
-        @param open the opening bracket of the entry of the value, as a diagnostic names it
-        @param close the closing bracket of the entry of the value, as a diagnostic names it
-        @param found receives the issues (see @ref addLiteralIssue())
-    */
-    private static checkLiteralItem(list<string> chars, hash<auto> item, string open, string close,
-            reference<hash<auto>> found, int level) {
-        if (item.type == "group") {
-            DpqlParser::checkLiteralGroup(chars, item.start + 1, item.end - 1, item.is_hash, item.open, item.close,
-                \found, level + 1);
-            return;
-        }
-        if (item.type != "raw") {
-            return;
-        }
-        # text without quotes with a space in it is more than one value, but for a date with a time after a space
-        int i = item.start;
-        while (i < item.end && !DpqlParser::isLiteralSpace(chars[i])) {
-            ++i;
-        }
-        if (i == item.end) {
-            return;
-        }
-        string text = "";
-        for (int j = item.start; j < item.end; ++j) {
-            text += chars[j];
-        }
-        if (regex(text, DpqlSpacedDateTime)) {
-            return;
-        }
-        # a ':' before the space is between a key and its value, such as in "id: 1"
-        if (chars[i - 1] == ":") {
-            DpqlParser::addLiteralIssue(\found, "DPQL-E014", DpqlColonSeparatorMessage, i - 1, i);
-            return;
-        }
-        while (DpqlParser::isLiteralSpace(chars[i])) {
-            ++i;
-        }
-        DpqlParser::addLiteralIssue(\found, "DPQL-E001", DpqlParser::getLiteralFollowsMessage(open, close), i,
-            item.end);
-    }
-
-    #! Returns what a diagnostic says of a value that follows another in a literal without a ',' between them
-    private static string getLiteralFollowsMessage(string open, string close) {
-        return sprintf("Something follows a complete value here: separate the values with ',', or close the '%s' "
-            "with '%s'.", open, close);
-    }
-
-    #! Returns the offset of the quote that closes the quoted text that starts at \a start, or -1 if none does
-    /** A backslash escapes the character after it, as in DPQL strings
-    */
-    private static int findLiteralQuoteEnd(list<string> chars, int start, int end) {
-        string quote = chars[start];
-        for (int i = start + 1; i < end; ++i) {
-            if (chars[i] == "\\") {
-                ++i;
-            } else if (chars[i] == quote) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    #! Returns the offset of the bracket that closes the bracket at \a start of a literal, or -1 if none does
-    /** A closing bracket closes only the last open one, as @ref Util::parse_to_qore_value() "parse_to_qore_value()"
-        reads them, and brackets in quoted text are text
-    */
-    private static int findLiteralGroupEnd(list<string> chars, int start, int end) {
-        list<string> closers = ();
-        for (int i = start; i < end; ++i) {
-            string c = chars[i];
-            if (c == "\"" || c == "'") {
-                i = DpqlParser::findLiteralQuoteEnd(chars, i, end);
-                if (i < 0) {
-                    return -1;
-                }
-                continue;
-            }
-            if (*string closer = DpqlLiteralClosers{c}) {
-                push closers, closer;
-                continue;
-            }
-            if (closers && c == closers.last()) {
-                pop closers;
-                if (!closers) {
-                    return i;
-                }
-            }
-        }
-        return -1;
-    }
-
-    #! Returns True if a \c $type<...> placeholder of a literal starts at \a i
-    /** As @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads them: a \c $, letters and digits, and
-        <tt>'<'</tt>
-    */
-    private static bool isLiteralPlaceholder(list<string> chars, int i, int end) {
-        if (chars[i] != "$") {
-            return False;
-        }
-        int j = i + 1;
-        while (j < end && chars[j] =~ /^[a-zA-Z0-9]$/) {
-            ++j;
-        }
-        return j < end && chars[j] == "<";
-    }
-
-    #! Returns True if the character is a space in a literal
-    private static bool isLiteralSpace(string c) {
-        return c == " " || c == "\t" || c == "\r" || c == "\n";
+        return sprintf("%s%d_", LiteralWord, n);
     }
 
     #! Returns the text of a list or hash literal with each quoted value replaced by a word
@@ -4005,6 +3732,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             try {
                 result = AbstractDataProvider::evalGenericExpressionValue({}, exp, NOTHING).toBool();
             } catch (hash<ExceptionInfo> ex) {
+                if (isWorkEnded(ex.err)) {
+                    rethrow;
+                }
                 return;
             }
             reason = "both sides are literal values";
@@ -4164,6 +3894,418 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
 
         return values;
+    }
+}
+
+# Checks a list or hash literal for text that would be read as something other than it looks
+/* A list or hash literal is read by @ref Util::parse_to_qore_value() "parse_to_qore_value()", which reads text
+    without quotes up to the next <tt>','</tt> or <tt>'='</tt> as one value; so these would silently give other
+    values than the text looks like, and are errors (qore#9596):
+    - a <tt>':'</tt> between a key and its value (\c DPQL-E014): <tt>{id: 1}</tt> would be the text
+      <tt>"id: 1"</tt>, and <tt>(id: 1, name: "Ada")</tt> a list of texts; a key without quotes that has a
+      <tt>':'</tt>, as in <tt>{a:b=1}</tt>, is also \c DPQL-E014
+    - an entry between braces without <tt>'='</tt> (\c DPQL-E013): <tt>{a, b=1}</tt> would be a list
+    - two values without a <tt>','</tt> between them (\c DPQL-E001): <tt>(1 2, 3)</tt> would have the text
+      <tt>"1 2"</tt>, and <tt>(a "b")</tt> two values; a date with a time after a space is one value
+
+    The lists and hashes in the literal are checked too, but not the text after <tt>\%STR=</tt>, which is taken as
+    it is, or after <tt>\%EVAL=</tt>, which is refused when the literal is read.  A <tt>':'</tt> between a key and
+    its value is reported before any other issue of the literal, as its error says what to write instead.
+
+    The state is in members and not in references, as each access to a reference that is passed on for brackets inside
+    each other costs more with each level.
+*/
+class DpqlLiteralChecker {
+    private:internal {
+        #! The characters of the literal: positions in diagnostics count characters
+        list<string> chars;
+        #! The first \c DPQL-E014 issue as \c colon and the first other one as \c other
+        hash<auto> found = {};
+        #! The offsets of the closing brackets that were found by those of the opening ones
+        hash<string, int> group_ends = {};
+        #! The number of characters read to find closing brackets
+        int chars_ahead = 0;
+    }
+
+    #! Creates the object with the text of the literal
+    constructor(string text) {
+        chars = map $1, text.iterator();
+    }
+
+    #! Returns the first issues of the literal
+    /** @return the first \c DPQL-E014 issue of the literal as \c colon and the first other one as \c other, each with
+        \c code, \c message, and \c start and \c end in characters; there is no key for an issue that the literal does
+        not have
+    */
+    hash<auto> getIssues() {
+        checkLiteralGroup(0, chars.size(), False, "(", ")");
+        return found;
+    }
+
+    #! Returns the number of characters read to find closing brackets
+    int getCharactersAhead() {
+        return chars_ahead;
+    }
+
+    #! Records an issue of a literal: the first \c DPQL-E014 issue as \c colon, the first other one as \c other
+    /** @return True for a \c DPQL-E014 issue, which ends the check of the literal
+    */
+    private:internal bool addLiteralIssue(string code, string message, int start, int end) {
+        string key = code == "DPQL-E014" ? "colon" : "other";
+        if (!found{key}) {
+            found{key} = {"code": code, "message": message, "start": start, "end": end};
+        }
+        return key == "colon";
+    }
+
+    #! Checks the entries of a list or a hash of a literal
+    /** The entries are read as @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads them: separated by
+        <tt>','</tt>, each made of text without quotes, quoted text, brackets and their content, \c $type<...>
+        placeholders and <tt>'='</tt>; a quote in quoted text is escaped with a backslash, as in DPQL strings
+
+        @param start the offset of the first character of the entries
+        @param end the offset after the last character of the entries
+        @param is_hash True if the entries are between braces
+        @param open the opening bracket of the entries, as a diagnostic names it
+        @param close the closing bracket of the entries, as a diagnostic names it
+
+        @return True if a \c DPQL-E014 issue was found, which ends the check of the literal
+    */
+    private:internal bool checkLiteralGroup(int start, int end, bool is_hash, string open, string close,
+            int level = 0) {
+        # brackets with more levels are refused when the literal is read
+        if (level > DpqlMaxExpressionLevels) {
+            return False;
+        }
+        # the text after %STR= or %EVAL= is taken as it is
+        string prefix = "";
+        for (int i = start; i < end && i < (start + 6); ++i) {
+            prefix += chars[i];
+        }
+        if (prefix =~ /^%(STR|EVAL)=/) {
+            return False;
+        }
+        # the items of the current entry
+        list<hash<auto>> items = ();
+        int i = start;
+        while (True) {
+            if (i >= end || chars[i] == ",") {
+                if (checkLiteralEntry(items, is_hash, open, close, level)) {
+                    return True;
+                }
+                if (i >= end) {
+                    break;
+                }
+                items = ();
+                ++i;
+                continue;
+            }
+            # most entries of a list are text without quotes, spaces or placeholders, which has no issue
+            if (!is_hash && !items) {
+                int j = i;
+                while (j < end && !DpqlLiteralDelimiters{chars[j]} && chars[j] != "$" && !isLiteralSpace(chars[j])) {
+                    ++j;
+                }
+                if (j > i && (j >= end || chars[j] == ",")) {
+                    i = j;
+                    continue;
+                }
+            }
+            string c = chars[i];
+            if (c == "=") {
+                items += {"type": "=", "start": i, "end": i + 1};
+                ++i;
+                continue;
+            }
+            if (c == "\"" || c == "'") {
+                int j = findLiteralQuoteEnd(i, end);
+                if (j < 0) {
+                    # text that is not closed is refused when the literal is read
+                    break;
+                }
+                items += {"type": "quoted", "start": i, "end": j + 1};
+                i = j + 1;
+                continue;
+            }
+            if (*string closer = DpqlLiteralClosers{c}) {
+                int j = findLiteralGroupEnd(i, end);
+                if (j < 0) {
+                    # brackets that are not closed are refused when the literal is read
+                    break;
+                }
+                items += {"type": "group", "start": i, "end": j + 1, "is_hash": c == "{", "open": c,
+                    "close": closer};
+                i = j + 1;
+                continue;
+            }
+            if (isLiteralPlaceholder(i, end)) {
+                int j = i;
+                while (j < end && chars[j] != ">") {
+                    ++j;
+                }
+                if (j >= end) {
+                    # a placeholder that is not closed is refused when the literal is read
+                    break;
+                }
+                items += {"type": "placeholder", "start": i, "end": j + 1};
+                i = j + 1;
+                continue;
+            }
+            # text without quotes: up to the next separator, quote, bracket or placeholder, without the spaces around
+            int j = i;
+            while (j < end && !DpqlLiteralDelimiters{chars[j]} && !isLiteralPlaceholder(j, end)) {
+                ++j;
+            }
+            int s = i;
+            while (s < j && isLiteralSpace(chars[s])) {
+                ++s;
+            }
+            int e = j;
+            while (e > s && isLiteralSpace(chars[e - 1])) {
+                --e;
+            }
+            if (s < e) {
+                items += {"type": "raw", "start": s, "end": e};
+            }
+            i = j;
+        }
+        return False;
+    }
+
+    #! Checks an entry of a list or a hash of a literal
+    /** @param items the items of the entry
+        @param is_hash True if the entry is between braces
+        @param open the opening bracket of the entry, as a diagnostic names it
+        @param close the closing bracket of the entry, as a diagnostic names it
+
+        @return True if a \c DPQL-E014 issue was found, which ends the check of the literal
+    */
+    private:internal bool checkLiteralEntry(list<hash<auto>> items, bool is_hash, string open, string close,
+            int level) {
+        if (!items) {
+            return False;
+        }
+        # the items before and after the '='
+        list<hash<auto>> key = ();
+        list<hash<auto>> value = ();
+        int eq_count = 0;
+        foreach hash<auto> item in (items) {
+            if (item.type == "=") {
+                ++eq_count;
+            } else if (eq_count) {
+                push value, item;
+            } else {
+                push key, item;
+            }
+        }
+        if (eq_count > 1 || (eq_count && !key)) {
+            # more than one '=' and a '=' without a key are refused when the literal is read
+            return False;
+        }
+        if (eq_count) {
+            if (key.size() > 1) {
+                if (checkLiteralFollows(key, open, close)) {
+                    return True;
+                }
+            } else if (key[0].type == "raw") {
+                for (int i = key[0].start; i < key[0].end; ++i) {
+                    if (chars[i] == ":") {
+                        return addLiteralIssue("DPQL-E014", DpqlColonKeyMessage, i, i + 1);
+                    }
+                }
+            }
+            if (value.size() > 1) {
+                if (checkLiteralFollows(value, open, close)) {
+                    return True;
+                }
+            }
+            # a key without quotes with a space in it is more than one value, as a value is
+            foreach hash<auto> item in (key + value) {
+                if (checkLiteralItem(item, open, close, level)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        if (is_hash) {
+            # a ':' in the text without quotes of an entry without '=' is a ':' instead of '='
+            foreach hash<auto> item in (items) {
+                if (item.type != "raw") {
+                    continue;
+                }
+                for (int i = item.start; i < item.end; ++i) {
+                    if (chars[i] == ":") {
+                        return addLiteralIssue("DPQL-E014", DpqlColonSeparatorMessage, i, i + 1);
+                    }
+                }
+            }
+            addLiteralIssue("DPQL-E013", DpqlHashEntryNeedsEqMessage, items[0].start, items.last().end);
+        } else if (items.size() > 1) {
+            if (checkLiteralFollows(items, open, close)) {
+                return True;
+            }
+        }
+        foreach hash<auto> item in (items) {
+            if (checkLiteralItem(item, open, close, level)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Checks the values of an entry of a literal with more than one value before or after its '='
+    /** A ':' at the start or at the end of text without quotes is between it and another value, such as in
+        <tt>name: "Ada"</tt> (\c DPQL-E014); otherwise the second value follows the first one without a
+        <tt>','</tt> (\c DPQL-E001)
+
+        @param items the values: more than one
+        @param open the opening bracket of the entry, as a diagnostic names it
+        @param close the closing bracket of the entry, as a diagnostic names it
+
+        @return True if a \c DPQL-E014 issue was found, which ends the check of the literal
+    */
+    private:internal bool checkLiteralFollows(list<hash<auto>> items, string open, string close) {
+        foreach hash<auto> item in (items) {
+            if (item.type != "raw") {
+                continue;
+            }
+            if (chars[item.start] == ":") {
+                return addLiteralIssue("DPQL-E014", DpqlColonSeparatorMessage, item.start, item.start + 1);
+            }
+            if (chars[item.end - 1] == ":") {
+                return addLiteralIssue("DPQL-E014", DpqlColonSeparatorMessage, item.end - 1, item.end);
+            }
+        }
+        return addLiteralIssue("DPQL-E001", getLiteralFollowsMessage(open, close), items[1].start,
+            items[1].end);
+    }
+
+    #! Checks a value of a literal: the entries of brackets, and text without quotes with a space in it
+    /** @param item the value
+        @param open the opening bracket of the entry of the value, as a diagnostic names it
+        @param close the closing bracket of the entry of the value, as a diagnostic names it
+
+        @return True if a \c DPQL-E014 issue was found, which ends the check of the literal
+    */
+    private:internal bool checkLiteralItem(hash<auto> item, string open, string close, int level) {
+        if (item.type == "group") {
+            return checkLiteralGroup(item.start + 1, item.end - 1, item.is_hash, item.open, item.close,
+                level + 1);
+        }
+        if (item.type != "raw") {
+            return False;
+        }
+        # text without quotes with a space in it is more than one value, but for a date with a time after a space
+        int i = item.start;
+        while (i < item.end && !isLiteralSpace(chars[i])) {
+            ++i;
+        }
+        if (i == item.end) {
+            return False;
+        }
+        string text = "";
+        for (int j = item.start; j < item.end; ++j) {
+            text += chars[j];
+        }
+        if (regex(text, DpqlSpacedDateTime)) {
+            return False;
+        }
+        # a ':' before the space is between a key and its value, such as in "id: 1"
+        if (chars[i - 1] == ":") {
+            return addLiteralIssue("DPQL-E014", DpqlColonSeparatorMessage, i - 1, i);
+        }
+        while (isLiteralSpace(chars[i])) {
+            ++i;
+        }
+        return addLiteralIssue("DPQL-E001", getLiteralFollowsMessage(open, close), i, item.end);
+    }
+
+    #! Returns what a diagnostic says of a value that follows another in a literal without a ',' between them
+    private:internal string getLiteralFollowsMessage(string open, string close) {
+        return sprintf("Something follows a complete value here: separate the values with ',', or close the '%s' "
+            "with '%s'.", open, close);
+    }
+
+    #! Returns the offset of the quote that closes the quoted text that starts at \a start, or -1 if none does
+    /** A backslash escapes the character after it, as in DPQL strings
+    */
+    private:internal int findLiteralQuoteEnd(int start, int end) {
+        string quote = chars[start];
+        for (int i = start + 1; i < end; ++i) {
+            if (chars[i] == "\\") {
+                ++i;
+            } else if (chars[i] == quote) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    #! Returns the offset of the bracket that closes the bracket at \a start of a literal, or -1 if none does
+    /** A closing bracket closes only the last open one, as @ref Util::parse_to_qore_value() "parse_to_qore_value()"
+        reads them, and brackets in quoted text are text
+
+        The ends of the brackets inside are found with it and kept, so that the text of brackets inside each other is
+        read once and not again for each of them.
+
+        @param start the offset of the opening bracket
+        @param end the offset after the last character to read
+    */
+    private:internal int findLiteralGroupEnd(int start, int end) {
+        if (*int known = group_ends{start}) {
+            # the text around the literal's part can read a quote in it another way
+            return known < end ? known : -1;
+        }
+        hash<string, int> ends = {};
+        list<string> closers = ();
+        list<int> starts = ();
+        int rv = -1;
+        for (int i = start; i < end; ++i) {
+            string c = chars[i];
+            if (c == "\"" || c == "'") {
+                i = findLiteralQuoteEnd(i, end);
+                if (i < 0) {
+                    break;
+                }
+                continue;
+            }
+            if (*string closer = DpqlLiteralClosers{c}) {
+                push closers, closer;
+                push starts, i;
+                continue;
+            }
+            if (closers && c == closers.last()) {
+                pop closers;
+                ends{pop starts} = i;
+                if (!closers) {
+                    rv = i;
+                    break;
+                }
+            }
+        }
+        chars_ahead += (rv < 0 ? end : rv + 1) - start;
+        group_ends += ends;
+        return rv;
+    }
+
+    #! Returns True if a \c $type<...> placeholder of a literal starts at \a i
+    /** As @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads them: a \c $, letters and digits, and
+        <tt>'<'</tt>
+    */
+    private:internal bool isLiteralPlaceholder(int i, int end) {
+        if (chars[i] != "$") {
+            return False;
+        }
+        int j = i + 1;
+        while (j < end && chars[j] =~ /^[a-zA-Z0-9]$/) {
+            ++j;
+        }
+        return j < end && chars[j] == "<";
+    }
+
+    #! Returns True if the character is a space in a literal
+    private:internal bool isLiteralSpace(string c) {
+        return c == " " || c == "\t" || c == "\r" || c == "\n";
     }
 }
 

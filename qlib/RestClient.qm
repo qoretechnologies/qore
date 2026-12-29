@@ -38,7 +38,7 @@
 %requires Mime >= 1.7
 %requires DataProvider >= 3.67
 %requires HttpServerUtil >= 1.16
-%requires HttpUtil >= 1.3
+%requires HttpUtil >= 1.7
 %requires(reexport) ConnectionProvider >= 3.26
 %requires HttpClientIo >= 1.19
 %requires reflection
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.50";
+    version = "2.51";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -393,6 +393,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_51 RestClient v2.51
+    - an error that the server reports with a text that has not the form of an error code raises
+      \c REST-RESPONSE-ERROR with that text in the description; see
+      @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
 
     @section restclientv2_50 RestClient v2.50
     - the \c headers option of a @ref RestClient::RestConnection "RestConnection" given as a string holds plain values
@@ -1604,7 +1610,8 @@ public class RestDiagnostics {
     /** Call it directly before an exception is raised for an error in a decoded response body:
         @code{.py}
 RestDiagnostics::noteRemoteError(body.arg);
-throw body.err, body.desc, body.arg;
+hash<RemoteErrorInfo> error = http_get_remote_error(body.err, body.desc);
+throw error.code ?? "MY-RESPONSE-ERROR", error.desc, body.arg;
         @endcode
 
         @ref redact() then handles this argument, in an exception that the same thread redacts, as the data of the
@@ -4001,6 +4008,14 @@ public hashdecl RestRequestContext {
         @since RestClient 2.39
     */
     *bool content_encoding_given;
+    #! @ref True for a request that follows a redirect with \c GET: it has no body and no headers that describe one
+    /** Set by @ref RestClientIo::RestClientIo "RestClientIo"; the base methods \c prepareRequest() and
+        \c prepareRawRequest() then also leave out the default headers of the client that describe a body, so that a
+        subclass that signs the prepared headers signs those that are sent.
+
+        @since RestClient 2.51
+    */
+    bool redirected = False;
 }
 
 #! What a client does with a request that was answered with a redirect whose target refuses the authentication
@@ -13233,8 +13248,13 @@ RestRequestPollOperation poller = rest.startPollPatch("/api/resource", body);
         if (h.body.err) {
             if (h.body.desc.typeCode() == NT_STRING)
                 trim h.body.desc;
+            # any text that the server gives is not the code of an exception (qore#10238)
+            hash<RemoteErrorInfo> error = http_get_remote_error(h.body.err, h.body.desc);
+            if (!error.code) {
+                throw "REST-RESPONSE-ERROR", error.desc, h;
+            }
             RestDiagnostics::noteRemoteError(h.body.arg);
-            throw h.body.err, h.body.desc, h.body.arg;
+            throw error.code, error.desc, h.body.arg;
         }
         if (h.body && h.body.typeCode() == NT_STRING) {
             trim h.body;

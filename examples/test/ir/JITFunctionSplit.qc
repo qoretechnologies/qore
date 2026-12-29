@@ -48,10 +48,13 @@ class JITFunctionSplitBase inherits QUnit::Test {
         */
         const MaxCoordinatorGrowth = 2000;
 
-        #! the LLVM budget of testLlvmBudget(): the whole function of 50 catch blocks has about 69300 LLVM instructions,
-        #! the largest function of its split about 36200; the compile cost of the whole function is over that of one
-        #! function of this size, and the sum of the costs of the functions of its split under it (qore#8296)
-        const LlvmBudgetSplit = 60000;
+        #! the catch blocks of the function of the tests of the LLVM budget: 8125 IR instructions, under the IR budget
+        const LlvmBudgetBlocks = 90;
+
+        #! the LLVM budget of testLlvmBudget(): the whole function has about 103400 LLVM instructions, and the compile
+        #! cost of its split is the one of a function of about 69400 (qore#8296); the budget is in the middle, so that
+        #! the test does not depend on small changes of the native code
+        const LlvmBudgetSplit = 85000;
 
         #! the LLVM budget of testLlvmBudgetSplitFails(): under the largest function of the split
         const LlvmBudgetTooSmall = 15000;
@@ -241,8 +244,8 @@ printf(\"rv:%%d\\n\", t);
     #! attempt, and runs natively, in jit and tiered mode (qore#7994)
     testLlvmBudget() {
         TmpDir tmp("qore-jit-split-");
-        # 5067 IR instructions, under the IR budget: not split before its native code is lowered
-        string path = write(tmp, "llvm-budget.qr", getCode(100, 50, 30));
+        # under the IR budget: not split before its native code is lowered
+        string path = write(tmp, "llvm-budget.qr", getCode(100, LlvmBudgetBlocks, 30));
         string ast = runScript(path, "ast").out;
         foreach string mode in (("jit", "tiered")) {
             hash<ExecModeHarness::ModeRunResult> r = runScript(path, mode, "QORE_JIT_MAX_LLVM_INSTRUCTIONS="
@@ -265,7 +268,7 @@ printf(\"rv:%%d\\n\", t);
     #! called many times (qore#7994)
     testLlvmBudgetSplitFails() {
         TmpDir tmp("qore-jit-split-");
-        string path = write(tmp, "llvm-budget-fails.qr", getCode(100, 50, 30));
+        string path = write(tmp, "llvm-budget-fails.qr", getCode(100, LlvmBudgetBlocks, 30));
         string ast = runScript(path, "ast").out;
         foreach string mode in (("jit", "tiered")) {
             hash<ExecModeHarness::ModeRunResult> r = runScript(path, mode, "QORE_JIT_MAX_LLVM_INSTRUCTIONS="
@@ -288,7 +291,7 @@ printf(\"rv:%%d\\n\", t);
     #! negative: with the split disabled, a function over the LLVM budget fails once, as before (qore#7994)
     testLlvmBudgetNoSplit() {
         TmpDir tmp("qore-jit-split-");
-        string path = write(tmp, "llvm-budget-no-split.qr", getCode(100, 50, 30));
+        string path = write(tmp, "llvm-budget-no-split.qr", getCode(100, LlvmBudgetBlocks, 30));
         string ast = runScript(path, "ast").out;
         hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_MAX_LLVM_INSTRUCTIONS="
             + LlvmBudgetSplit + " QORE_JIT_SPLIT_MIN_INSTS=0");

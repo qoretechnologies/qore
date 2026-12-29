@@ -60,14 +60,8 @@ public class BigCommerceWatchNewOrderDataProvider inherits BigCommerceWatchDataP
         hash<auto> params = {
             "sort": "date_created:desc",
             "min_date_created": formatDateTimeV2(since),
-            "limit": string(DefaultPageSize),
         };
-        auto response = doGetV2("orders", params);
-        # V2 returns a flat array directly
-        if (response.typeCode() == NT_LIST) {
-            return response;
-        }
-        return ();
+        return fetchAllPagesV2("orders", params);
     }
 
     #! Returns the event name

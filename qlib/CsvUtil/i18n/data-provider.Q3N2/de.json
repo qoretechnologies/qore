@@ -983,6 +983,18 @@
           "source": "The maximum number of rows read and profiled; the total row count is still reported, and a `partial_profile` finding notes that the file has more rows",
           "message": "Die maximale Anzahl gelesener und profilierter Zeilen; die Gesamtzahl der Zeilen wird trotzdem gemeldet, und ein `partial_profile`-Befund weist darauf hin, dass die Datei mehr Zeilen hat"
         },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.display_name": {
+          "source": "Timeout",
+          "message": "Zeitlimit"
+        },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.short_desc": {
+          "source": "Time limit for CSV profiling",
+          "message": "Zeitlimit für die CSV-Profilierung"
+        },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.desc": {
+          "source": "Positive time limit in milliseconds or as a relative time for reading and profiling the CSV data, including counting rows beyond the row limit",
+          "message": "Positives Zeitlimit in Millisekunden oder als relative Zeit für das Lesen und Profilieren der CSV-Daten einschließlich des Zählens der Zeilen jenseits der Zeilengrenze"
+        },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.display_name": {
           "source": "Sample rows",
           "message": "Beispielzeilen"

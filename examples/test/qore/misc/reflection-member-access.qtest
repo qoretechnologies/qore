@@ -131,7 +131,7 @@ class Holder {
 class ReflectionMemberAccessTest inherits QUnit::Test {
     constructor() : Test("Reflection member access", "1.0", \ARGV) {
         addTestCase("trusted code uses every element, whatever its access", \trustedTest());
-        addTestCase("code restricted with a functional domain gets the language's member access",
+        addTestCase("code restricted only by a functional domain without a sandbox reads freely but cannot write or call non-public elements",
             \restrictedTest());
         addTestCase("sandboxed code gets the language's member access", \sandboxedTest());
         addTestCase("a sandboxed caller under a policy barrier gets the language's member access", \barrierTest());
@@ -148,7 +148,41 @@ class ReflectionMemberAccessTest inherits QUnit::Test {
     }
 
     restrictedTest() {
-        checkRules(makeProgram(PO_NEW_STYLE | PO_NO_FILESYSTEM));
+        # reads and navigation are free for bare parse-option-restricted callers without a SandboxManager, while
+        # writes and calls to non-public members/methods keep the language's member access (qore#7938)
+        hash<string, bool> write_or_call = {
+            "member-set-priv": True,
+            "member-set-internal": True,
+            "member-default-internal": True,
+            "static-set-internal": True,
+            "method-priv": True,
+            "method-internal": True,
+            "method-args-internal": True,
+            "variant-priv": True,
+            "variant-internal": True,
+            "static-method-priv": True,
+            "static-method-internal": True,
+            "static-variant-internal": True,
+        };
+        foreach hash<auto> caller in (
+                {"name": "no-database", "po": PO_NO_DATABASE},
+                {"name": "no-filesystem", "po": PO_NO_FILESYSTEM},
+                {"name": "no-process-control", "po": PO_NO_PROCESS_CONTROL},
+            ) {
+            Program p = makeProgram(PO_NEW_STYLE | caller.po);
+            foreach hash<auto> i in (Ops.pairIterator()) {
+                bool restricted = write_or_call{i.key} ?? False;
+                # outside any class: reads allowed; non-public writes/calls refused
+                assertEq(restricted ? "REFLECTION-ACCESS-ERROR" : NOTHING, tryOp(p, "outside", i.key),
+                    sprintf("%s outside: %s", caller.name, i.key));
+                # declaring class: everything allowed
+                assertEq(NOTHING, tryOp(p, "Base::fromBase", i.key),
+                    sprintf("%s Base: %s", caller.name, i.key));
+                # subclass: reads allowed; private:internal writes/calls refused
+                assertEq((restricted && i.value == "internal") ? "REFLECTION-ACCESS-ERROR" : NOTHING,
+                    tryOp(p, "Sub::fromSub", i.key), sprintf("%s Sub: %s", caller.name, i.key));
+            }
+        }
     }
 
     sandboxedTest() {

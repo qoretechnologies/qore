@@ -413,6 +413,12 @@ Its parameters have no type or simple types: it validates the arguments first an
 a hashdecl after that, as the conversion runs the hashdecl's member initializers (see "Conversions to a type are not
 checked" in `reflection-caller-privilege.md`).
 
+- **Outputs of trusted code, a policy barrier, or a system-policy capability reach the caller unchecked:** the core
+  does not filter the return value, an exception (`err`, `desc`, `arg`, and the `next` chain), values written into
+  reference (lvalue) arguments or caller-supplied objects, or module globals, static members, and thread-local data
+  that the caller can read.  Such operations must expose plain data through all of these channels, not objects of
+  Program-owned uncontrolled-API classes (for example classes imported from a language runtime; qore#8632).
+
 ##### Work done for sandboxed callers on a trusted thread
 
 A system-policy capability masks filesystem and network policy only: what trusted code creates while it serves a
@@ -2319,6 +2325,7 @@ Guidance for module authors:
 | `pthread_create`, `std::thread` | Bypasses the thread limit and sandbox inheritance; use `q_start_thread()` |
 | Large `malloc()` / `realloc()` buffers for a caller | Not counted against the memory limit; use `q_sb_malloc()` |
 | Native recursion over untrusted data | May exhaust the stack; call `q_check_stack()` |
+| A count or limit of its own for each sandbox, by the address of the manager | If more than one sandbox governs the code, the manager is a combination made for each lookup, so the count never adds up; count for each number of `qore_sandbox_member_ids()` (`QORE_HAVE_SANDBOX_MEMBER_IDS`) |
 
 #### Qore-Language Modules
 

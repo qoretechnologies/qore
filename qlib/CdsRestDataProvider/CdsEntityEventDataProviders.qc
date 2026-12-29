@@ -247,16 +247,14 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
         stopEventsIntern();
     }
 
-    #! Returns the configuration that defines which scan this provider follows
+    #! Returns the values of the action that select the records of the feed
     /** The condition selects the column that the position refers to, and so the records that come after it.  It is only
-        included if it is not the default one: an event with the default condition keeps the identity, and with it the
-        saved position, that it had before the condition was included.
+        a choice if it is not the default one.
 
-        @since CdsRestDataProvider 2.11
+        @since CdsRestDataProvider 2.12
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        *hash<auto> rv = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
-        return condition == CdsWatchCreated ? rv : (rv ?? {}) + {"condition": condition};
+    private hash<auto> getWatchChoiceImpl() {
+        return condition == CdsWatchCreated ? {} : {"condition": condition};
     }
 
     #! Returns the Dataverse column this event positions a record by
@@ -570,13 +568,13 @@ public class CdsCustomEntityWatchDataProvider inherits CdsEntityWatchDataProvide
         logical_name = options.entityName;
     }
 
-    #! Returns the configuration that defines which scan this provider follows, including the entity
-    /** @since CdsRestDataProvider 2.11
+    #! Returns the values of the action that select the records of the feed, including the entity
+    /** @since CdsRestDataProvider 2.12
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        return (CdsEntityWatchDataProviderBase::getWatchStreamIdentityImpl() ?? {}) + {
-            "entityName": logical_name,
-        };
+    private hash<auto> getWatchChoiceImpl() {
+        return CdsEntityWatchDataProviderBase::getWatchChoiceImpl() + (logical_name.val()
+            ? {"entityName": logical_name}
+            : {});
     }
 
     #! Returns the data provider name

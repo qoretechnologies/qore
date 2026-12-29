@@ -95,18 +95,35 @@ public class AnthropicMessageCreateDataProvider inherits AnthropicDataProviderCo
         }
         # save conversation context if applicable
         if (rv.id && ctx_info.ctx_key && ctx_store) {
-            list<auto> saved_messages = ctx_info.messages ?? ();
-            saved_messages += req.messages[req.messages.size() - 1];
-            saved_messages += {"role": "assistant", "content": rv.content};
-            hash<auto!> new_ctx = {
-                "messages": saved_messages,
-            };
-            if (req.system) {
-                new_ctx.system = req.system;
-            }
-            ctx_store.saveContext(ctx_info.ctx_key, new_ctx);
+            ctx_store.saveContext(ctx_info.ctx_key, getConversationContext(req, rv.content, rv.stop_reason));
         }
         return rv;
+    }
+
+    #! Returns the context of a conversation after an answer
+    /** @param req the request as returned by @ref prepareRequest(), which already has the earlier messages of the
+        conversation
+        @param content the content of the answer
+        @param stop_reason the reason why the answer ended; if it was cut off within a tool call, this call is not
+        complete and is left out
+
+        @return the context to save
+
+        @since AnthropicDataProvider 1.5.3
+    */
+    static hash<auto> getConversationContext(hash<auto> req, *list<auto> content, *string stop_reason) {
+        if (content && content.last().type == "tool_use"
+            && (stop_reason == "max_tokens" || stop_reason == "model_context_window_exceeded")) {
+            pop content;
+        }
+        hash<auto!> context_info = {
+            # an answer without content is left out
+            "messages": content ? req.messages + {"role": "assistant", "content": content} : req.messages,
+        };
+        if (req.system) {
+            context_info.system = req.system;
+        }
+        return context_info;
     }
 
     #! Prepares a request, loading conversation context if configured
@@ -114,43 +131,31 @@ public class AnthropicMessageCreateDataProvider inherits AnthropicDataProviderCo
             reference<hash<auto>> ctx_info) {
         # transform flattened action options into nested API format
         *auto output_schema = remove req.output_schema;
+        # the schema of an output configuration is converted like the one of the option
+        output_schema = output_schema ?? req.output_config.format.schema;
         *string effort = remove req.effort;
         if (output_schema || effort) {
-            req.output_config = {};
+            hash<auto> output_config = req.output_config ?? {};
             if (output_schema) {
-                # normalize schema: convert simple string property values to {"type": "..."}
-                if (output_schema.properties) {
-                    hash<auto> props = output_schema.properties;
-                    foreach hash<auto> i in (props.pairIterator()) {
-                        if (i.value.typeCode() == NT_STRING) {
-                            props{i.key} = {"type": i.value};
-                        }
-                    }
-                    output_schema.properties = props;
-                }
+                hash<auto> schema = convertSchema(output_schema);
                 # auto-set additionalProperties: false for object types (required by the API)
-                if (output_schema.type == "object" && !exists output_schema.additionalProperties) {
-                    output_schema.additionalProperties = False;
+                if (schema.type == "object" && !exists schema.additionalProperties) {
+                    schema.additionalProperties = False;
                 }
-                req.output_config.format = {
+                output_config.format = {
                     "type": "json_schema",
-                    "schema": output_schema,
+                    "schema": schema,
                 };
             }
             if (effort) {
-                req.output_config.effort = effort;
+                output_config.effort = effort;
             }
+            req.output_config = output_config;
         }
-        *string thinking_mode = remove req.thinking_mode;
-        *int thinking_budget = remove req.thinking_budget_tokens;
-        if (thinking_mode) {
-            req.thinking = {
-                "type": thinking_mode,
-            };
-            if (thinking_budget) {
-                req.thinking.budget_tokens = thinking_budget;
-            }
+        if (req.tools) {
+            req.tools = map $1.input_schema ? $1 + {"input_schema": convertSchema($1.input_schema)} : $1, req.tools;
         }
+        req = convertThinking(req);
         # transform skill string into container.skills + inject code execution tool
         *string skill_val = remove req.skill;
         if (skill_val.val()) {
@@ -165,7 +170,9 @@ public class AnthropicMessageCreateDataProvider inherits AnthropicDataProviderCo
                 skill_type = "custom";
                 skill_id = skill_val;
             }
-            req.container = {"skills": ({"type": skill_type, "skill_id": skill_id, "version": "latest"},)};
+            # a container that is given is used again, with the skill
+            req.container = (req.container ? {"id": req.container} : {})
+                + {"skills": ({"type": skill_type, "skill_id": skill_id, "version": "latest"},)};
             # inject code execution tool (required for skills)
             if (!req.tools) {
                 req.tools = ();
@@ -186,16 +193,47 @@ public class AnthropicMessageCreateDataProvider inherits AnthropicDataProviderCo
             *hash<auto> ctx = ctx_store.loadContext(ctx_key);
             if (ctx) {
                 ctx_info.ctx = ctx;
-                # prepend previous messages
+                # prepend previous messages; a context that was saved before 1.5.3 can have answers without content
                 if (ctx.messages) {
-                    req.messages = ctx.messages + req.messages;
-                    ctx_info.messages = ctx.messages;
+                    req.messages = (select ctx.messages, $1.role != "assistant" || $1.content) + req.messages;
                 }
                 # use stored system prompt if not provided
                 if (!req.system && ctx.system) {
                     req.system = ctx.system;
                 }
             }
+        }
+        return req;
+    }
+
+    #! Converts the properties of a JSON Schema that are given by the name of their type only into schemas
+    /** @since AnthropicDataProvider 1.5.3
+    */
+    static hash<auto> convertSchema(hash<auto> schema) {
+        if (schema.properties) {
+            schema.properties = map {
+                $1.key: $1.value.typeCode() == NT_STRING ? {"type": $1.value} : $1.value,
+            }, schema.properties.pairIterator();
+        }
+        return schema;
+    }
+
+    #! Converts the flattened thinking options into the nested API format
+    /** The budget is only sent with the mode \c "enabled"; the API has none for the other modes
+
+        @since AnthropicDataProvider 1.5.3
+    */
+    static hash<auto> convertThinking(hash<auto> req) {
+        *string mode = remove req.thinking_mode;
+        *int budget = remove req.thinking_budget_tokens;
+        if (mode) {
+            hash<auto!> thinking = {
+                "type": mode,
+            };
+            if (budget && mode == "enabled") {
+                thinking.budget_tokens = budget;
+            }
+            req.thinking = thinking;
         }
         return req;
     }

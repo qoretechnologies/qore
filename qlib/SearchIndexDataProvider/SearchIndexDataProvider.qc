@@ -239,10 +239,12 @@ public class SearchIndexBulkUtil {
         @param index target index
         @param action bulk action, normally <tt>index</tt>, <tt>create</tt>, <tt>update</tt>, or <tt>delete</tt>
         @param error_prefix error prefix to use when JSON support is unavailable
+        @param metadata additional per-document concurrency options
         @return NDJSON request body
         @throw *-BULK-ERROR missing JSON support
     */
-    static public string formatRecordBuffer(hash<auto> records, string index, string action, string error_prefix) {
+    static public string formatRecordBuffer(hash<auto> records, string index, string action, string error_prefix,
+            *hash<auto> metadata = NOTHING) {
         if (!records) {
             return "";
         }
@@ -265,6 +267,9 @@ public class SearchIndexBulkUtil {
                 action_meta._id = doc_id;
             }
 
+            if (metadata) {
+                action_meta += metadata;
+            }
             writer.write({action: action_meta});
 
             if (action != "delete") {
@@ -277,6 +282,116 @@ public class SearchIndexBulkUtil {
         }
 
         return writer.getString();
+    }
+}
+
+#! Shared buffered index writes for ElasticSearch and OpenSearch
+/** A failed block may already have written some documents. Discard it on failure so a subsequent flush
+    cannot submit those documents again with new IDs. Callers must inspect the failure before retrying.
+*/
+public class SearchIndexBulkOperation inherits DataProvider::AbstractDataProviderBulkOperation {
+    private {
+        RestClient::AbstractRestClient rest;
+        string index;
+        string action;
+        string error_code;
+        string uri = "_bulk";
+        hash<auto> metadata;
+        # Only direct calls need to retain results across blocks.
+        *list<auto> results;
+    }
+
+    constructor(AbstractDataProvider provider, RestClient::AbstractRestClient rest, string index, string action,
+            *int block_size, *hash<auto> options, string error_code)
+            : AbstractDataProviderBulkOperation(provider, action, block_size ?? DefaultBlockSize) {
+        self.rest = rest;
+        self.index = index;
+        self.action = action;
+        self.error_code = error_code;
+        list<string> params;
+        foreach string key in ("pipeline", "routing", "refresh", "timeout", "wait_for_active_shards", "require_alias") {
+            if (exists options{key}) {
+                push params, key + "=" + encode_url(string(options{key}), True);
+            }
+        }
+        if (params) {
+            uri += "?" + params.join("&");
+        }
+        metadata = options{("if_seq_no", "if_primary_term", "version", "version_type")} ?? {};
+    }
+
+    #! Returns the input columns with the IDs assigned by the index, in request order
+    hash<auto> createBlock(hash<auto> records) {
+        list<auto> items = writeBlock(records);
+        hash<auto!> written = {"_id": (map $1._id, items)};
+        foreach string field in (keys records) {
+            if (field != "_id") {
+                written{field} = records{field}.typeCode() == NT_LIST ? records{field}
+                    : AbstractDataProcessor::repeatValue(records{field}, items.size());
+            }
+        }
+        return written;
+    }
+
+    #! Returns one result for each index operation in request order
+    list<string> upsertBlock(hash<auto> records) {
+        return map $1.result == "created" ? UpsertResultInserted
+            : ($1.result == "updated" ? UpsertResultUpdated : UpsertResultVerified), writeBlock(records);
+    }
+
+    private list<auto> writeBlock(hash<auto> records) {
+        results = ();
+        on_exit remove results;
+        queueData(records);
+        flush();
+        return results;
+    }
+
+    private bool groupByFieldSet() {
+        return action == "index" || action == "update";
+    }
+
+    private flushEmptyRecordsImpl(int count) {
+        on_error discard();
+        AbstractDataProviderBulkOperation::flushEmptyRecordsImpl(count);
+    }
+
+    private flushImpl() {
+        on_error discard();
+        string ndjson = SearchIndexBulkUtil::formatRecordBuffer(buf, index, action, error_code, metadata);
+        if (!ndjson) {
+            return;
+        }
+        *hash<auto> response = rest.restDoRawRequest("POST", uri, ndjson,
+            {"Content-Type": "application/x-ndjson"}).body;
+        list<hash<auto>> failures;
+        int i = 0;
+        bool duplicate = False;
+        foreach hash<auto> item in (response.items) {
+            hash<auto> op_result = item{action} ?? item.firstValue();
+            # Deleting an absent document succeeds. A missing index carries an item error.
+            bool absent = action == "delete" && op_result.status == 404 && op_result.result == "not_found";
+            if (op_result.error || (op_result.status >= 300 && !absent)) {
+                if (action == "create" && op_result.status == 409) {
+                    duplicate = True;
+                }
+                push failures, {"index": i, "id": op_result._id, "error_type": op_result.error.type,
+                    "reason": op_result.error.reason};
+            } else if (exists results) {
+                if (!exists op_result._id) {
+                    throw error_code, sprintf("missing document ID for bulk result %d", i);
+                }
+                push results, op_result;
+            }
+            ++i;
+        }
+        if (failures) {
+            string err = duplicate ? "DUPLICATE-RECORD" : error_code;
+            throw err, sprintf("%d of %d operations failed in bulk request", failures.size(), i), failures;
+        }
+        if (response.errors || (exists results && i != buf_rows)) {
+            throw error_code, sprintf("invalid bulk response for %d documents", buf_rows);
+        }
     }
 }
 }

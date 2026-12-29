@@ -44,13 +44,14 @@ HostObj sub host_new() {
 */
 class ReflectionLateRestrictionTest inherits QUnit::Test {
     constructor() : Test("ReflectionLateRestriction", "1.0") {
-        addTestCase("object member, method and static through reflection: restricted before parse", \early());
-        addTestCase("the same with the restriction added after parse", \late());
+        addTestCase("object member, method and static through reflection: sandboxed", \sandboxed());
+        addTestCase("object member, method and static through reflection: bare PO_NO_DATABASE before parse", \early());
+        addTestCase("the same with bare PO_NO_DATABASE added after parse", \late());
         addTestCase("early and late restrictions agree", \agree());
         addTestCase("a Program with no restriction still uses reflection", \unrestricted());
         addTestCase("a restriction of another Program does not restrict this one", \otherProgram());
-        addTestCase("a restriction added later holds for a call made before it was added", \calledBefore());
-        addTestCase("a closure of the restricted Program that the host calls is restricted early and late", \closureCalledByHost());
+        addTestCase("a sandbox added later holds for a call made before it was added", \calledBefore());
+        addTestCase("a closure of a sandboxed Program that the host calls is restricted", \closureCalledByHost());
         addTestCase("a delete needing a domain is refused when the restriction is added after parsing", \deleteDomain());
         addTestCase("library module code keeps the access that its own Program gives it", \libraryModule());
         set_return_value(main());
@@ -116,9 +117,8 @@ class ReflectionLateRestrictionTest inherits QUnit::Test {
     }
 
     private checkRestricted(hash<auto> r, string label) {
-        # the language lets a class that inherits the host's class call its private method, whether the restriction
-        # was given before or after parsing: the restriction changes nothing here
-        assertEq("tok-meth", r.sub.d_meth, label + " direct method");
+        # a sandboxed subclass cannot call a private method of a host object directly either (qore#6843)
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", r.sub.d_meth, label + " direct method");
         # reflection refuses a restricted Program the object of another Program, also where the language allows the
         # call
         assertEq("REFLECTION-ACCESS-ERROR", r.sub.r_meth, label + " subclass method");
@@ -132,21 +132,58 @@ class ReflectionLateRestrictionTest inherits QUnit::Test {
         assertEq("REFLECTION-ACCESS-ERROR", r.plain.r_smeth, label + " plain static method");
     }
 
+    sandboxed() {
+        # under a SandboxManager, reflection enforces member access and Program navigation (qore#7938)
+        foreach bool with_po in ((False, True)) {
+            Program p = makeProgram(with_po);
+            p.setSandboxManager(new SandboxManager());
+            hash<auto> r = runIn(p);
+            checkRestricted(r, sprintf("sandboxed (with_po=%y)", with_po));
+            # a class parsed before setSandboxManager() that inherits HostObj uses its private static declarations,
+            # while plain code is refused (checkRestricted() above)
+            assertEq("tok-static", r.sub.r_static, "sandboxed subclass static member");
+            assertEq("tok-smeth", r.sub.r_smeth, "sandboxed subclass static method");
+        }
+    }
+
+    private checkUnrestricted(hash<auto> r, string label) {
+        assertEq("tok-meth", r.sub.d_meth, label + " direct method");
+        assertEq("tok-meth", r.sub.r_meth, label + " subclass method");
+        assertEq("tok-obj", r.sub.r_obj, label + " subclass member");
+        assertEq("tok-meth", r.plain.r_meth, label + " plain method");
+        assertEq("tok-obj", r.plain.r_obj, label + " plain member");
+        assertEq("tok-pub", r.sub.r_pub, label + " subclass public member");
+        assertEq("tok-pub", r.plain.r_pub, label + " plain public member");
+        assertEq("tok-static", r.sub.r_static, label + " subclass static member");
+        assertEq("tok-smeth", r.sub.r_smeth, label + " subclass static method");
+        assertEq("tok-static", r.plain.r_static, label + " plain static member");
+        assertEq("tok-smeth", r.plain.r_smeth, label + " plain static method");
+    }
+
+    private checkParseOptionOnly(hash<auto> r, string label) {
+        # reads are free for bare parse options without a SandboxManager, while cross-Program calls and writes
+        # keep the base condition and remain refused (qore#7938)
+        assertEq("tok-meth", r.sub.d_meth, label + " direct method");
+        assertEq("REFLECTION-ACCESS-ERROR", r.sub.r_meth, label + " subclass method");
+        assertEq("tok-obj", r.sub.r_obj, label + " subclass member");
+        assertEq("REFLECTION-ACCESS-ERROR", r.plain.r_meth, label + " plain method");
+        assertEq("tok-obj", r.plain.r_obj, label + " plain member");
+        assertEq("tok-pub", r.sub.r_pub, label + " subclass public member");
+        assertEq("tok-pub", r.plain.r_pub, label + " plain public member");
+        assertEq("tok-static", r.sub.r_static, label + " subclass static member");
+        assertEq("tok-smeth", r.sub.r_smeth, label + " subclass static method");
+        assertEq("tok-static", r.plain.r_static, label + " plain static member");
+        assertEq("REFLECTION-ACCESS-ERROR", r.plain.r_smeth, label + " plain static method");
+    }
+
     early() {
-        hash<auto> r = runIn(makeProgram(True));
-        checkRestricted(r, "early");
-        # a class that inherits the host's class uses its private static declarations, as the language allows
-        assertEq("tok-static", r.sub.r_static, "early subclass static member");
-        assertEq("tok-smeth", r.sub.r_smeth, "early subclass static method");
+        checkParseOptionOnly(runIn(makeProgram(True)), "early");
     }
 
     late() {
         Program p = makeProgram(False);
         p.setParseOptions(PO_NO_DATABASE);
-        hash<auto> r = runIn(p);
-        checkRestricted(r, "late");
-        assertEq("tok-static", r.sub.r_static, "late subclass static member");
-        assertEq("tok-smeth", r.sub.r_smeth, "late subclass static method");
+        checkParseOptionOnly(runIn(p), "late");
     }
 
     agree() {
@@ -157,33 +194,28 @@ class ReflectionLateRestrictionTest inherits QUnit::Test {
     }
 
     unrestricted() {
-        hash<auto> r = runIn(makeProgram(False));
-        assertEq("tok-meth", r.sub.r_meth);
-        assertEq("tok-obj", r.sub.r_obj);
-        assertEq("tok-obj", r.plain.r_obj);
-        assertEq("tok-pub", r.sub.r_pub);
-        assertEq("tok-pub", r.plain.r_pub);
-        assertEq("tok-static", r.plain.r_static);
-        assertEq("tok-smeth", r.plain.r_smeth);
+        checkUnrestricted(runIn(makeProgram(False)), "unrestricted");
     }
 
     otherProgram() {
-        Program restricted = makeProgram(False);
+        Program sandboxed = makeProgram(False);
         Program p = makeProgram(False);
-        restricted.setParseOptions(PO_NO_DATABASE);
+        sandboxed.setSandboxManager(new SandboxManager());
         hash<auto> r = runIn(p);
         assertEq("tok-obj", r.plain.r_obj);
-        assertEq("REFLECTION-ACCESS-ERROR", runIn(restricted).plain.r_obj);
+        assertEq("REFLECTION-ACCESS-ERROR", runIn(sandboxed).plain.r_obj);
     }
 
     calledBefore() {
         Program p = makeProgram(False);
         assertEq("tok-obj", runIn(p).plain.r_obj, "before the restriction");
         p.setParseOptions(PO_NO_DATABASE);
-        assertEq("REFLECTION-ACCESS-ERROR", runIn(p).plain.r_obj, "after the restriction");
+        assertEq("tok-obj", runIn(p).plain.r_obj, "after bare PO_NO_DATABASE without sandbox");
+        p.setSandboxManager(new SandboxManager());
+        assertEq("REFLECTION-ACCESS-ERROR", runIn(p).plain.r_obj, "after setting SandboxManager");
     }
 
-    #! a closure that the restricted Program returns runs in that Program when the host calls it
+    #! a closure that a sandboxed Program returns runs in that Program when the host calls it
     closureCalledByHost() {
         # the closures keep their Programs alive; a Program is kept here for each as well
         list<Program> keep = ();
@@ -194,7 +226,9 @@ class ReflectionLateRestrictionTest inherits QUnit::Test {
                 p.setParseOptions(PO_NO_DATABASE);
             }
             code c = p.callFunction("closure_for", host_new());
-            assertEq("REFLECTION-ACCESS-ERROR", c(), sprintf("restricted closure, late: %y", late));
+            assertEq("tok-obj", c(), sprintf("bare PO_NO_DATABASE closure without sandbox, late: %y", late));
+            p.setSandboxManager(new SandboxManager());
+            assertEq("REFLECTION-ACCESS-ERROR", c(), sprintf("sandboxed closure, late: %y", late));
         }
         Program po = makeProgram(False);
         code open = po.callFunction("closure_for", host_new());

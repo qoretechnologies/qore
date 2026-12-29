@@ -1,0 +1,48 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# The host registers a callback owned by a PO_NO_DATABASE Program in a host-side helper module
+# (InitCbHost) before a PO_NO_DATABASE Program triggers first-time load of the library module
+# InitCbLibMod (on the initial QORE_MODULE_DIR). During InitCbLibMod's initialization:
+# 1. InitCbLibMod itself creates and shares a process-wide object -> MUST SUCCEED.
+# 2. InitCbLibMod invokes the registered callback of the PO_NO_DATABASE Program -> BOTH
+#    mutating the shared object and calling SandboxManager::shareObject() MUST FAIL with
+#    SHARED-OBJECT-ERROR even while ModuleInitBarrier is active.
+
+%requires InitCbHost
+
+Program p(PO_NEW_STYLE | PO_NO_DATABASE);
+p.parse("
+%modern
+string sub tryOp(code fn) {
+    try {
+        fn();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+class LocalObj { public { int x = 1; } }
+code sub makeCb() {
+    return hash<string, string> sub (object shared_obj) {
+        LocalObj lo();
+        return {
+            'mutate': tryOp(sub () { shared_obj.val = 99; }),
+            'share': tryOp(sub () { SandboxManager::shareObject(lo); }),
+        };
+    };
+}
+sub triggerLoad() {
+    load_module('InitCbLibMod');
+}
+", "restricted-loader");
+
+InitCbHost::setCallback(p.callFunction("makeCb"));
+p.callFunction("triggerLoad");
+
+hash<auto> res = InitCbHost::getResult();
+printf("lib_shared=%s\ncb_mutate=%s\ncb_share=%s\nval=%d\n",
+    res.lib_shared, res.cb_mutate, res.cb_share, res.val);

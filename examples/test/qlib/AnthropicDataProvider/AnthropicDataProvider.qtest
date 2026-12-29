@@ -242,9 +242,13 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
         addTestCase("create message", \createMessageTest());
         addTestCase("create message with tools", \createMessageWithToolsTest());
         addTestCase("create message with file", \createMessageWithFileTest());
+        addTestCase("the options of a message in the request", \messageOptionsTest());
+        addTestCase("message batch requests", \batchRequestsTest());
         addTestCase("conversation context save", \conversationContextSaveTest());
         addTestCase("conversation context save with a system prompt", \contextSaveSystemTest());
         addTestCase("stream context save with a system prompt", \streamContextSaveSystemTest());
+        addTestCase("conversation of several requests", \conversationTurnsTest());
+        addTestCase("tool call that stays open or is cut off", \openToolCallTest());
         addTestCase("conversation callback store", \conversationCallbackStoreTest());
         addTestCase("stream events", \streamEventsTest());
         addTestCase("stream error", \streamErrorTest());
@@ -609,6 +613,182 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
             "plain text message should stay as string");
     }
 
+    #! Each step that has the options of a message sends them in the format of the API
+    messageOptionsTest() {
+        checkModule();
+        hash<auto> message = {
+            "model": "m",
+            "max_tokens": 2000,
+            "messages": ({"role": "user", "content": "Hi"},),
+        };
+        hash<auto> pdf = {"name": "a.pdf", "content": "YQ==", "mime_type": "application/pdf"};
+        hash<auto> schema = {"type": "object", "properties": {"a": "string"}};
+        hash<auto> format = {
+            "type": "json_schema",
+            "schema": {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": False},
+        };
+        list<hash<auto>> tools = (
+            {"name": "t", "description": "d", "input_schema": {"type": "object", "properties": {
+                "a": "string",
+                "b": {"type": "object", "properties": {"c": {"type": "string"}}},
+            }}},
+            {"name": "u", "description": "d"},
+        );
+        hash<auto> skill = {
+            "container": {"skills": ({"type": "anthropic", "skill_id": "pptx", "version": "latest"},)},
+            "tools": ({"type": "code_execution_20250825", "name": "code_execution"},),
+        };
+        hash<auto> file = {
+            "messages": ({"role": "user", "content": (
+                {"type": "text", "text": "Hi"},
+                {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "YQ=="}},
+            )},),
+        };
+        hash<auto> enabled = {"thinking_mode": "enabled", "thinking_budget_tokens": 1024};
+        hash<auto> thinking = {"thinking": {"type": "enabled", "budget_tokens": 1024}};
+        # the options that are sent as they are
+        hash<auto> plain = {
+            "system": "Be brief",
+            "temperature": 0.5,
+            "top_p": 0.9,
+            "top_k": 5,
+            "stop_sequences": ("END",),
+            "tools": ({"name": "t", "description": "d", "input_schema": {"type": "object"}},),
+            "tool_choice": {"type": "auto"},
+            "thinking": {"type": "enabled", "budget_tokens": 1024},
+            "metadata": {"user_id": "u1"},
+            "service_tier": "auto",
+            "container": "c1",
+        };
+        hash<auto> rest_of_all = plain - ("tools", "thinking", "container");
+        # the options and what is sent for them
+        hash<string, list<hash<auto>>> rows = map {$1.key: ({$1.key: $1.value}, {$1.key: $1.value})},
+            plain.pairIterator();
+        rows += {
+            "nothing chosen": ({}, {}),
+            "effort": ({"effort": "low"}, {"output_config": {"effort": "low"}}),
+            "output schema": ({"output_schema": schema}, {"output_config": {"format": format}}),
+            "output schema without properties": ({"output_schema": {"type": "object"}},
+                {"output_config": {"format": {
+                    "type": "json_schema",
+                    "schema": {"type": "object", "additionalProperties": False},
+                }}}),
+            "effort and output schema": ({"effort": "low", "output_schema": schema},
+                {"output_config": {"format": format, "effort": "low"}}),
+            "output configuration": ({"output_config": {"format": {"schema": schema}}},
+                {"output_config": {"format": format}}),
+            "output configuration with its own effort": (
+                {"output_config": {"format": {"schema": schema}, "effort": "high"}},
+                {"output_config": {"format": format, "effort": "high"}}),
+            "output configuration and effort": ({"output_config": {"format": {"schema": schema}}, "effort": "low"},
+                {"output_config": {"format": format, "effort": "low"}}),
+            "output configuration and output schema": (
+                {"output_config": {"format": {"schema": {"type": "object"}}}, "output_schema": schema},
+                {"output_config": {"format": format}}),
+            "output configuration without a schema": ({"output_config": {"effort": "high"}},
+                {"output_config": {"effort": "high"}}),
+            "tools": ({"tools": tools}, {"tools": (
+                tools[0] + {"input_schema": {"type": "object", "properties": {
+                    "a": {"type": "string"},
+                    "b": {"type": "object", "properties": {"c": {"type": "string"}}},
+                }}},
+                tools[1],
+            )}),
+            "thinking with a budget": (enabled, thinking),
+            "thinking without a budget": ({"thinking_mode": "adaptive"}, {"thinking": {"type": "adaptive"}}),
+            "a budget that does not apply": ({"thinking_mode": "adaptive", "thinking_budget_tokens": 1024},
+                {"thinking": {"type": "adaptive"}}),
+            "a budget without a mode": ({"thinking_budget_tokens": 1024}, {}),
+            "skill": ({"skill": "anthropic/pptx"}, skill),
+            "skill in a container": ({"skill": "anthropic/pptx", "container": "c1"},
+                {"container": {"id": "c1"} + skill.container, "tools": skill.tools}),
+            "file": ({"messages": ({"role": "user", "content": "Hi", "file": pdf},)}, file),
+            "all together": ({"effort": "low", "output_schema": schema, "skill": "anthropic/pptx",
+                "messages": ({"role": "user", "content": "Hi", "file": pdf},)} + enabled + rest_of_all,
+                {"output_config": {"format": format, "effort": "low"}} + thinking + skill + file + rest_of_all),
+        };
+        foreach hash<auto> row in (rows.pairIterator()) {
+            hash<auto> input = message + row.value[0];
+            hash<auto> expected = message + row.value[1];
+            *string beta = row.value[0].skill ? "code-execution-2025-08-25,skills-2025-10-02" : NOTHING;
+
+            FakeAnthropicRestClientIo rest();
+            (new AnthropicMessageCreateDataProvider(rest)).doRequest(input);
+            assertEq(expected, rest.last_request, "message: " + row.key);
+            assertEq(beta, rest.last_headers."anthropic-beta", "message header: " + row.key);
+
+            rest = new FakeAnthropicRestClientIo();
+            (new AnthropicBatchCreateDataProvider(rest)).doRequest({
+                "requests": (
+                    {"custom_id": "a", "params": input},
+                    {"custom_id": "b", "params": message},
+                ),
+            });
+            assertEq({
+                "requests": (
+                    {"custom_id": "a", "params": expected},
+                    {"custom_id": "b", "params": message},
+                ),
+            }, rest.last_request, "batch: " + row.key);
+            assertEq(beta, rest.last_headers."anthropic-beta", "batch header: " + row.key);
+
+            rest = new FakeAnthropicRestClientIo();
+            rest.stream_events = (<SseMessageInfo>{
+                "event": "message_stop",
+                "data": make_json({"type": "message_stop"}),
+            },);
+            AnthropicMessageStreamDataProvider stream(rest);
+            StreamObserver obs();
+            stream.registerObserver(obs);
+            stream.observersReady();
+            stream.doRequest(input);
+            obs.wait(1);
+            stream.stopEvents();
+            assertEq(expected + {"stream": True}, rest.last_stream_request, "stream: " + row.key);
+        }
+
+        # the step to count tokens has the thinking options and files only
+        foreach string name in (("nothing chosen", "thinking with a budget", "thinking without a budget",
+            "a budget that does not apply", "a budget without a mode", "file")) {
+            FakeAnthropicRestClientIo rest();
+            rest.response_body = {"input_tokens": 42};
+            (new AnthropicCountTokensDataProvider(rest)).doRequest(message - "max_tokens" + rows{name}[0]);
+            assertEq(message - "max_tokens" + rows{name}[1], rest.last_request, "count tokens: " + name);
+        }
+    }
+
+    #! What a request of a batch cannot have
+    batchRequestsTest() {
+        checkModule();
+        FakeAnthropicRestClientIo rest();
+        AnthropicBatchCreateDataProvider create(rest);
+        hash<auto> params = {
+            "model": "m",
+            "max_tokens": 2000,
+            "messages": ({"role": "user", "content": "Hi"},),
+        };
+        code request = auto sub (hash<auto> options) {
+            return create.doRequest({"requests": ({"custom_id": "a-1", "params": params + options},)});
+        };
+        # the form does not offer a conversation key, and it is refused
+        assertFalse(AnthropicBatchMessageRequestDataType::Fields.hasKey("conversation_key"));
+        assertThrows("TYPE-VALUE-ERROR", "conversation_key", request, {"conversation_key": "k"});
+        # an output format needs its schema
+        assertThrows("TYPE-VALUE-ERROR", "required field \"schema\" is absent", request, {
+            "output_config": {"format": {"type": "json_schema"}},
+        });
+        # an error names the request
+        assertThrows("ANTHROPIC-FILE-ERROR", "a-1", request, {"messages": (
+            {"role": "user", "content": "Hi", "file": {"name": "a.bmp", "content": "YQ==", "mime_type": "image/bmp"}},
+        )});
+        assertNothing(rest.last_method, "nothing is sent");
+        # responses are not streamed
+        foreach bool stream in ((False, True)) {
+            request({"stream": stream});
+            assertEq(params, rest.last_request.requests[0].params);
+        }
+    }
+
     conversationContextSaveTest() {
         checkModule();
         FakeAnthropicRestClientIo rest();
@@ -685,17 +865,7 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
     streamContextSaveSystemTest() {
         checkModule();
         FakeAnthropicRestClientIo rest();
-        rest.stream_events = (
-            <SseMessageInfo>{
-                "event": "message_start",
-                "data": make_json({"type": "message_start", "message": {"id": "msg_s2", "type": "message",
-                    "role": "assistant", "content": ({"type": "text", "text": "Hello"},)}}),
-            },
-            <SseMessageInfo>{
-                "event": "message_stop",
-                "data": make_json({"type": "message_stop"}),
-            },
-        );
+        rest.stream_events = getStreamEvents(({"type": "text", "text": "Hello"},));
         AnthropicMessageStreamDataProvider stream(rest);
         TestAnthropicConversationStore store();
         stream.setConversationContextStore(store);
@@ -709,7 +879,7 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
             "messages": ({"role": "user", "content": "Hi"},),
             "conversation_key": "stream-conv",
         });
-        obs.wait(2);
+        obs.wait(rest.stream_events.size());
         # waits for the event thread, which saves the context after the last event
         stream.stopEvents();
 
@@ -722,6 +892,224 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
             ),
             "system": "Be brief",
         }, store.last_saved);
+    }
+
+    #! Returns the events of a stream with the given content blocks, as the service sends them
+    /** The message comes without content; a text comes in parts of two characters
+    */
+    private static list<hash<SseMessageInfo>> getStreamEvents(list<auto> content, string stop_reason = "end_turn") {
+        list<hash<auto>> events = (
+            {"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant", "content": ()}},
+            {"type": "ping"},
+        );
+        foreach hash<auto> block in (content) {
+            int index = $#;
+            hash<auto> start = block;
+            list<hash<auto>> deltas = ();
+            code add = sub (string type, string key, string value) {
+                for (int i = 0; i < value.length(); i += 2) {
+                    push deltas, {"type": type, key: value.substr(i, 2)};
+                }
+            };
+            switch (block.type) {
+                case "text":
+                    start.text = "";
+                    remove start.citations;
+                    add("text_delta", "text", block.text);
+                    foreach hash<auto> citation in (block.citations) {
+                        push deltas, {"type": "citations_delta", "citation": citation};
+                    }
+                    break;
+                case "thinking":
+                    start += {"thinking": "", "signature": ""};
+                    add("thinking_delta", "thinking", block.thinking);
+                    push deltas, {"type": "signature_delta", "signature": block.signature};
+                    break;
+                case "tool_use":
+                    start.input = {};
+                    add("input_json_delta", "partial_json", block.input ? make_json(block.input) : "");
+                    break;
+            }
+            push events, {"type": "content_block_start", "index": index, "content_block": start};
+            foreach hash<auto> delta in (deltas) {
+                push events, {"type": "content_block_delta", "index": index, "delta": delta};
+            }
+            push events, {"type": "content_block_stop", "index": index};
+        }
+        events += (
+            {"type": "message_delta", "delta": {"stop_reason": stop_reason}, "usage": {"output_tokens": 5}},
+            {"type": "message_stop"},
+        );
+        return map <SseMessageInfo>{"event": $1.type, "data": make_json($1)}, events;
+    }
+
+    #! A conversation of several requests has each message once, with the content of the answers
+    conversationTurnsTest() {
+        checkModule();
+        list<auto> answers = (
+            ({"type": "text", "text": "Hello"},),
+            (
+                {"type": "thinking", "thinking": "Which city?", "signature": "sig"},
+                {"type": "redacted_thinking", "data": "xyz"},
+                {"type": "text", "text": "I look it up", "citations": ({"cited_text": "a"}, {"cited_text": "b"})},
+                {"type": "tool_use", "id": "t1", "name": "get_weather", "input": {"city": "Prague", "days": (1, 2)}},
+                {"type": "tool_use", "id": "t2", "name": "get_time", "input": {}},
+            ),
+            ({"type": "text", "text": "Sunny"},),
+        );
+        # the second request has more than one message
+        list<auto> questions = (
+            ({"role": "user", "content": "Hi"},),
+            (
+                {"role": "user", "content": "I'm in Prague"},
+                {"role": "assistant", "content": "Noted"},
+                {"role": "user", "content": "What's the weather?"},
+            ),
+            ({"role": "user", "content": "And tomorrow?"},),
+        );
+        foreach bool streamed in ((False, True)) {
+            TestAnthropicConversationStore store();
+            list<auto> conversation = ();
+            foreach list<auto> messages in (questions) {
+                hash<auto> req = {
+                    "model": "m",
+                    "max_tokens": 1024,
+                    "messages": messages,
+                    "conversation_key": "c",
+                };
+                string label = sprintf("%s, request %d", streamed ? "stream" : "message", $# + 1);
+                FakeAnthropicRestClientIo rest();
+                hash<auto> sent;
+                if (streamed) {
+                    rest.stream_events = getStreamEvents(answers[$#]);
+                    AnthropicMessageStreamDataProvider stream(rest);
+                    stream.setConversationContextStore(store);
+                    StreamObserver obs();
+                    stream.registerObserver(obs);
+                    stream.observersReady();
+                    stream.doRequest(req);
+                    obs.wait(rest.stream_events.size());
+                    # waits for the event thread, which saves the context after the last event
+                    stream.stopEvents();
+                    assertEq((), (map $1.error.err + ": " + $1.error.desc, obs.events, $1.type == "error"), label);
+                    sent = rest.last_stream_request;
+                } else {
+                    rest.response_body = {"id": "m", "content": answers[$#]};
+                    AnthropicMessageCreateDataProvider create(rest);
+                    create.setConversationContextStore(store);
+                    create.doRequest(req);
+                    sent = rest.last_request;
+                }
+                conversation += messages;
+                assertEq(conversation, sent.messages, label + ": sent");
+                push conversation, {"role": "assistant", "content": answers[$#]};
+                assertEq({"messages": conversation}, store.last_saved, label + ": saved");
+            }
+        }
+
+        # an answer without content is not saved
+        foreach auto content in (((), NOTHING)) {
+            assertEq({"messages": questions[0], "system": "Be brief"},
+                AnthropicMessageCreateDataProvider::getConversationContext({
+                    "messages": questions[0],
+                    "system": "Be brief",
+                }, content, "max_tokens"));
+        }
+        # and not sent again if it was saved before
+        TestAnthropicConversationStore store();
+        store.saveContext("c", {"messages": (
+            questions[0][0],
+            {"role": "assistant", "content": ()},
+            questions[2][0],
+            {"role": "assistant", "content": answers[2]},
+        )});
+        hash<auto> ctx_info = {};
+        assertEq((questions[0][0], questions[2][0], {"role": "assistant", "content": answers[2]}, questions[1][0]),
+            AnthropicMessageCreateDataProvider::prepareRequest({
+                "messages": (questions[1][0],),
+                "conversation_key": "c",
+            }, store, \ctx_info).messages);
+    }
+
+    #! A tool call that stays open or is cut off is not saved: it has parts of a JSON text only
+    openToolCallTest() {
+        checkModule();
+        list<auto> answer = (
+            {"type": "text", "text": "I look it up"},
+            {"type": "tool_use", "id": "t1", "name": "get_weather", "input": {"city": "Prague"}},
+        );
+        list<hash<SseMessageInfo>> events = getStreamEvents(answer);
+        # without the stop event of the tool call
+        hash<SseMessageInfo> last_stop = (select events, $1.event == "content_block_stop").last();
+        checkSavedText((select events, $1."data" != last_stop."data"), "open");
+        # without the last part of its input
+        hash<SseMessageInfo> last_part = (select events, $1.event == "content_block_delta").last();
+        checkSavedText((select events, $1."data" != last_part."data"), "cut off");
+
+        # cut off before its input starts: the call is complete by its events, and without a maximum, it has no input
+        list<auto> content = (
+            {"type": "text", "text": "I look it up"},
+            {"type": "tool_use", "id": "t1", "name": "get_time", "input": {}},
+        );
+        foreach string stop_reason in (("max_tokens", "model_context_window_exceeded")) {
+            checkSavedText(getStreamEvents(content, stop_reason), stop_reason);
+            FakeAnthropicRestClientIo rest();
+            rest.response_body = {"id": "m", "content": content, "stop_reason": stop_reason};
+            AnthropicMessageCreateDataProvider create(rest);
+            TestAnthropicConversationStore store();
+            create.setConversationContextStore(store);
+            hash<auto> response = create.doRequest({
+                "model": "m",
+                "max_tokens": 1024,
+                "messages": ({"role": "user", "content": "Hi"},),
+                "conversation_key": "c",
+            });
+            assertEq(content, response.content, stop_reason);
+            assertEq((content[0],), store.last_saved.messages.last().content, stop_reason);
+        }
+        checkSavedContent(getStreamEvents(content, "tool_use"), content, "no input");
+        # a text that is cut off is saved
+        checkSavedText(getStreamEvents((content[0],), "max_tokens"), "text");
+
+        # the parts of two blocks can come in turns
+        list<hash<SseMessageInfo>> first = select events, $1."data" =~ /"index": *0/;
+        list<hash<SseMessageInfo>> second = select events, $1."data" =~ /"index": *1/;
+        list<hash<SseMessageInfo>> turns = events[0..1];
+        for (int i = 0; i < max(first.size(), second.size()); ++i) {
+            turns += first[i..i] + second[i..i];
+        }
+        turns += events[events.size() - 2..];
+        assertEq(events.size(), turns.size());
+        assertNeq(events, turns);
+        checkSavedContent(turns, answer, "in turns");
+    }
+
+    #! Checks that all events of a stream are delivered and that only the text of the answer is saved
+    private checkSavedText(list<hash<SseMessageInfo>> events, string label) {
+        checkSavedContent(events, ({"type": "text", "text": "I look it up"},), label);
+    }
+
+    #! Checks that all events of a stream are delivered and that the given content of the answer is saved
+    private checkSavedContent(list<hash<SseMessageInfo>> events, list<auto> content, string label) {
+        FakeAnthropicRestClientIo rest();
+        rest.stream_events = events;
+        AnthropicMessageStreamDataProvider stream(rest);
+        TestAnthropicConversationStore store();
+        stream.setConversationContextStore(store);
+        StreamObserver obs();
+        stream.registerObserver(obs);
+        stream.observersReady();
+        stream.doRequest({
+            "model": "m",
+            "max_tokens": 1024,
+            "messages": ({"role": "user", "content": "Hi"},),
+            "conversation_key": "c",
+        });
+        obs.wait(rest.stream_events.size());
+        # waits for the event thread, which saves the context after the last event
+        stream.stopEvents();
+        assertEq((map $1.event, events), (map $1.type, obs.events), label);
+        assertEq(content, store.last_saved.messages.last().content, label);
     }
 
     conversationCallbackStoreTest() {

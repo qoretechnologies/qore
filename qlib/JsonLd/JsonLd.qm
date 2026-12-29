@@ -33,7 +33,7 @@
 %modern
 
 module JsonLd {
-    version = "1.4";
+    version = "1.5";
     desc = "JSON-LD 1.1 processing module implementing W3C JSON-LD 1.1 algorithms";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -86,6 +86,13 @@ module JsonLd {
     @endcode
 
     @section jsonldrelnotes JsonLd Release Notes
+
+    @subsection jsonldv1_5 JsonLd v1.5
+    - terms with \c \@nest are expanded once, in the value of the term; the members of a nested value are expanded like
+      those of the object that has it, also for terms with a container and for terms of type \c \@json
+    - items of reverse terms with an index are compacted once, and stand under their own term only
+    - without \c compactArrays, a single item of a term with a map container and the arrays in the items of a list stay
+      arrays; with a \c \@type and \c \@set container, further items of a type are added to its array
 
     @subsection jsonldv1_4 JsonLd v1.4
     - documents loaded from a server are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
