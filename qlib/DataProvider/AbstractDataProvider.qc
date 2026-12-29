@@ -7560,7 +7560,9 @@ if (provider.supportsRequestObservation()) {
           result is unknown
         - \c +, \c -, \c * and \c / with a missing operand have no value in a condition, also for text and dates
         - a function or an accessor without a value that it needs has no value in a condition, instead of an error;
-          this applies to the functions of this module, not to those of registerExpressionImplementation()
+          this applies to the functions of this module, not to those of registerExpressionImplementation().  An
+          operator on the elements of a list, such as \c any, still raises its error if "no value" is written in the
+          condition for the list
         - each argument is evaluated at most once, and an error that it raises is not changed
 
         An unknown argument does not end the evaluation of \c && and \c ||, as an argument after it can decide the

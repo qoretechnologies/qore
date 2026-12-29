@@ -117,6 +117,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("comparisons with constants of each type", \constantTypeFilters());
         addTestCase("conditions of each kind on columns of each type", \kindFilters());
         addTestCase("an error in one part of a condition", \errorOrderFilters());
+        addTestCase("an unknown part below \"not\"", \unknownBelowNotFilters());
         addTestCase("a cancelled thread", \cancelledFilters());
 
         set_return_value(main());
@@ -864,8 +865,9 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             # an argument that is evaluated for each item of the list is not a missing value of the block
             "an item's condition without a value": (e(DP_OP_ANY, (NOTHING, f("l"))), (1, 2, 4)),
             "an item's condition NULL": (e(DP_OP_ANY, (NULL, f("l"))), ()),
-            # the list itself is one: the condition is unknown
-            "a list without a value": (e(DP_OP_ANY, (f("l"), NOTHING)), ()),
+            # "no value" that is written for the list itself is an error, as for a single record
+            "a list without a value": (e(DP_OP_ANY, (f("l"), NOTHING)),
+                "DATA-PROVIDER-EXPRESSION-ERROR: any source must be a list or hash, got nothing"),
             "like, a number as the pattern": (e("like", (f("s"), 5)),
                 "RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead"),
             "a row removed by the first condition": (p("@n != 0 && 10 / @n > 2"),
@@ -880,49 +882,97 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         }
     }
 
-    #! If a part of a condition can have no value, each record decides, as a single record does
-    /** With no missing value, the error of a part is raised whatever the other parts give for the record.  This
-        difference is on purpose: a record without a value has a result of its own, which only its evaluation gives.
+    #! In a block with a missing value, the parts of a condition are evaluated for each record from left to right
+    /** A part that can no longer change whether the record is found raises no error.  With no missing value, the error
+        of a part is raised whatever the other parts give for a record.  Both are on purpose.
     */
     errorOrderFilters() {
-        # A is true for the third record, for which B raises an error; C has a missing value or none
-        hash<string, hash<DataProviderExpression>> parts = {
-            "A": p("@n == 0"),
-            "B": p("10 / @n > 6"),
-            "C": p("@m == 7"),
+        # B raises an error for the third record, for which A decides
+        hash<string, hash<string, hash<DataProviderExpression>>> parts = {
+            "||": {"A": p("@n == 0"), "B": p("10 / @n > 6"), "C": p("@m == 7")},
+            "&&": {"A": p("@n != 0"), "B": p("10 / @n > 1"), "C": p("@m == 7")},
         };
-        # what is found with a missing value: the parts of a record are evaluated in their order
-        hash<string, auto> orders = {
-            "ABC": (1, 2, 3),
-            "ACB": (1, 2, 3),
-            "CAB": (1, 2, 3),
-            "BAC": NOTHING,
-            "BCA": NOTHING,
-            "CBA": NOTHING,
+        # the records found by a single evaluation of each, or nothing for the error
+        hash<string, hash<string, auto>> orders = {
+            "||": {"ABC": (1, 2, 3, 4), "ACB": (1, 2, 3, 4), "CAB": (1, 2, 3, 4), "BAC": NOTHING, "BCA": NOTHING,
+                "CBA": NOTHING},
+            "&&": {"ABC": (1, 4), "ACB": (1, 4), "CAB": (1, 4), "BAC": NOTHING, "BCA": NOTHING, "CBA": (1, 4)},
         };
-        foreach hash<auto> i in (orders.pairIterator()) {
-            hash<DataProviderExpression> expr = e("||", map parts{i.key[$1]}, xrange(0, 3));
-            assertEq(3, expr.args.size(), i.key + ": parts");
-            hash<auto> columns = getTypeColumns() + {"m": new buffer<*int64>((7, NOTHING, 1, 1))};
-            auto expected = i.value ?? "DIVISION-BY-ZERO: division by zero found in integer expression";
-            foreach hash<auto> found in (filterBoth(columns, expr).pairIterator()) {
-                assertEq(expected, found.value, i.key + ", a missing value: " + found.key);
-            }
-            assertEq(expected, idsOrError(auto sub () {
-                list<int> ids = ();
-                foreach hash<auto> rec in (new DataFrame(columns).toRecords()) {
-                    if (AbstractDataProviderRecordIterator::matchGeneric(rec, expr)) {
-                        push ids, rec.id;
+        # C has no missing value, or one in the record given
+        hash<string, auto> values = {
+            "none": new buffer<int64>((7, 1, 1, 7)),
+            "second": new buffer<*int64>((7, NOTHING, 1, 7)),
+            "third": new buffer<*int64>((7, 1, NOTHING, 7)),
+        };
+        foreach hash<auto> op in (orders.pairIterator()) {
+            foreach hash<auto> i in (op.value.pairIterator()) {
+                hash<DataProviderExpression> expr = e(op.key, map parts{op.key}{i.key[$1]}, xrange(0, 3));
+                assertEq(3, expr.args.size(), i.key + ": parts");
+                foreach hash<auto> v in (values.pairIterator()) {
+                    string label = sprintf("%s %s, missing value: %s: ", op.key, i.key, v.key);
+                    hash<auto> columns = getTypeColumns() + {"m": v.value};
+                    # for the third record, C is unknown and B is evaluated next
+                    bool goes_on = op.key == "&&" && i.key == "CBA" && v.key == "third";
+                    assertEq(goes_on ? "DIVISION-BY-ZERO" : (i.value ?? "DIVISION-BY-ZERO"),
+                        codeOrIds(recordIds(columns, expr)), label + "records");
+                    # a block does not look further at a record that cannot fit any more
+                    auto expected = v.key == "none" ? "DIVISION-BY-ZERO" : (i.value ?? "DIVISION-BY-ZERO");
+                    foreach hash<auto> found in (filterBoth(columns, expr).pairIterator()) {
+                        assertEq(expected, codeOrIds(found.value), label + found.key);
                     }
                 }
-                return ids;
-            }), i.key + ", a missing value: records");
-            columns.m = new buffer<int64>((7, 1, 1, 1));
-            foreach hash<auto> found in (filterBoth(columns, expr).pairIterator()) {
-                assertEq("DIVISION-BY-ZERO: division by zero found in buffer integer expression", found.value,
-                    i.key + ", no missing value: " + found.key);
             }
         }
+    }
+
+    #! Returns the IDs, or only the code of an error
+    private auto codeOrIds(auto result) {
+        return result.typeCode() == NT_STRING ? result.split(":")[0] : result;
+    }
+
+    #! A false part of an "and" decides also after an unknown one, which matters below "not"
+    /** The record without a value for "m" does not fit \c && if another part is false, so it fits the opposite; it
+        may not be left out after the first part.
+    */
+    unknownBelowNotFilters() {
+        hash<auto> columns = getTypeColumns() + {"m": new buffer<*int64>((7, 1, NOTHING, 7))};
+        foreach hash<auto> i in ({
+            # comparisons only
+            "!(@m == 7 && @n != 0)": (2, 3),
+            "!(@n != 0 && @m == 7)": (2, 3),
+            "!(@m == 7 || @n == 0)": (2,),
+            "!(@m == 7 && @id > 0)": (2,),
+            "@id > 0 && !(@m == 7 && @n != 0)": (2, 3),
+            "!(!(@m == 7 && @n != 0))": (1, 4),
+            "(@m == 7 && @n != 0) || @id == 3": (1, 3, 4),
+            # a calculation without a value is evaluated for each record
+            "!(@m + 0 == 7 && @n != 0)": (2, 3),
+            "!(@n != 0 && @m + 0 == 7)": (2, 3),
+            "!(@m + 0 == 7 || @n == 0)": (2,),
+            "!(@m + 0 == 7 && @id > 0)": (2,),
+            "@id > 0 && !(@m + 0 == 7 && @n != 0)": (2, 3),
+            "!(!(@m + 0 == 7 && @n != 0))": (1, 4),
+            "(@m + 0 == 7 && @n != 0) || @id == 3": (1, 3, 4),
+        }.pairIterator()) {
+            hash<DataProviderExpression> expr = p(i.key);
+            assertEq(i.value, recordIds(columns, expr), i.key + ": records");
+            foreach hash<auto> found in (filterBoth(columns, expr).pairIterator()) {
+                assertEq(i.value, found.value, i.key + ": " + found.key);
+            }
+        }
+    }
+
+    #! Evaluates a condition for each record and returns the IDs found, or the first line of the error
+    private auto recordIds(hash<auto> columns, hash<DataProviderExpression> expr) {
+        return idsOrError(auto sub () {
+            list<int> ids = ();
+            foreach hash<auto> rec in (new DataFrame(columns).toRecords()) {
+                if (AbstractDataProviderRecordIterator::matchGeneric(rec, expr)) {
+                    push ids, rec.id;
+                }
+            }
+            return ids;
+        });
     }
 
     #! A cancelled thread gets its error, and no records, also if a part of the condition can have no value
@@ -935,6 +985,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             "ColumnarResult": auto sub () { return ColumnarExpressionFilter::filterBufferColumns(records, expr); },
         };
         foreach hash<auto> i in (filters.pairIterator()) {
+            Counter started(1);
             Counter cancelled(1);
             Queue results();
             code filter = i.value;
@@ -942,13 +993,17 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
                 string result = "no error";
                 try {
                     # the thread is cancelled before the filter starts
-                    defer_thread_cancel(sub () { cancelled.waitForZero(); });
+                    defer_thread_cancel(sub () {
+                        started.dec();
+                        cancelled.waitForZero();
+                    });
                     filter();
                 } catch (hash<ExceptionInfo> ex) {
                     result = ex.err;
                 }
                 defer_thread_cancel(sub () { results.push(result); });
             }();
+            started.waitForZero();
             cancel_thread(tid);
             cancelled.dec();
             assertEq("THREAD-CANCELLED", results.get(60s), i.key);

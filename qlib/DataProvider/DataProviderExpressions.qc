@@ -971,6 +971,10 @@ hash<auto> sub dp_add_value_args(hash<auto> impls) {
         }
         auto value = dp_eval_arg(rec, exp, i, tc);
         if (dp_is_missing(value)) {
+            # "no value" that is written for the source is a mistake in the condition: the operator raises its error
+            if (expinfo.has_source && dp_is_written_missing(exp.args[i])) {
+                continue;
+            }
             return;
         }
         args[i] = dp_add_literal(value, i, \fields);

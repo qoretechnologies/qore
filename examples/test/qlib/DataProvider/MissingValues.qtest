@@ -1067,6 +1067,14 @@ public class MissingValuesTest inherits QUnit::Test {
             checkAbsent("T", sprintf("format(\"a%%s\", @%s) like \"a%%\"", f));
             assertEq("U", tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_SEARCH_OP_NE,
                 (op(DP_FUNC_FORMAT, (<DataProviderFieldReference>{"field": f}, 1)), "a")))), "no format");
+            # "no value" that is written for the list is an error, but not the value of a field
+            foreach string call in ("any @id == 1, %s", "all @id == 1, %s", "(count %s) == 0", "(first %s) == 1",
+                "(select %s, @id == 1) == ()", "(map @id, %s) == ()", "(take 1, %s) == ()", "(drop 1, %s) == ()") {
+                hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(sprintf(call, "null"));
+                assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "source must be a list or hash",
+                    \AbstractDataProvider::evalGenericCondition(), (Rec, exp), call);
+                checkAbsent("U", sprintf(call, "@" + f));
+            }
             # a list of values, as with "in"
             foreach string call in ("listContains(@%s, 5)", "listContainsAny(@%s, 5, 6)") {
                 checkAbsent("U", sprintf(call, f));
