@@ -179,6 +179,10 @@ auto sub read_into(Program p, auto data) {
     return p.deserialize(data);
 }
 
+auto sub read_by_name(Program p, auto data) {
+    return p.callStaticMethod(\"Qore::Serializable\", \"deserialize\", data);
+}
+
 code sub get_reader() {
     return \\Serializable::deserialize();
 }
@@ -368,6 +372,8 @@ sub module_create(string cls) {
         assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(), ("read_into", target, data));
         assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(),
             ("read_into", target, Serializable::serializeToData(client)));
+        # a static method called by name: the calling code's Program counts
+        assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(), ("read_by_name", target, data));
         # an allowed class
         data = Serializable::serialize(new TimeZone("Europe/Prague"));
         assertEq("TimeZone", p.callFunction("read_trusted", data).className());
@@ -379,11 +385,21 @@ sub module_create(string cls) {
         Program p = makeProgram(PO_NO_NETWORK);
         Program open = makeProgram();
         binary data = Serializable::serialize(new HTTPClient());
+        binary allowed_data = Serializable::serialize(new TimeZone("Europe/Prague"));
         foreach string func in (("get_reader", "get_trusted_reader")) {
             code reader = p.callFunction(func);
             assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", reader, (data,), func);
-            assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", auto sub () { return reader(data); }, NOTHING, func);
-            assertEq("TimeZone", reader(Serializable::serialize(new TimeZone("Europe/Prague"))).className(), func);
+            if (func == "get_reader") {
+                assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", auto sub () { return reader(data); }, NOTHING,
+                    func);
+                assertEq("TimeZone", reader(allowed_data).className(), func);
+            } else {
+                # the API for trusted code refuses the call of the host's code before it reads the data
+                assertThrows("SANDBOX-ACCESS-ERROR", "deserializeTrusted", auto sub () { return reader(data); },
+                    NOTHING, func);
+                assertThrows("SANDBOX-ACCESS-ERROR", "deserializeTrusted",
+                    auto sub () { return reader(allowed_data); }, NOTHING, func + ": allowed class");
+            }
             # a reference of code without restrictions
             reader = open.callFunction(func);
             assertEq("HTTPClient", reader(data).className(), func);
@@ -433,9 +449,11 @@ sub module_create(string cls) {
         }
         # one public constructor is allowed
         assertEq(5, p.callFunction("read", Serializable::serialize(new HostNetOrNot(5))).i);
-        # calling code that is not known: a static method called through the Program
-        assertThrows("CREATE-OBJECT-ERROR", "constructors of the 'HostNetOnly'", \p.callStaticMethod(),
-            ("Qore::Serializable", "deserialize", Serializable::serialize(new HostNetOnly(5))));
+        # calling code that is not known: a call reference of the restricted Program that the host's code calls
+        code reader = p.callFunction("get_reader");
+        binary net_data = Serializable::serialize(new HostNetOnly(5));
+        assertThrows("CREATE-OBJECT-ERROR", "constructors of the 'HostNetOnly'",
+            auto sub () { return reader(net_data); });
     }
 
     privateConstructorTest() {
