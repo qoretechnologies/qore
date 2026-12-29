@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.71
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -126,6 +126,13 @@ module RestSchemaValidator {
       @ref RestSchemaValidator::NotSchemaValue "NotSchemaValue" and
       @ref RestSchemaValidator::NotSchemaAlternatives "NotSchemaAlternatives", with which the OpenApi3 and AsyncApi
       modules evaluate a \c not by the text of its schema
+    - the types that sandboxed code builds from published schemas are kept for its %Program, up to 20,000 types and
+      fields and about one tenth of its memory limit: they were built again for each data provider until trusted code
+      had asked for them; they are frozen as the types that trusted code asks for are
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the types
+      of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every caller
+    - added
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runCallerBuild() "AbstractRestSchemaValidator::runCallerBuild()"
 
     @subsection restschemavalidator_2_21 RestSchemaValidator v2.21
     - the request body defaults of a REST client are checked without a call of a method of them
@@ -581,6 +588,183 @@ public namespace RestSchemaValidator {
     */
     thread_local *int _rsv_batch_stage_id;
     thread_local *hash<string, hash<auto>> _rsv_batch_stage;
+
+    #! The types and fields that the caller of a type build in progress on this thread built earlier, by schema
+    /** Set only while a build of a published schema for a caller that cannot publish runs; see
+        AbstractRestSchemaValidator::keepCallerTypes()
+    */
+    thread_local *hash<string, CallerTypes> _rsv_caller_types;
+
+    #! @ref True while a nested type build that needsTypeBuild() asked for starts; see runTypeBuild()
+    thread_local *bool _rsv_nested_build_started;
+
+    #! The types and fields that a published schema keeps for one caller that cannot publish
+    /** The schema keeps the object in the per-%Program cache of the caller, whose code never gets it.  Its members are
+        read and changed only with the schema's type build lock held.
+    */
+    class CallerTypes {
+        private:internal {
+            #! The number of publications of the schema when the types were built
+            int publications = 0;
+            #! The number of the types and fields
+            int count = 0;
+            #! The types and fields by kind and key
+            hash<string, hash<auto>> types = {};
+        }
+
+        #! Prepares the object for a build
+        /** Types that were kept before trusted code published types of the schema are not used any more: a type built
+            from both would have two objects for the same schema object.
+
+            @param n the number of publications of the schema
+
+            @return the types that are not used any more; the caller releases them once it has released the type build
+            lock, as the release can run a destructor of the caller's code
+        */
+        *hash<string, hash<auto>> start(int n) {
+            if (publications == n) {
+                return;
+            }
+            *hash<string, hash<auto>> rv = types;
+            types = {};
+            count = 0;
+            publications = n;
+            return rv;
+        }
+
+        #! Returns a type or field, or @ref nothing
+        auto get(string kind, string key) {
+            return types{kind}{key};
+        }
+
+        #! Returns the number of the types and fields; can be called without the lock
+        int size() {
+            return count;
+        }
+
+        #! Adds the types and fields that a build wrote; adds nothing if there would be more than \a max
+        /** The hash is changed in place, and the references are opaque: with others, each assignment would search all
+            the types that are there for cycles, and no type refers to this object.  So the cost does not grow with
+            the number of the types.
+
+            @param writes the records of the writes of the build
+            @param max the largest number of types and fields
+        */
+        add(list<auto> writes, int max) {
+            list<hash<auto>> added = map $1, writes, $1.typeCode() == NT_HASH && exists $1.stage_kind
+                && exists $1.stage_key && exists $1.val && !exists types{$1.stage_kind}{$1.stage_key};
+            if (count + added.size() > max) {
+                return;
+            }
+            # all or none: a later build would else use a type without the types that it refers to
+            defer_thread_cancel(sub () {
+                foreach hash<auto> w in (added) {
+                    if (!exists types{w.stage_kind}{w.stage_key}) {
+                        types{w.stage_kind}{w.stage_key} @= w.val;
+                        ++count;
+                    }
+                }
+            });
+        }
+    }
+
+    #! One schema that keeps types for a caller that cannot publish
+    /** It keeps neither the types nor the schema alive.
+    */
+    class CallerSchema {
+        private:internal {
+            #! The types of the schema that are kept for the caller
+            *CallerTypes types;
+            #! The schema
+            *AbstractRestSchemaValidator schema;
+        }
+
+        constructor(CallerTypes types, AbstractRestSchemaValidator schema) {
+            self.types := types;
+            self.schema := schema;
+        }
+
+        #! Returns the types, or @ref nothing if they were released
+        *CallerTypes getTypes() {
+            return types;
+        }
+
+        #! Returns the schema, or @ref nothing if it ended
+        *AbstractRestSchemaValidator getSchema() {
+            return schema;
+        }
+    }
+
+    #! The schemas that keep types for one caller that cannot publish, for the limit of all of them together
+    /** Kept in the per-%Program cache of the caller, whose code never gets it.
+    */
+    class CallerSchemas {
+        private:internal {
+            Mutex lck();
+            #! The schemas in the order in which the caller first used them, by the hash of the object with the types
+            hash<string, CallerSchema> schemas = {};
+            #! Counts the changes after which the limit must be enforced
+            int changes = 1;
+            #! The value of changes for which the limit was last enforced to the end
+            int enforced = 1;
+        }
+
+        #! Says that types were added
+        setChanged() {
+            AutoLock al(lck);
+            ++changes;
+        }
+
+        #! Returns the number of the last change
+        int getChange() {
+            AutoLock al(lck);
+            return changes;
+        }
+
+        #! Says that the limit was enforced to the end for all changes up to the given one
+        setEnforced(int change) {
+            AutoLock al(lck);
+            enforced = change;
+        }
+
+        #! Returns @ref True if there was a change since the limit was last enforced to the end
+        bool isLimitPending() {
+            AutoLock al(lck);
+            return changes != enforced;
+        }
+
+        #! Adds a schema, if it is not there
+        add(CallerTypes types, AbstractRestSchemaValidator schema) {
+            string key = get_object_unique_hash(types);
+            AutoLock al(lck);
+            if (!schemas{key}) {
+                # types that were kept before and come back count again
+                if (types.size()) {
+                    ++changes;
+                }
+                schemas{key} = new CallerSchema(types, schema);
+            }
+        }
+
+        #! Returns the schemas by their keys
+        hash<string, CallerSchema> get() {
+            AutoLock al(lck);
+            return schemas;
+        }
+
+        #! Removes a schema
+        del(string key) {
+            AutoLock al(lck);
+            remove schemas{key};
+        }
+    }
+
+    #! Owns the types that a published schema keeps in the per-%Program caches for callers that cannot publish
+    /** An owner of its own, as the number of values is limited for each owner: the other types that the schema keeps
+        there under its own name do not take the place of these.  It holds nothing.
+    */
+    class CallerTypesOwner inherits AbstractObjectBase {
+    }
 
     #! Runs a closure that updates a cache of an object of the module, in an update scope if the object is shared
     /** A schema object or a schema that trusted code created is shared by every Program of the process (see
@@ -4077,7 +4261,7 @@ public namespace RestSchemaValidator {
             # and the freeze below is required (qore#6843)
             HashDataType rv = tenant
                 ? AbstractRestSchemaValidator::runCallerTenantBuild(make)
-                : AbstractRestSchemaValidator::runNonTenantBuild(make);
+                : AbstractRestSchemaValidator::runNonTenantBuild(make, getTypeBuildSchema());
             if (key) {
                 # a value of a per-Program cache can be given to other code of the Program, also to trusted code
                 # that sandboxed code calls, so it cannot be changed (qore#6843); only a variant kept under keys of
@@ -4265,18 +4449,20 @@ public namespace RestSchemaValidator {
 
         #! Returns the code that commits a deferred cache write after batch publication; it binds no caller variable
         private:internal code getCacheApply() {
-            return sub (hash<auto> record) { applyCacheEntry(record); };
+            return bool sub (hash<auto> record) { return applyCacheEntry(record); };
         }
 
         #! Commits a previously undone cache entry after the enclosing publication batch succeeded (qore#6947, qore#8245)
-        private:internal applyCacheEntry(hash<auto> record) {
+        /** @return @ref False if nothing was added, as the cache has an entry already
+        */
+        private:internal bool applyCacheEntry(hash<auto> record) {
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
             if (!schema || !schema.isCommittingTypeBuild(record.build)
                     || !exists record.val || !SandboxManager::isRegisteredObject(record.val)) {
-                return;
+                return False;
             }
             bool opaque = holdCacheEntryOpaquely(schema);
-            update_shared_cache(self, sub () {
+            return update_shared_cache(self, bool sub () {
                 switch (record.kind) {
                     case "type":
                         if (record.key == "Y") {
@@ -4286,6 +4472,7 @@ public namespace RestSchemaValidator {
                                 } else {
                                     dataType = record.val;
                                 }
+                                return True;
                             }
                         } else if (!orNothingDataType) {
                             if (opaque) {
@@ -4293,6 +4480,7 @@ public namespace RestSchemaValidator {
                             } else {
                                 orNothingDataType = record.val;
                             }
+                            return True;
                         }
                         break;
                     case "use":
@@ -4302,6 +4490,7 @@ public namespace RestSchemaValidator {
                             } else {
                                 usemap{record.key}{record.rstr} = record.val;
                             }
+                            return True;
                         }
                         break;
                     case "field":
@@ -4311,9 +4500,11 @@ public namespace RestSchemaValidator {
                             } else {
                                 fieldmap{record.key}{record.rstr} = record.val;
                             }
+                            return True;
                         }
                         break;
                 }
+                return False;
             });
         }
 
@@ -4801,7 +4992,7 @@ public namespace RestSchemaValidator {
                 # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
                 # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
                 # (qore#6843)
-                rv = AbstractRestSchemaValidator::runNonTenantBuild(build);
+                rv = AbstractRestSchemaValidator::runNonTenantBuild(build, getTypeBuildSchema());
                 # a value of a per-Program cache cannot be changed (see getRestDefaultsType())
                 rv.freeze();
             }
@@ -5707,8 +5898,45 @@ public namespace RestSchemaValidator {
             #! True while runLockedTypeBuild() is actively running a type build on the calling thread
             transient bool in_type_build = False;
 
+            #! True if the active type build is for a caller that cannot publish its types; see runLockedTypeBuild()
+            transient bool type_build_private = False;
+
             #! True if the active type build hit a value staged earlier in the same catalog publication batch
             transient bool type_build_stage_hit = False;
+
+            #! How many times types were added to the caches of the published schema; see keepCallerTypes()
+            transient int type_publications = 0;
+
+            #! The owner of the types kept for callers that cannot publish; see keepCallerTypes()
+            transient CallerTypesOwner caller_types_owner();
+        }
+
+        public {
+            #! The largest number of types and fields that are kept for one caller that cannot publish
+            /** For all schemas together: those of the schema that the caller used first are released first.  A caller
+                with a memory limit gets fewer (see getCallerTypesLimit()).
+
+                @since RestSchemaValidator 2.22
+            */
+            const CallerTypesMax = 20000;
+        }
+
+        private:internal {
+            #! The largest number of callers for which one %Program's cache keeps types of one schema
+            /** Relevant only for the cache of a host %Program, which code of several callers uses (see
+                getCallerTypesKey()): with more callers, the types that were kept first are built again.  The types of
+                a caller that ended stay there until so many other callers have used the schema or the schema ends.
+            */
+            const CallerTypesCallers = 8;
+
+            #! The part of a sandbox's memory limit that the kept types can take: one tenth
+            const CallerTypesMemoryPart = 10;
+
+            #! An estimate of the memory that one kept type or field takes; measured: up to 4.8 KiB
+            const CallerTypeBytes = 5 * 1024;
+
+            #! Owns the lists of the schemas that keep types for a caller; see limitCallerTypes()
+            static CallerTypesOwner caller_schemas_owner();
         }
 
         #! Creates the object without a logger
@@ -5745,7 +5973,10 @@ public namespace RestSchemaValidator {
             type_build_committing = False;
             type_build_commit_id = 0;
             in_type_build = False;
+            type_build_private = False;
             type_build_stage_hit = False;
+            type_publications = 0;
+            caller_types_owner = new CallerTypesOwner();
             AbstractObjectBase::markShared(self);
         }
 
@@ -5763,7 +5994,10 @@ public namespace RestSchemaValidator {
             type_build_committing = False;
             type_build_commit_id = 0;
             in_type_build = False;
+            type_build_private = False;
             type_build_stage_hit = False;
+            type_publications = 0;
+            caller_types_owner = new CallerTypesOwner();
             self += members;
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
@@ -5814,6 +6048,10 @@ public namespace RestSchemaValidator {
             what the code of the schema modules creates for the tenant's code that called the build: what the tenant's
             own build creates, and what the schema modules create for it, is classified as before.
 
+            A build of a published schema for a caller that cannot publish, such as sandboxed code, undoes its cache
+            writes, too; the types and fields that it wrote are frozen and kept for the next builds of the same caller
+            (at most @ref CallerTypesMax for all schemas together), until trusted code publishes types of the schema.
+
             @param build the code that builds types
 
             @return the value returned by @p build
@@ -5856,7 +6094,22 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 # a nested build of a schema that does not build types for the calling tenant runs outside of the
                 # tenant build scope of a build that encloses it, such as the build of a schema of the tenant's that
                 # a callback of this schema's build ran (qore#8966)
-                return tenant ? nested() : AbstractDataProviderType::runNonTenantTypeBuild(nested);
+                # (no call where no such scope is open: a frame of the DataProvider module between the frames of the
+                # schema modules would end the build of runImmutableTypeBuild() for the code above it)
+                if (tenant) {
+                    return nested();
+                }
+                if (type_build_private && AbstractDataProviderType::needsImmutableTypeBuild()) {
+                    # the code of another module, which the build of a published schema runs, called the schema's code
+                    # (see needsTypeBuild())
+                    *bool started = _rsv_nested_build_started;
+                    _rsv_nested_build_started = True;
+                    on_exit _rsv_nested_build_started = started;
+                    return AbstractDataProviderType::runImmutableTypeBuild(nested);
+                }
+                return AbstractDataProviderType::inTenantTypeBuild()
+                    ? AbstractDataProviderType::runNonTenantTypeBuild(nested)
+                    : nested();
             }
             if (tenant) {
                 return AbstractDataProviderType::runTenantTypeBuild(auto sub () {
@@ -5884,8 +6137,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()": a schema
             that its own code constructs).  The caches of the schema, which every caller of the schema reads, never
             keep the tenant's types: the tenant's build undoes its cache writes when it ends, and the types are kept in
-            the per-%Program cache under a key of the tenant (see runTypeBuild() and getTenantCacheKey()).  The types that such code builds from
-            any other schema, such as one that a
+            the per-%Program cache under a key of the tenant (see runTypeBuild() and getTenantCacheKey()).  The types
+            that such code builds in a type build of any other schema that is published process-wide belong to nobody:
+            the build completes them, and neither the tenant nor any other code changes them afterwards (see
+            @ref DataProvider::AbstractDataProviderType::runImmutableTypeBuild() "AbstractDataProviderType::runImmutableTypeBuild()").
+            Those of a schema that is not published, such as one that a
             loader (@ref RestSchemaValidator::RestSchemaLoader "RestSchemaLoader", \c OpenApi3Loader or
             \c SwaggerLoader) created for it or that trusted code shares, are classified as before, and a build of
             such a type that needs to complete a shared type fails closed with \c SANDBOX-REGISTRATION-ERROR; a build of
@@ -5893,8 +6149,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             schema that the tenant put into its own schema) runs outside of the tenant's build scope
             (@ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()"),
             and its caches never hold the tenant's types
-            (qore#8966; a later version builds them in a copy of the schema that is private to the calling %Program,
-            <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+            (qore#8966).
 
             @return @ref True if the types that the calling code builds from this schema belong to its tenant
 
@@ -5943,16 +6198,21 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             are then frozen (qore#8966)
 
             @param build the code that builds the types or fields
+            @param schema the schema, if known (since RestSchemaValidator 2.22): code with a tenant can complete the
+            types that it builds from a schema that is published process-wide (see runCallerBuild())
 
             @return the value that \a build returns
 
             @since RestSchemaValidator 2.6
         */
-        static auto runNonTenantBuild(code build) {
+        static auto runNonTenantBuild(code build, *AbstractRestSchemaValidator schema) {
             # no suspension where no scope is open (the cost of the common path)
-            return AbstractDataProviderType::inTenantTypeBuild()
-                ? AbstractDataProviderType::runNonTenantTypeBuild(build)
-                : build();
+            if (!AbstractDataProviderType::inTenantTypeBuild()) {
+                return schema ? schema.runCallerBuild(build) : build();
+            }
+            return AbstractDataProviderType::runNonTenantTypeBuild(schema
+                ? auto sub () { return schema.runCallerBuild(build); }
+                : build);
         }
 
         #! Runs code that builds types or fields that the schema keeps for the tenant of the calling code under keys of the tenant
@@ -5975,11 +6235,35 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 : AbstractDataProviderType::runTenantTypeBuild(build);
         }
 
+        #! Runs code that builds a type for the calling code from types of this schema, outside of its type builds
+        /** For the code of a tenant that uses a schema that every %Program shares (published process-wide), so that the
+            code of the schema and of its data providers can complete the type; neither the tenant nor any other code
+            changes it afterwards (see
+            @ref DataProvider::AbstractDataProviderType::runImmutableTypeBuild() "AbstractDataProviderType::runImmutableTypeBuild()").
+            For any other schema or caller, the build runs directly.  It needs no type build of the schema (see
+            runTypeBuild())
+
+            @param build the code that builds the type
+
+            @return the value that \a build returns
+
+            @since RestSchemaValidator 2.22
+        */
+        auto runCallerBuild(code build) {
+            return SandboxManager::isSandboxed() && SandboxManager::isRegisteredObject(self)
+                && SandboxManager::isSharedObject(self)
+                ? AbstractDataProviderType::runImmutableTypeBuild(build)
+                : build();
+        }
+
         #! Returns @ref True if a build of this schema's types must start a type build with runTypeBuild() first
         /** It must if no type build of this schema is in progress in the calling thread (see isTypeBuildActive()),
             and also if one is, but a tenant build scope of a build of another schema is open (see
             @ref DataProvider::AbstractDataProviderType::inTenantTypeBuild() "AbstractDataProviderType::inTenantTypeBuild()")
-            and this schema does not build the types of the calling tenant (see buildsTenantTypes()): the code of the
+            and this schema does not build the types of the calling tenant (see buildsTenantTypes()), or if other code
+            that the build of a published schema for a tenant runs called this schema's code (see
+            @ref DataProvider::AbstractDataProviderType::needsImmutableTypeBuild() "AbstractDataProviderType::needsImmutableTypeBuild()").
+            In the first case, the code of the
             tenant's build in a schema that it owns reached this schema's code in this schema's build in progress,
             such as through a schema object of this schema that the tenant put into its own schema; the nested build
             then runs outside of that scope, so that the types that this schema caches never belong to that tenant
@@ -5993,7 +6277,19 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             if (!isTypeBuildActive()) {
                 return True;
             }
-            return AbstractDataProviderType::inTenantTypeBuild() && !buildsTenantTypes();
+            if (AbstractDataProviderType::inTenantTypeBuild()) {
+                return !buildsTenantTypes();
+            }
+            # the code of another module, which the build of a published schema for a tenant runs, called this code
+            if (!type_build_private || !AbstractDataProviderType::needsImmutableTypeBuild()) {
+                return False;
+            }
+            # the nested build was started for it already: a subclass of other code has a frame of its own in each call
+            if (_rsv_nested_build_started) {
+                _rsv_nested_build_started = False;
+                return False;
+            }
+            return True;
         }
 
         #! Runs the outermost type build of this schema in the calling thread; see runTypeBuild()
@@ -6003,6 +6299,15 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         private:internal auto runTypeBuildIntern(code build, bool tenant) {
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
+            # read without the lock, and the types that are not used any more are released without it: both can run a
+            # destructor of the caller's code, which must not run with the lock of a schema that every caller uses
+            *CallerSchemas caller_schemas;
+            *CallerTypes caller_types = getCallerTypes(\caller_schemas);
+            *hash<string, hash<auto>> unused_types;
+            # runs after the lock is released, as it releases types, too; again with the next build if it does not end
+            on_exit if (caller_schemas && caller_schemas.isLimitPending()) {
+                limitCallerTypes(caller_types, caller_schemas);
+            }
             bool locked = lockTypeCaches(build_lock);
             on_exit if (locked) {
                 build_lock.unlock();
@@ -6013,14 +6318,18 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             # tenant's build creates to the tenant (qore#6947, qore#8966)
             enterSchemaLock();
             on_exit leaveSchemaLock();
-            return runLockedTypeBuild(build, tenant);
+            return runLockedTypeBuild(build, tenant, caller_types, caller_schemas, \unused_types);
         }
 
         #! Runs a type build that is not nested in another of this schema; the type build lock is held
         /** @param build the build
             @param tenant @ref True if the build builds the types of the calling tenant (see buildsTenantTypes())
+            @param caller_types the types that are kept for the caller (see getCallerTypes())
+            @param caller_schemas the schemas that keep types for the caller
+            @param unused_types set to types that the caller of this method must release without the lock
         */
-        private:internal auto runLockedTypeBuild(code build, bool tenant) {
+        private:internal auto runLockedTypeBuild(code build, bool tenant, *CallerTypes caller_types,
+                *CallerSchemas caller_schemas, reference<*hash<string, hash<auto>>> unused_types) {
             # A caller that cannot publish (any sandboxed caller, or code refused process-wide registration) may use
             # a published schema to build a private type. Its nested cache writes are temporary, including placeholders
             # needed to resolve recursive types during the build, and are undone before releasing the build lock
@@ -6028,6 +6337,20 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             bool published = SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self);
             bool private_build = published && !SandboxManager::isProcessWideRegistrationAllowed();
             syncBatchStage();
+            # the types that the caller built earlier are used again (see keepCallerTypes())
+            int publications = type_publications;
+            string self_key = get_object_unique_hash(self);
+            if (!private_build) {
+                remove caller_types;
+            }
+            on_exit if (caller_types) {
+                remove _rsv_caller_types{self_key};
+            }
+            if (caller_types) {
+                unused_types = caller_types.start(publications);
+                _rsv_caller_types{self_key} = caller_types;
+            }
+            list<auto> caller_writes = ();
             list<object> to_publish = ();
             list<auto> deferred_writes = ();
             int build_id = 0;
@@ -6038,9 +6361,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 rv = update_shared_cache(self, auto sub () {
                     ++type_build_id;
                     in_type_build = True;
+                    type_build_private = private_build;
                     type_build_stage_hit = False;
                     on_exit {
                         in_type_build = False;
+                        type_build_private = False;
                         type_build_stage_hit = False;
                     }
                     on_exit type_build_cached = ();
@@ -6049,8 +6374,19 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                         release_opaque_type_caches = False;
                         releaseOpaqueTypeCacheHolders();
                     }
-                    auto built = build();
+                    # the types that code with a tenant builds here are completed by this build and changed by nobody
+                    # afterwards (qore#8245)
+                    auto built = private_build && !tenant
+                        ? AbstractDataProviderType::runImmutableTypeBuild(build)
+                        : build();
                     if (private_build) {
+                        # other code of the caller can get the types from now on, so nothing changes them any more
+                        if (type_build_cached) {
+                            list<object> cached = type_build_cached;
+                            type_build_cached = ();
+                            map $1.freezeForCaller(), cached;
+                        }
+                        caller_writes = type_build_undo;
                         undoTypeBuildWrites(0);
                         type_build_undo = ();
                         return built;
@@ -6106,6 +6442,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                         DataProvider::freezePublishedObjects(to_publish);
                         update_shared_cache(self, sub () {
                             type_build_undo = ();
+                            ++type_publications;
                         });
                     }
                 } else if (published && stage_hit) {
@@ -6117,11 +6454,206 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                         DataProvider::freezePublishedObjects(rv);
                     }
                 }
+                if (caller_types && publications == type_publications) {
+                    keepCallerTypes(caller_types, caller_schemas, caller_writes);
+                }
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 undoTypeBuildWrites(0);
                 rethrow;
             }
+        }
+
+        #! Returns the key under which the types that the calling code builds from this published schema are kept
+        /** The per-%Program cache of restricted code is that of its own %Program.  That of any other code is the
+            cache of the outermost %Program on the call stack (see
+            @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()"), which code of
+            several sandboxes can use, so the key then names the caller: the isolation domain, which is the boundary
+            between tenants (see getTenantCacheKey()), or the %Program.
+
+            @return the key, or @ref nothing if the caller is not known: nothing is kept for it
+        */
+        private:internal static *string getCallerTypesKey() {
+            try {
+                if (SandboxManager::getCallerIsolationDomain()) {
+                    return getTenantCacheKey("caller-types");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the sandboxes of several tenants govern the code: it belongs to none of them
+                if (ex.err == "SANDBOX-ISOLATION-ERROR") {
+                    return;
+                }
+                rethrow;
+            }
+            if (SandboxManager::isRestricted()) {
+                return "caller-types";
+            }
+            # a callback of a trusted Program that runs for a sandbox names the trusted Program, not the sandbox
+            if (SandboxManager::isCallingCodeSandboxed() || !SandboxManager::isSandboxed()) {
+                *int id = SandboxManager::getCallerProgramId();
+                if (exists id) {
+                    return "caller-types-" + id;
+                }
+            }
+        }
+
+        #! Returns the object with the types that this published schema keeps for the calling code
+        /** Called without the type build lock, as a call of the per-%Program cache can release values of other owners
+            and so run a destructor of the caller's code.  A build that another schema's build runs gets nothing, as
+            the calling thread holds the lock of that schema.
+
+            If two threads of a caller start their first build at the same time, each can get an object of its own; the
+            one that is stored last is used from then on.
+
+            @param caller_schemas set to the list of the schemas that keep types for the caller, if an object is
+            returned
+
+            @return the object, a new one if there is none yet, or @ref nothing if no types are kept for the calling
+            code
+        */
+        private:internal *CallerTypes getCallerTypes(reference<*CallerSchemas> caller_schemas) {
+            if (SandboxManager::isProcessWideRegistrationAllowed() || !SandboxManager::isRegisteredObject(self)
+                    || !SandboxManager::isSharedObject(self) || DataProvider::holdsSchemaLock()) {
+                return;
+            }
+            *string caller_key = getCallerTypesKey();
+            if (!caller_key) {
+                return;
+            }
+            *CallerTypes rv = SandboxManager::getProgramCacheValue(caller_types_owner, caller_key);
+            bool stored = exists rv;
+            rv = rv ?? new CallerTypes();
+            # each time, as the cache can have released the list, or another thread made one at the same time; before
+            # the types are stored, so that an interruption leaves no types that do not count for the limit
+            CallerSchemas all_schemas = getCallerSchemas(caller_key);
+            all_schemas.add(rv, self);
+            if (!stored) {
+                SandboxManager::setProgramCacheValue(caller_types_owner, caller_key, rv, CallerTypesCallers, self);
+            }
+            caller_schemas = all_schemas;
+            return rv;
+        }
+
+        #! Keeps the types that a caller that cannot publish built from this published schema for its next builds
+        /** Such a build takes back its writes to the caches of the schema when it ends, as every caller reads them.
+            The values that it wrote are kept in the per-%Program cache of the caller instead, and
+            getStagedBatchValue() gives them to the later builds of the same caller: the same %Program, or for the
+            sandboxes of an isolation domain that use the cache of the same host %Program, the same domain (see
+            getCallerTypesKey()).  No other caller gets them.  They are frozen.
+
+            They end with the %Program or the schema; those of a sandboxed %Program whose schema ended are released
+            when it uses its cache the next time (see
+            @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()").  They are not
+            used any more once trusted code has published types of the schema.  At most CallerTypesMax are kept: a
+            build that would exceed the limit with the types of this schema alone adds nothing, and for the types of
+            all schemas together see limitCallerTypes().
+
+            Called with the type build lock held.
+
+            @param caller_types the types that are kept for the caller
+            @param caller_schemas the schemas that keep types for the caller
+            @param writes the records of the writes of the build
+        */
+        private:internal keepCallerTypes(CallerTypes caller_types, CallerSchemas caller_schemas, list<auto> writes) {
+            if (writes) {
+                int max = getCallerTypesLimit();
+                # before, in case that this is interrupted, and after, as another thread can enforce the limit meanwhile
+                caller_schemas.setChanged();
+                caller_types.add(writes, max);
+                caller_schemas.setChanged();
+            }
+        }
+
+        #! Returns how many types and fields can be kept for the calling code in all
+        /** The kept types are charged to the memory limit of the sandbox that built them, and its code cannot release
+            them.  So that they do not bring a %Program to its limit, they get only a small part of it.
+
+            @return getCallerTypesMax(), or fewer if the memory of the call is charged to a sandbox with a memory limit
+        */
+        private:internal int getCallerTypesLimit() {
+            int max = getCallerTypesMax();
+            int memory_limit = SandboxManager::getThreadMemoryLimit();
+            return memory_limit ? min(max, memory_limit / CallerTypesMemoryPart / CallerTypeBytes) : max;
+        }
+
+        #! Returns the list of the schemas that keep types for the given caller; it is made if there is none yet
+        /** If two threads of a caller make the list at the same time, the one that is stored last is used from then on;
+            a schema in the other one does not count for the limit until the caller uses it again.
+        */
+        private:internal static CallerSchemas getCallerSchemas(string caller_key) {
+            *CallerSchemas rv = SandboxManager::getProgramCacheValue(caller_schemas_owner, caller_key);
+            if (!rv) {
+                rv = new CallerSchemas();
+                SandboxManager::setProgramCacheValue(caller_schemas_owner, caller_key, rv, 1024);
+            }
+            return rv;
+        }
+
+        #! Releases the types of the schemas that the caller used first while more than the limit are kept for it
+        /** The limit holds for all schemas together (see getCallerTypesLimit()): the types of one large schema after
+            the other would else add up.  It is enforced after the types of a build were added, so for this moment there
+            can be more: at most twice the limit.
+
+            A build in progress that uses released types goes on with them.  Called without the type build lock, as the
+            release can run a destructor of the caller's code.  An error of such a destructor, or an interruption, is
+            raised in place of the result of the build, whose types are kept; the limit is then enforced with the next
+            build of the caller.
+
+            @param caller_types the types of this schema, which stay
+            @param caller_schemas the schemas that keep types for the caller
+        */
+        private:internal limitCallerTypes(CallerTypes caller_types, CallerSchemas caller_schemas) {
+            *string caller_key = getCallerTypesKey();
+            if (!caller_key) {
+                return;
+            }
+            # before the types are counted: another thread can add some while this one counts
+            int change = caller_schemas.getChange();
+            hash<string, CallerSchema> schemas = caller_schemas.get();
+            hash<string, int> sizes = {};
+            int count = 0;
+            foreach hash<auto> i in (schemas.pairIterator()) {
+                *CallerTypes types = i.value.getTypes();
+                if (types) {
+                    sizes{i.key} = types.size();
+                    count += sizes{i.key};
+                } else {
+                    caller_schemas.del(i.key);
+                }
+            }
+            int max = getCallerTypesLimit();
+            foreach hash<auto> i in (schemas.pairIterator()) {
+                if (count <= max) {
+                    break;
+                }
+                if (!sizes{i.key}) {
+                    continue;
+                }
+                *CallerTypes types = i.value.getTypes();
+                *AbstractRestSchemaValidator schema = i.value.getSchema();
+                if (types === caller_types) {
+                    continue;
+                }
+                if (types && schema) {
+                    CallerTypesOwner owner = schema.caller_types_owner;
+                    if (SandboxManager::getProgramCacheValue(owner, caller_key) === types) {
+                        SandboxManager::setProgramCacheValue(owner, caller_key, NOTHING, CallerTypesCallers, schema);
+                    }
+                }
+                # only now: if the release is interrupted, the types still count and are released the next time
+                caller_schemas.del(i.key);
+                count -= sizes{i.key};
+            }
+            caller_schemas.setEnforced(change);
+        }
+
+        #! Returns the largest number of types and fields that are kept for one caller that cannot publish
+        /** @return @ref CallerTypesMax; a subclass can return another number
+
+            @since RestSchemaValidator 2.22
+        */
+        private int getCallerTypesMax() {
+            return CallerTypesMax;
         }
 
         #! Resets the thread-local batch stage when the active catalog publication batch ID changes or ends
@@ -6158,13 +6690,27 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             }
         }
 
-        #! Returns a value staged earlier in the current thread's active publication batch, or @ref nothing
-        /** Consulted only while this schema's type build lock is held on the calling thread during the same
-            catalog output-type batch, so concurrent threads and callers outside a type build never observe
-            unregistered types (qore#6947, qore#8245).
+        #! Returns a value that the type build in progress can use instead of building it, or @ref nothing
+        /** Either a type or field that the caller of the build built earlier and that is kept for it, as it cannot
+            publish (see keepCallerTypes()), or a value staged earlier in the current thread's active publication
+            batch.
+
+            Consulted only while this schema's type build lock is held on the calling thread, a staged value only
+            during the same catalog output-type batch, so concurrent threads and callers outside a type build never
+            observe unregistered types (qore#6947, qore#8245).
         */
         auto getStagedBatchValue(string kind, string key) {
-            if (!in_type_build || !type_build_lock.lockOwner() || !_rsv_batch_stage_id) {
+            if (!in_type_build || !type_build_lock.lockOwner()) {
+                return;
+            }
+            if (_rsv_caller_types) {
+                *CallerTypes caller_types = _rsv_caller_types{get_object_unique_hash(self)};
+                auto kept = caller_types ? caller_types.get(kind, key) : NOTHING;
+                if (exists kept) {
+                    return kept;
+                }
+            }
+            if (!_rsv_batch_stage_id) {
                 return;
             }
             int bid = DataProvider::getPublicationBatchId(self);
@@ -6195,10 +6741,15 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                     type_build_committing = False;
                     type_build_commit_id = 0;
                 }
+                bool added;
                 foreach auto w in (writes) {
-                    if (w.typeCode() == NT_HASH && w.apply) {
-                        w.apply(w);
+                    # the code returns False if it added nothing, as another build published the value meanwhile
+                    if (w.typeCode() == NT_HASH && w.apply && w.apply(w) !== False) {
+                        added = True;
                     }
+                }
+                if (added) {
+                    ++type_publications;
                 }
             });
         }

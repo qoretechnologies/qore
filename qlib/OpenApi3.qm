@@ -569,6 +569,9 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       boolean, or array was refused.  A value that does not fit the schema is now refused, also if it was not checked
       because of the case of the name, unless its text cannot be converted; the parameters \c Accept, \c Content-Type
       and \c Authorization are ignored (see @ref openapi3_header_parameters)
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the
+      response types of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every
+      caller
 
     @section openapi3_1_18 OpenApi3 v1.18
     - a \c not is applied to all values, not only to objects, and is evaluated by the text of its schema; a value for
@@ -2921,7 +2924,15 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         @since OpenApi3 1.0
     */
     AbstractDataProviderType getResponseDataType(AbstractDataProviderType type) {
-        return directional_properties ? OpenApi3HashDataType::forResponse(type) : type;
+        if (!directional_properties) {
+            return type;
+        }
+        if (!SandboxManager::isSandboxed()) {
+            return OpenApi3HashDataType::forResponse(type);
+        }
+        # the copies that code with a tenant gets of the types of a published document are completed here, and nobody
+        # changes them afterwards, as the types themselves (qore#8245)
+        return runCallerBuild(AbstractDataProviderType sub () { return OpenApi3HashDataType::forResponse(type); });
     }
 
     #! Returns the data type for the given type specification
@@ -3020,7 +3031,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
             # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
             # (qore#6843)
-            rv = runNonTenantBuild(build);
+            rv = runNonTenantBuild(build, self);
             # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
             # sandboxed code calls, so it cannot be changed (qore#6843)
             rv.freeze();
@@ -3088,19 +3099,21 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
     #! Returns the code that commits a deferred record of setCachedType(); it binds no variable of a caller
     private:internal code getTypeApply() {
-        return sub (hash<auto> record) { applyCachedType(record); };
+        return bool sub (hash<auto> record) { return applyCachedType(record); };
     }
 
     #! Commits an entry of the type cache after the enclosing publication batch succeeded (qore#6947, qore#8245)
-    private:internal applyCachedType(hash<auto> record) {
+    private:internal bool applyCachedType(hash<auto> record) {
         if (!isCommittingTypeBuild(record.build) || !exists record.val
                 || !SandboxManager::isRegisteredObject(record.val)) {
-            return;
+            return False;
         }
-        update_shared_cache(self, sub () {
+        return update_shared_cache(self, bool sub () {
             if (!typemap{record.id}{record.key}) {
                 typemap{record.id}{record.key} = record.val;
+                return True;
             }
+            return False;
         });
     }
 
@@ -9263,25 +9276,27 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
     #! Returns the code that commits a deferred record of getAlternativeDataType(); it binds no variable of a caller
     private:internal code getAlternativeApply() {
-        return sub (hash<auto> record) { applyAlternativeDataType(record); };
+        return bool sub (hash<auto> record) { return applyAlternativeDataType(record); };
     }
 
     #! Commits the alternative type after the enclosing publication batch succeeded (qore#6947, qore#8245)
-    private:internal applyAlternativeDataType(hash<auto> record) {
+    private:internal bool applyAlternativeDataType(hash<auto> record) {
         *RestSchemaValidator::AbstractRestSchemaValidator schema = getTypeBuildSchema();
         if (!schema || !schema.isCommittingTypeBuild(record.build)
                 || !exists record.val || !SandboxManager::isRegisteredObject(record.val)) {
-            return;
+            return False;
         }
         bool opaque = holdCacheEntryOpaquely(schema);
-        update_shared_cache(self, sub () {
+        return update_shared_cache(self, bool sub () {
             if (!alternativeDataType) {
                 if (opaque) {
                     alternativeDataType @= record.val;
                 } else {
                     alternativeDataType = record.val;
                 }
+                return True;
             }
+            return False;
         });
     }
 

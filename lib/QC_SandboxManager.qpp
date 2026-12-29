@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreObjectIntern.h"
@@ -1611,6 +1612,36 @@ if (sm.getMemoryRefusals() > before) {
 */
 int SandboxManager::getMemoryRefusals() {
     return sm->getMemoryRefusals();
+}
+
+//! Returns the smallest memory limit that applies to the current call
+/** The data that a call into a sandbox creates is charged to that sandbox and to every sandbox whose code made the
+    call, also data that trusted code creates for sandboxed code.  Trusted code that keeps data for sandboxed callers
+    uses the limit to keep only a small part of it.
+
+    It reveals only a limit that applies to the calling code, which can be that of an enclosing sandbox, as the
+    argument of \c SANDBOX-MEMORY-LIMIT does, so it is not restricted.
+
+    @par Example:
+    @code{.py}
+# keep at most one tenth of the caller's memory
+int limit = SandboxManager::getThreadMemoryLimit();
+if (!limit || cached_bytes + data.size() < limit / 10) {
+    keep(data);
+}
+    @endcode
+
+    @return the smallest memory limit in bytes of the sandboxes that the memory of the current thread is charged to, or
+    0 if no memory limit applies
+
+    @see
+    - setMemoryLimit()
+    - getMemoryLimit()
+
+    @since %Qore 3.0
+*/
+static int SandboxManager::getThreadMemoryLimit() [flags=RET_VALUE_ONLY] {
+    return qore_sb_memory_limit();
 }
 
 //! Sets the stack size that each call into the sandbox may use

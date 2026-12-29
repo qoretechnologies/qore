@@ -163,6 +163,8 @@ RestHandler handler(NOTHING, swagger);
       elements of one array, or is one text joined with a comma and a space.  A client can give the value or its
       text, which is checked and sent as it is.  If the schema validator of a REST handler belongs to a restricted
       %Program, the value is checked and the handler gets the text of the field
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the types of
+      published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every caller
 
     @section swagger_2_27 Swagger v2.27
     - the limits of numbers and \c multipleOf are compared with all digits of a float, so that 1234567890.4 is refused
@@ -1760,7 +1762,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
                 # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
                 # (qore#6843)
-                rv = runNonTenantBuild(build);
+                rv = runNonTenantBuild(build, self);
                 # a value of a per-Program cache can be given to other code of the Program, also to trusted code
                 # that sandboxed code calls, so it cannot be changed (qore#6843)
                 rv.freeze();
@@ -1809,19 +1811,21 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     #! Returns the code that commits a deferred record of getType(); it binds no variable of a caller
     private:internal code getTypeApply() {
-        return sub (hash<auto> record) { applyCachedType(record); };
+        return bool sub (hash<auto> record) { return applyCachedType(record); };
     }
 
     #! Commits an entry of the type cache after the enclosing publication batch succeeded (qore#6947, qore#8245)
-    private:internal applyCachedType(hash<auto> record) {
+    private:internal bool applyCachedType(hash<auto> record) {
         if (!isCommittingTypeBuild(record.build) || !exists record.val
                 || !SandboxManager::isRegisteredObject(record.val)) {
-            return;
+            return False;
         }
-        update_shared_cache(self, sub () {
+        return update_shared_cache(self, bool sub () {
             if (!typemap{record.id}{record.key}) {
                 typemap{record.id}{record.key} = record.val;
+                return True;
             }
+            return False;
         });
     }
 
@@ -2071,7 +2075,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
                 # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
                 # (qore#6843)
-                rv = runNonTenantBuild(make);
+                rv = runNonTenantBuild(make, self);
                 # a value of a per-Program cache cannot be changed (see getType())
                 rv.freeze();
             }
@@ -2144,18 +2148,20 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     #! Returns the code that commits a deferred record of getResponseDataType(); it binds no variable of a caller
     private:internal code getResponseApply() {
-        return sub (hash<auto> record) { applyResponseType(record); };
+        return bool sub (hash<auto> record) { return applyResponseType(record); };
     }
 
     #! Commits a response copy after the enclosing publication batch succeeded; see applyCachedType()
-    private:internal applyResponseType(hash<auto> record) {
+    private:internal bool applyResponseType(hash<auto> record) {
         if (!isCommittingTypeBuild(record.build) || !SandboxManager::isRegisteredObject(record.val)) {
-            return;
+            return False;
         }
-        update_shared_cache(self, sub () {
+        return update_shared_cache(self, bool sub () {
             if (!response_types.hasKey(record.key)) {
                 response_types{record.key} = record.val;
+                return True;
             }
+            return False;
         });
     }
 

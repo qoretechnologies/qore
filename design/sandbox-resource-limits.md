@@ -390,6 +390,7 @@ that a call started with.
 | `getMemoryLimit()` | `getMemoryLimit()` | tightest constituent limit for a composite manager |
 | `getMemoryUsage()` | `getMemoryUsage()` | the bytes charged to the sandbox, including what threads have borrowed |
 | `getMemoryRefusals()` | `getMemoryRefusals()` | how many `SANDBOX-MEMORY-LIMIT` exceptions were raised for the sandbox; counted where they are raised |
+| — | static `getThreadMemoryLimit()` | the smallest limit that the current thread's memory is charged to, enclosing sandboxes included; 0 = none |
 | — | `SandboxConfigInfo::memory_limit` | |
 | `createLockdown()` / `createWebSafe()` | same | 10 MB / 100 MB (the values the removed presets documented) |
 | `q_sb_malloc(size, xsink)`, `q_sb_realloc(ptr, size, xsink)`, `q_sb_free(ptr)` | — | exported functions for modules; 16-byte header |

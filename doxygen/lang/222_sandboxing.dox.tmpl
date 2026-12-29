@@ -1914,13 +1914,20 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     code of another module that the build calls has built (also by calling these modules again) is classified as
     before.  A schema that a loader (such as \c OpenApi3Loader or \c SwaggerLoader) creates for the tenant's code,
     and one that trusted code shares, is not the tenant's: a type build of the tenant there opens no scope and fails
-    closed (\c SANDBOX-REGISTRATION-ERROR), and a type build of such a schema that a build of the tenant reaches (a
-    schema object of a shared schema that the tenant put into a schema of its own, for example) runs outside of the
-    tenant's scope (\c AbstractDataProviderType::runNonTenantTypeBuild()), so that its caches never hold a type of
-    the tenant, until such types are built in a copy of the schema that is private to the
-    tenant's %Program (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).  The caches
-    of a schema are read by every caller of the schema, also of one that the tenant owns, so they never keep a type of
-    a tenant: the tenant's build undoes its cache writes when it ends, also when it succeeds, the schema methods that
+    closed (\c SANDBOX-REGISTRATION-ERROR) unless the schema is published process-wide (see
+    @ref sandbox_published_objects): the types that a type build of a published schema creates for the tenant belong
+    to nobody.
+    The schema modules and the modules with the data providers of REST schemas complete them in a scope of their own
+    (\c AbstractDataProviderType::runImmutableTypeBuild()), and when the build ends, neither the tenant nor any other
+    code can change them (\c SANDBOX-REGISTRATION-ERROR).  Trusted code can change a copy, but the tenant owns no copy
+    that it makes of a shared type: it gets a type with other fields from \c HashDataType::copyWithFields(), or creates
+    a new \c HashDataType with the fields, which it can change.  A type build of a schema that the tenant does
+    not own that a build of the tenant reaches (a schema object of a shared schema that the tenant put into a schema
+    of its own, for example) runs outside of the tenant's scope
+    (\c AbstractDataProviderType::runNonTenantTypeBuild()), so that its caches never hold a type of the
+    tenant.  The caches of a schema are read by every caller of the schema, also of one that the tenant owns, so
+    they never keep a type of a tenant: the tenant's build undoes its cache writes when it ends, also when it
+    succeeds, the schema methods that
     read the caches outside of a build hold the schema's type build lock (the type caches of the schema objects are
     private to their class hierarchy), and the types that the tenant asks for are kept in the per-%Program cache
     under a key that holds its isolation domain (see
@@ -2378,10 +2385,15 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     response types of types that the schema did not build, and, for every caller, the variants of the schema's types
     with the request body defaults of a REST client: such a variant is a copy of the schema's own type that shares
     every field and type of it but the fields with a default, and the code of the REST client runs before any type
-    build of the schema, never in one.  What the per-%Program cache keeps is frozen, as trusted code that sandboxed
-    code calls back uses the sandboxed %Program's cache: no code of the %Program can change it.  A schema object whose
-    document has been destroyed reads what it cached and builds nothing, and a schema that trusted code deserializes is
-    shared as one that it creates, and restores no type in its caches.  Setting the environment variable
+    build of the schema, never in one.  The types that such a build needs on the way are kept there, too, for the next
+    builds of the same caller; they are charged to the @ref sandbox_memory_limit "memory limit" of the sandbox and of
+    every enclosing one, so there are at most 20,000 types and fields for all schemas together, and fewer if the
+    smallest of these limits is below 1 GiB: the types take about one tenth of it at most.  The types of the schema
+    that the caller used first are released first.  What the per-%Program cache keeps is frozen, as trusted code that
+    sandboxed code calls back uses the sandboxed %Program's cache: no code of the %Program can change it.  A schema
+    object whose document has been destroyed reads what it cached and builds nothing, and a schema that trusted code
+    deserializes is shared as one that it creates, and restores no type in its caches.  Setting the environment
+    variable
     \c QORE_SHARED_OBJECT_TRACE reports each refused change of a shared object, and each refused mark, on standard
     error, to find the changes that a class must make in an update scope.
 
@@ -6266,6 +6278,8 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
       code created and passes to the sandbox is not charged unless the sandbox grows it.
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
+      @ref Qore::SandboxManager::getThreadMemoryLimit() "SandboxManager::getThreadMemoryLimit()" returns the smallest
+      limit that applies to a call.
     - <b>What is not counted.</b>  Memory allocated inside third-party libraries, by modules that do not use
       \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).  The working memory of the scrypt and
       Argon2 password hashes and KDFs, which OpenSSL allocates, is an exception: it is charged while the derivation

@@ -464,6 +464,9 @@ DLLLOCAL void qore_sb_raise_memory_limit(QoreSandboxMemoryAccount* account, Exce
 */
 DLLLOCAL size_t qore_sb_available();
 
+//! Returns the smallest memory limit in bytes that the current thread's memory is charged to; 0 if no limit applies
+DLLLOCAL int64_t qore_sb_memory_limit();
+
 //! Checks a request for \a n more bytes against the current thread's memory limits before it is allocated
 /** @return 0 if the request fits (or no limit applies), -1 if it does not (\c SANDBOX-MEMORY-LIMIT is raised)
 */
