@@ -1,0 +1,58 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+string how = ARGV[0];
+string mod = ARGV[1];
+string dom = ARGV[2];
+bool with_trusted_sb = ARGV[3] == "1";
+
+hash<string, int> opts = {
+    "PO_NO_PROCESS_CONTROL": PO_NO_PROCESS_CONTROL,
+    "PO_NO_FILESYSTEM": PO_NO_FILESYSTEM,
+    "PO_NO_NETWORK": PO_NO_NETWORK,
+    "PO_NO_EXTERNAL_PROCESS": PO_NO_EXTERNAL_PROCESS,
+    "PO_NO_DATABASE": PO_NO_DATABASE,
+    "PO_NO_THREAD_CONTROL": PO_NO_THREAD_CONTROL,
+    "PO_NO_TERMINAL_IO": PO_NO_TERMINAL_IO,
+    "PO_NO_EXTERNAL_INFO": PO_NO_EXTERNAL_INFO,
+    "PO_NO_GUI": PO_NO_GUI,
+};
+
+if (!exists opts{dom}) {
+    stderr.printf("unknown domain: %y\n", dom);
+    exit(2);
+}
+
+Program p(PO_NEW_STYLE | opts{dom});
+if (with_trusted_sb) {
+    SandboxManager sm();
+    sm.setUncontrolledApiPolicy(True);
+    p.setSandboxManager(sm);
+}
+
+switch (how) {
+    case "load": {
+        p.parse("sub t(string m) { load_module(m); }", "t");
+        p.callFunction("t", mod);
+        break;
+    }
+    case "child": {
+        p.loadModule(mod);
+        break;
+    }
+    case "requires": {
+        p.parse(sprintf("%%requires %s\nsub t() {}", mod), "t");
+        break;
+    }
+    default: {
+        stderr.printf("unknown how: %y\n", how);
+        exit(2);
+    }
+}
+
+# Host load afterwards must also succeed
+load_module(mod);
+printf("OK\n");

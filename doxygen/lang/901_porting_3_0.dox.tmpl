@@ -2328,6 +2328,12 @@
 
     @section porting_3_0_sandboxing Sandboxing and Restricted Code
 
+    @par Shared Objects Cannot Be Mutated by Functional-Domain-Restricted Code
+    Code with any functional-domain restriction can no longer mutate or delete
+    @ref Qore::SandboxManager::shareObject() "shared objects" it did not create, nor call \c shareObject() or
+    \c updateSharedObject() outside a module; patterns like \c CaptureAppender
+    (@ref logger_registered_appenders "registered appenders") need unrestricted or module code (issue #9015).
+
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
     Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
     uncontrolled APIs but restricts files or the network, is refused the APIs and module commands of \c v8, \c python,

@@ -3735,7 +3735,9 @@ static inline void qore_scope_note_restricted_entry(ThreadData* td, F&& restrict
 
 static inline void set_thread_current_pgm(ThreadData* td, QoreProgram* pgm) {
     if (__builtin_expect(td->shared_update_scopes != 0, 0) && pgm) {
-        qore_scope_note_restricted_entry(td, [&]() -> bool { return qore_program_is_restricted(pgm); });
+        qore_scope_note_restricted_entry(td, [&]() -> bool {
+            return qore_program_is_restricted_for_shared_scope(pgm);
+        });
     }
     if (!td->current_pgm != !pgm) {
         if (pgm) {
@@ -15362,6 +15364,82 @@ bool qore_caller_is_restricted_or_untrusted() {
     return !qore_thread_sandbox_allows_uncontrolled_apis(false) || qore_caller_is_restricted();
 }
 
+static inline const QoreProgram* qore_current_frame_program(const ThreadData* td) {
+    if (!td) {
+        return nullptr;
+    }
+    const QoreRuntimePoState& st = td->runtime_po_state;
+    if (st.override_pgm) {
+        return st.override_pgm;
+    }
+    if (st.code_pgm) {
+        return st.code_pgm;
+    }
+    return td->current_pgm;
+}
+
+static inline bool qore_program_is_domain_restricted(const QoreProgram* pgm) {
+    if (!pgm || qore_program_is_module_inline(pgm)) {
+        return false;
+    }
+    // the in-module domain only marks the Programs of modules
+    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+        & ~QoreParseOptions(QDOM_IN_MODULE);
+    return !!(qore_program_private::getParseOptions(*pgm) & restricting);
+}
+
+qore_program_id_t qore_current_frame_domain_restricted_pgm_id() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    const QoreProgram* pgm = qore_current_frame_program(td);
+    if (!qore_program_is_domain_restricted(pgm)) {
+        return 0;
+    }
+    // Reflection calls (e.g. Class::newObject() called by unrestricted host code on a restricted Program's class)
+    // enter the target Program before allocating the object while runtime_po_state.po still reflects the caller's
+    // unrestricted parse options (qore#9015).
+    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+        & ~QoreParseOptions(QDOM_IN_MODULE);
+    if (!(td->runtime_po_state.po & restricting)) {
+        return 0;
+    }
+    if (!qore_thread_sandbox_allows_uncontrolled_apis(false) || qore_caller_is_restricted()) {
+        return 0;
+    }
+    return pgm->getProgramId();
+}
+
+bool qore_caller_is_restricted_for_shared_objects(qore_program_id_t creator_pgm_id) {
+    // sandboxed / restricted callers keep the existing caller-based sandbox rules (fails closed)
+    if (!qore_thread_sandbox_allows_uncontrolled_apis(false) || qore_caller_is_restricted()) {
+        return true;
+    }
+    // unsandboxed functional-domain-restricted Programs (qore#9015): the gate asks who writes.
+    // A write in a library (module) frame stays allowed regardless of its caller; a write whose own frame is
+    // code of a domain-restricted Program is refused unless this very Program created the object.
+    ThreadData* td = thread_data.get();
+    const QoreProgram* writer_pgm = qore_current_frame_program(td);
+    if (!qore_program_is_domain_restricted(writer_pgm)) {
+        return false;
+    }
+    return !creator_pgm_id || creator_pgm_id != writer_pgm->getProgramId();
+}
+
+bool qore_program_is_restricted_for_shared_scope(const QoreProgram* pgm) {
+    if (!pgm) {
+        return true;
+    }
+    if (qore_program_is_restricted(pgm)) {
+        return true;
+    }
+    if (qore_program_is_module_inline(pgm)) {
+        return false;
+    }
+    return qore_program_code_is_restricted_or_untrusted(pgm);
+}
+
 void qore_caller_sandbox_refs(QoreSandboxManager*& sm, QoreSandboxManager*& policy_sm) {
     sm = nullptr;
     policy_sm = nullptr;
@@ -15844,7 +15922,9 @@ int qore_thread_push_foreign_code_entry(const QoreProgram* code_pgm, ExceptionSi
         }
         return -1;
     }
-    qore_scope_note_restricted_entry(td, [&]() -> bool { return qore_program_is_restricted(code_pgm); });
+    qore_scope_note_restricted_entry(td, [&]() -> bool {
+        return qore_program_is_restricted_for_shared_scope(code_pgm);
+    });
     // the code of a sandboxed Program that runs in another Program enters no Program context, so the barrier of the
     // cancellation scopes that a Program switch into it sets (ProgramThreadCountContextHelper::enterSwitched()) is set
     // here: the scopes that the code links are released when its entry is removed
@@ -15944,7 +16024,7 @@ bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, 
     // code, as it did before qore#7737 for the host's scopes (the code of a trusted library's objects that were built
     // for restricted code, and the scope's own closure when restricted code called the class)
     auto restricted = [] (const QoreProgram* pgm) -> bool {
-        return qore_program_is_restricted(pgm);
+        return qore_program_is_restricted_for_shared_scope(pgm);
     };
     // a restricted caller that a parse or module load started since hides from the walk below
     if (td->sandboxed_caller && td->sandboxed_caller != marker.sandboxed_caller

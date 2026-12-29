@@ -2510,6 +2510,10 @@
 
     @section bug_fixes_3_0_sandboxing Sandboxing and Restricted Code
 
+    - the @ref Qore::SandboxManager::shareObject() "shared-object" write gate now refuses direct writes, removals, and
+      deletions from code with any functional-domain restriction on shared objects that this %Program did not create;
+      writes and update scopes inside an unsandboxed user module's own methods stay allowed, as a module decides what
+      its callers may change (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>)
     - security fix: @ref function_param_no_argument "a call without arguments" of a builtin with an untyped first
       parameter and others that accept no value (@ref Qore::Serializable::serialize() "Serializable::serialize()") or
       with only variable arguments (@ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()") no longer crashes the

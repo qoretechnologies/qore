@@ -180,6 +180,9 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     // an object of a builtin class records the restrictions of the code that created it, as its methods run where that
     // code is not on the stack (qore#7039); looked up only once a Program ever had a restriction
     bool restrictions_seen = qore_program_restrictions_seen.load(std::memory_order_relaxed);
+    if (restrictions_seen) {
+        creator_pgm_id = qore_current_frame_domain_restricted_pgm_id();
+    }
     // an object of a class of a Program that is not a module's (whose own code records nothing) that inherits a builtin
     // class records them for the calls of the builtin methods that it inherits only (qore#7039); made before the
     // provenance is captured, so that nothing that can throw is between the capture and the hand-over of the context of
@@ -2127,7 +2130,12 @@ int qore_object_private::registeredCallerDecision(bool submit) const {
     if (submit && inProgramUpdateScope()) {
         return 2;
     }
-    // the shared-object rule (qore#6843) refuses restricted code any change of a shared object; fails closed
+    // the shared-object rule (qore#6843) refuses restricted code any change of a shared object; fails closed.
+    // Left with qore_caller_is_restricted() (not functional-domain-only callers, qore#9015): an unsandboxed
+    // functional-domain-restricted caller trying to mutate a host shared object still hits checkSharedRuleIntern()
+    // right after and gets SHARED-OBJECT-ERROR with accurate wording instead of SANDBOX-REGISTRATION-ERROR, while
+    // its own objects (creator_pgm_id matching the writing Program's ID) stay changeable by it even after a library
+    // shares them.
     if (isShared()) {
         bool restricted;
         try {
@@ -2654,6 +2662,14 @@ int qore_object_private::checkSharedChangeIntern(const char* mem, ExceptionSink*
     return checkSharedRuleIntern(mem, xsink, del);
 }
 
+static const char* qore_shared_object_caller_desc() {
+    // Sandboxed callers keep the exact existing message (pinned by SharedObjectCppApi.expected);
+    // unsandboxed functional-domain-restricted callers get an accurate description (qore#9015)
+    return (!qore_thread_sandbox_allows_uncontrolled_apis(false) || qore_caller_is_restricted())
+        ? "code that is sandboxed or acts for sandboxed code"
+        : "code that is restricted in a functional domain";
+}
+
 int qore_object_private::checkSharedRuleIntern(const char* mem, ExceptionSink* xsink, bool del) const {
     // an object that a process-wide registration accepted: a removal or deletion, or a change whose new value is not
     // known here, is refused to all code that a sandbox governs, also trusted (governed) code (qore#7882)
@@ -2678,10 +2694,11 @@ int qore_object_private::checkSharedRuleIntern(const char* mem, ExceptionSink* x
     if (!isShared()) {
         return 0;
     }
-    // only restricted code (qore#7737): code that a trusted (governed) sandbox governs creates shared objects and
-    // changes them as trusted code (see qore_caller_creates_shared_objects()); fails closed: true if the governing
-    // sandbox cannot be resolved; false under a module initialization barrier for the code that loads library code
-    if (!qore_caller_is_restricted()) {
+    // restricted or functional-domain-restricted code (qore#7737, qore#9015): code that a trusted (governed) sandbox
+    // governs without functional-domain restrictions creates shared objects and changes them as trusted code (see
+    // qore_caller_creates_shared_objects()); fails closed: true if the governing sandbox cannot be resolved; false
+    // under a module initialization barrier for the code that loads library code
+    if (!isCallerRestrictedForShared()) {
         return 0;
     }
     // a change in an update scope for the object, by the code of the Program that opened it: not by code that the
@@ -2695,18 +2712,19 @@ int qore_object_private::checkSharedRuleIntern(const char* mem, ExceptionSink* x
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s of class '%s'%s%s\n", del ? "delete" : "change",
             theclass->getName(), mem ? " member " : "", mem ? mem : "");
     }
+    const char* who = qore_shared_object_caller_desc();
     if (del) {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot "
             "delete an object of class '%s': the object is shared by every Program of the process",
-            theclass->getName());
+            who, theclass->getName());
     } else if (mem) {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot "
             "change member '%s' of an object of class '%s': the object is shared by every Program of the process",
-            mem, theclass->getName());
+            who, mem, theclass->getName());
     } else {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot "
             "change the members of an object of class '%s': the object is shared by every Program of the process",
-            theclass->getName());
+            who, theclass->getName());
     }
     return -1;
 }
@@ -2721,14 +2739,20 @@ int qore_object_private::checkOpenSharedUpdateScope(const QoreProgram* scope_pgm
             "for a shared object", theclass->getName());
         return -1;
     }
-    // the code that changes the object in the scope: the code of a Program that is not restricted
-    // (qore#7737); for an update closure also not the code of a class that restricted code declared, as the calling
-    // code is the scope's code (a C++ update is the module's own code, whose scope is that of the object's Program:
-    // its caller may be restricted, see qore_update_shared_object())
-    if (!scope_pgm || qore_program_is_restricted(scope_pgm) || (!native && qore_calling_class_is_restricted())) {
+    // the code that changes the object in the scope: the code of a Program that is not restricted or restricted in a
+    // functional domain (qore#7737, qore#9015); an unsandboxed module Program (qore_program_is_module_inline()) stays
+    // allowed even if it inherited a functional-domain PO when loaded first by a restricted script, matching the
+    // direct-write rule; for an update closure also not the code of a class that restricted code declared, as the
+    // calling code is the scope's code (a C++ update is the module's own code, whose scope is that of the object's
+    // Program: its caller may be restricted, see qore_update_shared_object())
+    if (qore_program_is_restricted_for_shared_scope(scope_pgm) || (!native && qore_calling_class_is_restricted())) {
         if (!native) {
-            xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed cannot open an update scope for an "
-                "object of class '%s'", theclass->getName());
+            const char* who = (!scope_pgm || qore_program_is_restricted(scope_pgm)
+                || qore_calling_class_is_restricted())
+                ? "code that is sandboxed"
+                : "code that is restricted in a functional domain";
+            xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot open an update scope for an "
+                "object of class '%s'", who, theclass->getName());
         } else if (pgm) {
             xsink->raiseException("SHARED-OBJECT-ERROR", "an update scope cannot be opened for an object of class "
                 "'%s' whose Program is restricted", theclass->getName());
@@ -2775,10 +2799,13 @@ QoreValue qore_object_private::runSharedUpdate(const ResolvedCallReferenceNode* 
     }
     // the closure runs in the Program that compiled it when its own Program (the Program that was current when it was
     // created) is another one (qore#7202, UserClosureFunction::evalForeignClosure()), else in its own Program; that is
-    // the Program of the code that changes the object in it.  Neither Program may be restricted (qore#7737)
+    // the Program of the code that changes the object in it.  Neither Program may be sandboxed (qore#7737), and the
+    // Program in which the closure runs may not be functional-domain-restricted unless it is an unsandboxed module
+    // Program (qore#9015)
     const QoreProgram* own_pgm = closure->getProgram();
     const QoreProgram* run_pgm = closure->runsForeign() ? qore_closure_code_program(closure) : own_pgm;
-    if (!own_pgm || !run_pgm || qore_program_is_restricted(own_pgm) || qore_program_is_restricted(run_pgm)) {
+    if (!own_pgm || !run_pgm || qore_program_is_restricted(own_pgm)
+            || qore_program_is_restricted_for_shared_scope(run_pgm)) {
         xsink->raiseException("SHARED-OBJECT-ERROR", "the update of an object of class '%s' must be a closure that a "
             "method of a class of the object creates in the code that opens the update scope", theclass->getName());
         return QoreValue();
@@ -2821,7 +2848,7 @@ QoreValue qore_object_private::runSharedUpdateNative(q_shared_object_update_t up
 int qore_object_private::checkSharedCallback(const ResolvedCallReferenceNode* callback, const char* what,
         ExceptionSink* xsink) const {
     // fails closed, as checkSharedChangeIntern()
-    if (!isShared() || !qore_caller_is_restricted()) {
+    if (!isShared() || !isCallerRestrictedForShared()) {
         return 0;
     }
     // a closure that the code of a trusted library class created; not code of the caller or of another restricted
@@ -2831,20 +2858,24 @@ int qore_object_private::checkSharedCallback(const ResolvedCallReferenceNode* ca
         ? static_cast<const QoreClosureBase*>(callback) : nullptr;
     const qore_class_private* closure_class = closure ? closure->getClassContext() : nullptr;
     const QoreProgram* code_pgm = closure ? qore_closure_code_program(closure) : nullptr;
-    // sandbox_ctx is set for a class of restricted code (qore#7635); qore_program_is_restricted() refuses the closures
-    // of any restricted Program (qore#7737)
-    if (closure_class && !closure_class->sandbox_ctx && code_pgm && !qore_program_is_restricted(code_pgm)) {
+    // sandbox_ctx is set for a class of restricted code (qore#7635); qore_program_is_restricted_for_shared_scope()
+    // refuses the closures of any restricted or functional-domain-restricted non-module Program (qore#7737, qore#9015)
+    if (closure_class && !closure_class->sandbox_ctx && code_pgm
+            && !qore_program_is_restricted_for_shared_scope(code_pgm)) {
         return 0;
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s of an "
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s of an "
         "object of class '%s' with code that is not a closure of a trusted class: the object is shared by every "
-        "Program of the process", what, theclass->getName());
+        "Program of the process", qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 bool qore_caller_may_share_objects() {
-    // as qore_caller_creates_shared_objects(), but fails closed in the other direction (qore#7737)
-    if (!qore_caller_is_restricted()) {
+    // as qore_caller_creates_shared_objects(), but fails closed in the other direction and applies to
+    // functional-domain-restricted frames as well (qore#7737, qore#9015): a library module's own frame is not
+    // restricted by qore_caller_is_restricted_for_shared_objects(), while direct shareObject() calls from a
+    // domain-restricted Program are refused
+    if (!qore_caller_is_restricted_for_shared_objects()) {
         return true;
     }
     // in an update scope of a shared object only, as the class code of a shared object decides there what it shares
@@ -2861,8 +2892,9 @@ int qore_object_private::shareChecked(ExceptionSink* xsink, bool checked, const 
             fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: share an object of class '%s'\n",
                 theclass->getName());
         }
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot mark "
-            "an object of class '%s' as shared by every Program of the process", theclass->getName());
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot mark "
+            "an object of class '%s' as shared by every Program of the process",
+            qore_shared_object_caller_desc(), theclass->getName());
         return -1;
     }
     setShared();
@@ -2875,7 +2907,7 @@ int qore_object_private::shareChecked(ExceptionSink* xsink, bool checked, const 
     // mark makes an object a leaf there; code that a sandbox governs (a tenant, also one with no restrictions) and
     // restricted code that may share an object in an update scope (qore_caller_may_share_objects()) vouch for
     // nothing: a vouch makes the check of code that no sandbox governs skip the members (qore#8992)
-    if (checked && vouching_cls && !qore_caller_is_restricted() && !qore_caller_is_sandboxed()) {
+    if (checked && vouching_cls && !qore_caller_is_restricted_for_shared_objects() && !qore_caller_is_sandboxed()) {
         const QoreClass* own = theclass->getClass(vouching_cls->classID);
         if (own) {
             setVouchedBy(vouching_cls->classID);
@@ -2886,55 +2918,59 @@ int qore_object_private::shareChecked(ExceptionSink* xsink, bool checked, const 
 
 int qore_object_private::checkSharedMethodChange(const char* what, ExceptionSink* xsink) const {
     // fails closed, as checkSharedChangeIntern()
-    if (!isShared() || !qore_caller_is_restricted()) {
+    if (!isShared() || !isCallerRestrictedForShared()) {
         return 0;
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s of an "
-        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s of an "
+        "object of class '%s': the object is shared by every Program of the process",
+        qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 int qore_object_private::checkSharedUpdateChange(const char* what, ExceptionSink* xsink) const {
     // fails closed, as checkSharedChangeIntern(); the update-scope exemption of a member write (qore#8245)
-    if (!isShared() || !qore_caller_is_restricted() || inOwnUpdateScope(false)) {
+    if (!isShared() || !isCallerRestrictedForShared() || inOwnUpdateScope(false)) {
         return 0;
     }
     if (qore_shared_object_trace()) {
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s object of class '%s'\n", what, theclass->getName());
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s an "
-        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s an "
+        "object of class '%s': the object is shared by every Program of the process",
+        qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 int qore_object_private::checkSharedSubmitChange(const char* what, ExceptionSink* xsink) const {
     // fails closed, as checkSharedChangeIntern(); the exemption of work that the code of an update scope of the
     // object's own Program hands to it (qore#8245)
-    if (!isShared() || !qore_caller_is_restricted() || inProgramUpdateScope()) {
+    if (!isShared() || !isCallerRestrictedForShared() || inProgramUpdateScope()) {
         return 0;
     }
     if (qore_shared_object_trace()) {
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s object of class '%s'\n", what, theclass->getName());
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s an "
-        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s an "
+        "object of class '%s': the object is shared by every Program of the process",
+        qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 int qore_object_private::checkSharedOwnerChange(const char* what, ExceptionSink* xsink) const {
     // decides as checkSharedMethodChange(); only the phrasing of \a what differs ("change the logger of")
-    if (!isShared() || !qore_caller_is_restricted()) {
+    if (!isShared() || !isCallerRestrictedForShared()) {
         return 0;
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s an "
-        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot %s an "
+        "object of class '%s': the object is shared by every Program of the process",
+        qore_shared_object_caller_desc(), what, theclass->getName());
     return -1;
 }
 
 int qore_object_private::checkSharedCopy(const qore_class_private& copy_cls, ExceptionSink* xsink) const {
     assert(isShared());
     // fails closed, as checkSharedChangeIntern(); no update-scope exemption, as checkSharedMethodChange()
-    if (!qore_caller_is_restricted()) {
+    if (!isCallerRestrictedForShared()) {
         return 0;
     }
     // the copy methods of the object's own class must run: a copy with the copy method of a base class (with
@@ -2946,14 +2982,15 @@ int qore_object_private::checkSharedCopy(const qore_class_private& copy_cls, Exc
     if (qore_shared_object_trace()) {
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: copy of class '%s'\n", theclass->getName());
     }
+    const char* who = qore_shared_object_caller_desc();
     if (!own_class) {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot copy "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot copy "
             "an object of class '%s' with the copy method of class '%s': the object is shared by every Program of "
-            "the process", theclass->getName(), copy_cls.name.c_str());
+            "the process", who, theclass->getName(), copy_cls.name.c_str());
     } else {
-        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot copy "
+        xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot copy "
             "an object of class '%s', as no class of the copy declares a copy() method in Qore code: the object is "
-            "shared by every Program of the process", copy_cls.name.c_str());
+            "shared by every Program of the process", who, copy_cls.name.c_str());
     }
     return -1;
 }
@@ -2970,9 +3007,9 @@ int qore_object_private::checkSharedSerialize(ExceptionSink* xsink, bool chain_s
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: serialize an object of class '%s'\n",
             theclass->getName());
     }
-    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+    xsink->raiseException("SHARED-OBJECT-ERROR", "%s cannot "
         "serialize an object of class '%s': the object is shared by every Program of the process",
-        theclass->getName());
+        qore_shared_object_caller_desc(), theclass->getName());
     return -1;
 }
 

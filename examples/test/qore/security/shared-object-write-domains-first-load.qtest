@@ -1,0 +1,288 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own --exec-mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class SharedObjectWriteDomainsFirstLoadTest
+
+class SharedObjectWriteDomainsFirstLoadTest inherits QUnit::Test {
+    public {
+        const PassedEnv = ("PATH", "HOME", "QORE_INCLUDE_DIR");
+        const Ways = ("load", "child", "requires");
+        const Modules = ("AsyncSocketIo", "DataProvider", "RestClient", "FtpPollerUtil", "Swagger", "Logger");
+        const Domains = (
+            "PO_NO_PROCESS_CONTROL",
+            "PO_NO_FILESYSTEM",
+            "PO_NO_NETWORK",
+            "PO_NO_EXTERNAL_PROCESS",
+            "PO_NO_DATABASE",
+            "PO_NO_THREAD_CONTROL",
+            "PO_NO_TERMINAL_IO",
+            "PO_NO_EXTERNAL_INFO",
+            "PO_NO_GUI",
+        );
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string worker_dir = get_script_dir() + DirSep + "shared-object-write-domains-first-load";
+    }
+
+    constructor() : QUnit::Test("SharedObjectWriteDomainsFirstLoadTest", "1.0", \ARGV) {
+        addTestCase("restricted Program as first loader of library modules across all three ways",
+            \firstLoadModulesAllWaysTest());
+        addTestCase("restricted Program as first loader across all functional domains",
+            \firstLoadAllDomainsTest());
+        addTestCase("restricted Program with trusted sandbox as first loader",
+            \firstLoadWithTrustedSandboxTest());
+        addTestCase("restricted callback invoked during library module init is still refused",
+            \callbackDuringLibraryInitRefusedTest());
+        addTestCase("library singleton created on first use is protected regardless of first caller",
+            \librarySingletonOrderIndependenceTest());
+        addTestCase("module loaded first from restricted script path can open shared update scopes",
+            \moduleFirstLoadedByRestrictedOpensUpdateScopeTest());
+        set_return_value(main());
+    }
+
+    private string buildEnvPrefix(*string extra_mod_dir) {
+        string module_dir = ENV.QORE_MODULE_DIR ?? (get_script_dir() + "/../../../../qlib");
+        if (extra_mod_dir.val()) {
+            module_dir = extra_mod_dir + ":" + module_dir;
+        }
+        list<string> pass = (sprintf("QORE_MODULE_DIR=%s", quote(module_dir)),);
+        foreach string var in (PassedEnv) {
+            # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
+            if (exists ENV{var}) {
+                # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
+                pass += sprintf("%s=%s", var, quote(ENV{var}));
+            }
+        }
+        return sprintf("env -i %s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s",
+            pass.join(" "), quote(libqore_dir), quote(libqore_dir));
+    }
+
+    private string runWorker(string script, list<string> args, string mode = "ir", *string extra_mod_dir) {
+        string cmd = sprintf("%s %s -b --enable-debug --exec-mode=%s %s",
+            buildEnvPrefix(extra_mod_dir), quote(qore_bin), mode, quote(worker_dir + DirSep + script));
+        foreach string a in (args) {
+            cmd += " " + quote(a);
+        }
+        return ExecModeHarness::run(cmd, ExecModeHarness::NativeCheck::None);
+    }
+
+    firstLoadModulesAllWaysTest() {
+        foreach string how in (Ways) {
+            foreach string mod in (Modules) {
+                string out = runWorker("first-load-worker.qr", (how, mod, "PO_NO_DATABASE", "0"), "ir");
+                assertEq("OK\n", out, sprintf("%s %s PO_NO_DATABASE", how, mod));
+            }
+        }
+        # Verify across all four execution modes for AsyncSocketIo and DataProvider
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string mod in (("AsyncSocketIo", "DataProvider")) {
+                string out = runWorker("first-load-worker.qr", ("load", mod, "PO_NO_GUI", "0"), mode);
+                assertEq("OK\n", out, sprintf("mode=%s load %s PO_NO_GUI", mode, mod));
+            }
+        }
+    }
+
+    firstLoadAllDomainsTest() {
+        foreach string dom in (Domains) {
+            string how = Ways[$# % Ways.size()];
+            foreach string mod in (("AsyncSocketIo", "DataProvider")) {
+                string out = runWorker("first-load-worker.qr", (how, mod, dom, "0"), "ir");
+                assertEq("OK\n", out, sprintf("%s %s %s", how, mod, dom));
+            }
+        }
+    }
+
+    firstLoadWithTrustedSandboxTest() {
+        foreach string how in (Ways) {
+            foreach string mod in (("AsyncSocketIo", "DataProvider")) {
+                string out = runWorker("first-load-worker.qr", (how, mod, "PO_NO_DATABASE", "1"), "ir");
+                assertEq("OK\n", out, sprintf("%s %s PO_NO_DATABASE + trusted sandbox", how, mod));
+            }
+        }
+    }
+
+    callbackDuringLibraryInitRefusedTest() {
+        TmpDir td("qore-9015-initcb-");
+        File f1();
+        f1.open2(td.path + DirSep + "InitCbHost.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f1.write("
+%modern
+module InitCbHost {
+    version = \"1.0\";
+    desc = \"test helper\";
+    author = \"Qore Technologies\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public namespace InitCbHost {
+    our *code cb;
+    our hash<auto> result;
+    public sub setCallback(code c) { cb = c; }
+    public *code sub getCallback() { return cb; }
+    public sub setResult(hash<auto> r) { result = r; }
+    public hash<auto> sub getResult() { return result; }
+}
+");
+        f1.close();
+
+        File f2();
+        f2.open2(td.path + DirSep + "InitCbLibMod.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f2.write("
+%modern
+%requires InitCbHost
+module InitCbLibMod {
+    version = \"1.0\";
+    desc = \"test library module\";
+    author = \"Qore Technologies\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        InitCbLibMod::doInit();
+    };
+}
+public namespace InitCbLibMod {
+    public class LibBox {
+        public { int val = 1; }
+    }
+    public sub doInit() {
+        InitCbLibMod::LibBox box();
+        string lib_shared = \"OK\";
+        try {
+            SandboxManager::shareObject(box);
+        } catch (hash<ExceptionInfo> ex) {
+            lib_shared = ex.err;
+        }
+        *code c = InitCbHost::getCallback();
+        hash<string, string> cb_res = c(box);
+        InitCbHost::setResult({
+            \"lib_shared\": lib_shared,
+            \"cb_mutate\": cb_res.mutate,
+            \"cb_share\": cb_res.share,
+            \"val\": box.val,
+        });
+    }
+}
+");
+        f2.close();
+
+        string expected = "lib_shared=OK\ncb_mutate=SHARED-OBJECT-ERROR\ncb_share=SHARED-OBJECT-ERROR\nval=1\n";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = runWorker("init-cb-worker.qr", (), mode, td.path);
+            assertEq(expected, out, "mode=" + mode + ": callback during library init refused");
+        }
+    }
+
+    librarySingletonOrderIndependenceTest() {
+        TmpDir td("qore-9015-singleton-");
+
+        File f();
+        f.open2(td.path + DirSep + "SingletonLibMod.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("
+%modern
+module SingletonLibMod {
+    version = \"1.0\";
+    desc = \"test library module\";
+    author = \"Qore Technologies\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public namespace SingletonLibMod {
+    public class Box {
+        public { int val = 1; }
+        nothing setVal(int v) { val = v; }
+    }
+    public class Cache {
+        private { static *Box b; }
+        static Box get() {
+            if (!b) {
+                Box n();
+                SandboxManager::shareObject(n);
+                b = n;
+            }
+            return b;
+        }
+    }
+}
+");
+        f.close();
+
+        string expected = "direct=SHARED-OBJECT-ERROR method=OK val=6 delete=SHARED-OBJECT-ERROR\n";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string first in ("host", "restricted") {
+                string out = runWorker("singleton-order-worker.qr", (first,), mode, td.path);
+                assertEq(expected, out, sprintf("mode=%s first=%s: library singleton protected identically", mode, first));
+            }
+        }
+    }
+
+    moduleFirstLoadedByRestrictedOpensUpdateScopeTest() {
+        TmpDir td("qore-9015-updatescope-");
+
+        File f();
+        f.open2(td.path + DirSep + "UpdateScopeFirstMod.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("
+%modern
+module UpdateScopeFirstMod {
+    version = \"1.0\";
+    desc = \"test module loaded first from restricted script path\";
+    author = \"Qore Technologies\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public namespace UpdateScopeFirstMod {
+    public class SharedBox {
+        private {
+            static *SharedBox inst;
+        }
+        public {
+            int val = 1;
+        }
+        static SharedBox get() {
+            if (!inst) {
+                SharedBox b();
+                SandboxManager::shareObject(b);
+                inst = b;
+            }
+            return inst;
+        }
+        nothing bumpInScope(int delta) {
+            SandboxManager::updateSharedObject(self, sub () {
+                val += delta;
+            });
+        }
+        nothing runWithCallback(code cb) {
+            SandboxManager::updateSharedObject(self, sub () {
+                cb();
+            });
+        }
+    }
+}
+");
+        f.close();
+
+        string expected = "mod_scope=OK direct=SHARED-OBJECT-ERROR cb_write=SHARED-OBJECT-ERROR val=6\n";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = runWorker("update-scope-first-load-worker.qr", (td.path,), mode);
+            assertEq(expected, out,
+                sprintf("mode=%s: module first-loaded from restricted script path can open update scope", mode));
+        }
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

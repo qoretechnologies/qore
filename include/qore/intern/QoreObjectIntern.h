@@ -1495,6 +1495,14 @@ public:
         == (AG_GOVERNED_ATTACH | AG_GOVERNED_ATTACH_BY_NAME | AG_REGISTERED_HANDLE | GF_LENT_MEMBERS),
         "the gate_flags bits must not overlap");
 
+    //! Program ID of the unsandboxed functional-domain-restricted Program that created this object, or 0 (qore#9015)
+    /** Set once at construction time and never modified thereafter.  An object created by host code, by a sandboxed
+        Program, or by a module's Program records 0 (belongs to no restricted caller).  When the writing frame is an
+        unsandboxed functional-domain-restricted Program, a shared object stays mutable only by the exact Program whose
+        ID matches \c creator_pgm_id.  Program IDs are allocated monotonically and are not reused in normal operation.
+    */
+    qore_program_id_t creator_pgm_id = 0;
+
     //! write_gate: the object is shared by every Program of the process; set once, never cleared (qore#6843)
     static constexpr uint8_t WG_SHARED = 1;
     //! write_gate: a data breakpoint watches a member of the object (qore#5565); counted by the registry of the
@@ -1686,6 +1694,11 @@ public:
     //! Returns true if the object is marked as shared by every Program of the process; see write_gate
     DLLLOCAL bool isShared() const {
         return write_gate.load(std::memory_order_relaxed) & WG_SHARED;
+    }
+
+    //! Returns true if the writing code is restricted for shared-object checks on this object (qore#9015)
+    DLLLOCAL bool isCallerRestrictedForShared() const {
+        return qore_caller_is_restricted_for_shared_objects(creator_pgm_id);
     }
 
     //! Returns true if a member write must take the checked path: the object is shared, watched or registered; see
