@@ -25,6 +25,49 @@
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
 
+#! One argument of an expression, with the answers to the questions on it
+/** An expression is filtered by column or by record depending on what its arguments are, and what an argument is
+    depends on its own arguments.  Each answer is computed once, when it is first asked for, and kept here, so the
+    number of questions grows with the number of arguments and not with each level of nesting.
+*/
+class ColumnarArgument {
+    public {
+        #! The argument
+        auto arg;
+
+        #! Is it a value that does not depend on the record?  @ref nothing before the question is answered
+        *bool scalar;
+
+        #! Is it a value that can be evaluated column-wise?  @ref nothing before the question is answered
+        *bool vector_value;
+
+        #! Is it a condition that can be evaluated column-wise?  @ref nothing before the question is answered
+        *bool vector_predicate;
+    }
+
+    private {
+        #! The arguments of the expression, if they have been asked for
+        *list<ColumnarArgument> args;
+    }
+
+    #! Creates the object for the given argument or expression
+    constructor(auto arg) {
+        self.arg = arg;
+    }
+
+    #! Returns the arguments of the expression
+    list<ColumnarArgument> getArgs() {
+        if (!exists args) {
+            list<ColumnarArgument> l();
+            foreach auto sub_arg in (arg.args) {
+                push l, new ColumnarArgument(sub_arg);
+            }
+            args = l;
+        }
+        return args;
+    }
+}
+
 #! Shared DPQL/DataProviderExpression filter engine for columnar data
 /** Applies @ref DataProviderExpression "DataProviderExpression" trees to DataFrame and
     @ref Qore::SQL::ColumnarResult "ColumnarResult" blocks.  Common predicates are compiled to DataFrame row masks
@@ -96,7 +139,7 @@ public class ColumnarExpressionFilter {
             return filtered;
         }
 
-        *hash<auto> comparison = getDataFrameComparison(expr, op);
+        *hash<auto> comparison = getDataFrameComparison(new ColumnarArgument(expr), op);
         if (!comparison) {
             return filterDataFrameViaRows(df, expr);
         }
@@ -145,56 +188,57 @@ public class ColumnarExpressionFilter {
             return;
         }
 
-        *auto truthy_mask = buildDataFrameTruthyMask(df, expr, op);
+        ColumnarArgument leaf(expr);
+        *auto truthy_mask = buildDataFrameTruthyMask(df, leaf, op);
         if (exists truthy_mask) {
             return truthy_mask;
         }
 
-        *string null_field = getNullCheckField(expr, op);
+        *string null_field = getNullCheckField(leaf, op);
         if (null_field) {
             return df.column(null_field).compare(op == DP_OP_IS_NULL ? "==" : "!=", NOTHING);
         }
 
-        *hash<auto> range = getRangeComparison(expr, op);
+        *hash<auto> range = getRangeComparison(leaf, op);
         if (range) {
             return buildDataFrameRangeMask(df, range{"expr"}, range{"low"}, range{"high"});
         }
 
-        *hash<auto> between = getBetweenComparison(expr, op);
+        *hash<auto> between = getBetweenComparison(leaf, op);
         if (between) {
             return buildDataFrameBetweenMask(df, between{"expr"}, between{"low"}, between{"high"});
         }
 
-        *hash<auto> in_comparison = getInComparison(expr, op);
+        *hash<auto> in_comparison = getInComparison(leaf, op);
         if (in_comparison) {
             return buildDataFrameInMask(df, in_comparison{"expr"}, in_comparison{"values"},
                 in_comparison{"negated"});
         }
 
-        *hash<auto> string_predicate = getStringPredicate(expr, op);
+        *hash<auto> string_predicate = getStringPredicate(leaf, op);
         if (string_predicate) {
             return buildDataFrameStringMask(df, string_predicate.expr, string_predicate.op,
                 string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
         }
 
-        *hash<auto> pattern_predicate = getPatternPredicate(expr, op);
+        *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
         if (pattern_predicate) {
             return buildDataFramePatternMask(df, pattern_predicate.expr, pattern_predicate.pattern,
                 pattern_predicate.options, pattern_predicate.negated);
         }
 
-        *hash<auto> comparison = getDataFrameComparison(expr, op);
+        *hash<auto> comparison = getDataFrameComparison(leaf, op);
         if (comparison) {
             return buildDataFrameComparisonMask(df, comparison.field, comparison.op, comparison.value);
         }
 
-        *hash<auto> computed_comparison = getComputedComparison(expr, op);
+        *hash<auto> computed_comparison = getComputedComparison(leaf, op);
         if (computed_comparison) {
             return buildDataFrameComputedComparisonMask(df, computed_comparison{"expr"}, computed_comparison{"op"},
                 computed_comparison{"value"});
         }
 
-        *hash<auto> vector_comparison = getVectorComparison(expr, op);
+        *hash<auto> vector_comparison = getVectorComparison(leaf, op);
         if (vector_comparison) {
             return buildDataFrameVectorComparisonMask(df, vector_comparison{"lhs"}, vector_comparison{"op"},
                 vector_comparison{"rhs"});
@@ -245,20 +289,19 @@ public class ColumnarExpressionFilter {
     }
 
     #! Builds a DataFrame truthiness mask from a field or supported computed expression
-    private static *auto buildDataFrameTruthyMask(auto df, hash<DataProviderExpression> expr, string op) {
-        auto value_expr;
+    private static *auto buildDataFrameTruthyMask(auto df, ColumnarArgument expr, string op) {
+        ColumnarArgument value_arg = expr;
         if (op == DP_EXPR_VALUE || op == DP_OP_HAS_VALUE) {
-            if (expr.args.size() != 1) {
+            if (expr.getArgs().size() != 1) {
                 return;
             }
-            value_expr = expr.args[0];
-        } else {
-            value_expr = expr;
+            value_arg = expr.getArgs()[0];
         }
 
-        if (!isVectorizableValueArg(value_expr)) {
+        if (!isVectorizableValueArg(value_arg)) {
             return;
         }
+        auto value_expr = value_arg.arg;
 
         hash<auto> column_cache;
         list<bool> mask = ();
@@ -525,52 +568,53 @@ public class ColumnarExpressionFilter {
             return;
         }
 
-        *auto truthy_mask = buildBufferTruthyMask(records, expr, op);
+        ColumnarArgument leaf(expr);
+        *auto truthy_mask = buildBufferTruthyMask(records, leaf, op);
         if (exists truthy_mask) {
             return truthy_mask;
         }
 
-        *string null_field = getNullCheckField(expr, op);
+        *string null_field = getNullCheckField(leaf, op);
         if (null_field) {
             return records.nullMask(null_field, op == DP_OP_IS_NOT_NULL);
         }
 
-        *hash<auto> range = getRangeComparison(expr, op);
+        *hash<auto> range = getRangeComparison(leaf, op);
         if (range) {
             return buildBufferRangeMask(records, range{"expr"}, range{"low"}, range{"high"});
         }
 
-        *hash<auto> between = getBetweenComparison(expr, op);
+        *hash<auto> between = getBetweenComparison(leaf, op);
         if (between) {
             return buildBufferBetweenMask(records, between{"expr"}, between{"low"}, between{"high"});
         }
 
-        *hash<auto> in_comparison = getInComparison(expr, op);
+        *hash<auto> in_comparison = getInComparison(leaf, op);
         if (in_comparison) {
             return buildBufferInMask(records, in_comparison{"expr"}, in_comparison{"values"},
                 in_comparison{"negated"});
         }
 
-        *hash<auto> string_predicate = getStringPredicate(expr, op);
+        *hash<auto> string_predicate = getStringPredicate(leaf, op);
         if (string_predicate) {
             return buildBufferStringMask(records, string_predicate.expr, string_predicate.op,
                 string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
         }
 
-        *hash<auto> pattern_predicate = getPatternPredicate(expr, op);
+        *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
         if (pattern_predicate) {
             return buildBufferPatternMask(records, pattern_predicate.expr, pattern_predicate.pattern,
                 pattern_predicate.options, pattern_predicate.negated);
         }
 
-        *hash<auto> comparison = getDataFrameComparison(expr, op);
+        *hash<auto> comparison = getDataFrameComparison(leaf, op);
         if (!comparison || !exists comparison.value || comparison.value.typeCode() == NT_NULL) {
-            *hash<auto> computed_comparison = getComputedComparison(expr, op);
+            *hash<auto> computed_comparison = getComputedComparison(leaf, op);
             if (computed_comparison) {
                 return buildBufferComputedComparisonMask(records, computed_comparison{"expr"},
                     computed_comparison{"op"}, computed_comparison{"value"});
             }
-            *hash<auto> vector_comparison = getVectorComparison(expr, op);
+            *hash<auto> vector_comparison = getVectorComparison(leaf, op);
             if (vector_comparison) {
                 return buildBufferVectorComparisonMask(records, vector_comparison{"lhs"},
                     vector_comparison{"op"}, vector_comparison{"rhs"});
@@ -684,20 +728,19 @@ public class ColumnarExpressionFilter {
     }
 
     #! Builds a boolean buffer mask from a field or supported computed expression
-    private static *auto buildBufferTruthyMask(auto records, hash<DataProviderExpression> expr, string op) {
-        auto value_expr;
+    private static *auto buildBufferTruthyMask(auto records, ColumnarArgument expr, string op) {
+        ColumnarArgument value_arg = expr;
         if (op == DP_EXPR_VALUE || op == DP_OP_HAS_VALUE) {
-            if (expr.args.size() != 1) {
+            if (expr.getArgs().size() != 1) {
                 return;
             }
-            value_expr = expr.args[0];
-        } else {
-            value_expr = expr;
+            value_arg = expr.getArgs()[0];
         }
 
-        if (!isVectorizableValueArg(value_expr)) {
+        if (!isVectorizableValueArg(value_arg)) {
             return;
         }
+        auto value_expr = value_arg.arg;
 
         *hash<auto> value = evalBufferExpressionValue(records, value_expr);
         if (!value || !value.vector) {
@@ -1744,104 +1787,109 @@ public class ColumnarExpressionFilter {
     }
 
     #! Returns the field name for a unary null-check expression, if supported
-    private static *string getNullCheckField(hash<DataProviderExpression> expr, string op) {
+    private static *string getNullCheckField(ColumnarArgument expr, string op) {
+        list<ColumnarArgument> args = expr.getArgs();
         if (op != DP_OP_IS_NULL && op != DP_OP_IS_NOT_NULL) {
             return;
         }
-        if (expr.args.size() != 1 || !isTopLevelFieldReference(expr.args[0])) {
+        if (args.size() != 1 || !isTopLevelFieldReference(args[0].arg)) {
             return;
         }
-        string field = expr.args[0].field;
+        string field = args[0].arg.field;
         return field;
     }
 
     #! Returns vectorizable inRange-expression information, if supported
-    private static *hash<auto> getRangeComparison(hash<DataProviderExpression> expr, string op) {
-        if (op != DP_OP_RANGE || expr.args.size() != 3 || !isVectorizableValueArg(expr.args[0])
-                || !isScalarComparisonArg(expr.args[1]) || !isScalarComparisonArg(expr.args[2])) {
+    private static *hash<auto> getRangeComparison(ColumnarArgument expr, string op) {
+        list<ColumnarArgument> args = expr.getArgs();
+        if (op != DP_OP_RANGE || args.size() != 3 || !isVectorizableValueArg(args[0])
+                || !isScalarComparisonArg(args[1]) || !isScalarComparisonArg(args[2])) {
             return;
         }
         return {
-            "expr": expr.args[0],
-            "low": unwrapComparisonValue(expr.args[1]),
-            "high": unwrapComparisonValue(expr.args[2]),
+            "expr": args[0].arg,
+            "low": unwrapComparisonValue(args[1].arg),
+            "high": unwrapComparisonValue(args[2].arg),
         };
     }
 
     #! Returns vectorizable between-expression information, if supported
-    private static *hash<auto> getBetweenComparison(hash<DataProviderExpression> expr, string op) {
-        if (op != DP_SEARCH_OP_BETWEEN || expr.args.size() != 3
-                || !isVectorizableValueArg(expr.args[0])
-                || !isScalarComparisonArg(expr.args[1]) || !isScalarComparisonArg(expr.args[2])) {
+    private static *hash<auto> getBetweenComparison(ColumnarArgument expr, string op) {
+        list<ColumnarArgument> args = expr.getArgs();
+        if (op != DP_SEARCH_OP_BETWEEN || args.size() != 3
+                || !isVectorizableValueArg(args[0])
+                || !isScalarComparisonArg(args[1]) || !isScalarComparisonArg(args[2])) {
             return;
         }
         return {
-            "expr": expr.args[0],
-            "low": unwrapComparisonValue(expr.args[1]),
-            "high": unwrapComparisonValue(expr.args[2]),
+            "expr": args[0].arg,
+            "low": unwrapComparisonValue(args[1].arg),
+            "high": unwrapComparisonValue(args[2].arg),
         };
     }
 
     #! Returns vectorizable in/not-in expression information, if supported
-    private static *hash<auto> getInComparison(hash<DataProviderExpression> expr, string op) {
-        if ((op != DP_SEARCH_OP_IN && op != DP_OP_NOT_IN) || expr.args.size() < 2
-                || !isVectorizableValueArg(expr.args[0])) {
+    private static *hash<auto> getInComparison(ColumnarArgument expr, string op) {
+        list<ColumnarArgument> args = expr.getArgs();
+        if ((op != DP_SEARCH_OP_IN && op != DP_OP_NOT_IN) || args.size() < 2
+                || !isVectorizableValueArg(args[0])) {
             return;
         }
 
         list<auto> values();
-        if (expr.args.size() == 2) {
-            auto arg = unwrapComparisonValue(expr.args[1]);
+        if (args.size() == 2) {
+            auto arg = unwrapComparisonValue(args[1].arg);
             if (arg.typeCode() == NT_LIST) {
                 foreach auto value in (arg) {
-                    if (!isScalarComparisonArg(value)) {
+                    if (value.typeCode() == NT_HASH && !isScalarComparisonArg(new ColumnarArgument(value))) {
                         return;
                     }
                     push values, unwrapComparisonValue(value);
                 }
             } else {
-                if (!isScalarComparisonArg(expr.args[1])) {
+                if (!isScalarComparisonArg(args[1])) {
                     return;
                 }
                 push values, arg;
             }
         } else {
-            for (int i = 1; i < expr.args.size(); ++i) {
-                if (!isScalarComparisonArg(expr.args[i])) {
+            for (int i = 1; i < args.size(); ++i) {
+                if (!isScalarComparisonArg(args[i])) {
                     return;
                 }
-                push values, unwrapComparisonValue(expr.args[i]);
+                push values, unwrapComparisonValue(args[i].arg);
             }
         }
         return {
-            "expr": expr.args[0],
+            "expr": args[0].arg,
             "values": values,
             "negated": op == DP_OP_NOT_IN,
         };
     }
 
     #! Returns vectorizable string predicate information, if supported
-    private static *hash<auto> getStringPredicate(hash<DataProviderExpression> expr, string op) {
+    private static *hash<auto> getStringPredicate(ColumnarArgument expr, string op) {
+        list<ColumnarArgument> args = expr.getArgs();
         if (op != DP_OP_CONTAINS && op != DP_OP_CONTAINS_ANY && op != DP_OP_STARTS_WITH
                 && op != DP_OP_ENDS_WITH) {
             return;
         }
-        if (expr.args.size() < 2 || !isVectorizableValueArg(expr.args[0])) {
+        if (args.size() < 2 || !isVectorizableValueArg(args[0])) {
             return;
         }
 
         if (op == DP_OP_CONTAINS_ANY) {
             list<auto> raw_args = ();
-            for (int i = 1; i < expr.args.size(); ++i) {
-                if (!isScalarComparisonArg(expr.args[i])) {
+            for (int i = 1; i < args.size(); ++i) {
+                if (!isScalarComparisonArg(args[i])) {
                     return;
                 }
-                push raw_args, unwrapComparisonValue(expr.args[i]);
+                push raw_args, unwrapComparisonValue(args[i].arg);
             }
             hash<auto> parsed_args = splitContainsAnyArguments(raw_args);
             *hash<auto> locale_options = getLocaleStringPredicateOptions(parsed_args.options, op);
             bool ignore_case = locale_options ? False : (parsed_args.options ? True : False);
-            auto value_expr = expr.args[0];
+            auto value_expr = args[0].arg;
             *string case_folded_field = getCaseFoldedTopLevelField(value_expr);
             if (case_folded_field && !locale_options) {
                 value_expr = <DataProviderFieldReference>{"field": case_folded_field};
@@ -1856,24 +1904,24 @@ public class ColumnarExpressionFilter {
             };
         }
 
-        if (expr.args.size() > 3 || !isScalarComparisonArg(expr.args[1])) {
+        if (args.size() > 3 || !isScalarComparisonArg(args[1])) {
             return;
         }
 
         bool ignore_case = False;
         *hash<auto> locale_options;
-        if (expr.args.size() == 3) {
-            if (!isScalarComparisonArg(expr.args[2])) {
+        if (args.size() == 3) {
+            if (!isScalarComparisonArg(args[2])) {
                 return;
             }
-            auto options = unwrapComparisonValue(expr.args[2]);
+            auto options = unwrapComparisonValue(args[2].arg);
             locale_options = getLocaleStringPredicateOptions(options, op);
             if (!locale_options) {
                 ignore_case = options ? True : False;
             }
         }
 
-        auto value_expr = expr.args[0];
+        auto value_expr = args[0].arg;
         *string case_folded_field = getCaseFoldedTopLevelField(value_expr);
         if (case_folded_field && !locale_options) {
             value_expr = <DataProviderFieldReference>{"field": case_folded_field};
@@ -1883,7 +1931,7 @@ public class ColumnarExpressionFilter {
         return {
             "expr": value_expr,
             "op": op,
-            "value": unwrapComparisonValue(expr.args[1]),
+            "value": unwrapComparisonValue(args[1].arg),
             "ignore_case": ignore_case,
             "locale_options": locale_options,
         };
@@ -1919,26 +1967,27 @@ public class ColumnarExpressionFilter {
     }
 
     #! Returns vectorizable pattern predicate information, if supported by BufferColumns
-    private static *hash<auto> getPatternPredicate(hash<DataProviderExpression> expr, string op) {
+    private static *hash<auto> getPatternPredicate(ColumnarArgument expr, string op) {
+        list<ColumnarArgument> args = expr.getArgs();
         if (op == DP_OP_LIKE) {
-            if (expr.args.size() < 2 || expr.args.size() > 3 || !isVectorizableValueArg(expr.args[0])
-                    || !isScalarComparisonArg(expr.args[1])) {
+            if (args.size() < 2 || args.size() > 3 || !isVectorizableValueArg(args[0])
+                    || !isScalarComparisonArg(args[1])) {
                 return;
             }
             bool ignore_case = False;
-            if (expr.args.size() == 3) {
-                if (!isScalarComparisonArg(expr.args[2])) {
+            if (args.size() == 3) {
+                if (!isScalarComparisonArg(args[2])) {
                     return;
                 }
-                ignore_case = unwrapComparisonValue(expr.args[2]) ? True : False;
+                ignore_case = unwrapComparisonValue(args[2].arg) ? True : False;
             }
-            auto value_expr = expr.args[0];
+            auto value_expr = args[0].arg;
             *string case_folded_field = getCaseFoldedTopLevelField(value_expr);
             if (case_folded_field) {
                 value_expr = <DataProviderFieldReference>{"field": case_folded_field};
                 ignore_case = True;
             }
-            string pattern = unwrapComparisonValue(expr.args[1]);
+            string pattern = unwrapComparisonValue(args[1].arg);
             return {
                 "expr": value_expr,
                 "pattern": dp_get_like_regex(pattern),
@@ -1948,21 +1997,21 @@ public class ColumnarExpressionFilter {
         }
 
         if (op == DP_OP_REGEX_MATCH || op == DP_OP_REGEX_NMATCH) {
-            if (expr.args.size() < 2 || expr.args.size() > 3 || !isVectorizableValueArg(expr.args[0])
-                    || !isScalarComparisonArg(expr.args[1])) {
+            if (args.size() < 2 || args.size() > 3 || !isVectorizableValueArg(args[0])
+                    || !isScalarComparisonArg(args[1])) {
                 return;
             }
             int opts = 0;
-            if (expr.args.size() == 3) {
-                auto flags = unwrapComparisonValue(expr.args[2]);
+            if (args.size() == 3) {
+                auto flags = unwrapComparisonValue(args[2].arg);
                 if (flags.typeCode() != NT_LIST) {
                     return;
                 }
                 opts = foldl $1 | $2, (map RegexOpts{$1}, flags);
             }
             return {
-                "expr": expr.args[0],
-                "pattern": unwrapComparisonValue(expr.args[1]),
+                "expr": args[0].arg,
+                "pattern": unwrapComparisonValue(args[1].arg),
                 "options": opts,
                 "negated": op == DP_OP_REGEX_NMATCH,
             };
@@ -1972,36 +2021,38 @@ public class ColumnarExpressionFilter {
     }
 
     #! Returns vectorizable computed comparison information, if supported
-    private static *hash<auto> getComputedComparison(hash<DataProviderExpression> expr, string op) {
-        if (!isComparisonOperator(op) || expr.args.size() != 2) {
+    private static *hash<auto> getComputedComparison(ColumnarArgument expr, string op) {
+        list<ColumnarArgument> args = expr.getArgs();
+        if (!isComparisonOperator(op) || args.size() != 2) {
             return;
         }
 
-        auto lhs = expr.args[0];
-        auto rhs = expr.args[1];
+        ColumnarArgument lhs = args[0];
+        ColumnarArgument rhs = args[1];
         if (isVectorizableValueArg(lhs) && isScalarComparisonArg(rhs)) {
-            return {"expr": lhs, "op": op, "value": unwrapComparisonValue(rhs)};
+            return {"expr": lhs.arg, "op": op, "value": unwrapComparisonValue(rhs.arg)};
         }
         if (isVectorizableValueArg(rhs) && isScalarComparisonArg(lhs)) {
             *string inverted_op = invertComparisonOperator(op);
             if (!inverted_op) {
                 return;
             }
-            return {"expr": rhs, "op": inverted_op, "value": unwrapComparisonValue(lhs)};
+            return {"expr": rhs.arg, "op": inverted_op, "value": unwrapComparisonValue(lhs.arg)};
         }
         return;
     }
 
     #! Returns vectorizable expression-to-expression comparison information, if supported
-    private static *hash<auto> getVectorComparison(hash<DataProviderExpression> expr, string op) {
-        if (!isComparisonOperator(op) || expr.args.size() != 2) {
+    private static *hash<auto> getVectorComparison(ColumnarArgument expr, string op) {
+        list<ColumnarArgument> args = expr.getArgs();
+        if (!isComparisonOperator(op) || args.size() != 2) {
             return;
         }
 
-        auto lhs = expr.args[0];
-        auto rhs = expr.args[1];
+        ColumnarArgument lhs = args[0];
+        ColumnarArgument rhs = args[1];
         if (isVectorizableValueArg(lhs) && isVectorizableValueArg(rhs)) {
-            return {"lhs": lhs, "op": op, "rhs": rhs};
+            return {"lhs": lhs.arg, "op": op, "rhs": rhs.arg};
         }
         return;
     }
@@ -2023,124 +2074,143 @@ public class ColumnarExpressionFilter {
     }
 
     #! Returns vectorizable DataFrame comparison information, if supported
-    private static *hash<auto> getDataFrameComparison(hash<DataProviderExpression> expr, string op) {
-        if (expr.args.size() != 2) {
+    private static *hash<auto> getDataFrameComparison(ColumnarArgument expr, string op) {
+        list<ColumnarArgument> args = expr.getArgs();
+        if (args.size() != 2) {
             return;
         }
 
-        auto lhs = expr.args[0];
-        auto rhs = expr.args[1];
-        if (isTopLevelFieldReference(lhs) && isScalarComparisonArg(rhs)) {
-            return {"field": lhs.field, "op": op, "value": unwrapComparisonValue(rhs)};
+        ColumnarArgument lhs = args[0];
+        ColumnarArgument rhs = args[1];
+        if (isTopLevelFieldReference(lhs.arg) && isScalarComparisonArg(rhs)) {
+            return {"field": lhs.arg.field, "op": op, "value": unwrapComparisonValue(rhs.arg)};
         }
-        if (isTopLevelFieldReference(rhs) && isScalarComparisonArg(lhs)) {
+        if (isTopLevelFieldReference(rhs.arg) && isScalarComparisonArg(lhs)) {
             *string inverted_op = invertComparisonOperator(op);
             if (!inverted_op) {
                 return;
             }
-            return {"field": rhs.field, "op": inverted_op, "value": unwrapComparisonValue(lhs)};
+            return {"field": rhs.arg.field, "op": inverted_op, "value": unwrapComparisonValue(lhs.arg)};
         }
         return;
     }
 
     #! Returns True if the argument can be evaluated column-wise
-    private static bool isVectorizableValueArg(auto arg) {
-        if (isTopLevelFieldReference(arg)) {
+    private static bool isVectorizableValueArg(ColumnarArgument arg) {
+        if (!exists arg.vector_value) {
+            arg.vector_value = findVectorizableValueArg(arg);
+        }
+        return arg.vector_value;
+    }
+
+    #! Finds out if the argument can be evaluated column-wise
+    private static bool findVectorizableValueArg(ColumnarArgument arg) {
+        if (isTopLevelFieldReference(arg.arg)) {
             return True;
         }
-        if (!(arg instanceof hash<DataProviderExpression>)) {
+        if (!(arg.arg instanceof hash<DataProviderExpression>)) {
             return False;
         }
 
-        string op = OperatorAliasMap{arg.exp} ?? arg.exp;
+        string op = OperatorAliasMap{arg.arg.exp} ?? arg.arg.exp;
+        list<ColumnarArgument> args = arg.getArgs();
         switch (op) {
             case DP_EXPR_VALUE:
-                return arg.args.size() == 1 && isVectorizableValueArg(arg.args[0]);
+                return args.size() == 1 && isVectorizableValueArg(args[0]);
             case DP_OP_TO_LOWER:
             case DP_OP_TO_UPPER:
-                return arg.args.size() == 1 && isVectorizableValueArg(arg.args[0]);
+                return args.size() == 1 && isVectorizableValueArg(args[0]);
             case DP_FUNC_ABS:
             case DP_FUNC_FLOOR:
             case DP_FUNC_CEIL:
-                return arg.args.size() == 1 && isVectorizableValueArg(arg.args[0]);
+                return args.size() == 1 && isVectorizableValueArg(args[0]);
             case DP_FUNC_ROUND:
-                return arg.args.size() >= 1 && arg.args.size() <= 2
-                    && isVectorizableValueArg(arg.args[0])
-                    && (arg.args.size() == 1 || isScalarComparisonArg(arg.args[1]));
+                return args.size() >= 1 && args.size() <= 2
+                    && isVectorizableValueArg(args[0])
+                    && (args.size() == 1 || isScalarComparisonArg(args[1]));
             case DP_FUNC_TRIM:
             case DP_FUNC_LTRIM:
             case DP_FUNC_RTRIM:
-                return arg.args.size() >= 1 && arg.args.size() <= 2
-                    && isVectorizableValueArg(arg.args[0])
-                    && (arg.args.size() == 1 || isScalarComparisonArg(arg.args[1]));
+                return args.size() >= 1 && args.size() <= 2
+                    && isVectorizableValueArg(args[0])
+                    && (args.size() == 1 || isScalarComparisonArg(args[1]));
             case DP_FUNC_GET_YEAR:
             case DP_FUNC_GET_MONTH:
             case DP_FUNC_GET_DAY:
             case DP_FUNC_GET_HOUR:
             case DP_FUNC_GET_MINUTE:
             case DP_FUNC_GET_SECOND:
-                return arg.args.size() == 1 && isVectorizableValueArg(arg.args[0]);
+                return args.size() == 1 && isVectorizableValueArg(args[0]);
             case DP_FUNC_COALESCE:
-                return hasVectorizableValueArg(arg.args);
+                return hasVectorizableValueArg(args);
             case DP_FUNC_NULLIF:
-                return arg.args.size() == 2 && allArgsVectorizableOrScalar(arg.args)
-                    && hasVectorizableRowDependentArg(arg.args);
+                return args.size() == 2 && allArgsVectorizableOrScalar(args)
+                    && hasVectorizableRowDependentArg(args);
             case DP_FUNC_CONCAT:
-                return arg.args.size() >= 1 && allArgsVectorizableOrScalar(arg.args)
-                    && hasVectorizableRowDependentArg(arg.args);
+                return args.size() >= 1 && allArgsVectorizableOrScalar(args)
+                    && hasVectorizableRowDependentArg(args);
             case DP_FUNC_INDEX:
-                return arg.args.size() == 2 && isVectorizableValueArg(arg.args[0])
-                    && isScalarComparisonArg(arg.args[1]);
+                return args.size() == 2 && isVectorizableValueArg(args[0])
+                    && isScalarComparisonArg(args[1]);
             case DP_FUNC_SLICE:
             case DP_FUNC_KEY:
-                return arg.args.size() >= 2 && isVectorizableValueArg(arg.args[0])
-                    && allArgsScalar(arg.args[1..]);
+                return args.size() >= 2 && isVectorizableValueArg(args[0])
+                    && allArgsScalar(args[1..]);
             case DP_OP_LIST_CONTAINS:
-                return arg.args.size() == 2 && isVectorizableValueArg(arg.args[0])
-                    && (isScalarComparisonArg(arg.args[1]) || isVectorizableValueArg(arg.args[1]));
+                return args.size() == 2 && isVectorizableValueArg(args[0])
+                    && (isScalarComparisonArg(args[1]) || isVectorizableValueArg(args[1]));
             case DP_OP_LIST_CONTAINS_ANY:
-                return arg.args.size() >= 2 && isVectorizableValueArg(arg.args[0])
-                    && allArgsVectorizableOrScalar(arg.args[1..]);
+                return args.size() >= 2 && isVectorizableValueArg(args[0])
+                    && allArgsVectorizableOrScalar(args[1..]);
             case DP_OP_TERNARY:
-                return arg.args.size() == 3 && isVectorizablePredicateArg(arg.args[0])
-                    && isVectorizableValueOrPredicateArg(arg.args[1])
-                    && isVectorizableValueOrPredicateArg(arg.args[2])
-                    && hasVectorizableRowDependentArg(arg.args);
+                return args.size() == 3 && isVectorizablePredicateArg(args[0])
+                    && isVectorizableValueOrPredicateArg(args[1])
+                    && isVectorizableValueOrPredicateArg(args[2])
+                    && hasVectorizableRowDependentArg(args);
         }
 
         if (isArithmeticOperator(op)) {
-            return arg.args.size() >= 2 && hasVectorizableValueArg(arg.args)
-                && allArgsVectorizableOrScalar(arg.args);
+            return args.size() >= 2 && hasVectorizableValueArg(args)
+                && allArgsVectorizableOrScalar(args);
         }
         return False;
     }
 
     #! Returns True if an argument can be evaluated as a column-wise predicate
-    private static bool isVectorizablePredicateArg(auto arg) {
-        if (isTopLevelFieldReference(arg) || isScalarComparisonArg(arg)) {
+    private static bool isVectorizablePredicateArg(ColumnarArgument arg) {
+        if (!exists arg.vector_predicate) {
+            arg.vector_predicate = findVectorizablePredicateArg(arg);
+        }
+        return arg.vector_predicate;
+    }
+
+    #! Finds out if an argument can be evaluated as a column-wise predicate
+    private static bool findVectorizablePredicateArg(ColumnarArgument arg) {
+        if (isTopLevelFieldReference(arg.arg) || isScalarComparisonArg(arg)) {
             return True;
         }
-        if (!(arg instanceof hash<DataProviderExpression>)) {
+        if (!(arg.arg instanceof hash<DataProviderExpression>)) {
             return False;
         }
 
-        string op = OperatorAliasMap{arg.exp} ?? arg.exp;
+        string op = OperatorAliasMap{arg.arg.exp} ?? arg.arg.exp;
+        list<ColumnarArgument> args = arg.getArgs();
         if (op == DP_OP_AND || op == DP_OP_OR) {
-            foreach auto sub_arg in (arg.args) {
+            foreach ColumnarArgument sub_arg in (args) {
                 if (!isVectorizablePredicateArg(sub_arg)) {
                     return False;
                 }
             }
-            return arg.args.size() > 0;
+            return args.size() > 0;
         }
         if (op == DP_SEARCH_OP_NOT) {
-            return arg.args.size() == 1 && isVectorizablePredicateArg(arg.args[0]);
+            return args.size() == 1 && isVectorizablePredicateArg(args[0]);
         }
         if (isComparisonOperator(op)) {
-            return arg.args.size() == 2
-                && (isScalarComparisonArg(arg.args[0]) || isVectorizableValueArg(arg.args[0]))
-                && (isScalarComparisonArg(arg.args[1]) || isVectorizableValueArg(arg.args[1]))
-                && (isVectorizableValueArg(arg.args[0]) || isVectorizableValueArg(arg.args[1]));
+            return args.size() == 2
+                && (isScalarComparisonArg(args[0]) || isVectorizableValueArg(args[0]))
+                && (isScalarComparisonArg(args[1]) || isVectorizableValueArg(args[1]))
+                && (isVectorizableValueArg(args[0]) || isVectorizableValueArg(args[1]));
         }
         if (getRangeComparison(arg, op) || getBetweenComparison(arg, op) || getInComparison(arg, op)
                 || getStringPredicate(arg, op) || getPatternPredicate(arg, op)) {
@@ -2150,27 +2220,27 @@ public class ColumnarExpressionFilter {
     }
 
     #! Returns True if an argument can be evaluated as a column-wise value or predicate
-    private static bool isVectorizableValueOrPredicateArg(auto arg) {
+    private static bool isVectorizableValueOrPredicateArg(ColumnarArgument arg) {
         return isScalarComparisonArg(arg) || isVectorizableValueArg(arg) || isVectorizablePredicateArg(arg);
     }
 
     #! Returns True if any argument depends on row data
-    private static bool hasVectorizableRowDependentArg(list<auto> args) {
+    private static bool hasVectorizableRowDependentArg(list<ColumnarArgument> args) {
         return any !isScalarComparisonArg($1) && (isVectorizableValueArg($1) || isVectorizablePredicateArg($1)), args;
     }
 
     #! Returns True if at least one expression argument is column-wise
-    private static bool hasVectorizableValueArg(list<auto> args) {
+    private static bool hasVectorizableValueArg(list<ColumnarArgument> args) {
         return any isVectorizableValueArg($1), args;
     }
 
     #! Returns True if all expression arguments are either scalar or supported column-wise values
-    private static bool allArgsVectorizableOrScalar(list<auto> args) {
+    private static bool allArgsVectorizableOrScalar(list<ColumnarArgument> args) {
         return all isScalarComparisonArg($1) || isVectorizableValueArg($1), args;
     }
 
     #! Returns True if all arguments are scalar literal/accessor operands
-    private static bool allArgsScalar(list<auto> args) {
+    private static bool allArgsScalar(list<ColumnarArgument> args) {
         return all isScalarComparisonArg($1), args;
     }
 
@@ -2195,58 +2265,58 @@ public class ColumnarExpressionFilter {
     }
 
     #! Returns True if the argument can be used as a scalar comparison value
-    private static bool isScalarComparisonArg(auto arg) {
-        if (arg instanceof hash<DataProviderFieldReference>) {
-            return False;
+    private static bool isScalarComparisonArg(ColumnarArgument arg) {
+        if (!exists arg.scalar) {
+            arg.scalar = arg.arg instanceof hash<DataProviderExpression>
+                ? isScalarExpressionArg(arg)
+                : !(arg.arg instanceof hash<DataProviderFieldReference>);
         }
-        if (arg instanceof hash<DataProviderExpression>) {
-            return isScalarExpressionArg(cast<hash<DataProviderExpression>>(arg));
-        }
-        return True;
+        return arg.scalar;
     }
 
     #! Returns True if an expression can be evaluated once without row data
-    private static bool isScalarExpressionArg(hash<DataProviderExpression> expr) {
-        string op = OperatorAliasMap{expr.exp} ?? expr.exp;
+    private static bool isScalarExpressionArg(ColumnarArgument expr) {
+        string op = OperatorAliasMap{expr.arg.exp} ?? expr.arg.exp;
+        list<ColumnarArgument> args = expr.getArgs();
         if (op == DP_EXPR_VALUE) {
-            return expr.args.size() == 1 && isScalarComparisonArg(expr.args[0]);
+            return args.size() == 1 && isScalarComparisonArg(args[0]);
         }
         if (isArithmeticOperator(op)) {
-            return expr.args.size() >= 2 && allArgsScalar(expr.args);
+            return args.size() >= 2 && allArgsScalar(args);
         }
         if (isNumericFunction(op) || isDateDurationFunction(op) || isDatePartFunction(op)) {
-            return expr.args.size() >= 1 && allArgsScalar(expr.args);
+            return args.size() >= 1 && allArgsScalar(args);
         }
         if (isTrimFunction(op) || op == DP_OP_TO_LOWER || op == DP_OP_TO_UPPER
                 || op == DP_FUNC_CONCAT || op == DP_FUNC_COALESCE) {
-            return expr.args.size() >= 1 && allArgsScalar(expr.args);
+            return args.size() >= 1 && allArgsScalar(args);
         }
         if (op == DP_FUNC_NULLIF) {
-            return expr.args.size() == 2 && allArgsScalar(expr.args);
+            return args.size() == 2 && allArgsScalar(args);
         }
         if (isComparisonOperator(op)) {
-            return expr.args.size() == 2 && allArgsScalar(expr.args);
+            return args.size() == 2 && allArgsScalar(args);
         }
         if (op == DP_OP_AND || op == DP_OP_OR) {
-            return expr.args.size() > 0 && allArgsScalar(expr.args);
+            return args.size() > 0 && allArgsScalar(args);
         }
         if (op == DP_SEARCH_OP_NOT) {
-            return expr.args.size() == 1 && isScalarComparisonArg(expr.args[0]);
+            return args.size() == 1 && isScalarComparisonArg(args[0]);
         }
         if (op == DP_SEARCH_OP_BETWEEN || op == DP_OP_RANGE) {
-            return expr.args.size() == 3 && allArgsScalar(expr.args);
+            return args.size() == 3 && allArgsScalar(args);
         }
         if (op == DP_SEARCH_OP_IN || op == DP_OP_NOT_IN) {
-            return expr.args.size() >= 2 && allArgsScalar(expr.args);
+            return args.size() >= 2 && allArgsScalar(args);
         }
         if (op == DP_OP_TERNARY) {
-            return expr.args.size() == 3 && allArgsScalar(expr.args);
+            return args.size() == 3 && allArgsScalar(args);
         }
         if (op == DP_FUNC_INDEX) {
-            return expr.args.size() == 2 && allArgsScalar(expr.args);
+            return args.size() == 2 && allArgsScalar(args);
         }
         if (op == DP_FUNC_SLICE || op == DP_FUNC_KEY) {
-            return expr.args.size() >= 2 && allArgsScalar(expr.args);
+            return args.size() >= 2 && allArgsScalar(args);
         }
         return False;
     }
@@ -2273,100 +2343,108 @@ public class ColumnarExpressionFilter {
         if (arg.typeCode() == NT_HASH && arg.hasKey("value") && !arg.hasKey("field") && !arg.hasKey("exp")) {
             return arg.value;
         }
-        if (arg instanceof hash<DataProviderExpression> && isScalarExpressionArg(cast<hash<DataProviderExpression>>(arg))) {
+        if (arg instanceof hash<DataProviderExpression> && isScalarComparisonArg(new ColumnarArgument(arg))) {
             return evalScalarExpressionValue(cast<hash<DataProviderExpression>>(arg));
         }
         return arg;
+    }
+
+    #! Returns the value of an argument of a row-independent expression, which is row-independent as well
+    private static auto getScalarArgumentValue(auto arg) {
+        return arg instanceof hash<DataProviderExpression>
+            ? evalScalarExpressionValue(cast<hash<DataProviderExpression>>(arg))
+            : unwrapComparisonValue(arg);
     }
 
     #! Evaluates a row-independent expression once for vectorized comparisons
     private static auto evalScalarExpressionValue(hash<DataProviderExpression> expr) {
         string op = OperatorAliasMap{expr.exp} ?? expr.exp;
         if (op == DP_EXPR_VALUE) {
-            return unwrapComparisonValue(expr.args[0]);
+            return getScalarArgumentValue(expr.args[0]);
         }
         if (isArithmeticOperator(op)) {
-            auto result = unwrapComparisonValue(expr.args[0]);
+            auto result = getScalarArgumentValue(expr.args[0]);
             for (int i = 1; i < expr.args.size(); ++i) {
-                result = applyArithmetic(op, result, unwrapComparisonValue(expr.args[i]));
+                result = applyArithmetic(op, result, getScalarArgumentValue(expr.args[i]));
             }
             return result;
         }
         if (isNumericFunction(op)) {
-            return applyNumericFunction(op, unwrapComparisonValue(expr.args[0]),
-                expr.args.size() > 1 ? unwrapComparisonValue(expr.args[1]) : 0);
+            return applyNumericFunction(op, getScalarArgumentValue(expr.args[0]),
+                expr.args.size() > 1 ? getScalarArgumentValue(expr.args[1]) : 0);
         }
         if (isTrimFunction(op)) {
-            return applyTrimFunction(op, unwrapComparisonValue(expr.args[0]),
-                expr.args.size() > 1 ? unwrapComparisonValue(expr.args[1]) : NOTHING);
+            return applyTrimFunction(op, getScalarArgumentValue(expr.args[0]),
+                expr.args.size() > 1 ? getScalarArgumentValue(expr.args[1]) : NOTHING);
         }
         if (isDateDurationFunction(op)) {
-            return applyDateDurationFunction(op, unwrapComparisonValue(expr.args[0]));
+            return applyDateDurationFunction(op, getScalarArgumentValue(expr.args[0]));
         }
         if (isDatePartFunction(op)) {
-            return applyDatePartFunction(op, unwrapComparisonValue(expr.args[0]));
+            return applyDatePartFunction(op, getScalarArgumentValue(expr.args[0]));
         }
         switch (op) {
             case DP_OP_TO_LOWER: {
-                softstring value = unwrapComparisonValue(expr.args[0]);
+                softstring value = getScalarArgumentValue(expr.args[0]);
                 return value.lwr();
             }
             case DP_OP_TO_UPPER: {
-                softstring value = unwrapComparisonValue(expr.args[0]);
+                softstring value = getScalarArgumentValue(expr.args[0]);
                 return value.upr();
             }
             case DP_FUNC_COALESCE:
                 foreach auto arg in (expr.args) {
-                    auto value = unwrapComparisonValue(arg);
+                    auto value = getScalarArgumentValue(arg);
                     if (exists value && value !== NULL) {
                         return value;
                     }
                 }
                 return NOTHING;
             case DP_FUNC_NULLIF: {
-                auto value = unwrapComparisonValue(expr.args[0]);
-                return value == unwrapComparisonValue(expr.args[1]) ? NOTHING : value;
+                auto value = getScalarArgumentValue(expr.args[0]);
+                return value == getScalarArgumentValue(expr.args[1]) ? NOTHING : value;
             }
             case DP_FUNC_CONCAT:
-                return concatValues((map unwrapComparisonValue($1), expr.args));
+                return concatValues((map getScalarArgumentValue($1), expr.args));
             case DP_OP_TERNARY:
-                return valueTruthy(unwrapComparisonValue(expr.args[0]))
-                    ? unwrapComparisonValue(expr.args[1]) : unwrapComparisonValue(expr.args[2]);
+                return valueTruthy(getScalarArgumentValue(expr.args[0]))
+                    ? getScalarArgumentValue(expr.args[1]) : getScalarArgumentValue(expr.args[2]);
             case DP_FUNC_INDEX:
-                return applyIndexAccessorValue(unwrapComparisonValue(expr.args[0]), unwrapComparisonValue(expr.args[1]));
+                return applyIndexAccessorValue(getScalarArgumentValue(expr.args[0]),
+                    getScalarArgumentValue(expr.args[1]));
             case DP_FUNC_SLICE:
-                return applySliceAccessorValue(unwrapComparisonValue(expr.args[0]),
-                    (map unwrapComparisonValue($1), expr.args[1..]));
+                return applySliceAccessorValue(getScalarArgumentValue(expr.args[0]),
+                    (map getScalarArgumentValue($1), expr.args[1..]));
             case DP_FUNC_KEY: {
                 list<string> key_list = ();
                 foreach auto key in (expr.args[1..]) {
-                    push key_list, unwrapComparisonValue(key);
+                    push key_list, getScalarArgumentValue(key);
                 }
-                return AbstractDataProvider::applyKeyAccessorImpl(unwrapComparisonValue(expr.args[0]), key_list);
+                return AbstractDataProvider::applyKeyAccessorImpl(getScalarArgumentValue(expr.args[0]), key_list);
             }
             case DP_OP_AND:
-                return all valueTruthy(unwrapComparisonValue($1)), expr.args;
+                return all valueTruthy(getScalarArgumentValue($1)), expr.args;
             case DP_OP_OR:
-                return any valueTruthy(unwrapComparisonValue($1)), expr.args;
+                return any valueTruthy(getScalarArgumentValue($1)), expr.args;
             case DP_SEARCH_OP_NOT:
-                return !valueTruthy(unwrapComparisonValue(expr.args[0]));
+                return !valueTruthy(getScalarArgumentValue(expr.args[0]));
             case DP_SEARCH_OP_BETWEEN: {
-                auto value = unwrapComparisonValue(expr.args[0]);
-                return compareScalar(value, DP_SEARCH_OP_GE, unwrapComparisonValue(expr.args[1]))
-                    && compareScalar(value, DP_SEARCH_OP_LE, unwrapComparisonValue(expr.args[2]));
+                auto value = getScalarArgumentValue(expr.args[0]);
+                return compareScalar(value, DP_SEARCH_OP_GE, getScalarArgumentValue(expr.args[1]))
+                    && compareScalar(value, DP_SEARCH_OP_LE, getScalarArgumentValue(expr.args[2]));
             }
             case DP_OP_RANGE: {
-                auto value = unwrapComparisonValue(expr.args[0]);
-                return compareScalar(value, DP_SEARCH_OP_GE, unwrapComparisonValue(expr.args[1]))
-                    && compareScalar(value, DP_SEARCH_OP_LT, unwrapComparisonValue(expr.args[2]));
+                auto value = getScalarArgumentValue(expr.args[0]);
+                return compareScalar(value, DP_SEARCH_OP_GE, getScalarArgumentValue(expr.args[1]))
+                    && compareScalar(value, DP_SEARCH_OP_LT, getScalarArgumentValue(expr.args[2]));
             }
             case DP_SEARCH_OP_IN:
             case DP_OP_NOT_IN:
-                return evalInPredicate(unwrapComparisonValue(expr.args[0]),
-                    (map unwrapComparisonValue($1), expr.args[1..]), op == DP_OP_NOT_IN);
+                return evalInPredicate(getScalarArgumentValue(expr.args[0]),
+                    (map getScalarArgumentValue($1), expr.args[1..]), op == DP_OP_NOT_IN);
         }
         if (isComparisonOperator(op)) {
-            return compareScalar(unwrapComparisonValue(expr.args[0]), op, unwrapComparisonValue(expr.args[1]));
+            return compareScalar(getScalarArgumentValue(expr.args[0]), op, getScalarArgumentValue(expr.args[1]));
         }
         throw "EXPRESSION-FILTER-ERROR", sprintf("cannot evaluate scalar expression %y", expr.exp);
     }
