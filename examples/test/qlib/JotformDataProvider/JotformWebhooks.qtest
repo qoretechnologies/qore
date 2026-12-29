@@ -41,7 +41,7 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         #! the status of the next answer for a submission, if it is an error, and the one in its body
         *list<int> submission_error;
         #! the body of that answer, if it is not one of the API
-        *string error_body;
+        *data error_body;
         #! called once with the next request for a submission
         *code on_read;
         #! called once with the next request for the form
@@ -101,7 +101,7 @@ class ApiHandler inherits AbstractHttpRequestHandler {
             if (*list<int> error = remove submission_error) {
                 hash<HttpResponseInfo> reply = makeReply(error[1], "note-4711");
                 reply.code = error[0];
-                if (*string text = remove error_body) {
+                if (*data text = remove error_body) {
                     reply.body = text;
                 }
                 return reply;
@@ -569,7 +569,8 @@ class JotformWebhooksTest inherits QUnit::Test {
         }
 
         # the status decides, whatever the body is
-        foreach string body in (("{\"err\": \"secret-4711\", \"desc\": \"dd\"}", "{\"err\"", "[1]")) {
+        foreach data body in (("{\"err\": \"secret-4711\", \"desc\": \"dd\"}", "{\"err\"", "[1]",
+                <7b2234373131223a22e97a227d>)) {
             foreach int status in (503, 404) {
                 api.submission_error = (status, status);
                 api.error_body = body;
@@ -580,7 +581,7 @@ class JotformWebhooksTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                     err = ex.err;
                 }
-                assertEq(status == 404 ? "" : "JOTFORM-WEBHOOK-ERROR", err, body);
+                assertEq(status == 404 ? "" : "JOTFORM-WEBHOOK-ERROR", err, sprintf("%y", body));
                 assertEq(0, observer.events.size());
                 assertRegex(": the answer has the status " + status, log.text);
                 assertEq(-1, log.text.find("4711"), log.text);

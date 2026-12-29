@@ -288,6 +288,9 @@ resp = rc.restGet("/api/data");
     - @ref RestClientIo::RestClientIo::buildConnectionManager() "RestClientIo::buildConnectionManager()" takes the proof
       of the manager's creator, which binds restricted code that uses the manager (see @ref sandbox_lent_connections;
       <a href="https://github.com/qoretechnologies/qore/issues/10332">issue 10332</a>)
+    - an error answer with a body of a structured type, such as JSON, whose text is not valid in its encoding raises
+      \c REST-RESPONSE-ERROR with the HTTP status and the body as received, and no longer \c INVALID-ENCODING without
+      the status; with \c allow_any_response, such a body is returned as received, too
 
     @subsection restclientio_v1_30 Version 1.30
     - fixed the renewal of a token with the \c custom_token_* options, which was never requested after a 401 response
@@ -7777,14 +7780,25 @@ rest.addSensitiveHeaders("Qorus-Token");
             # the caller downloads a file: its content type describes the file and not an answer of the API, so the
             # octets are returned without decoding or deserialization
             bool raw_response = call_opts.raw_response && raw.status_code < 300;
+            # True for a body of a structured type whose text is not valid in its encoding, which is kept as it is
+            bool invalid_text;
             if (resp_body && resp_body.typeCode() == NT_BINARY && !content_encoded && !raw_response) {
-                resp_body = HttpClientIo::HttpClientStreamHandle::decodeResponseText(raw,
-                    call_opts.assume_encoding ?? assume_encoding).body;
+                try {
+                    resp_body = HttpClientIo::HttpClientStreamHandle::decodeResponseText(raw,
+                        call_opts.assume_encoding ?? assume_encoding).body;
+                } catch (hash<ExceptionInfo> ex) {
+                    # as for a body that cannot be deserialized below: the error would hide the HTTP status
+                    if (ex.err != "INVALID-ENCODING"
+                            || (!req_allow_any_response && (req_error_passthru || raw.status_code < 300))) {
+                        rethrow;
+                    }
+                    invalid_text = True;
+                }
             }
             *data response_body_raw = raw.body;
             if (raw_response) {
                 resp_body = exists raw.body ? binary(raw.body) : binary();
-            } else if (exists resp_body && content_type && !content_encoded) {
+            } else if (exists resp_body && content_type && !content_encoded && !invalid_text) {
                 try {
                     hash<RestSchemaValidator::RestResponseClientInfo> parsed = RestClientIo::runInValidatorView(
                         resp_validator, resp_view_base_path,

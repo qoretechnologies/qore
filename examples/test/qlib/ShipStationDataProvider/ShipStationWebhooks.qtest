@@ -635,7 +635,8 @@ class ShipStationWebhooksTest inherits QUnit::Test {
 
             foreach hash<auto> i in ({"code": 503, "body": "{\"err\": \"secret-4711\", \"desc\": \"dd\"}"},
                     {"code": 503, "body": "{\"err\""}, {"code": 502, "body": "<html>4711</html>", "ct": "text/html"},
-                    {"code": 500, "body": ""},
+                    {"code": 500, "body": ""}, {"code": 503, "body": <7b2234373131223a22e97a227d>},
+                    {"code": 404, "body": <7b2234373131223a22e97a227d>},
                     {"code": 404, "body": "{\"err\": \"SOCKET-4711\", \"desc\": \"dd\"}"}) {
                 startCount();
                 logger.setLevel(LoggerLevel::getLevelInfo());
@@ -652,7 +653,7 @@ class ShipStationWebhooksTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                     err = ex.err;
                 }
-                assertEq(i.code == 404 ? "" : "SHIPSTATION-WEBHOOK-ERROR", err ?? "", i.body);
+                assertEq(i.code == 404 ? "" : "SHIPSTATION-WEBHOOK-ERROR", err ?? "", sprintf("%y", i.body));
                 assertEq((), getIds());
                 assertRegex("a delivery: the answer has the HTTP status " + i.code, log.text);
                 assertEq(-1, log.text.find("4711"), log.text);
