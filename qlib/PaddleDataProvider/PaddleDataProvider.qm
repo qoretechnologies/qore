@@ -40,7 +40,7 @@
 module PaddleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Paddle";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -173,6 +173,11 @@ module PaddleDataProvider {
 /** @page paddledataproviderrelnotes Release Notes
 
 
+    @section paddledataproviderv1_8 PaddleDataProvider v1.8
+    - the record table \c transactions can be searched: it asks for at most 30 records in a page, the maximum of Paddle's
+      transaction listing; before, it asked for 200, as the other tables do, and each search was refused before a request
+      was sent
+
     @section paddledataproviderv1_7 PaddleDataProvider v1.7
     - a delivery whose signed time is not a number of seconds is refused with a line in the log; before, a number that
       was too long raised an exception
@@ -267,9 +272,10 @@ module PaddleDataProvider {
 
     @section paddledataprovider_pagination Paging Through a Listing
 
-    A listing returns at most 200 records.  <tt>meta.pagination.has_more</tt> says whether another page
-    exists, and <tt>meta.pagination.next</tt> is the URL of that page, with its \c after cursor already set -
-    pass that cursor to the same action's \c after option to continue.
+    A listing returns at most 200 records, and that of transactions at most 30.
+    <tt>meta.pagination.has_more</tt> says whether another page exists, and <tt>meta.pagination.next</tt> is the
+    URL of that page, with its \c after cursor already set - pass that cursor to the same action's \c after
+    option to continue.
 
     \c next is returned even on the last page, so paging on its presence never terminates; page on
     \c has_more.
