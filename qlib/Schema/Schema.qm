@@ -33,7 +33,7 @@
 %requires Util >= 1.1
 
 # requires the DataProvider module for DPQL expression support
-%requires DataProvider >= 3.51
+%requires DataProvider >= 3.71
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -46,7 +46,7 @@ module Schema {
     # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC,DATABASE";
-    version = "1.20.0";
+    version = "1.20.1";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1160,6 +1160,10 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 */
 /** @page schema_relnotes Schema Module Release History
 
+
+    @section schema_v1_20_1 Schema Module v1.20.1
+    - the error for a populate expression that is too large names the limit that it breaks (see @ref dpql_levels and
+      @ref dpql_places)
 
     @section schema_v1_20_0 Schema Module v1.20.0
     - @ref Schema::SchemaAlignmentInfo "SchemaAlignmentInfo" carries the new keys \c changes_made (the number of

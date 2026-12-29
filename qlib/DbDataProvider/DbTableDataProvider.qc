@@ -558,7 +558,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
 
         @throw INVALID-FIELD a key of a SqlUtil where clause names no field of the table
         @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
-        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.23)
+        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.24)
 
         @since DbDataProvider 2.5
     */
@@ -579,7 +579,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
 
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
         @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
-        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.23)
+        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.24)
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
         if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {

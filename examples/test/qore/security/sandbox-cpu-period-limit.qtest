@@ -699,7 +699,7 @@ string sub read_times(SandboxManager sm) {
                     if (interrupt_first) {
                         sm.requestInterrupt();
                     }
-                    pbkdf2("sha256", "period", binary("0123456789abcdef"), 5000000, 32);
+                    binary key = pbkdf2("sha256", "period", binary("0123456789abcdef"), 5000000, 32);
                     if (!interrupt_first) {
                         sm.requestInterrupt();
                     }

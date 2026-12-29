@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.39";
+    version = "3.40";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_40 SqlUtil v3.40
+    - a table object asks its driver module for the name of the table in the catalog before each statement that it makes,
+      so that PostgreSQL tables with capital letters in their names are found also after a rollback
+      (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
 
     @section sqlutilv3_39 SqlUtil v3.39
     - startsWith, endsWith and contains now match literal text in values and columns

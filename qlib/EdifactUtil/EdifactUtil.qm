@@ -34,7 +34,7 @@
 module EdifactUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module for working with UN/EDIFACT messages";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -632,6 +632,10 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
     @endverbatim
 */
 /** @page edifactutil_relnotes Release Notes
+
+    @section edifactutil_v1_5 Version 1.5
+    - the preparation time in the \c UNB header of a written interchange has the hour and the minutes; before, the month
+      stood in the place of the minutes
 
     @section edifactutil_v1_4 Version 1.4
     - The directory loader reads fixed lengths, change marks, wrapped entries and boxed segment

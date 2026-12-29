@@ -201,7 +201,7 @@ public class DbViewDataProvider inherits DbDataProviderBase {
 
         @throw INVALID-FIELD a key of a SqlUtil where clause names no field of the view
         @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
-        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.23)
+        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.24)
 
         @since DbDataProvider 2.5
     */

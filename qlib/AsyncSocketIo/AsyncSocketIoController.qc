@@ -533,7 +533,7 @@ public class AsyncSocketIoController inherits LoggerWrapper {
 
         @param owners the owner identifiers of the operations and timers of the object
 
-        @since %AsyncSocketIo 3.6
+        @since %AsyncSocketIo 3.11
     */
     flushHostCallbacks(*softlist<string> owners) {
         Qore::AsyncIoController::flushHostCallbacks(owners: owners);
