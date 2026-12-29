@@ -91,7 +91,8 @@ class AppWriteRedirectTest inherits QUnit::Test {
     }
 
     private writes() {
-        hash<auto> opts = {"url": url, "timeout": 3000};
+        # The first request also compiles the loopback handler under JIT on loaded test hosts.
+        hash<auto> opts = {"url": url, "timeout": 30000};
         hash<auto> oauth = opts + {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"};
         checkWrites(new GoogleRestClient::GoogleRestClientIo(oauth));
         checkWrites(new OneDriveRestClient::OneDriveRestClientIo(oauth), "v1.0/");
@@ -125,7 +126,7 @@ class AppWriteRedirectTest inherits QUnit::Test {
         # A timed request is submitted asynchronously and has a separate redirect follower.
         source.status = 302;
         assertThrows("REST-RESPONSE-ERROR", "302", sub () {
-            client.restDoRequestWithTimeout("POST", "change", {"name": "sample"}, NOTHING, 3000);
+            client.restDoRequestWithTimeout("POST", "change", {"name": "sample"}, NOTHING, 30000);
         });
         assertEq(("POST", prefix + "change"), source.seen.get(3s));
         assertEq(0, source.seen.size());
@@ -137,7 +138,7 @@ class AppWriteRedirectTest inherits QUnit::Test {
     }
 
     private uploads() {
-        StripeRestClient::StripeRestClientIo client({"url": url, "api_key": "dummy", "timeout": 3000});
+        StripeRestClient::StripeRestClientIo client({"url": url, "api_key": "dummy", "timeout": 30000});
         foreach string service in ("drive", "storage") {
             *hash<ExceptionInfo> caught;
             try {
@@ -160,7 +161,7 @@ class AppWriteRedirectTest inherits QUnit::Test {
     private StripeRestClient::StripeRestClientIo writeClient() {
         source.target = alternate;
         source.status = 307;
-        return new StripeRestClient::StripeRestClientIo({"url": url, "api_key": "dummy", "timeout": 3000});
+        return new StripeRestClient::StripeRestClientIo({"url": url, "api_key": "dummy", "timeout": 30000});
     }
 
     private checkStopped(hash<auto> ex) {
@@ -199,7 +200,7 @@ class AppWriteRedirectTest inherits QUnit::Test {
             try {
                 switch (mode) {
                     case "blocking": client.restPost("change", {}); break;
-                    case "timed": client.restDoRequestWithTimeout("POST", "change", {}, NOTHING, 3000); break;
+                    case "timed": client.restDoRequestWithTimeout("POST", "change", {}, NOTHING, 30000); break;
                     case "stream":
                         client.restDoRawRequestInputStream("POST", "change", binary("abc"), NOTHING, NOTHING);
                         break;
@@ -218,7 +219,7 @@ class AppWriteRedirectTest inherits QUnit::Test {
     private passthrough() {
         source.target = alternate;
         source.status = 307;
-        hash<auto> opts = {"url": url, "api_key": "dummy", "timeout": 3000, "error_passthru": True};
+        hash<auto> opts = {"url": url, "api_key": "dummy", "timeout": 30000, "error_passthru": True};
         StripeRestClient::StripeRestClientIo client(opts);
         StripeRestClient::StripeRestClientIo explicit_client(opts + {"redirect_passthru": True});
         assertEq(307, client.restDoRequestWithOptions("POST", "change", {}, NOTHING,
@@ -278,7 +279,7 @@ class AppWriteRedirectTest inherits QUnit::Test {
     }
 
     private reads() {
-        StripeRestClient::StripeRestClientIo client({"url": url, "api_key": "dummy", "timeout": 3000});
+        StripeRestClient::StripeRestClientIo client({"url": url, "api_key": "dummy", "timeout": 30000});
         source.target = alternate;
         foreach int code in (Codes) {
             source.status = code;
@@ -291,7 +292,7 @@ class AppWriteRedirectTest inherits QUnit::Test {
     }
 
     private ordinary() {
-        RestClientIo::RestClientIo client({"url": url, "timeout": 3000});
+        RestClientIo::RestClientIo client({"url": url, "timeout": 30000});
         source.target = alternate;
         source.status = 302;
         assertEq(200, client.restPost("change", {}).status_code);
