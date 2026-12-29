@@ -227,6 +227,9 @@
         @ref dataprovider_v3_21 "DataProvider v3.21", @ref dataprovider_v3_20 "DataProvider v3.20", @ref dataprovider_v3_19 "DataProvider v3.19", @ref dataprovider_v3_18 "DataProvider v3.18", @ref dataprovider_v3_17 "DataProvider v3.17", @ref dataprovider_v3_16 "DataProvider v3.16",
         @ref dataprovider_v3_15 "DataProvider v3.15", @ref dataprovider_v3_14 "DataProvider v3.14", @ref dataprovider_v3_13 "DataProvider v3.13" and @ref dataprovider_v3_12 "DataProvider v3.12" for all changes
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - streams of \c rest(s):// locations and of REST connections read the body from the server as they are
+        read (see @ref filelocationhandler_v3_25 "FileLocationHandler v3.25";
+        <a href="https://github.com/qoretechnologies/qore/issues/10318">issue 10318</a>)
       - \c ftp(s):// and \c sftp:// locations have the \c max_response_body_size option, and \c conn:// locations take
         the limit of the connection (see @ref filelocationhandler_v3_24 "FileLocationHandler v3.24";
         <a href="https://github.com/qoretechnologies/qore/issues/10295">issue 10295</a>)
