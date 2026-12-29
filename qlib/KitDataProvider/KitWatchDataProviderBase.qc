@@ -133,7 +133,8 @@ public class KitWatchDataProviderBase inherits KitDataProviderBase,
     }
 
     #! Fetches the subscribers with the given status
-    /** Kit returns no date for a status, so the list is compared with the one of the last look.  If it is too long for
+    /** Kit returns no date for a status, so the list is compared with the ones of the last looks: a subscriber who is
+        missing in two of them in a row is forgotten.  If the list is too long for
         that, only the subscribers that changed since the last look are read from then on, with any status: one that
         has another status now is forgotten, so that it is reported again when it gets the status a second time.
     */

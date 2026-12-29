@@ -80,6 +80,9 @@ public enum WatchUndatedRecords : string {
     - a record whose report fails, and the ones after it, are reported by a later look;
     - a look that cannot list the records changes nothing. So @ref fetchRecords() must throw an exception
       if it cannot return the complete list: a record that is missing in it would look new later;
+    - with a list of all records, a record that is missing in two looks in a row is forgotten, and is new when it comes
+      back. A look does not count for this if its report failed, or if more than @ref MaxMissingRecords known records
+      and more than half of them are missing at once, as in an empty answer; the next look is the first one again;
     - the IDs are stored once after each look that changed them, not after each record. If the host ends in
       the middle of a look, the records without a date that this look has reported are reported again.
 
@@ -127,6 +130,17 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
             @since DataProvider 3.70
         */
         const MaxUndatedIds = 10000;
+
+        #! A look counts if at most this number of known records is missing in the list of all records
+        /** If more are missing, and they are more than half of the known ones, the service has probably left them out:
+            the look says nothing about the records that are gone; see @ref WUR_FULL_LIST
+
+            If so many records are really gone at once, they stay known: none of them is reported again when it comes
+            back, which is the smaller mistake
+
+            @since DataProvider 3.70
+        */
+        const MaxMissingRecords = 10;
 
         #! How far a look goes back if a provider returns @ref WUR_CHANGED_LIST
         /** A service can apply the date by the day, in another time zone, leave that day out, or list a change with
@@ -211,6 +225,9 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
 
         #! the known IDs that were missing in the last look at a list of all records; see @ref WUR_FULL_LIST
         hash<string, bool> missing_ids = {};
+
+        #! True if it was logged that too many known records are missing at once
+        bool missing_logged = False;
 
         #! True if it was logged that none of the records can be reported
         bool unusable_logged = False;
@@ -401,6 +418,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         # an ID that has left the list can be the last state of a record whose report failed
         if (undated != WUR_FULL_LIST || reported) {
             forgetUndatedIds(undated);
+        } else {
+            # this look does not count, so there are no two looks in a row
+            missing_ids = {};
         }
         if (reported) {
             scan_date = look_start;
@@ -430,6 +450,16 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         } else {
             ids = (map $1, ids, !look_ids{$1});
             if (undated == WUR_FULL_LIST && !isUndatedListConfirmed()) {
+                # a list without most of the known records is a mistake of the service rather than a change; if they
+                # were forgotten, the next complete list would report all of them again
+                if (ids.size() > MaxMissingRecords && ids.size() * 2 > undated_ids.size()) {
+                    if (!missing_logged) {
+                        missing_logged = True;
+                        logWatchError("%s: %d of %d known records are missing in the list at once; they stay known; "
+                            "this is logged once", getEventName(), ids.size(), undated_ids.size());
+                    }
+                    return;
+                }
                 # a service can leave a record out once; if it were forgotten then, it would be reported again
                 map missing_ids{$1} = True, ids, !missing_before{$1};
                 ids = (map $1, ids, missing_before{$1});
@@ -713,7 +743,8 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 
     #! Returns @ref True if a known record that is not in the list of all records is certainly gone
-    /** The default is @ref False: a record is only taken for gone if it is missing in two looks in a row.  Override
+    /** The default is @ref False: a record is only taken for gone if it is missing in two looks in a row that count; a
+        look without most of the known records does not count, see @ref MaxMissingRecords.  Override
         this method in a provider that asks the service for the known records that are missing in the list.
 
         @see @ref WUR_FULL_LIST

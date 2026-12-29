@@ -359,6 +359,7 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         addTestCase("timestamp checkpoint validation", \timestampCheckpointValidationTest());
         addTestCase("a feed of which no record can be reported logs one error", \unusableRecordsTest());
         addTestCase("records without a date are reported once by their ID", \undatedRecordsTest());
+        addTestCase("many missing records without a date", \missingUndatedRecordsTest());
         addTestCase("a checkpoint without IDs of records without a date", \undatedOldCheckpointTest());
         addTestCase("failed looks and records without a date", \undatedFailureTest());
         addTestCase("a look that is stopped while the list is read learns nothing", \undatedStoppedListTest());
@@ -864,6 +865,104 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         assertEq((), undated.errors);
     }
 
+    #! A list without most of the known records does not make them new
+    missingUndatedRecordsTest() {
+        date base = 2026-07-29T10:00:00Z;
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        code records = list<hash<auto>> sub (int count) {
+            list<hash<auto>> rv = ();
+            foreach int i in (xrange(count)) {
+                push rv, {"id": string(i + 1)};
+            }
+            return rv;
+        };
+        int max_missing = AbstractTimestampWatchDataProvider::MaxMissingRecords;
+        MockTimestampWatchProvider provider(base, WUR_FULL_LIST);
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        provider.setCheckpointPersistence(NOTHING, saver);
+        code look = sub (list<hash<auto>> list_now) {
+            provider.records = list_now;
+            provider.look();
+        };
+
+        # empty answers, however many
+        look(records(100));
+        foreach int i in (xrange(3)) {
+            look(());
+        }
+        assertEq(100, saved.last().undated_ids.size());
+        look(records(100));
+        assertEq((), obs.getIds(), "empty answers make no record new");
+
+        # answers with less than half of the records
+        look(records(49));
+        look(records(49));
+        look(records(100));
+        assertEq((), obs.getIds(), "answers without most of the records make none new");
+
+        # half of them is a change that counts
+        look(records(50));
+        look(records(50));
+        assertEq(50, saved.last().undated_ids.size());
+
+        # a look that does not count is not the first or the second one of two
+        look(records(49));
+        look(());
+        look(records(49));
+        assertEq(50, saved.last().undated_ids.size(), "there is another look between the two");
+        look(records(49));
+        assertEq(49, saved.last().undated_ids.size());
+        look(records(50));
+        assertEq(("50",), obs.getIds(), "a record that was missing in two looks is new when it comes back");
+
+        # a look whose report fails does not count either
+        look(records(49));
+        obs.refuse_id = "60";
+        look(records(49) + {"id": "60"});
+        remove obs.refuse_id;
+        look(records(49) + {"id": "60"});
+        assertEq(True, inlist("50", saved.last().undated_ids), "the report of the look between them failed");
+        look(records(49) + {"id": "60"});
+        assertEq(False, inlist("50", saved.last().undated_ids));
+
+        # a few known records are forgotten, also the last one
+        foreach int count in ((max_missing, 1)) {
+            MockTimestampWatchProvider few(base, WUR_FULL_LIST);
+            RecordingObserver few_obs();
+            few.registerObserver(few_obs);
+            few.setCheckpointPersistence(NOTHING, saver);
+            foreach list<hash<auto>> list_now in ((records(count), (), (), records(count))) {
+                few.records = list_now;
+                few.look();
+            }
+            assertEq(count, few_obs.getIds().size(), sprintf("%d known records", count));
+        }
+        # one more is not
+        MockTimestampWatchProvider more(base, WUR_FULL_LIST);
+        RecordingObserver more_obs();
+        more.registerObserver(more_obs);
+        more.setCheckpointPersistence(NOTHING, saver);
+        foreach list<hash<auto>> list_now in ((records(max_missing + 1), (), (), records(max_missing + 1))) {
+            more.records = list_now;
+            more.look();
+        }
+        assertEq((), more_obs.getIds());
+
+        # a provider that has asked for the missing ones is certain
+        MockTimestampWatchProvider certain(base, WUR_FULL_LIST);
+        certain.confirmed = True;
+        certain.setCheckpointPersistence(NOTHING, saver);
+        certain.records = records(100);
+        certain.look();
+        certain.records = ();
+        certain.look();
+        assertEq((), saved.last().undated_ids);
+    }
+
     #! Records without a date have no position, so they are known by their IDs
     undatedRecordsTest() {
         date base = 2026-07-29T10:00:00Z;
@@ -922,7 +1021,7 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         restarted.look();
         assertEq(("5", "2"), obs2.getIds());
 
-        # an empty list can be a mistake of the service, so it forgets no ID
+        # one empty list can be a mistake of the service, so it forgets no ID
         list<hash<auto>> complete = restarted.records;
         int count = saved.size();
         restarted.records = ();

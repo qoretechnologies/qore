@@ -3476,8 +3476,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.display_name": {
           "source": "Order downloaded",
@@ -3512,8 +3512,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.display_name": {
           "source": "Order paid",
@@ -3548,8 +3548,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.display_name": {
           "source": "Order removed",
@@ -3584,8 +3584,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.display_name": {
           "source": "Orders merged",
@@ -3620,8 +3620,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.display_name": {
           "source": "Order split",
@@ -3656,8 +3656,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.display_name": {
           "source": "Invoice issued",
@@ -3692,8 +3692,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.display_name": {
           "source": "Receipt issued",
@@ -3728,8 +3728,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.display_name": {
           "source": "Package created",
@@ -3764,8 +3764,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.display_name": {
           "source": "Package deleted",
@@ -3800,8 +3800,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Delivery data edited",
@@ -3836,8 +3836,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.display_name": {
           "source": "Order product added",
@@ -3872,8 +3872,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.display_name": {
           "source": "Order product edited",
@@ -3908,8 +3908,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.display_name": {
           "source": "Order product removed",
@@ -3944,8 +3944,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.display_name": {
           "source": "Blacklist entry added",
@@ -3980,8 +3980,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Order data edited",
@@ -4016,8 +4016,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.display_name": {
           "source": "Order copied",
@@ -4052,8 +4052,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.display_name": {
           "source": "Order status changed",
@@ -4088,8 +4088,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.display_name": {
           "source": "Invoice deleted",
@@ -4124,8 +4124,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.display_name": {
           "source": "Receipt deleted",
@@ -4160,8 +4160,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.display_name": {
           "source": "Invoice edited",
@@ -4196,8 +4196,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.display_name": {
           "source": "Package status changed",
@@ -4232,8 +4232,8 @@
           "message": "Notificar solo las entradas del diario a partir de esta fecha/hora"
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.desc": {
-          "source": "Only report journal entries from this date/time on. If not provided, starts from now.",
-          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Notificar solo las entradas del diario a partir de esta fecha/hora. Si no se indica, el disparador empieza desde ahora y no notifica entradas anteriores. BaseLinker conserva las entradas del diario solo 3 días; con una fecha anterior, el disparador empieza con la entrada más antigua que aún exista."
         }
       }
     }

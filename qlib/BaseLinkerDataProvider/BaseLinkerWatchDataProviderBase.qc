@@ -41,7 +41,7 @@ public const WatchConstructorOptions = BaseLinkerDataProviderBase::BaseConstruct
     },
     "since": <DataProviderOptionInfo>{
         "display_name": "Since",
-        "short_desc": "Only return journal entries from this date/time on",
+        "short_desc": "Only report journal entries from this date/time on",
         "type": AbstractDataProviderType::get(DateOrNothingType),
         "desc": "Report only journal entries from this date/time on. If not provided, the trigger starts "
             "from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; "

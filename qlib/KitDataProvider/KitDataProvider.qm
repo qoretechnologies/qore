@@ -953,8 +953,10 @@ module KitDataProvider {
     - the event for unsubscribes reports them again, in the order of their time, which the subscriber has in the new
       field \c canceled_at; it looked for a field that the subscribers do not have, and so reported nothing
     - the triggers for bounces and complaints compare the complete list of these subscribers with the one of the last
-      look, as the API gives no date for them; before, they reported nothing.  A subscriber who is active again and then
-      bounces again is reported again.  With more than 10,000 such subscribers, only the changed ones are read, and a
+      look, as the API gives no date for them; before, they reported nothing.  A subscriber who is active again for at
+      least two looks in a row and then bounces again is reported again.  A look counts for this only if at most 10 of
+      the known subscribers, or at most half of them, are missing in the list, so that an empty answer of Kit does not
+      make all of them new.  With more than 10,000 such subscribers, only the changed ones are read, and a
       later change of one who is known for long may be reported as a new bounce or complaint.
       A trigger that has reported nothing so far starts at the time of the update; older records are not reported
     - the triggers for new subscribers, forms, courses, and unsubscribes report a subscriber six minutes after the event

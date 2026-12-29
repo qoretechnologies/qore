@@ -1537,6 +1537,23 @@ public class KitDataProviderTest inherits QUnit::Test {
             }
             assertEq((3, 3), (map $1.id, obs.records));
 
+            # Kit answers with an empty list twice: nobody is new afterwards; one who is missing for two looks is
+            list<hash<auto>> twenty = map bob + {"id": $1}, xrange(1, 21);
+            object flaky = create();
+            WatchObserver flaky_obs();
+            flaky.registerObserver(flaky_obs);
+            flaky.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {});
+            foreach list<hash<auto>> subscribers in ((twenty, (), (), twenty)) {
+                server.handler.setAnswer(Request, getSubscribers(subscribers));
+                flaky.look();
+            }
+            assertEq((), flaky_obs.records);
+            foreach list<hash<auto>> subscribers in ((twenty[0..18], twenty[0..18], twenty)) {
+                server.handler.setAnswer(Request, getSubscribers(subscribers));
+                flaky.look();
+            }
+            assertEq((20,), (map $1.id, flaky_obs.records));
+
             # after a restart, only what came in the meantime
             object restarted = create();
             restarted.registerObserver(obs);
