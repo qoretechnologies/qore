@@ -628,6 +628,15 @@ public class EnvelopeCipher {
     /** Hash keys are sorted recursively.  Supported values are strings,
         binary values, booleans, integers, floats, numbers, dates, null,
         nothing, lists, and hashes.
+
+        An absolute date is canonicalized by its instant and a relative date by its duration; see
+        @ref qorecrypto_aad_dates.
+
+        @param aad the AAD to canonicalize
+
+        @return the canonical string in UTF-8
+
+        @throw QORE-CRYPTO-AAD-ERROR the AAD is missing or has a value of an unsupported type
     */
     public static string canonicalizeAad(auto aad) {
         if (!exists aad) {
@@ -664,6 +673,10 @@ public class EnvelopeCipher {
         }
     }
 
+    #! Returns the canonical string for a value
+    /** The strings are stored in the digests of envelopes and in blind indexes: a change of the form of a value makes
+        the envelopes made before with such a value in their AAD unreadable
+    */
     private static string canonicalValue(auto val) {
         switch (val.typeCode()) {
             case NT_STRING:
@@ -679,7 +692,7 @@ public class EnvelopeCipher {
             case NT_NUMBER:
                 return sprintf("n:%y", val);
             case NT_DATE:
-                return sprintf("d:%s", val.format("%Y-%m-%dT%H:%M:%S.%u%z"));
+                return "d:" + EnvelopeCipher::canonicalDate(val);
             case NT_NULL:
                 return "null";
             case NT_NOTHING:
@@ -706,6 +719,32 @@ public class EnvelopeCipher {
         }
         throw "QORE-CRYPTO-AAD-ERROR",
             sprintf("unsupported AAD value type %y", val.typeName());
+    }
+
+    #! Returns the instant of an absolute date in UTC, or the duration of a relative date
+    private static string canonicalDate(date val) {
+        if (val.relative()) {
+            hash<DateTimeInfo> info = val.info();
+            # a year has 12 months and a day has 24 hours; a month has no fixed length, so the months are apart from the
+            # rest (a comparison of dates takes 31 days for a month and 365 days for a year)
+            int seconds = info.day * 86400 + info.hour * 3600 + info.minute * 60 + info.second;
+            # a date in the ISO 8601 form is not normalized: PT1500000u has 1500000 microseconds
+            seconds += info.microsecond / 1000000;
+            int us = info.microsecond % 1000000;
+            # both parts have the same sign
+            if (seconds > 0 && us < 0) {
+                --seconds;
+                us += 1000000;
+            } else if (seconds < 0 && us > 0) {
+                ++seconds;
+                us -= 1000000;
+            }
+            return sprintf("P%d:%d:%d", info.year * 12 + info.month, seconds, us);
+        }
+        # the same instant in another time zone is the same value
+        hash<DateTimeInfo> info = gmtime(val).info();
+        return sprintf("%04d-%02d-%02dT%02d:%02d:%02d.%06dZ", info.year, info.month, info.day, info.hour,
+            info.minute, info.second, info.microsecond);
     }
 
     public static binary normalizeAes256Key(data key, string arg_name) {

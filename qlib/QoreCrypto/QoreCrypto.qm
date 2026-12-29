@@ -27,7 +27,7 @@
 %modern
 
 module QoreCrypto {
-    version = "1.1.1";
+    version = "1.1.2";
     desc = "user module providing generic envelope encryption helpers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -88,6 +88,18 @@ string plaintext = cipher.decryptToString(
     AAD is canonicalized deterministically - hash keys are sorted recursively
     and every value is length-prefixed - so the same logical AAD always
     produces the same bytes regardless of hash insertion order.
+
+    @subsection qorecrypto_aad_dates Dates in AAD and in Blind Indexes
+
+    An absolute date is canonicalized by its instant in UTC with microseconds:
+    the same instant in another time zone, such as the zone in which a database
+    returns it, is the same value.  A relative date is canonicalized by its
+    months, with 12 months in a year, and its time, with 24 hours in a day; a
+    month is never the same as a number of days, and a relative date is never
+    the same as an absolute one.
+
+    Round a date with more digits than its column stores before it is used in
+    AAD.
 
     @subsection qorecrypto_aad_stability AAD Field Stability
 
@@ -195,6 +207,11 @@ string plaintext = cipher.decryptToString(
     management systems must be assessed individually.
 
     @section qorecrypto_relnotes QoreCrypto Module Release Notes
+
+    @subsection qorecrypto_1_1_2 QoreCrypto Module Version 1.1.2
+    - dates are canonicalized by their instant or duration with all their components (see
+      @ref qorecrypto_aad_dates): an envelope that was made with an earlier version and has a date in its AAD cannot be
+      decrypted, and a blind index of a date must be calculated again
 
     @subsection qorecrypto_1_1_1 QoreCrypto Module Version 1.1.1
     - the internal cleanup that takes a lock also completes in a thread that is canceled
