@@ -85,7 +85,8 @@ class WebhookSignedJsonTest inherits QUnit::Test {
             assertEq("WEBHOOK-READ-ERROR", getReadError(err, NOTHING).err, err);
         }
         # these are raised as they are
-        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "WEBHOOK-READ-RETRY")) {
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT",
+                "WEBHOOK-READ-RETRY")) {
             assertEq({"err": err, "desc": "note-4711", "arg": 4}, getReadError(err, 4));
         }
     }
@@ -99,9 +100,13 @@ class WebhookSignedJsonTest inherits QUnit::Test {
         hash<auto> options = limit.getRequestOptions();
         assertEq(("timeout", "max_response_body_size"), keys options);
         assertGe(options.timeout, left);
+        assertFalse(limit.isOver());
         # no time at all
         WebhookReadLimit none(0);
         assertThrows("WEBHOOK-READ-RETRY", "is over", \none.getRemaining());
+        assertTrue(none.isOver());
+        # a request that had the whole time can end a moment earlier
+        assertTrue(new WebhookReadLimit(50).isOver());
     }
 
     headerTest() {

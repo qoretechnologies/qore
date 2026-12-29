@@ -108,6 +108,8 @@ class ShipStationClient inherits ShipStationRestClientIo {
         list<auto> options = ();
         #! True if the connection is lost
         bool lost = False;
+        #! the code of the exception of the next request
+        *string error;
     }
 
     constructor(hash<auto> opts) : ShipStationRestClientIo(opts) {
@@ -120,11 +122,49 @@ class ShipStationClient inherits ShipStationRestClientIo {
             refused = False;
             throw "SOCKET-SSL-ERROR", "invented-4711: certificate has expired", {"arg": {"ssl_verify_error": 10}};
         }
+        if (*string err = remove error) {
+            throw err, "invented-4711";
+        }
         if (lost) {
             lost = False;
             throw "SOCKET-CLOSED", "invented-4711: the connection was closed";
         }
         return ShipStationRestClientIo::restDoRequestWithOptions(method, path, body, hdr, call_opts);
+    }
+}
+
+#! The time of one try to read a delivery, which ends when a number of requests was made
+class RequestLimit inherits DataProvider::WebhookReadLimit {
+    private {
+        int requests;
+    }
+
+    constructor(int requests) {
+        self.requests = requests;
+    }
+
+    int getRemaining() {
+        return requests-- > 0 ? WebhookReadLimit::getRemaining() : new WebhookReadLimit(0).getRemaining();
+    }
+
+    bool isOver() {
+        return requests < 0;
+    }
+}
+
+#! A trigger whose tries to read a delivery have the time for a number of requests
+class LimitedTrigger inherits ShipStationOrderNotifyEventDataProvider {
+    public {
+        int requests = 1;
+        #! the time of a try in milliseconds, in place of the number of requests
+        *int milliseconds;
+    }
+
+    constructor(ShipStationRestClientIo rest) : ShipStationOrderNotifyEventDataProvider(rest) {
+    }
+
+    private WebhookReadLimit getReadLimit() {
+        return milliseconds ? new WebhookReadLimit(milliseconds) : new RequestLimit(requests);
     }
 }
 
@@ -234,7 +274,12 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             addTestCase(key + ": a trigger that is stopped", \stopTest(), (key,));
             addTestCase(key + ": an infrastructure with a queue", \queueTest(), (key,));
             addTestCase(key + ": errors of an infrastructure with a queue", \queueErrorTest(), (key,));
+            addTestCase(key + ": a used up limit of the sandbox", \sandboxLimitTest(), (key,));
         }
+        addTestCase("a delivery that is read with several tries", \severalTriesTest());
+        addTestCase("a list that changes between two tries", \changedListTest());
+        addTestCase("a page that does not arrive", \pageTimeoutTest());
+        addTestCase("a page that is too large for the memory of a sandbox", \largePageTest());
         set_return_value(main());
     }
 
@@ -250,7 +295,7 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         webhook_server.stop();
     }
 
-    private startTrigger(string type, *int store, *hash<auto> client_options) {
+    private startTrigger(string type, *int store, *hash<auto> client_options, bool limited = False) {
         self.type = type;
         resource = type =~ /SHIP/ ? "shipments" : "orders";
         client = new ShipStationClient({
@@ -258,7 +303,8 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             "api_secret": "invented-secret",
             "url": url,
         } + client_options);
-        provider = Triggers{type}.newObject(client, store ? {"store_id": store} : NOTHING);
+        provider = limited ? new LimitedTrigger(client)
+            : Triggers{type}.newObject(client, store ? {"store_id": store} : NOTHING);
         log = new MemoryAppender();
         logger = new Logger("test", LoggerLevel::getLevelDebug());
         logger.addAppender(log);
@@ -1024,11 +1070,16 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             fail("no exception");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("OBSERVER-NOTIFICATION-ERROR", ex.err);
-            assertRegex("1 of the 3 .*: " + getIdKey() + " 2; the first error: TEST-ERROR$", ex.desc);
+            assertRegex("1 of the 3 .*: " + getIdKey() + " 2; the events of 2 others were processed; the first error: "
+                "TEST-ERROR$", ex.desc);
             assertNothing(ex.arg);
         }
         assertEq((1, 2, 3), getIds());
         remove observer.refused;
+        observer.refuse_all = True;
+        assertThrows("OBSERVER-NOTIFICATION-ERROR", " 1, 2, 3; the first error: TEST-ERROR$", queue.process,
+            (delivery, data));
+        observer.refuse_all = False;
 
         # a delivery that waited while the trigger was started again is still processed, but no new one is accepted
         startCount();
@@ -1036,6 +1087,361 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         assertRegex("the trigger was stopped", queue.accept(delivery));
         queue.process(delivery, queue.read(delivery));
         assertEq((1, 2, 3), getIds());
+    }
+
+    #! A used up limit is no error of the service
+    sandboxLimitTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+        hash<auto> config = webhook.config;
+        hash<auto> delivery = {
+            "resource_url": "https://ssapi.shipstation.com/" + resource + "?importBatch=note-4711",
+            "resource_type": type,
+        };
+        logger.setLevel(LoggerLevel::getLevelInfo());
+        log.text = "";
+        foreach string err in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+            client.error = err;
+            assertThrows(err, config.delivery_queue.read, delivery);
+            assertNothing(client.error);
+        }
+        client.error = "SANDBOX-TIMEOUT";
+        assertThrows("SANDBOX-TIMEOUT", config.callback, delivery);
+        assertEq("", log.text);
+        # one page can be too large for the limit of the memory: the same delivery would fail each time
+        client.error = "SANDBOX-MEMORY-LIMIT";
+        config.callback(delivery);
+        assertRegex("error fetching page 1 .*: SANDBOX-MEMORY-LIMIT;", log.text);
+        assertEq(-1, log.text.find("4711"), log.text);
+        assertEq((), getIds());
+    }
+
+    #! In a sandbox with a limit of 10 MB, a page with 20 MB has no event; the other deliveries have theirs
+    largePageTest() {
+        startTrigger("ORDER_NOTIFY");
+        on_exit provider.stopEvents();
+        hash<auto> config = webhook.config;
+        hash<auto> delivery = {
+            "resource_url": "https://ssapi.shipstation.com/orders?importBatch=note-4711",
+            "resource_type": "ORDER_NOTIFY",
+        };
+        logger.setLevel(LoggerLevel::getLevelInfo());
+        log.text = "";
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("auto sub run(code call, hash<auto> delivery) { return call(delivery); }", "sandbox");
+        p.run();
+        sm.setMemoryLimit(10000000);
+        on_exit sm.setMemoryLimit(0);
+
+        int size = 100;
+        api.answer = hash<auto> sub (string path) {
+            return getAnswer(({"orderId": 7, "customerNotes": strmul("x", size)},), 1, 1, 1);
+        };
+        p.callFunction("run", config.callback, delivery);
+        assertEq((7,), getIds());
+        size = 20000000;
+        p.callFunction("run", config.callback, delivery);
+        assertEq((7,), getIds());
+        assertRegex("error fetching page 1 .*: SANDBOX-MEMORY-LIMIT;", log.text);
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("run", config.delivery_queue.read, delivery));
+        size = 100;
+        p.callFunction("run", config.callback, delivery);
+        assertEq((7, 7), getIds());
+    }
+
+    #! What moved to a page that was read before is found, and nothing is there twice
+    changedListTest() {
+        startTrigger("ORDER_NOTIFY", NOTHING, NOTHING, True);
+        on_exit provider.stopEvents();
+        code read = webhook.config.delivery_queue.read;
+        hash<auto> delivery = {
+            "resource_url": "https://ssapi.shipstation.com/orders?importBatch=note-4711",
+            "resource_type": "ORDER_NOTIFY",
+        };
+        LimitedTrigger trigger = cast<LimitedTrigger>(provider);
+        logger.setLevel(LoggerLevel::getLevelInfo());
+        list<int> ids;
+        list<int> pages;
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            push pages, page;
+            return getAnswer(ids[(page * 2 - 2)..(page * 2 - 1)], page, (ids.size() + 1) / 2, ids.size());
+        };
+        # the list before and after the first try, what is read, and the pages of the later tries
+        foreach list<auto> i in ((
+            # no change
+            ((1, 2, 3, 4, 5, 6), (1, 2, 3, 4, 5, 6), (1, 2, 3, 4, 5, 6), (3, 1, 2, 3)),
+            # the last order comes first
+            ((1, 2, 3, 4, 5, 6), (5, 1, 2, 3, 4, 6), (1, 2, 3, 4, 6, 5), (3, 1, 2, 3)),
+            # an order is deleted
+            ((1, 2, 3, 4, 5, 6), (2, 3, 4, 5, 6), (1, 2, 3, 4, 6, 5), (3, 1, 2, 3)),
+            # an order is deleted, and there is a new one: the number of orders is the same
+            ((1, 2, 3, 4, 5, 6), (2, 3, 4, 5, 6, 7), (1, 2, 3, 4, 6, 7, 5), (3, 1, 2, 3)),
+            # there is a new one at the start, or at the end
+            ((1, 2, 3, 4, 5, 6), (7, 1, 2, 3, 4, 5, 6), (1, 2, 3, 4, 5, 6, 7), (3, 4, 1, 2, 3, 4)),
+            ((1, 2, 3, 4, 5, 6), (1, 2, 3, 4, 5, 6, 7), (1, 2, 3, 4, 5, 6, 7), (3, 4, 1, 2, 3, 4)),
+            # the pages that are left are gone
+            ((1, 2, 3, 4, 5, 6), (1, 2, 3), (1, 2, 3, 4), (3, 1, 2)),
+        )) {
+            # with one try for the rest, and with one for each request
+            foreach int requests in (9, 1) {
+                ids = i[0];
+                trigger.requests = 2;
+                assertThrows("WEBHOOK-READ-RETRY", read, delivery);
+                ids = i[1];
+                remove pages;
+                trigger.requests = requests;
+                log.text = "";
+                *list<auto> data;
+                int tries = 0;
+                while (!exists data && tries < 20) {
+                    ++tries;
+                    try {
+                        data = read(delivery);
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("WEBHOOK-READ-RETRY", ex.err, ex.desc);
+                    }
+                }
+                assertEq(i[2], (map $1.orderId, data), sprintf("%y", i));
+                assertEq(i[3], pages, sprintf("%y", i));
+                assertEq(requests == 1 ? pages.size() : 1, tries);
+                assertEq(-1, log.text.find("gave only"), log.text);
+            }
+        }
+
+        # the answer for a page that is gone is the last page, or an error
+        foreach bool error in (False, True) {
+            api.answer = hash<auto> sub (string path) {
+                int page = getPage(path);
+                push pages, page;
+                int count = (ids.size() + 1) / 2;
+                if (page > count) {
+                    if (error) {
+                        return {"reply": <HttpResponseInfo>{"code": 404, "hdr": {"Content-Type": MimeTypeJson},
+                            "body": "{}"}};
+                    }
+                    page = count;
+                }
+                return getAnswer(ids[(page * 2 - 2)..(page * 2 - 1)], page, count, ids.size());
+            };
+            ids = (1, 2, 3, 4, 5, 6);
+            trigger.requests = 2;
+            assertThrows("WEBHOOK-READ-RETRY", read, delivery);
+            ids = (2, 3, 4);
+            remove pages;
+            trigger.requests = 9;
+            assertEq((1, 2, 3, 4), (map $1.orderId, read(delivery)));
+            assertEq((3, 1, 2), pages);
+        }
+
+        # a page that ShipStation cannot give now is asked for again with the next try, and nothing else is read before
+        ids = (1, 2, 3, 4, 5, 6);
+        foreach int status in (429, 503) {
+            bool busy = True;
+            api.answer = hash<auto> sub (string path) {
+                int page = getPage(path);
+                push pages, page;
+                if (busy && page == 3) {
+                    return {"reply": <HttpResponseInfo>{"code": status, "hdr": {"Content-Type": MimeTypeJson},
+                        "body": "{}"}};
+                }
+                return getAnswer(ids[(page * 2 - 2)..(page * 2 - 1)], page, 3, 6);
+            };
+            remove pages;
+            for (int i = 0; i < 3; ++i) {
+                assertThrows("WEBHOOK-READ-RETRY", "status " + status, read, delivery);
+            }
+            assertEq((1, 2, 3, 3, 3), pages);
+            busy = False;
+            remove pages;
+            assertEq(ids, (map $1.orderId, read(delivery)));
+            assertEq((3, 1, 2, 3), pages);
+            # nothing is kept after that
+            remove pages;
+            assertEq(ids, (map $1.orderId, read(delivery)));
+            assertEq((1, 2, 3), pages);
+        }
+
+        # an entry without an ID is there once
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            hash<auto> rv = getAnswer((page, {"orderNumber": "x" + page}), page, 2, 6);
+            # and an entry that is ignored
+            rv.orders = rv.orders + ("note-4711",);
+            return rv;
+        };
+        trigger.requests = 1;
+        log.text = "";
+        assertThrows("WEBHOOK-READ-RETRY", read, delivery);
+        trigger.requests = 9;
+        assertEq((1, "x1", 2, "x2"), (map $1.orderId ?? $1.orderNumber, read(delivery)));
+        assertEq(2, (log.text =~ x/(which is ignored)/g).size(), log.text);
+        assertEq(-1, log.text.find("gave only"), log.text);
+
+        # as many orders as are read at most: none is missing
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            return getAnswer((map (page - 1) * 2500 + $1, xrange(2500)), page, 2, 5000);
+        };
+        trigger.requests = 1;
+        log.text = "";
+        assertThrows("WEBHOOK-READ-RETRY", read, delivery);
+        trigger.requests = 9;
+        assertEq(5000, read(delivery).size());
+        assertEq(-1, log.text.find("those after page"), log.text);
+
+        # the entries without an event are counted over all tries
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            return getAnswer((map ("orderId": page * 10 + $1, "orderDate": "no date"), xrange(6)), page, 2, 12);
+        };
+        trigger.requests = 1;
+        log.text = "";
+        assertThrows("WEBHOOK-READ-RETRY", read, delivery);
+        trigger.requests = 9;
+        assertEq((), read(delivery));
+        assertRegex("readRecords: 12 of the orders of a delivery have a field that is no date", log.text);
+
+        # a number that is always wrong: the list is read once more, not again and again
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            push pages, page;
+            return getAnswer((page,), page, 3, 9);
+        };
+        trigger.requests = 2;
+        assertThrows("WEBHOOK-READ-RETRY", read, delivery);
+        remove pages;
+        log.text = "";
+        trigger.requests = 9;
+        assertEq((1, 2, 3), (map $1.orderId, read(delivery)));
+        assertEq((3, 1, 2, 3), pages);
+        assertRegex("gave only 3 of the 9 orders", log.text);
+    }
+
+    #! The client ends a request whose time is over, and that is seen as the end of the time
+    pageTimeoutTest() {
+        startTrigger("ORDER_NOTIFY", NOTHING, NOTHING, True);
+        on_exit provider.stopEvents();
+        code read = webhook.config.delivery_queue.read;
+        hash<auto> delivery = {
+            "resource_url": "https://ssapi.shipstation.com/orders?importBatch=note-4711",
+            "resource_type": "ORDER_NOTIFY",
+        };
+        LimitedTrigger trigger = cast<LimitedTrigger>(provider);
+        Counter hold(1);
+        on_exit hold.dec();
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            if (page == 2) {
+                hold.waitForZero();
+            }
+            return getAnswer((page,), page, 2, 2);
+        };
+        assertThrows("WEBHOOK-READ-RETRY", read, delivery);
+        trigger.milliseconds = 300;
+        for (int i = 0; i < 4; ++i) {
+            assertThrows("WEBHOOK-READ-RETRY", "page 2 of .*TIMEOUT|is over", read, delivery);
+        }
+        assertThrows("WEBHOOK-READ-ERROR", "page 2 .* did not arrive in the time to read it, 5 times in a row", read,
+            delivery);
+    }
+
+    #! The time of a try ends between two pages: the next one goes on there
+    severalTriesTest() {
+        startTrigger("ORDER_NOTIFY", NOTHING, NOTHING, True);
+        on_exit provider.stopEvents();
+        hash<auto> queue = webhook.config.delivery_queue;
+        hash<auto> delivery = {
+            "resource_url": "https://ssapi.shipstation.com/orders?importBatch=note-4711",
+            "resource_type": "ORDER_NOTIFY",
+        };
+        LimitedTrigger trigger = cast<LimitedTrigger>(provider);
+        list<int> pages;
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            push pages, page;
+            # the list has an order twice
+            return getAnswer((page * 10, page * 10 + 1, 10), page, 4, 8);
+        };
+        list<auto> ids = (10, 11, 20, 21, 30, 31, 40, 41);
+        code read_ids = list<auto> sub () {
+            return map $1.orderId, queue.read(delivery);
+        };
+        for (int i = 1; i < 4; ++i) {
+            assertThrows("WEBHOOK-READ-RETRY", "the time to read .* is over", queue.read, delivery);
+            assertEq(range(1, i + 1), pages);
+        }
+        trigger.requests = 100;
+        assertEq(ids, read_ids());
+        # the list can have changed, so it is read once more
+        assertEq((1, 2, 3, 4, 1, 2, 3, 4), pages);
+
+        # nothing is kept after that; an error that can go away keeps the pages, too
+        remove pages;
+        assertEq(ids, read_ids());
+        assertEq((1, 2, 3, 4), pages);
+        remove pages;
+        trigger.requests = 2;
+        assertThrows("WEBHOOK-READ-RETRY", queue.read, delivery);
+        client.lost = True;
+        assertThrows("WEBHOOK-READ-RETRY", "page 3 of .*SOCKET-CLOSED", queue.read, delivery);
+        trigger.requests = 100;
+        assertEq(ids, read_ids());
+        assertEq((1, 2, 3, 4, 1, 2, 3, 4), pages);
+
+        # another delivery, a final error, and a stop: each time, the next try starts with the first page
+        foreach code step in ((
+            sub () {
+                hash<auto> next = delivery + {"resource_url": delivery.resource_url + "&storeID=1"};
+                assertThrows("WEBHOOK-READ-RETRY", queue.read, next);
+            },
+            sub () {
+                client.refused = True;
+                assertThrows("WEBHOOK-READ-ERROR", "SOCKET-SSL-ERROR", queue.read, delivery);
+            },
+            sub () {
+                client.error = "SANDBOX-TIMEOUT";
+                assertThrows("SANDBOX-TIMEOUT", queue.read, delivery);
+            },
+            sub () {
+                provider.stopEvents();
+            },
+        )) {
+            trigger.requests = 2;
+            assertThrows("WEBHOOK-READ-RETRY", queue.read, delivery);
+            step();
+            remove pages;
+            trigger.requests = 100;
+            assertEq(ids, read_ids());
+            assertEq((1, 2, 3, 4), pages, sprintf("case %d", $#));
+        }
+
+        # no page arrives in the time: five times in a row are the end; a page that arrives starts the count again, and
+        # another error does not count
+        trigger.requests = 1;
+        assertThrows("WEBHOOK-READ-RETRY", queue.read, delivery);
+        foreach int round in (1, 2) {
+            trigger.requests = 0;
+            for (int i = 0; i < 4; ++i) {
+                assertThrows("WEBHOOK-READ-RETRY", "is over", queue.read, delivery);
+            }
+            trigger.requests = 1;
+            if (round == 1) {
+                assertThrows("WEBHOOK-READ-RETRY", "is over", queue.read, delivery);
+            } else {
+                trigger.requests = 9;
+                client.lost = True;
+                assertThrows("WEBHOOK-READ-RETRY", "SOCKET-CLOSED", queue.read, delivery);
+            }
+        }
+        trigger.requests = 0;
+        assertThrows("WEBHOOK-READ-ERROR", "^page 3 of the orders of a delivery did not arrive in the time to read it, "
+            "5 times in a row$", queue.read, delivery);
+        assertEq((), getIds());
     }
 
     queueErrorTest(string type) {
@@ -1073,7 +1479,8 @@ class ShipStationWebhooksTest inherits QUnit::Test {
                 }};
             };
             try {
-                queue.read(delivery);
+                # another delivery each time, as the first page is kept for the next try
+                queue.read(delivery + {"resource_url": sprintf("%s-%d", delivery.resource_url, $#)});
                 fail(sprintf("no exception: %y", i));
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("WEBHOOK-READ-" + i[1], ex.err, sprintf("%y: %s", i, ex.desc));

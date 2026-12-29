@@ -1199,7 +1199,9 @@ started.startWebhook({
 
 - give each request the options of one `WebhookReadLimit` object, and turn off retries of the client that wait with `DataProviderRetryUtil::runWithoutRetries()`
 - ask for the answer as it is (`error_passthru`, `allow_any_response`), and hand an error with its `status_code` to `WebhookDelivery::throwReadError()`, which decides if the delivery is read again
-- no part has an address, a value of the delivery or an answer in its error
+- no part has an address, a value of the delivery or an answer in its error, but the ID of a record can be there: a person needs it to look for the record
+- a list with several pages can need more than the time of one read: keep the pages that arrived for the next try, and raise `WEBHOOK-READ-ERROR` with a clear text if several tries in a row get no further
+- a cancelled thread and a used up limit of a sandbox (`WebhookDelivery::isStop()`) go out of each part as they are
 - use `id_header` or `id_path` only if the service sends a delivery again with the same ID and never uses an ID twice
 
 **Reference implementations:** `ShipStationBaseEventDataProvider.qc`, `JotformWebhookEventDataProvider.qc`, `WooCommerceCustomActionEventDataProvider.qc` (signed deliveries).

@@ -157,6 +157,8 @@ class JotformClient inherits JotformRestClientIo {
     public {
         #! True if the certificate is refused
         bool refused = False;
+        #! the code of the exception of the next request
+        *string error;
         #! the options of each request that had some
         list<auto> options = ();
     }
@@ -167,6 +169,9 @@ class JotformClient inherits JotformRestClientIo {
     hash<RestClient::RestResponseInfo> restDoRequestWithOptions(string method, string path, auto body,
             *hash<auto> hdr, *hash<auto> call_opts) {
         options += call_opts;
+        if (*string err = remove error) {
+            throw err, "invented-4711";
+        }
         if (refused) {
             refused = False;
             throw "SOCKET-SSL-ERROR", "invented-4711: certificate has expired", {"arg": {"ssl_verify_error": 10}};
@@ -690,6 +695,16 @@ class JotformWebhooksTest inherits QUnit::Test {
         assertEq(1, observer.events.size());
         observer.events = ();
 
+        # a used up time is no error of the service; one answer can be too large for the limit of the memory
+        log.text = "";
+        client.error = "SANDBOX-TIMEOUT";
+        assertThrows("SANDBOX-TIMEOUT", webhook.config.callback, {"submissionID": Submission});
+        assertEq(-1, log.text.find("SANDBOX"), log.text);
+        client.error = "SANDBOX-MEMORY-LIMIT";
+        webhook.config.callback({"submissionID": Submission});
+        assertRegex("error reading submission " + Submission + " .*SANDBOX-MEMORY-LIMIT", log.text);
+        assertEq(0, observer.events.size());
+
         foreach list<int> error in (((404, 404), (401, 401), (200, 404))) {
             api.submission_error = error;
             webhook.config.callback({"submissionID": Submission});
@@ -808,6 +823,12 @@ class JotformWebhooksTest inherits QUnit::Test {
         # a certificate does not become right by itself
         client.refused = True;
         assertThrows("WEBHOOK-READ-ERROR", "SOCKET-SSL-ERROR", queue.read, delivery);
+
+        # a used up limit of the sandbox goes out as it is
+        foreach string err in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+            client.error = err;
+            assertThrows(err, queue.read, delivery);
+        }
 
         # a cancelled thread is no error of the service
         Queue tids();

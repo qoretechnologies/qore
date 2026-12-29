@@ -683,7 +683,8 @@ class WebhookDeliveryTest inherits QUnit::Test {
             foreach hash<auto> i in ({"HTTPCLIENT-TIMEOUT": "WEBHOOK-READ-RETRY", "SOCKET-CLOSED": "WEBHOOK-READ-RETRY",
                     "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED": "WEBHOOK-READ-ERROR",
                     "OTHER": "WEBHOOK-READ-ERROR", "THREAD-CANCELLED": "THREAD-CANCELLED",
-                    "PROGRAM-INTERRUPTED": "PROGRAM-INTERRUPTED"}.pairIterator()) {
+                    "PROGRAM-INTERRUPTED": "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT": "SANDBOX-TIMEOUT",
+                    "SANDBOX-MEMORY-LIMIT": "SANDBOX-MEMORY-LIMIT"}.pairIterator()) {
                 trigger.client.read_error = i.key;
                 assertThrows(i.value, queue.read, request);
             }
@@ -835,12 +836,18 @@ class WebhookDeliveryTest inherits QUnit::Test {
         assertEq(3, trigger.observer.events.size());
         assertRegex("error enriching orders/7: ", trigger.log.text);
 
-        # the end of the thread or the Program is no error of the shop
-        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+        # the end of the thread or the Program and a used up time are no errors of the shop
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT")) {
             trigger.client.read_error = err;
             assertThrows(err, \deliver(), (body, trigger.sign(body)));
             assertEq(3, trigger.observer.events.size());
             assertEq(1, (trigger.log.text =~ x/(error enriching)/g).size(), err);
         }
+
+        # one answer can be too large for the limit of the memory: an error would come with each delivery
+        trigger.client.read_error = "SANDBOX-MEMORY-LIMIT";
+        deliver(body, trigger.sign(body));
+        assertEq(3, trigger.observer.events.size());
+        assertEq(2, (trigger.log.text =~ x/(error enriching)/g).size(), trigger.log.text);
     }
 }

@@ -25,6 +25,32 @@
 #! Contains all public definitions in the ShipStationDataProvider module
 public namespace ShipStationDataProvider {
 
+#! What was read of a delivery, for the next try to read it
+/** The infrastructure processes the deliveries of a webhook one after the other, so there is one at most
+*/
+class ShipStationKeptPages {
+    private:internal {
+        #! the delivery, when it was kept, and what was read of it
+        *hash<auto> kept;
+    }
+
+    #! Keeps what was read of the list at \a path, in place of any other
+    synchronized keep(string path, hash<auto> data) {
+        kept = {"path": path, "time": clock_get_monotonic_us(), "data": data};
+    }
+
+    #! Returns what was read of the list at \a path within the given number of microseconds; nothing is kept then
+    synchronized *hash<auto> take(string path, int max_age) {
+        *hash<auto> rv = remove kept;
+        return rv && rv.path == path && clock_get_monotonic_us() - rv.time < max_age ? rv.data : NOTHING;
+    }
+
+    #! Keeps nothing any more
+    synchronized clear() {
+        remove kept;
+    }
+}
+
 #! Base class for ShipStation event data providers
 /** This abstract class provides common functionality for all ShipStation webhook-based event providers.
 
@@ -45,8 +71,10 @@ public namespace ShipStationDataProvider {
     The events are raised one after the other in the thread of the delivery, and ShipStation gets its answer when all
     of them have been processed, so it can stop waiting for the answer to a large import although there is no error.
     Reading a page can wait up to 75 seconds if ShipStation's limit for requests is reached.
-    An infrastructure with a queue for deliveries answers ShipStation at once; it reads all pages within 60 seconds,
-    again later if they cannot be read for a moment, and a delivery that fails in the end can be processed again there.
+    An infrastructure with a queue for deliveries answers ShipStation at once and reads the pages later.  A try to read
+    them has 60 seconds; the next one goes on with the page that is missing, and then reads the list once more, as it
+    can have changed meanwhile.  A delivery that fails in the end can be
+    processed again there.
     ShipStation gets an error only if no event of the delivery could be processed; an event that fails among others is
     logged and not sent again, as ShipStation could only repeat the whole delivery with the events that were processed.
 */
@@ -87,6 +115,15 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
         #! Store ID to filter events (optional)
         *int store_id;
+
+        #! The most tries in a row to read a delivery whose time ends without another page
+        const MaxTimeouts = 5;
+
+        #! The time in microseconds for which the next try can use the pages of a delivery
+        const KeepTime = 3600000000;
+
+        #! What was read of a delivery whose other pages could not be read yet
+        ShipStationKeptPages kept_pages();
 
         #! The webhook, and if the trigger is started
         DataProvider::WebhookTriggerState state();
@@ -245,9 +282,11 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
         # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
         DataProvider::WebhookTriggerState stopping = state;
+        ShipStationKeptPages pages = kept_pages;
         auto client = rest;
         string trigger_name = self.className();
         *LoggerInterface webhook_logger = getLogger();
+        on_exit pages.clear();
         stopping.stopWebhook(sub (string id) {
             new ShipStationWebhooks(client, webhook_logger).deleteWebhook(id);
         }, last, webhook_logger, trigger_name);
@@ -328,14 +367,15 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     }
 
     #! Reads the orders or shipments of a delivery from the queue of the infrastructure
-    /** This makes only requests that read, starts no thread and raises no event, so it can be called again.
+    /** This makes only requests that read, starts no thread and raises no event, so it can be called again; it goes on
+        with the first page that is missing then.
 
         @param payload the body of a delivery that checkDelivery() accepted
 
         @return the orders or shipments, which can be none
 
         @throw WEBHOOK-READ-RETRY a page could not be read, but can be there later
-        @throw WEBHOOK-READ-ERROR a page cannot be read
+        @throw WEBHOOK-READ-ERROR a page cannot be read, or the time of several tries in a row ended without it
     */
     private list<auto> readDelivery(auto payload) {
         *string refusal;
@@ -345,7 +385,12 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             throw "WEBHOOK-READ-ERROR", sprintf("a delivery for %s events cannot be processed: %s", getEventType(),
                 refusal);
         }
-        return path ? readRecords(path, NOTHING, new DataProvider::WebhookReadLimit()) ?? () : ();
+        return path ? readRecords(path, NOTHING, getReadLimit()) ?? () : ();
+    }
+
+    #! Returns the time for one try to read a delivery from the queue of the infrastructure
+    private DataProvider::WebhookReadLimit getReadLimit() {
+        return new DataProvider::WebhookReadLimit();
     }
 
     #! Raises the events of a delivery from the queue of the infrastructure
@@ -425,8 +470,10 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             # a delivery from the queue is not sent again by itself: a person decides if it is processed again; the
             # texts of the observers, which can have data of the event, are not in the error
             throw "OBSERVER-NOTIFICATION-ERROR", sprintf("%d of the %d %s of a delivery had an event that could not be "
-                "processed: %s %s%s; the first error: %s", failed, records.size(), resource, getIdKey(),
+                "processed: %s %s%s;%s the first error: %s", failed, records.size(), resource, getIdKey(),
                 failed_ids.join(", "), failed > MaxErrors ? sprintf(" and %d more", failed - MaxErrors) : "",
+                # those are processed twice if the delivery is processed again
+                processed ? sprintf(" the events of %d others were processed;", processed) : "",
                 log_get_masked_exception_code(getObserverError(errors[0])));
         }
     }
@@ -453,18 +500,31 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         string event_type = getEventType();
         string resource = getResourceName();
         string id_key = getIdKey();
+        # what an earlier try read
+        *hash<auto> kept = limit ? kept_pages.take(path, KeepTime) : NOTHING;
         # with the entries that are ignored
-        int count = 0;
+        int count = kept.count ?? 0;
         # the number that ShipStation has for the list
-        int total = 0;
+        int total = kept.total ?? 0;
         # the entries whose dates cannot be read on this host
-        int unread = 0;
+        int unread = kept.unread ?? 0;
         # the entries with a text that is no date
-        int invalid = 0;
-        list<auto> records();
+        int invalid = kept.invalid ?? 0;
+        list<auto> records = kept.records ?? ();
         # a list that changes while it is read can have an order or shipment twice
-        hash<string, bool> seen();
-        for (int page = 1;; ++page) {
+        hash<string, bool> seen = kept.seen ?? {};
+        int first = kept.page ?? 1;
+        # True if the list is read once more from its first page: it can have changed since an earlier try, and an entry
+        # can have moved to a page that was read before.  The number of entries does not tell that, as one can have
+        # gone and another one come
+        bool again = kept.again ?? False;
+        # True if this try read a page
+        bool arrived = False;
+        # the tries in a row whose time ended without another page
+        int timeouts = kept.timeouts ?? 0;
+        # no copy here: the list grows with each page
+        remove kept;
+        for (int page = first;; ++page) {
             hash<auto> reply;
             try {
                 reply = limit
@@ -473,13 +533,43 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                     })
                     : fetchPage(path, page);
             } catch (hash<ExceptionInfo> ex) {
-                if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # an answer that is too large for the memory limit is so each time: without a queue, that is an error
+                # of the page, as ShipStation would only send the delivery again
+                if (DataProvider::WebhookDelivery::isStop(ex) && (limit || ex.err != "SANDBOX-MEMORY-LIMIT")) {
                     rethrow;
                 }
                 if (limit) {
-                    DataProvider::WebhookDelivery::throwReadError(ex, sprintf("page %d of the %s of a delivery could "
-                        "not be read from the ShipStation API: %s", page, resource, getFetchError(ex)),
-                        getRetryHeaders(ex.arg));
+                    timeouts = arrived ? 0 : timeouts;
+                    if (limit.isOver() && !arrived && ++timeouts >= MaxTimeouts) {
+                        throw "WEBHOOK-READ-ERROR", sprintf("page %d of the %s of a delivery did not arrive in the "
+                            "time to read it, %d times in a row", page, resource, timeouts);
+                    }
+                    try {
+                        DataProvider::WebhookDelivery::throwReadError(ex, sprintf("page %d of the %s of a delivery "
+                            "could not be read from the ShipStation API: %s", page, resource, getFetchError(ex)),
+                            getRetryHeaders(ex.arg));
+                    } catch (hash<ExceptionInfo> error) {
+                        if (error.err == "WEBHOOK-READ-RETRY") {
+                            kept_pages.keep(path, {
+                                "page": page,
+                                "count": count,
+                                "total": total,
+                                "unread": unread,
+                                "invalid": invalid,
+                                "records": records,
+                                "seen": seen,
+                                "timeouts": timeouts,
+                                "again": again,
+                            });
+                        } else if (first > 1 && !again && page == first && ex.err == "SHIPSTATION-WEBHOOK-ERROR") {
+                            # the list can have become shorter, so that it does not have the page any more
+                            again = True;
+                            total = 0;
+                            page = 0;
+                            continue;
+                        }
+                        rethrow;
+                    }
                 }
                 bool temporary = DataProvider::WebhookDelivery::isTemporaryError(ex);
                 log(LoggerLevel::ERROR, "readRecords: error fetching page %d of the %s of a delivery: %s; the %s %s "
@@ -496,6 +586,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                     "they have no %s event", resource, event_type);
                 return;
             }
+            arrived = True;
             *list<auto> page_records = reply{resource};
             int size = page_records.size();
             if (reply.total.typeCode() == NT_INT) {
@@ -503,6 +594,9 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             }
             foreach auto record in (page_records) {
                 if (record.typeCode() != NT_HASH) {
+                    if (again) {
+                        continue;
+                    }
                     ++count;
                     log(LoggerLevel::ERROR, "readRecords: page %d of the %s of a delivery has an entry of type %y, "
                         "which is ignored", page, resource, record.type());
@@ -514,6 +608,9 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                         continue;
                     }
                     seen{id} = True;
+                } else if (again) {
+                    # nothing tells if it is there already
+                    continue;
                 }
                 ++count;
                 try {
@@ -545,6 +642,13 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
             # without the number of pages, a full page can have another one after it
             if (!size || (reply.pages.typeCode() == NT_INT ? page >= reply.pages : size < PageSize)) {
+                if (first > 1 && !again) {
+                    # the entries that are there already are not taken twice
+                    again = True;
+                    total = 0;
+                    page = 0;
+                    continue;
+                }
                 if (total > count) {
                     log(LoggerLevel::ERROR, "readRecords: ShipStation gave only %d of the %d %s of a delivery; the "
                         "others have no %s event", count, total, resource, event_type);
@@ -555,8 +659,9 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 break;
             }
             if (page == MaxPages || records.size() >= MaxRecords) {
-                # without the number of pages, the limit can be the end of the list
-                if (reply.pages.typeCode() != NT_INT && total && count >= total) {
+                # without the number of pages, the limit can be the end of the list; if the list is read once more, all
+                # entries can be there already
+                if ((again || reply.pages.typeCode() != NT_INT) && total && count >= total) {
                     break;
                 }
                 log(LoggerLevel::ERROR, "readRecords: a delivery has more than %d pages or %d %s; those after page %d "

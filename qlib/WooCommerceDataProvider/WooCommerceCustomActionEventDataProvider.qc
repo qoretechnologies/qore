@@ -66,7 +66,8 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
         try {
             full_data = doGet(sprintf("%s/%d", getEnrichmentResource(), id));
         } catch (hash<ExceptionInfo> ex) {
-            if (DataProvider::WebhookDelivery::isStop(ex)) {
+            # an answer that is too large for the memory limit is so each time, so that is an error of the record
+            if (DataProvider::WebhookDelivery::isStop(ex) && ex.err != "SANDBOX-MEMORY-LIMIT") {
                 rethrow;
             }
             # no error for the service: it does not send the delivery again, and it can turn off a webhook whose

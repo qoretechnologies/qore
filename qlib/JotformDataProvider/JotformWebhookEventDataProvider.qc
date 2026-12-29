@@ -196,7 +196,8 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         try {
             submission = readSubmission(id);
         } catch (hash<ExceptionInfo> ex) {
-            if (DataProvider::WebhookDelivery::isStop(ex)) {
+            # an answer that is too large for the memory limit is so each time, so that is an error of the submission
+            if (DataProvider::WebhookDelivery::isStop(ex) && ex.err != "SANDBOX-MEMORY-LIMIT") {
                 rethrow;
             }
             # without anything of the answer

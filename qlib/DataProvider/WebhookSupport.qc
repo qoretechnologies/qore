@@ -140,7 +140,10 @@ public class DataProviderWebhook {
           have from the service and returns it.  It can be called again for the same delivery, so it makes only requests
           that can be repeated and raises no event; it must not start a thread or submit a task for another one, as the
           infrastructure could not tell a late event of such a thread from one of another delivery.  It must end within
-          60 seconds; see @ref WebhookReadLimit.  The code \c WEBHOOK-READ-RETRY asks for another try; every other
+          60 seconds; see @ref WebhookReadLimit.  No other delivery of the webhook is read until this one is
+          read or has failed for good, so a part that can need more time can keep what it has for the next try; it ends
+          with a final error if it gets no further.  The code \c WEBHOOK-READ-RETRY asks for another
+          try; every other
           exception is final, and so is a call that returns @ref nothing; see
           @ref WebhookDelivery::throwReadError() "WebhookDelivery::throwReadError()"
         - \c process (code): called later with the argument of the callback and, if there is \c read, with what it
@@ -153,7 +156,9 @@ public class DataProviderWebhook {
           \c id_header
         - \c id_retention_secs (*int): how long such an ID is known
 
-        The cancellation of the thread (\c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED) leaves each of them unchanged.  The
+        The cancellation of the thread (\c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED) and a used up limit of a sandbox
+        (\c SANDBOX-TIMEOUT, \c SANDBOX-MEMORY-LIMIT) leave each of them unchanged: such an error says nothing about the
+        delivery or the service.  The
         infrastructure can leave the login of the request out of the argument of \c read and \c process.
 
         @par Example:
@@ -1027,6 +1032,13 @@ public class WebhookReadLimit {
         return rv;
     }
 
+    #! Returns @ref True if the time is used up, so that no other request can be made
+    /** The last tenth of a second counts as used up: a request that ran out of time can end a moment before the limit
+    */
+    bool isOver() {
+        return end - clock_get_monotonic_us() < 100000;
+    }
+
     #! Returns the options for the next request of a client of the RestClientIo module
     /** With a limit for the body, the client makes a request and the redirects that it follows as one operation, whose
         time does not start again with each redirect.  It starts again if the client answers a request for
@@ -1453,7 +1465,7 @@ try {
         @param ex the exception of the request; if the service gave an answer, its status must be in the
         \c status_code key of the \c arg value: see the note of isTemporaryError()
         @param desc the description of the new exception, without the address of the request, without a value of the
-        delivery or of the answer
+        delivery or of the answer but the ID of a record
         @param headers the headers of the answer, if there is one
 
         @throw WEBHOOK-READ-RETRY the request can succeed later: isTemporaryError() returns @ref True, the status is not
@@ -1463,6 +1475,7 @@ try {
         @throw WEBHOOK-READ-ERROR the error stays the same
         @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED the thread or the Program was stopped: the exception is raised as
         it is
+        @throw SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT a limit of a sandbox is used up: the exception is raised as it is
 
         @since %DataProvider 3.71
     */
