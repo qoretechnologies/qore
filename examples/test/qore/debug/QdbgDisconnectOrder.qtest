@@ -19,6 +19,9 @@ class ReceiveLogger inherits LoggerWrapper {
     }
 
     debug(string message, ...) {
+        if (message =~ /^Event:/) {
+            throw "EVENT-LOG-ERROR", "cannot log the event";
+        }
         if (message == "received: %y") {
             throw "RECEIVE-LOG-ERROR", "cannot log the disconnect";
         }
@@ -29,10 +32,11 @@ public class QdbgDisconnectOrderTest inherits QUnit::Test {
     constructor() : Test("QdbgDisconnectOrder", "1.0", \ARGV) {
         addTestCase("qdbg-remote ends waits before logging", \receiveTest(), (False,));
         addTestCase("qdbg-vsc-adapter ends waits before logging", \receiveTest(), (True,));
+        addTestCase("the adapter queues a disconnect before logging the event", \receiveTest(), (True, False));
         set_return_value(main());
     }
 
-    receiveTest(bool adapter) {
+    receiveTest(bool adapter, bool connecting = True) {
         # Parse the actual client without starting its command loop or opening a connection.
         Program p(PO_MODERN | PO_ALLOW_DEBUGGER | PO_NO_DEBUGGING);
         string file = normalize_dir(get_script_dir() + "/../../../../bin/qdbg-" + (adapter ? "vsc-adapter" : "remote"));
@@ -49,17 +53,22 @@ public class QdbgDisconnectOrderTest inherits QUnit::Test {
         hash<auto!> opts = {"url": "ws://127.0.0.1:1/"};
         auto client = adapter ? cls.newObject(opts, probe) : cls.newObject(opts);
         client.setLogger(probe);
-        client.connecting = True;
+        client.connecting = connecting;
         client.sync.prepare();
         if (!adapter) {
             client.expectStop();
             assertTrue(client.isWaitingForStop());
         }
-        assertThrows("RECEIVE-LOG-ERROR", \client.wscEvent(), (NOTHING,));
+        assertThrows(connecting ? "RECEIVE-LOG-ERROR" : "EVENT-LOG-ERROR", \client.wscEvent(), (NOTHING,));
         assertTrue(client.sync.isClosed());
         assertFalse(client.sync.isPending());
         if (!adapter) {
             assertFalse(client.isWaitingForStop());
+        } else if (!connecting) {
+            # No event consumer is running. Observe the queue without waiting for a missing event.
+            Class vda = Class::forName(p, "VscDebugAdapter::VscDebugAdapter");
+            auto queue = vda.getNormalMember("m_queue").getValue(client);
+            assertEq("vsc_server_closed", queue.tryGet().value.type);
         }
     }
 }
