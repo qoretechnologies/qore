@@ -1412,8 +1412,11 @@ if (ftp.isSecure() && (*string str = ftp.verifyPeerCertificate())) {
     printf("certificate: %s: %s\n", str, X509_VerificationReasons{str});
     @endcode
  */
-*string FtpClient::verifyPeerCertificate() [flags=CONSTANT] {
-    const char *c = getSSLCVCode(f->verifyPeerCertificate());
+*string FtpClient::verifyPeerCertificate() [flags=RET_VALUE_ONLY] {
+    const char* c = getSSLCVCode(qore_ftp_client_ops(f).verifyPeerCertificate(xsink));
+    if (*xsink) {
+        return QoreValue();
+    }
     return c ? new QoreStringNode(c) : nullptr;
 }
 

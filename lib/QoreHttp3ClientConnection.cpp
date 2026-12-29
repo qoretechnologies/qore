@@ -171,11 +171,9 @@ int Http3ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     //     SSL_VERIFY_NONE, breaking mTLS (clientCertTest) and other verify-mode paths.
     // an explicit mode, also SSL_VERIFY_NONE, is set on the socket; without one, the connection follows the
     // process-wide TLS verification mode (qore#8721)
-    if (ssl_verify_mode_ != QORE_SSL_VERIFY_MODE_UNSET) {
-        sock_priv_raw->setSslVerifyMode(ssl_verify_mode_);
-    }
-    if (ssl_accept_all_certs_) {
-        sock_priv_raw->acceptAllCertificates(true);
+    if (qore_socket_object_private(sock_priv_raw).setSslVerificationForAsyncPoll(&ssl_verify_mode_,
+            ssl_accept_all_certs_, xsink)) {
+        return -1;
     }
     if (ssl_trust_store_) {
         // an in-memory trust store, which takes precedence over the CA locations (qoretechnologies/qore#7248)

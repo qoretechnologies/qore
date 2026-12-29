@@ -38293,9 +38293,20 @@ static QoreValue f_dbg_socket_cpp_tls_settings(const QoreListNode* params, Runti
     SimpleRefHolder<QoreSocketObject> s(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
         xsink)));
     if (s) {
-        s->setSslVerifyMode(static_cast<int>(get_param_value(params, 1).getAsBigInt()));
-        s->acceptAllCertificates(get_param_value(params, 2).getAsBool());
+        int mode = static_cast<int>(get_param_value(params, 1).getAsBigInt());
+        bool accept_all = get_param_value(params, 2).getAsBool();
+        if (get_param_value(params, 3).getAsBool()) {
+            // the methods of the socket of the object
+            QoreSocket* sock = my_socket_priv::getPriv(**s)->socket;
+            sock->setSslVerifyMode(mode);
+            sock->acceptAllCertificates(accept_all);
+            sock->captureRemoteCertificates(true);
+            return sock->getSslVerifyMode() == mode && sock->getAcceptAllCertificates() == accept_all;
+        }
+        s->setSslVerifyMode(mode);
+        s->acceptAllCertificates(accept_all);
         s->captureRemoteCertificates(true);
+        return s->getSslVerifyMode() == mode && s->getAcceptAllCertificates() == accept_all;
     }
     return QoreValue();
 }
@@ -69671,9 +69682,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_socket_cpp_tls_settings", f_dbg_socket_cpp_tls_settings,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK, nothingTypeInfo, 3,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK, boolOrNothingTypeInfo, 4,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode",
-        boolTypeInfo, QORE_PARAM_NO_ARG, "accept_all");
+        boolTypeInfo, QORE_PARAM_NO_ARG, "accept_all", boolTypeInfo, QORE_PARAM_NO_ARG, "inner");
     qns.addBuiltinVariant("dbg_async_io_on_complete_dispatched", f_dbg_async_io_on_complete_dispatched,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntOrNothingTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_mark_owner_shutting_down", f_dbg_async_io_mark_owner_shutting_down,
