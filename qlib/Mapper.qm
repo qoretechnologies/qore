@@ -40,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.16";
+    version = "1.17";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -378,6 +378,11 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
     runtime options duplicate existing functionality and are confusing and error-prone to use.
 */
 /** @page mapperrelnotes Release Notes
+
+    @section mapperv1_17 Mapper v1.17
+    - @ref Mapper::Mapper::mapBulk() "mapBulk()" leaves out a missing column mapped by its own name when its
+      type accepts any value including @ref nothing and the column has no default, as for a nullable UUID column
+      (<a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
 
     @section mapperv1_16 Mapper v1.16
     - the \c number_format option refuses a string whose thousands separators do not separate groups of three digits: it
@@ -1060,9 +1065,9 @@ const DataMap = (
 Mapper mapv(DataMap);
         @endcode
 
-        @param mapv a hash providing field mappings; each hash key is the name of the output field; each value is
-        either @ref True "True" (meaning no translations are done; the data is copied 1:1) or a hash describing the
-        mapping; see @ref mapperkeys for detailed documentation for this option
+        @param mapv a hash of field mappings keyed by output field name. Each value is either @ref True "True"
+        (meaning the input field with the same name, subject to the checks and conversions of the output field)
+        or a hash describing the mapping. See @ref mapperkeys for detailed documentation.
         @param opts an optional hash of options for the mapper; see @ref mapperoptions for a description of valid mapper options
 
         @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)
@@ -3511,6 +3516,12 @@ Mapper mapv(DataMap);
             *hash<string, bool> direct_types = type.getDirectTypeHash();
             # note: v_is_list implies do_list
             int tc = v.typeCode();
+            # A missing optional column that accepts every type stays absent from a batch. An explicit
+            # NOTHING is a supplied value, and a default or a transformation still has to run (qore#10216).
+            if (do_list && tc == NT_NOTHING && direct_types{NT_ALL} && direct_types{NT_NOTHING}
+                && !exists default_value && m.name == key && !rec.hasKey(key) && !(m - ("name", "field"))) {
+                return;
+            }
             if (v_is_list || (do_list && tc == NT_LIST)) {
                 softlist<auto> v0;
                 if (exists default_value) {
@@ -3908,7 +3919,9 @@ public class MapperIterator inherits Mapper::AbstractMapperIterator<hash<auto>> 
 
     #! creates the iterator from the arguments passed
     /** @param i input iterator; @ref Qore::AbstractIterator::getValue() "AbstractIterator::getValue()" must return a hash
-        @param mapv a hash providing field mappings; each hash key is the name of the output field; each value is either @ref True "True" (meaning no translations are done; the data is copied 1:1) or a hash describing the mapping; see @ref mapperkeys for detailed documnentation for this option
+        @param mapv a hash of field mappings keyed by output field name. Each value is either @ref True "True"
+        (meaning the input field with the same name, subject to the checks and conversions of the output field)
+        or a hash describing the mapping. See @ref mapperkeys for detailed documentation.
         @param opts an optional hash of options for the mapper; see @ref mapperoptions for a description of valid mapper options
 
         @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)

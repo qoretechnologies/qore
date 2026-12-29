@@ -904,6 +904,11 @@
       - \c getSqlName() of the table class is final (see @ref oracle18 "OracleSqlUtilBase v1.8";
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - @ref pgsqlsqlutilbaseintro "PgsqlSqlUtilBase" module
+      - PostgreSQL converts strings to the column type for inserts, updates and upserts, including a single value
+        for all rows of a batch (see @ref pgsqlsqlutilbasev1_32 "PgsqlSqlUtilBase v1.32",
+        <a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
+      - PostgreSQL compares strings with typed columns in conditions, joins and key lookups (see
+        @ref pgsqlsqlutilbasev1_33 "PgsqlSqlUtilBase v1.33", <a href="https://github.com/qoretechnologies/qore/issues/10279">issue 10279</a>)
       - tables, sequences, and materialized views are listed only from the schemas of the connection's \c search_path
         (see @ref pgsql_schema_scope "Schema Scope of Object Names" and
         @ref porting_3_0_pgsql_schemas "PostgreSQL Lists Only the Connection's Schemas")
@@ -951,6 +956,10 @@
         @ref sqlite3sqlutilv13 "Sqlite3SqlUtil_1_3 Sqlite3SqlUtil Module v1.3"; <a
         href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - @ref sqlutilintro "SqlUtil" module
+      - a column's data field supplies the literal default value without SQL quotes or casts (see
+        @ref sqlutilv3_36 "SqlUtil v3.36", <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
+      - a mapper can omit a nullable column of a database-specific type such as `uuid` from a batch (see
+        @ref sqlutilv3_38 "SqlUtil v3.38", <a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
       - fixed the data types of columns in a sandboxed Program that cannot use reflection (see
         @ref sqlutilv3_33 "SqlUtil v3.33"; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue
         9939</a>)
@@ -1019,6 +1028,11 @@
         @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()", with which an operator adds a value to the
         arguments of a query (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
     - @ref tablemapperintro "TableMapper" module
+      - queued batches retain the values of columns that appear only in later batches and of constants that change
+        between batches (see @ref tablemapperv1_11 "TableMapper v1.11", <a href="https://github.com/qoretechnologies/qore/issues/10261">issue 10261</a>)
+      - when the input omits a field, the database computes the column's default expression (see
+        @ref tablemapper_missing_fields "missing fields", <a href="https://github.com/qoretechnologies/qore/issues/10278">issue 10278</a>)
+      - a mapping can specify the `mand` option for a column (see @ref tablemapperv1_12 "TableMapper v1.12")
       - @ref tablemapperv1_10 "Input record discovery" executes a generated select only when required by the driver
         and skips validation of raw SQL input fields when prepared metadata is unavailable
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see
