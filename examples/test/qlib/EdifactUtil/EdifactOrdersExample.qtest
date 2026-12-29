@@ -193,8 +193,17 @@ class EdifactOrdersExampleTest inherits QUnit::Test {
             "the interchange ends early: 2 orders read": replace(sample, "UNZ+2+4711'\n", ""),
             "the interchange ends early: 1 orders read": sample.substr(0, sample.find("UNH+2")),
             "message 1 is INVOIC, not ORDERS": replace(sample, "UNH+1+ORDERS", "UNH+1+INVOIC"),
+            "order PO-7001: the quantity 0 is not a number of pieces": replace(sample, "QTY+21:12'", "QTY+21:0'"),
+            "order PO-7001: the quantity -12 is not a number of pieces": replace(sample, "QTY+21:12'", "QTY+21:-12'"),
+            "order PO-7001: the quantity 1.5 is not a number of pieces": replace(sample, "QTY+21:12'", "QTY+21:1.5'"),
+            # another kind of quantity, so that the number of segments is right
             "order PO-7001 has no delivery date, or a line without a quantity":
-                replace(sample, "QTY+21:12'", "QTY+21:0'"),
+                replace(sample, "QTY+21:12'", "QTY+59:12'"),
+            "order PO-7002 has no delivery date, or a line without a quantity":
+                replace(sample, "DTM+2:20270118:102'", "DTM+63:20270118:102'"),
+            "order PO-7001 has a quantity before its first line": replace(sample, "LIN+1++9520001010019:SRV'\n", ""),
+            "order PO-7001 has a price before its first line":
+                replace(sample, "LIN+1++9520001010019:SRV'\nQTY+21:120'\n", ""),
         };
         foreach hash<auto> i in (cases.pairIterator()) {
             assertNeq(sample, i.value, i.key);

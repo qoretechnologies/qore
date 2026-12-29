@@ -150,11 +150,16 @@ list<hash<Order>> sub read_orders(EdifactAbstractIterator i) {
                 break;
             case "QTY":
                 if (e[0][0] == "21") {
+                    check(n >= 0, "order %s has a quantity before its first line", order.number);
+                    # a negative quantity would add to the stock
+                    check(e[0][1] =~ /^[1-9][0-9]*$/, "order %s: the quantity %s is not a number of pieces",
+                        order.number, e[0][1]);
                     order.lines[n].quantity = int(e[0][1]);
                 }
                 break;
             case "PRI":
                 if (e[0][0] == "AAA") {
+                    check(n >= 0, "order %s has a price before its first line", order.number);
                     # the sender chooses the decimal sign
                     order.lines[n].price = number(replace(e[0][1], i.getDelimiters().decimal_notation, "."));
                 }
