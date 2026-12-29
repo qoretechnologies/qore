@@ -48,8 +48,14 @@ class ListHandler inherits AbstractHttpRequestHandler {
         #! the paths and the parameters of the requests received
         list<hash<auto>> requests = ();
 
-        #! the number of records in each list
+        #! the number of records in each list, if a test does not set another one
         const ListSize = 1100;
+
+        #! the time of all records and changes that a test does not set: long before the start of every test
+        const Past = 2001-01-01Z;
+
+        #! the time from which the new records of the tests are: after the start of every test
+        const Future = 2099-01-01Z;
 
         #! the lists
         const Lists = {
@@ -69,15 +75,29 @@ class ListHandler inherits AbstractHttpRequestHandler {
     }
 
     private {
-        #! the ID of the record that was changed last
-        int changed = 0;
+        #! the number of records in each list
+        int size = ListSize;
+        #! the times of the records that were not created in the past, by ID
+        hash<string, date> created = {};
+        #! the times of the records that were not changed in the past, by ID
+        hash<string, date> updated = {};
+        #! the IDs of the records that are changed, in this order, as soon as the next page was sent
+        list<int> changes = ();
         Mutex m();
     }
 
-    #! Sets the ID of the record that was changed last, or 0 if no record was changed after it was created
-    setChanged(int id) {
+    #! Sets the content of the lists
+    /** @param size the number of records in each list
+        @param created the times of the records that were not created in the past, by ID
+        @param updated the times of the records that were not changed in the past, by ID
+        @param changes the IDs of the records that are changed, in this order, as soon as the next page was sent
+    */
+    setRecords(int size, hash<string, date> created, *hash<string, date> updated, *list<int> changes) {
         AutoLock al(m);
-        changed = id;
+        self.size = size;
+        self.created = created;
+        self.updated = updated ?? {};
+        self.changes = changes ?? ();
     }
 
     #! Returns the requests received since the last call
@@ -109,18 +129,16 @@ class ListHandler inherits AbstractHttpRequestHandler {
             };
         }
 
-        int id;
-        {
-            AutoLock al(m);
-            requests += {"path": path, "params": params};
-            id = changed;
+        AutoLock al(m);
+        requests += {"path": path, "params": params};
+        list<int> ids = map $1, xrange(1, size + 1);
+        # records that were changed at the same time keep the order of their IDs
+        if (params.sort_property == "updated_at") {
+            ids = sort(ids, int sub (int l, int r) {
+                return ((updated{l} ?? Past) <=> (updated{r} ?? Past)) ?: (l <=> r);
+            });
         }
-        # the newest record was created after the start of every test, and all others long before it
-        list<hash<auto>> all = map getRecord(path, $1, id), xrange(1, ListSize + 1);
-        # the record that was changed last is the last one in this order; all others keep the order of their IDs
-        if (id && params.sort_property == "updated_at") {
-            all = (select all, $1.id != id) + (all[id - 1],);
-        }
+        list<hash<auto>> all = map getRecord(path, $1), ids;
         if (params.sort_order == "desc") {
             all = reverse(all);
         }
@@ -131,25 +149,29 @@ class ListHandler inherits AbstractHttpRequestHandler {
             }
             ++start;
         }
-        int size = min(params.per_page.toInt() ?: 20, 100);
-        list<auto> page = all[start..start + size - 1];
+        int page_size = min(params.per_page.toInt() ?: 20, 100);
+        list<auto> page = all[start..start + page_size - 1];
         hash<HttpResponseInfo> rv = <HttpResponseInfo>{
             "code": 200,
             "hdr": {"Content-Type": MimeTypeJson},
             "body": make_json(page),
         };
-        if (all.size() > start + size) {
+        if (all.size() > start + page_size) {
             rv.hdr."Pagination-Next" = page.last().id.toString();
         }
+        foreach int id in (changes) {
+            updated{id} = Future + 1D + seconds($#);
+        }
+        changes = ();
         return rv;
     }
 
     #! Returns a record of a list
-    private hash<auto> getRecord(string path, int id, int changed_id) {
+    private hash<auto> getRecord(string path, int id) {
         return {
             "id": id,
-            "created_at": id == ListSize ? "2099-01-01T00:00:00Z" : "2001-01-01T00:00:00Z",
-            "updated_at": id == changed_id ? "2099-01-02T00:00:00Z" : "2001-01-01T00:00:00Z",
+            "created_at": (created{id} ?? Past).format("YYYY-MM-DDTHH:mm:SSZ"),
+            "updated_at": (updated{id} ?? Past).format("YYYY-MM-DDTHH:mm:SSZ"),
         } + Lists{path};
     }
 }
@@ -165,6 +187,24 @@ class EventObserver inherits DataProvider::Observer {
     }
 }
 
+#! Keeps the messages of a logger
+class MessageAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        #! the messages, in order
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("messages", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            messages += params.toString();
+        }
+    }
+}
+
 #! The triggers of ClickFunnels, with lists that are longer than what a trigger reads
 public class ClickFunnelsTriggersTest inherits QUnit::Test {
     private {
@@ -175,12 +215,15 @@ public class ClickFunnelsTriggersTest inherits QUnit::Test {
         #! How long to wait for an event; the first poll comes at once
         const EventTimeout = 10s;
 
+        #! How long to wait for an event that must not come
+        const NoEventTimeout = 500ms;
+
         #! The triggers, with the options of each one and the ID of the record that it reports
         const Triggers = {
             "contact-created": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
-            "contact-updated": {"options": {"workspace_id": "w1"}, "id": 1, "changed": 1},
+            "contact-updated": {"options": {"workspace_id": "w1"}, "id": 1},
             "order-created": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
-            "order-updated": {"options": {"workspace_id": "w1"}, "id": 1, "changed": 1},
+            "order-updated": {"options": {"workspace_id": "w1"}, "id": 1},
             "order-completed": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
             "form-submission-created": {"options": {"workspace_id": "w1", "form_id": "3"}, "id": ListHandler::ListSize},
             "enrollment-created": {"options": {"workspace_id": "w1", "course_id": "5"}, "id": ListHandler::ListSize},
@@ -190,6 +233,9 @@ public class ClickFunnelsTriggersTest inherits QUnit::Test {
 
     constructor() : Test("ClickFunnelsTriggers", "1.0", \ARGV) {
         map addTestCase($1, \newestTest(), $1), keys Triggers;
+        map addTestCase($1 + ": more new records than a poll reads", \manyTest(), $1), keys Triggers;
+        map addTestCase($1 + ": a record that is changed between two pages", \changedTest(), $1),
+            ("contact-updated", "order-updated");
         addTestCase("the courses in a form", \coursesTest());
         set_return_value(main());
     }
@@ -213,11 +259,60 @@ public class ClickFunnelsTriggersTest inherits QUnit::Test {
 
     #! A trigger reports the newest record of a list that is longer than what it reads in one poll
     private newestTest(string name) {
-        hash<auto> trigger = Triggers{name};
-        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
-            ClickFunnelsDataProvider::AppName, name);
-        Class cls = ClickFunnelsEventsDataProvider::ChildMap{action.path.split("/").last()};
-        checkTrigger(name, cls.newObject(provider.getRestClient(), trigger.options));
+        int id = Triggers{name}.id;
+        if (isUpdated(name)) {
+            handler.setRecords(ListHandler::ListSize, {}, {"" + id: ListHandler::Future});
+        } else {
+            # as many old records as a poll reads were changed after the new one
+            handler.setRecords(ListHandler::ListSize, {"" + id: ListHandler::Future},
+                map {"" + $1: ListHandler::Future + 1D}, xrange(1, 1001));
+        }
+        MessageAppender appender = checkTrigger(name, (id,));
+        # the other records that the poll read are not new
+        assertEq((), (select appender.messages, $1 =~ /^WARN/));
+    }
+
+    #! With an early start date, the newest records are reported, the oldest one of them first
+    private manyTest(string name) {
+        hash<string, date> times = map {"" + $1: ListHandler::Future + seconds($1)},
+            xrange(1, ListHandler::ListSize + 1);
+        handler.setRecords(ListHandler::ListSize, times, times);
+        MessageAppender appender = checkTrigger(name, (map $1, xrange(101, ListHandler::ListSize + 1)),
+            ListHandler::Future);
+        list<string> warnings = select appender.messages, $1 =~ /^WARN/;
+        assertEq(1, warnings.size());
+        assertRegex("all 1000 records that this poll read are new.* before 2099-01-01 00:01:41 ", warnings[0]);
+
+        # no warning if the list has fewer records
+        handler.setRecords(300, times, times);
+        appender = checkTrigger(name, (map $1, xrange(1, 301)), ListHandler::Future);
+        assertEq((), (select appender.messages, $1 =~ /^WARN/));
+    }
+
+    #! Records that are changed while the pages of the list are read are reported once, and no change is lost
+    private changedTest(string name) {
+        list<int> ids = map $1, xrange(1, 301);
+        hash<string, date> times = map {"" + $1: ListHandler::Future + seconds($1)}, ids;
+        # the last record of the first page is changed, so that the second page starts with the first records again
+        handler.setRecords(300, {}, times, (201,));
+        date position;
+        checkTrigger(name, ids, ListHandler::Future, \position);
+        assertEq(ListHandler::Future + 300s, position);
+        # the next poll reports the change
+        checkTrigger(name, (201,), position + 1s, \position);
+        assertEq(ListHandler::Future + 1D, position);
+
+        # before it, a record of the first page and one of the last page are changed; both are in the second page
+        handler.setRecords(300, {}, times, (250, 50, 201));
+        checkTrigger(name, (select ids, $1 != 250 && $1 != 50) + (250, 50), ListHandler::Future, \position);
+        assertEq(ListHandler::Future + 1D + 1s, position);
+        checkTrigger(name, (201,), position + 1s, \position);
+        assertEq(ListHandler::Future + 1D + 2s, position);
+    }
+
+    #! Returns True if a trigger reports changed records
+    private bool isUpdated(string name) {
+        return name =~ /-updated$/;
     }
 
     #! The list of the courses has their titles
@@ -229,29 +324,48 @@ public class ClickFunnelsTriggersTest inherits QUnit::Test {
         assertEq("First steps - Enrollment 1", enrollments[0].display_name);
     }
 
-    #! Starts a trigger and expects an event for the record that the trigger is about, and no other
-    private checkTrigger(string name, AbstractDataProvider source) {
-        hash<auto> trigger = Triggers{name};
-        handler.setChanged(trigger.changed ?? 0);
+    #! Starts a trigger and expects events for the given records in this order, and no other
+    /** @param name the name of the trigger
+        @param ids the IDs of the records
+        @param start_date the start date of the trigger, if it has one
+        @param position the position of the trigger after its first poll
+
+        @return the messages that the trigger wrote to its log
+    */
+    private MessageAppender checkTrigger(string name, list<int> ids, *date start_date, *reference<date> position) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            ClickFunnelsDataProvider::AppName, name);
+        Class cls = ClickFunnelsEventsDataProvider::ChildMap{action.path.split("/").last()};
+        hash<auto> options = Triggers{name}.options + (start_date ? {"start_date": start_date} : {});
+        AbstractTimestampWatchDataProvider watch = cast<AbstractTimestampWatchDataProvider>(
+            cls.newObject(provider.getRestClient(), options));
+        MessageAppender appender();
+        Logger log("triggers", LoggerLevel::getLevelInfo());
+        log.addAppender(appender);
+        watch.setLogger(log);
+
         handler.takeRequests();
         EventObserver observer();
-        cast<Observable>(source).registerObserver(observer);
-        AbstractWatchDataProviderBase watch = cast<AbstractWatchDataProviderBase>(source);
+        watch.registerObserver(observer);
         on_exit watch.stopEvents();
-        cast<DelayedObservable>(source).observersReady();
-        *hash<auto> event;
+        watch.observersReady();
+        list<int> events = ();
         try {
-            event = observer.events.get(EventTimeout);
+            while (events.size() < ids.size()) {
+                events += observer.events.get(EventTimeout).id;
+            }
+            events += observer.events.get(NoEventTimeout).id;
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "QUEUE-TIMEOUT") {
                 rethrow;
             }
         }
         watch.stopEvents();
-        assertEq(trigger.id, event.id, name);
-        assertEq(0, observer.events.size(), name);
+        assertEq(ids, events, name);
         list<hash<auto>> requests = handler.takeRequests();
         assertGt(0, requests.size(), name);
         assertLe(10, requests.size(), name);
+        position = watch.getLastCheck();
+        return appender;
     }
 }
