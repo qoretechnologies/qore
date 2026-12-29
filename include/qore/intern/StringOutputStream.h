@@ -114,9 +114,8 @@ public:
             raiseClosed(xsink);
             return nullptr;
         }
-        QoreStringNode *ret = buf.release();
-        buf = new QoreStringNode(enc);
-        return ret;
+        // the new buffer comes first: if there is no memory for it, the stream keeps its data and can be used
+        return buf.swap(new QoreStringNode(enc));
     }
 
 protected:

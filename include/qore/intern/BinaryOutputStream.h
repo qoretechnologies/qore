@@ -96,8 +96,8 @@ public:
          raiseClosed(xsink);
          return nullptr;
       }
-      BinaryNode *ret = buf.release();
-      buf = new BinaryNode();
+      // the new buffer comes first: if there is no memory for it, the stream keeps its data and can be used
+      BinaryNode *ret = buf.swap(new BinaryNode);
       // the data is complete: the capacity that it grew with is freed
       ret->trim();
       return ret;

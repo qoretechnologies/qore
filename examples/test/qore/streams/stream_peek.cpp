@@ -20,9 +20,11 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <mutex>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -32,6 +34,27 @@
 #include <unistd.h>
 
 extern QoreClass* QC_TRANSFORM;
+
+//! the number of the next allocation of this thread that fails, also in the library; 0: none
+static thread_local int fail_allocation = 0;
+
+void* operator new(size_t size) {
+    if (fail_allocation && !--fail_allocation) {
+        throw std::bad_alloc();
+    }
+    if (void* rv = malloc(size ? size : 1)) {
+        return rv;
+    }
+    throw std::bad_alloc();
+}
+
+void operator delete(void* ptr) noexcept {
+    free(ptr);
+}
+
+void operator delete(void* ptr, size_t) noexcept {
+    free(ptr);
+}
 
 // the library does not export the base class's own versions of these, which a transform defined here inherits
 size_t Transform::outputBufferSize() {
@@ -46,6 +69,12 @@ static void require(bool valid, const std::string& message) {
     if (!valid) {
         throw std::runtime_error(message);
     }
+}
+
+//! returns the template for a temporary name in the directory of this run, so that the test runner sees what is left
+static std::string tempTemplate() {
+    const char* dir = getenv("TMPDIR");
+    return std::string(dir && *dir ? dir : "/tmp") + "/qore-stream-peek-XXXXXX";
 }
 
 //! returns a binary with every byte value from 0 to 255
@@ -466,8 +495,8 @@ static void check_closed() {
     QoreProgramHelper pgm(PO_DEFAULT, xsink);
     pgm->parse(closed_program, "closed", &xsink);
     require(!xsink, "cannot parse the program for the closed streams");
-    char path[] = "/tmp/qore-stream-peek-XXXXXX";
-    int fd = mkstemp(path);
+    std::string path = tempTemplate();
+    int fd = mkstemp(&path[0]);
     require(fd >= 0, "a temporary file");
     ::close(fd);
     for (const char* cls : {"BinaryOutputStream", "StringOutputStream", "FileOutputStream", "TransformOutputStream",
@@ -494,7 +523,7 @@ static void check_closed() {
         os->close(&xsink);
         require_closed(xsink, label + "::close()");
     }
-    ::unlink(path);
+    ::unlink(path.c_str());
 }
 
 //! gives its input as it is; waits in its first call until it is let go
@@ -660,8 +689,56 @@ static void check_held(const char* name, QoreInUseMark& mark, const std::vector<
     }
 }
 
+static std::string to_string(const BinaryNode* data) {
+    return std::string(static_cast<const char*>(data->getPtr()), data->size());
+}
+
+static std::string to_string(const QoreStringNode* data) {
+    return std::string(data->c_str(), data->size());
+}
+
+//! checks that a stream keeps its data and can be used if there is no memory for the new buffer of getData()
+/** Each allocation of the call fails once: the first one, then the second one, until the call succeeds.
+*/
+template <class Stream>
+static void check_data_kept() {
+    ExceptionSink xsink;
+    SimpleRefHolder<Stream> s(new Stream);
+    const std::string label = std::string(s->getName()) + "::getData() without memory: ";
+    std::string expected;
+    for (int failed = 0; ; ++failed) {
+        s->write("ab", 2, &xsink);
+        require(!xsink, label + "write()");
+        expected += "ab";
+        fail_allocation = failed + 1;
+        try {
+            auto* data = s->getData(&xsink);
+            fail_allocation = 0;
+            const bool same = !xsink && data && to_string(data) == expected;
+            if (data) {
+                data->deref();
+            }
+            require(same, label + "the data");
+            require(failed > 0, label + "no allocation failed");
+            break;
+        } catch (const std::bad_alloc&) {
+            require(!xsink && !s->isClosed(), label + "the stream is open");
+        }
+    }
+    // the data was taken
+    s->write("c", 1, &xsink);
+    auto* rest = s->getData(&xsink);
+    const bool same = !xsink && rest && to_string(rest) == "c";
+    if (rest) {
+        rest->deref();
+    }
+    require(same, label + "the data after it");
+}
+
 //! checks the marks of the streams in memory
 static void check_memory_streams() {
+    check_data_kept<BinaryOutputStream>();
+    check_data_kept<StringOutputStream>();
     char c[2];
     {
         SimpleRefHolder<BinaryOutputStream> s(new BinaryOutputStream);
@@ -743,7 +820,7 @@ static void check_file_streams() {
     QoreProgramHelper pgm(PO_DEFAULT, xsink);
     pgm->parse(file_program, "files", &xsink);
     require(!xsink, "cannot parse the program for the streams of files");
-    std::string dir = "/tmp/qore-stream-peek-XXXXXX";
+    std::string dir = tempTemplate();
     require(mkdtemp(&dir[0]), "a temporary directory");
     std::string fifo = dir + "/fifo", path = dir + "/file";
     remove_files cleanup{{fifo, path}, dir};
