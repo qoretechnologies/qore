@@ -1167,6 +1167,12 @@
     persistence is ended; before, the flag was reset and the next request reconnected
     (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
 
+    @par HTTPClient Describes a Connection Only If It Is Bound to One
+    @ref Qore::HTTPClient::getRemoteCertificate() "HTTPClient::getRemoteCertificate()", \c getPeerInfo() and the like
+    raise \c SOCKET-NOT-OPEN if the client is not @ref Qore::HTTPClient::setPersistent() "persistent" and its own socket
+    is not open; %Qore 2 described the client's only connection
+    (<a href="https://github.com/qoretechnologies/qore/issues/9702">issue 9702</a>).
+
     @par HTTP Requests Refuse Invalid Methods and Targets and a Plain HTTP/2 or HTTP/3 CONNECT
     Low-level HTTP requests refuse a method that is not a token and a target with whitespace (on HTTP/2 with
     \c HTTP2-REQUEST-ERROR), and HTTP/2 and HTTP/3 refuse a \c CONNECT that is not an extended \c CONNECT; see

@@ -49,6 +49,9 @@
 #include "qore/intern/QC_FutureImpl.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QoreHttp1ClientConnection.h"
+#include "qore/intern/QoreHttp3ClientConnection.h"
+#include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/ql_misc.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_Queue.h"
@@ -8360,6 +8363,371 @@ void qore_httpclient_set_secure(QoreHttpClientObject& client, bool secure, Excep
         http->killPinUnlocked();
     }
     http->connection.ssl = secure;
+}
+
+//! The connection that the information methods of a client describe (qore#9702)
+/** Keeps the connection and its socket for the call; a query runs without the client's lock, as it can wait for the
+    I/O thread.  See qore_httpclient_get_peer_info() for the connection that is selected.
+*/
+class HttpClientInfoConnection {
+public:
+    //! Selects the connection; raises an exception if there is none
+    DLLLOCAL HttpClientInfoConnection(QoreHttpClientObject& client, const char* mname, ExceptionSink* xsink)
+            : xsink(xsink), mname(mname), http(qore_httpclient_priv::get(client)) {
+        bool open;
+        {
+            AutoLocker al(http->msock->m);
+            pin = http->pin;
+            open = pin || http->msock->socket->isOpen();
+            if (!pin && open) {
+                client.ref();
+                sock = &client;
+                return;
+            }
+        }
+        if (!open || pin->isDead()) {
+            raiseGone();
+            return;
+        }
+        HttpClientConnectionBase* conn = pin->get();
+        tls = conn->isSslRequired();
+        switch (conn->getProtocol()) {
+            case HttpClientProtocol::H1:
+                sock = static_cast<Http1ClientConnection*>(conn)->getReferencedSocket();
+                // also a connection to an HTTPS proxy for an HTTP URL
+                tls = static_cast<Http1ClientConnection*>(conn)->usesTls();
+                break;
+            case HttpClientProtocol::H2:
+                sock = static_cast<Http2ClientConnection*>(conn)->getReferencedSocket();
+                break;
+            case HttpClientProtocol::H3: {
+                Http3ClientConnection* h3 = static_cast<Http3ClientConnection*>(conn);
+                sock = h3->getReferencedSocket();
+                quic_session_id = h3->getQuicSessionId();
+                if (quic_session_id <= 0) {
+                    raiseGone();
+                    return;
+                }
+                break;
+            }
+            // a setting of a manager, never the protocol of a connection
+            case HttpClientProtocol::NEGOTIATE:
+                assert(false);
+                break;
+        }
+        if (!sock) {
+            raiseGone();
+            return;
+        }
+#ifdef DEBUG
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientInfo, nullptr);
+#endif
+    }
+
+    DLLLOCAL ~HttpClientInfoConnection() {
+        if (sock) {
+            sock->deref(xsink);
+        }
+    }
+
+    HttpClientInfoConnection(const HttpClientInfoConnection&) = delete;
+    HttpClientInfoConnection& operator=(const HttpClientInfoConnection&) = delete;
+
+    //! Returns true if there is a connection to describe; otherwise an exception was raised
+    DLLLOCAL explicit operator bool() const {
+        return sock && !*xsink;
+    }
+
+    DLLLOCAL QoreSocketObject* operator->() const {
+        return sock;
+    }
+
+    //! Returns the library-internal operations of the socket
+    DLLLOCAL qore_socket_object_private priv() const {
+        return qore_socket_object_private(sock);
+    }
+
+    //! Returns the QUIC session of an HTTP/3 connection, 0 for another one
+    DLLLOCAL int64_t quicSession() const {
+        return quic_session_id;
+    }
+
+    //! Returns true if the connection that the client is bound to uses TLS to the server or to the proxy
+    DLLLOCAL bool usesTls() const {
+        return tls;
+    }
+
+    //! Returns true if the connection is the one that the client is bound to
+    DLLLOCAL bool isPinned() const {
+        return static_cast<bool>(pin);
+    }
+
+    //! Checks the end of a query of the connection that the client is bound to
+    /** A connection that ends during the call has no TLS state any more: this must not look like a connection without
+        TLS or without a certificate.  A value that was read is not returned either if the connection is closed then,
+        so the result does not depend on when its socket is closed after that.
+
+        @param found true if the query gave a value
+        @param required true if a TLS connection always has a value
+
+        @return 0 if the result can be returned, -1 if an exception was raised
+    */
+    DLLLOCAL int check(bool found, bool required) {
+        if (!pin) {
+            if (!*xsink && !found && !isOwnSocketOpen()) {
+                raiseGone();
+            }
+            return *xsink ? -1 : 0;
+        }
+#ifdef DEBUG
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientInfoRead, nullptr);
+#endif
+        bool closed = isPinClosed();
+        if (!closed) {
+            if (*xsink) {
+                // the socket can be closed, or have no peer after a reset, before the connection is marked as closed
+                QoreStringDataHelper err(xsink->getExceptionErr());
+                closed = err == "SOCKET-NOT-OPEN" || err == "QUIC-SESSION-ERROR" || err == "SOCKET-GETPEERINFO-ERROR"
+                    || err == "SOCKET-GETSOCKETINFO-ERROR";
+            } else {
+                closed = !found && required && tls;
+            }
+        }
+        if (closed) {
+            xsink->clear();
+            raiseGone();
+        }
+        return *xsink ? -1 : 0;
+    }
+
+private:
+    ExceptionSink* xsink;
+    //! the name of the method, for exceptions
+    const char* mname;
+    //! the client, which the caller holds
+    qore_httpclient_priv* http;
+    //! the pin of a persistent client, which keeps the connection
+    std::shared_ptr<HttpConnectionPin> pin;
+    //! the socket of the connection; a reference is held
+    QoreSocketObject* sock = nullptr;
+    int64_t quic_session_id = 0;
+    //! true if the connection that the client is bound to uses TLS to the server or to the proxy
+    bool tls = false;
+
+    //! Returns true if the connection that the client is bound to is closed
+    /** Its operation ends before the connection is marked as closed; there is no TLS state to read any more then
+    */
+    DLLLOCAL bool isPinClosed() const {
+        return pin->isDead() || qore_http_manager_ops::isOperationClosed(*pin->get());
+    }
+
+    //! Returns true if the client's own socket is open; takes the client's lock
+    DLLLOCAL bool isOwnSocketOpen() const {
+        AutoLocker al(http->msock->m);
+        return http->msock->socket->isOpen();
+    }
+
+    //! Raises the exception for a missing connection; the cancellation of the thread is reported as such
+    /** Called without the client's lock, as the check of the cancellation can call other code
+    */
+    DLLLOCAL void raiseGone() const {
+        if (qore_socket_raise_pending_cancel(mname, xsink)) {
+            return;
+        }
+        if (pin) {
+            qore_http_manager_ops::raisePinnedClosed(xsink);
+            return;
+        }
+        xsink->raiseException("SOCKET-NOT-OPEN", "HTTPClient::%s() cannot describe a connection: the client's "
+            "requests take a connection from its pool; call HTTPClient::setPersistent() to bind the client to its "
+            "connection first", mname);
+    }
+};
+
+//! Returns the open connection that a persistent client is bound to (qore#9702)
+/** @param client the client
+    @param pinned set to true if the client is persistent, also if its connection is closed
+
+    @return the pin, which keeps the connection, or nullptr if the client is not persistent or the connection is closed
+*/
+static std::shared_ptr<HttpConnectionPin> qore_httpclient_get_open_pin(QoreHttpClientObject& client, bool& pinned) {
+    qore_httpclient_priv* http = qore_httpclient_priv::get(client);
+    std::shared_ptr<HttpConnectionPin> pin;
+    {
+        AutoLocker al(http->msock->m);
+        pin = http->pin;
+    }
+    pinned = static_cast<bool>(pin);
+    // the operation of a connection ends before the connection is marked as closed
+    if (pin && (pin->isDead() || qore_http_manager_ops::isOperationClosed(*pin->get()))) {
+        pin.reset();
+    }
+    return pin;
+}
+
+bool qore_httpclient_is_http2(QoreHttpClientObject& client, ExceptionSink* xsink) {
+    bool pinned;
+    std::shared_ptr<HttpConnectionPin> pin = qore_httpclient_get_open_pin(client, pinned);
+    return pinned
+        ? pin && pin->get()->getProtocol() == HttpClientProtocol::H2
+        : qore_socket_object_private(&client).isHttp2(xsink);
+}
+
+bool qore_httpclient_is_quic(QoreHttpClientObject& client) {
+    bool pinned;
+    std::shared_ptr<HttpConnectionPin> pin = qore_httpclient_get_open_pin(client, pinned);
+    return pinned ? pin && pin->get()->getProtocol() == HttpClientProtocol::H3 : client.isQuic();
+}
+
+int qore_httpclient_get_port(QoreHttpClientObject& client, ExceptionSink* xsink) {
+    bool pinned;
+    if (!qore_httpclient_get_open_pin(client, pinned)) {
+        return pinned ? -1 : client.getPort();
+    }
+    ReferenceHolder<QoreHashNode> info(qore_httpclient_get_peer_info(client, false, xsink), xsink);
+    if (*xsink) {
+        // the connection was closed meanwhile; the cancellation of the thread and a limit of its sandbox, which is
+        // reported once, are raised
+        bool closed;
+        {
+            QoreStringDataHelper err(xsink->getExceptionErr());
+            closed = err == "PERSISTENCE-ERROR" || err == "SOCKET-NOT-OPEN" || err == "SOCKET-GETPEERINFO-ERROR";
+        }
+        if (closed) {
+            xsink->clear();
+        }
+        return -1;
+    }
+    QoreValue port = info->getKeyValue("port");
+    return port.isNothing() ? -1 : static_cast<int>(port.getAsBigInt());
+}
+
+QoreHashNode* qore_httpclient_get_peer_info(QoreHttpClientObject& client, bool host_lookup, ExceptionSink* xsink) {
+    HttpClientInfoConnection conn(client, "getPeerInfo", xsink);
+    if (!conn) {
+        return nullptr;
+    }
+    ReferenceHolder<QoreHashNode> rv(conn->getPeerInfo(xsink, host_lookup), xsink);
+    return conn.check(static_cast<bool>(rv), true) ? nullptr : rv.release();
+}
+
+QoreHashNode* qore_httpclient_get_socket_info(QoreHttpClientObject& client, bool host_lookup, ExceptionSink* xsink) {
+    HttpClientInfoConnection conn(client, "getSocketInfo", xsink);
+    if (!conn) {
+        return nullptr;
+    }
+    ReferenceHolder<QoreHashNode> rv(conn->getSocketInfo(xsink, host_lookup), xsink);
+    return conn.check(static_cast<bool>(rv), true) ? nullptr : rv.release();
+}
+
+QoreStringNode* qore_httpclient_get_ssl_cipher_name(QoreHttpClientObject& client, ExceptionSink* xsink) {
+    HttpClientInfoConnection conn(client, "getSSLCipherName", xsink);
+    if (!conn) {
+        return nullptr;
+    }
+    SimpleRefHolder<QoreStringNode> rv(conn.quicSession()
+        ? conn->getQuicSSLCipherName(conn.quicSession(), xsink)
+        : conn.priv().getSSLCipherNameString(xsink));
+    return conn.check(static_cast<bool>(rv), true) ? nullptr : rv.release();
+}
+
+QoreStringNode* qore_httpclient_get_ssl_cipher_version(QoreHttpClientObject& client, ExceptionSink* xsink) {
+    HttpClientInfoConnection conn(client, "getSSLCipherVersion", xsink);
+    if (!conn) {
+        return nullptr;
+    }
+    SimpleRefHolder<QoreStringNode> rv(conn.quicSession()
+        ? conn->getQuicSSLCipherVersion(conn.quicSession(), xsink)
+        : conn.priv().getSSLCipherVersionString(xsink));
+    return conn.check(static_cast<bool>(rv), true) ? nullptr : rv.release();
+}
+
+QoreStringNode* qore_httpclient_get_alpn_protocol(QoreHttpClientObject& client, ExceptionSink* xsink) {
+    HttpClientInfoConnection conn(client, "getAlpnProtocol", xsink);
+    if (!conn) {
+        return nullptr;
+    }
+    if (conn.quicSession()) {
+        // an HTTP/3 connection exists only if the server selected this protocol (RFC 9114 section 3.1); the cipher,
+        // which every session has, tells if this one still exists
+        SimpleRefHolder<QoreStringNode> cipher(conn->getQuicSSLCipherName(conn.quicSession(), xsink));
+        return conn.check(static_cast<bool>(cipher), true) ? nullptr : new QoreStringNode("h3");
+    }
+    SimpleRefHolder<QoreStringNode> rv(conn.priv().getAlpnProtocol(xsink));
+    if (!rv && !*xsink && conn.isPinned()) {
+        // a server can select no protocol: the cipher, which every TLS connection has, tells if this one still exists
+        SimpleRefHolder<QoreStringNode> cipher(conn.priv().getSSLCipherNameString(xsink));
+        conn.check(static_cast<bool>(cipher), true);
+        return nullptr;
+    }
+    return conn.check(static_cast<bool>(rv), false) ? nullptr : rv.release();
+}
+
+QoreObject* qore_httpclient_get_remote_certificate(QoreHttpClientObject& client, ExceptionSink* xsink) {
+    HttpClientInfoConnection conn(client, "getRemoteCertificate", xsink);
+    if (!conn) {
+        return nullptr;
+    }
+    if (!conn.isPinned()) {
+        ReferenceHolder<QoreObject> rv(conn.priv().getRemoteCertificate(xsink), xsink);
+        return conn.check(static_cast<bool>(rv), true) ? nullptr : rv.release();
+    }
+    // captureRemoteCertificates() is a setting of the client's own socket: the certificate is read from the connection
+    SimpleRefHolder<BinaryNode> der(conn.quicSession()
+        ? conn.priv().getQuicPeerCertificateDer(conn.quicSession(), xsink)
+        : conn.priv().getPeerCertificateDer(xsink));
+    if (conn.check(static_cast<bool>(der), true) || !der) {
+        return nullptr;
+    }
+    SimpleRefHolder<QoreSSLCertificate> cert(new QoreSSLCertificate(*der, xsink));
+    if (*xsink) {
+        return nullptr;
+    }
+    // each call creates an object, which belongs to the calling code
+    QoreObject* rv = qore_new_caller_object(runtime_get_stack_object(), QC_SSLCERTIFICATE, getProgram(), *cert);
+    // the object's now
+    cert.release();
+    return rv;
+}
+
+BinaryNode* qore_httpclient_get_tls_exporter(QoreHttpClientObject& client, QoreTlsExporterArgs&& args,
+        ExceptionSink* xsink) {
+    HttpClientInfoConnection conn(client, "getTlsExporter", xsink);
+    if (!conn) {
+        return nullptr;
+    }
+    SimpleRefHolder<BinaryNode> rv(conn.quicSession()
+        ? conn.priv().getQuicTlsExporter(conn.quicSession(), std::move(args), xsink)
+        : conn.priv().getTlsExporter(std::move(args), xsink));
+    bool unknown = false;
+    if (*xsink && conn.isPinned() && conn.usesTls()) {
+        QoreStringDataHelper err(xsink->getExceptionErr());
+        unknown = err == "TLS-EXPORTER-ERROR";
+    }
+    if (unknown) {
+        // the exception is the same for arguments that the connection refuses and for a connection that has ended: the
+        // cipher, which every TLS connection has, tells if this one still exists
+        ExceptionSink cipher_xsink;
+        SimpleRefHolder<QoreStringNode> cipher(conn.quicSession()
+            ? conn->getQuicSSLCipherName(conn.quicSession(), &cipher_xsink)
+            : conn.priv().getSSLCipherNameString(&cipher_xsink));
+        cipher_xsink.clear();
+        if (!cipher) {
+            xsink->clear();
+        }
+    }
+    return conn.check(static_cast<bool>(rv), true) ? nullptr : rv.release();
+}
+
+long qore_httpclient_verify_peer_certificate(QoreHttpClientObject& client, ExceptionSink* xsink) {
+    HttpClientInfoConnection conn(client, "verifyPeerCertificate", xsink);
+    if (!conn) {
+        return -1;
+    }
+    long rv = conn.quicSession()
+        ? conn.priv().verifyQuicPeerCertificate(conn.quicSession(), xsink)
+        : conn.priv().verifyPeerCertificate(xsink);
+    return conn.check(rv != -1, true) ? -1 : rv;
 }
 
 void QoreHttpClientObject::setSecure(bool is_secure) {

@@ -319,6 +319,19 @@ int Http3ClientConnection::getActiveStreamCount() const {
     return op ? op->getActiveStreamCount() : 0;
 }
 
+QoreSocketObject* Http3ClientConnection::getReferencedSocket() const {
+    std::lock_guard<std::mutex> lk(op_mu_);
+    if (sock_priv) {
+        sock_priv->ref();
+    }
+    return sock_priv;
+}
+
+int64_t Http3ClientConnection::getQuicSessionId() const {
+    Http3PollOperationReaderRef op(getReferencedPollOp());
+    return op ? op->getSessionId() : 0;
+}
+
 Http3ClientPollOperationPriv* Http3ClientConnection::getReferencedPollOp() const {
     std::lock_guard<std::mutex> lk(op_mu_);
     if (poll_op_priv) {

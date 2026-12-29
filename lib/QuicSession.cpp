@@ -399,6 +399,15 @@ X509* QuicSession::getPeerCertificate() const {
     return SSL_get_peer_certificate(ssl_);
 }
 
+long QuicSession::verifyPeerCertificate() const {
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    if (!ssl_) {
+        return -1;
+    }
+    std::unique_ptr<X509, decltype(&X509_free)> cert(SSL_get_peer_certificate(ssl_), &X509_free);
+    return cert ? SSL_get_verify_result(ssl_) : -1;
+}
+
 std::string QuicSession::getCipherName() const {
     std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!ssl_ || !SSL_is_init_finished(ssl_)) {

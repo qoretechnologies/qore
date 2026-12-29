@@ -551,6 +551,30 @@ public:
 
     DLLLOCAL QoreObject* getRemoteCertificate(ExceptionSink* xsink) const;
 
+    //! Returns the certificate of the peer of the TLS connection in DER format (qore#9702)
+    /** Unlike getRemoteCertificate(), it does not depend on captureRemoteCertificates().
+
+        @return the certificate, or nullptr if the socket has no TLS connection or the peer sent no certificate, or
+        if an exception was raised
+    */
+    DLLLOCAL BinaryNode* getPeerCertificateDer(ExceptionSink* xsink) const;
+
+    //! Returns the certificate of the peer of a QUIC session of the socket in DER format (qore#9702)
+    /** @param session_id the session, > 0
+        @param xsink raises QUIC-SESSION-ERROR if there is no such session
+
+        @return the certificate, or nullptr if the peer sent no certificate or an exception was raised
+    */
+    DLLLOCAL BinaryNode* getQuicPeerCertificateDer(int64_t session_id, ExceptionSink* xsink);
+
+    //! Returns the result of the verification of the peer's certificate of a QUIC session of the socket (qore#9702)
+    /** @param session_id the session, > 0
+        @param xsink raises QUIC-SESSION-ERROR if there is no such session
+
+        @return the OpenSSL verification result, or -1 if the peer sent no certificate or an exception was raised
+    */
+    DLLLOCAL long verifyQuicPeerCertificate(int64_t session_id, ExceptionSink* xsink);
+
     //! Returns an exporter value of the socket's TLS connection (RFC 5705, RFC 8446 section 7.5; qore#9152)
     /** @param args the arguments, checked with QoreTlsExporterArgs::set()
         @param xsink for the exception if the value cannot be returned

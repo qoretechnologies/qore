@@ -62259,9 +62259,12 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "conn-mgr-retire": a request of an HTTPClient took the client's connection managers to retire them and has not
     retired them yet (with no lock held; qore#9663); \c "idle-held": the idle timeout of an HTTP client connection expired
     and does not close it, as the connection is held (to be armed only with a release Counter of 0, so that it only
-    reports it; qore#9677); \c "h2-register": an HTTP/2 client poll operation submitted a request to its session and is
-    about to register it (the submitting thread, with the operation's submission lock held: read passes of the I/O
-    thread are skipped meanwhile, and stream data that another thread sends sends the request with it; qore#9677);
+    reports it; qore#9677); \c "client-info": a method of an HTTPClient that describes a connection selected the one
+    that the client is bound to and is about to query it, and \c "client-info-read": it has the answer and is about to
+    check that the connection is still open (both with no lock held; qore#9702); \c "h2-register": an HTTP/2
+    client poll operation submitted a request to its session and is about to register it (the submitting thread, with
+    the operation's submission lock held: read passes of the I/O thread are skipped meanwhile, and stream data that
+    another thread sends sends the request with it; qore#9677);
     \c "h2-draining": an HTTP/2 client poll operation received GOAWAY and marked its connection as draining (to be armed
     only with a release Counter of 0, so that it only reports it; qore#9677); \c "h2-submit": an HTTP/2 client poll
     operation is about to submit a request: it found itself open, and checks this again with its lock held after this
@@ -62603,6 +62606,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::WsReceiveStopped);
     } else if (!strcmp(name->c_str(), "idle-held")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld);
+    } else if (!strcmp(name->c_str(), "client-info")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ClientInfo);
+    } else if (!strcmp(name->c_str(), "client-info-read")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ClientInfoRead);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -67394,6 +67401,12 @@ static QoreValue f_dbg_socket_invoke_ssl_verify_callback(const QoreListNode* par
     return h.release();
 }
 
+//! Debug-only: returns the name of a result of the verification of a certificate, or NOTHING if it has none (qore#9702)
+static QoreValue f_dbg_x509_verify_name(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    const char* name = getSSLCVCode(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return name ? QoreValue(new QoreStringNode(name)) : QoreValue();
+}
+
 //! Debug-only: verifies the peer's certificate chain again with the current parameters of a live TLS Socket (qore#8721)
 /** Returns NOTHING if the peer gave no certificate, else a hash: \c ok: True if the chain is valid, \c code: the
     X509 verification result (\c X509_V_OK = 0, \c X509_V_ERR_IP_ADDRESS_MISMATCH = 64, ...), \c desc: its
@@ -70677,6 +70690,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_socket_invoke_ssl_verify_callback", f_dbg_socket_invoke_ssl_verify_callback,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "sock",
         boolTypeInfo, QoreValue(true), "preverify_ok");
+    qns.addBuiltinVariant("dbg_x509_verify_name", f_dbg_x509_verify_name, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        stringOrNothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_socket_reverify_peer", f_dbg_socket_reverify_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_find_last_path_sep_windows", f_dbg_find_last_path_sep_windows, QCF_NO_FLAGS,
