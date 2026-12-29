@@ -4858,10 +4858,19 @@ private:
 class QoreSignatureTypeAccess {
 public:
     //! Creates the object for the variant \a v of \a f, both of which the caller keeps
-    DLLLOCAL QoreSignatureTypeAccess(const QoreFunction& f, const AbstractQoreFunctionVariant& v);
+    DLLLOCAL QoreSignatureTypeAccess(const QoreFunction& f, const AbstractQoreFunctionVariant& v)
+            : sig(v.getSignature()) {
+        if (sig->namesMortalDecls() && !f.getClass()) {
+            initProgram(v);
+        }
+    }
 
     //! Releases the references, or hands them over (QoreTypeDeclRefs::defer()) if that could free a declaration
-    DLLLOCAL ~QoreSignatureTypeAccess();
+    DLLLOCAL ~QoreSignatureTypeAccess() {
+        if (!refs.empty()) {
+            releaseRefs();
+        }
+    }
 
     DLLLOCAL QoreSignatureTypeAccess(const QoreSignatureTypeAccess&) = delete;
     DLLLOCAL QoreSignatureTypeAccess& operator=(const QoreSignatureTypeAccess&) = delete;
@@ -4873,15 +4882,30 @@ public:
 
     //! Returns the typed callable type of the signature, or the type \c code if it has not been made before the
     //! variant's Program was deleted; never nullptr
-    DLLLOCAL const QoreTypeInfo* getCodeType() const;
+    DLLLOCAL const QoreTypeInfo* getCodeType() const {
+        if (const QoreTypeInfo* ti = sig->getCachedRuntimeCodeTypeInfo()) {
+            return ti;
+        }
+        return getCodeTypeSlow();
+    }
 
     //! References the declarations that the types of the signature are built on until this object is destroyed
     //! or longer
     /** @return true if the types can be read while this object exists, false if the variant's Program was deleted
     */
-    DLLLOCAL bool refTypes();
+    DLLLOCAL bool refTypes() {
+        if (!pgm || referenced) {
+            return true;
+        }
+        return refTypesSlow();
+    }
 
 private:
+    DLLLOCAL void initProgram(const AbstractQoreFunctionVariant& v);
+    DLLLOCAL void releaseRefs() noexcept;
+    DLLLOCAL const QoreTypeInfo* getCodeTypeSlow() const;
+    DLLLOCAL bool refTypesSlow();
+
     const AbstractFunctionSignature* sig;
     //! the variant's Program, which the variant keeps allocated, or nullptr if the types can be read without a hold
     qore_program_private* pgm = nullptr;

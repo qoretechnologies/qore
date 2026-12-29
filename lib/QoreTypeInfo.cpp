@@ -8878,33 +8878,85 @@ private:
     }
 
 public:
-    //! Calls \a f for \a ti and for each type that it is built on, at any depth, until \a f returns true
-    /** The declarations are not entered.  Each part is visited once, however often it occurs, so the walk ends for
-        every type; it only reads the types and makes none.
+    //! Calls \a f for each root in \a roots and for each type that they are built on, at any depth, until \a f
+    //! returns true
+    /** The declarations are not entered.  Each part is visited once across all roots, however often it occurs, so the
+        walk ends for every type; it only reads the types and makes none.  A small stack buffer avoids heap allocations
+        for small type graphs, spilling all visited and pending types to a hash set and vector if it fills.
 
         @return true if \a f returned true
     */
     template <typename F>
-    DLLLOCAL static bool forEachPart(const QoreTypeInfo* ti, F f) {
-        type_vec_t pending;
-        std::unordered_set<const QoreTypeInfo*> seen;
-        while (true) {
-            if (ti) {
-                if (f(ti)) {
-                    return true;
-                }
-                getParts(ti, [&pending, &seen] (const QoreTypeInfo* part) {
-                    if (part && seen.insert(part).second) {
-                        pending.push_back(part);
+    DLLLOCAL static bool forEachPart(const QoreTypeInfo* const* roots, size_t root_count, F f) {
+        constexpr size_t SMALL_CAP = 16;
+        const QoreTypeInfo* small_visited[SMALL_CAP];
+        size_t visited_count = 0;
+        const QoreTypeInfo* small_pending[SMALL_CAP];
+        size_t pending_count = 0;
+        std::optional<std::unordered_set<const QoreTypeInfo*>> seen;
+        type_vec_t heap_pending;
+
+        auto enqueue = [&](const QoreTypeInfo* part) {
+            if (!part) {
+                return;
+            }
+            if (!seen.has_value()) {
+                for (size_t i = 0; i < visited_count; ++i) {
+                    if (small_visited[i] == part) {
+                        return;
                     }
-                });
+                }
+                if (visited_count < SMALL_CAP) {
+                    small_visited[visited_count++] = part;
+                    small_pending[pending_count++] = part;
+                    return;
+                }
+                // the small buffer remembers every type visited so far; move all of them to the set before spilling
+                seen.emplace();
+                seen->reserve(SMALL_CAP * 2);
+                for (size_t i = 0; i < visited_count; ++i) {
+                    seen->insert(small_visited[i]);
+                }
+                heap_pending.assign(small_pending, small_pending + pending_count);
+                pending_count = 0;
             }
-            if (pending.empty()) {
-                return false;
+            if (seen->insert(part).second) {
+                heap_pending.push_back(part);
             }
-            ti = pending.back();
-            pending.pop_back();
+        };
+
+        for (size_t i = 0; i < root_count; ++i) {
+            enqueue(roots[i]);
         }
+
+        while (true) {
+            const QoreTypeInfo* cur;
+            if (!seen.has_value()) {
+                if (!pending_count) {
+                    return false;
+                }
+                cur = small_pending[--pending_count];
+            } else {
+                if (heap_pending.empty()) {
+                    return false;
+                }
+                cur = heap_pending.back();
+                heap_pending.pop_back();
+            }
+            if (f(cur)) {
+                return true;
+            }
+            getParts(cur, enqueue);
+        }
+    }
+
+    //! Calls \a f for \a ti and for each type that it is built on, at any depth, until \a f returns true
+    template <typename F>
+    DLLLOCAL static bool forEachPart(const QoreTypeInfo* ti, F f) {
+        if (!ti) {
+            return false;
+        }
+        return forEachPart(&ti, 1, f);
     }
 
     //! References the mortal declarations that \a ti names itself, not those of its parts; the caller holds the type
@@ -9139,12 +9191,22 @@ void QoreTypeDeclRefs::addMortal(const QoreTypeInfo* ti) {
 }
 
 void QoreTypeDeclRefs::addMortalParts(const QoreTypeInfo* ti) {
+    if (!ti) {
+        return;
+    }
+    addMortalParts(&ti, 1);
+}
+
+void QoreTypeDeclRefs::addMortalParts(const QoreTypeInfo* const* types, size_t count) {
+    if (!count) {
+        return;
+    }
     std::unique_ptr<qore_type_decl_refs_private> p(priv);
     priv = nullptr;
     try {
         // under the type lock, as for add()
         AutoLocker al(ctl);
-        qore_type_decl_refs_private::forEachPart(ti, [&p] (const QoreTypeInfo* part) {
+        qore_type_decl_refs_private::forEachPart(types, count, [&p] (const QoreTypeInfo* part) {
             qore_type_decl_refs_private::addOwnMortal(p, part);
             return false;
         });

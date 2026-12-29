@@ -6970,21 +6970,14 @@ private:
     QoreProgramCreationHold hold;
 };
 
-QoreSignatureTypeAccess::QoreSignatureTypeAccess(const QoreFunction& f, const AbstractQoreFunctionVariant& v)
-        : sig(v.getSignature()) {
-    if (!sig->namesMortalDecls() || f.getClass()) {
-        return;
-    }
+void QoreSignatureTypeAccess::initProgram(const AbstractQoreFunctionVariant& v) {
     const UserVariantBase* uvb = v.getUserVariantBase();
     if (uvb && uvb->pgm) {
         pgm = qore_program_private::get(*uvb->pgm);
     }
 }
 
-QoreSignatureTypeAccess::~QoreSignatureTypeAccess() {
-    if (refs.empty()) {
-        return;
-    }
+void QoreSignatureTypeAccess::releaseRefs() noexcept {
     {
         // the Program itself keeps the declarations until its data are deleted: with the hold, the release only
         // decrements the counts
@@ -6998,35 +6991,49 @@ QoreSignatureTypeAccess::~QoreSignatureTypeAccess() {
     refs.defer();
 }
 
-const QoreTypeInfo* QoreSignatureTypeAccess::getCodeType() const {
+const QoreTypeInfo* QoreSignatureTypeAccess::getCodeTypeSlow() const {
     if (!pgm) {
         return sig->getRuntimeCodeTypeInfo();
-    }
-    if (const QoreTypeInfo* ti = sig->getCachedRuntimeCodeTypeInfo()) {
-        return ti;
     }
     QoreSignatureProgramHold hold(pgm);
     return hold ? sig->getRuntimeCodeTypeInfo() : codeTypeInfo;
 }
 
-bool QoreSignatureTypeAccess::refTypes() {
-    if (!pgm || referenced) {
-        return true;
-    }
+bool QoreSignatureTypeAccess::refTypesSlow() {
+    // one hold covers collecting the types of the signature, taking the type lock, and referencing their declarations
     QoreSignatureProgramHold hold(pgm);
     if (!hold) {
         return false;
     }
-    refs.addMortalParts(sig->getReturnTypeInfo());
-    for (unsigned i = 0, e = sig->numParams(); i < e; ++i) {
-        refs.addMortalParts(sig->getParamTypeInfo(i));
-    }
-    // the type of a type parameter does not lead to its default type and its bound; a variant with a Program has a
-    // user signature
+    // a variant with a Program has a user signature; the type of a type parameter does not lead to its default type
+    // and its bound
     const UserSignature* usig = static_cast<const UserSignature*>(sig);
-    for (size_t i = 0, e = usig->getTypeParameterCount(); i < e; ++i) {
-        refs.addMortalParts(usig->getTypeParameterDefaultTypeInfo(i));
-        refs.addMortalParts(usig->getTypeParameterBoundTypeInfo(i));
+    const unsigned nparams = sig->numParams();
+    const size_t ntypeparams = usig->getTypeParameterCount();
+    const size_t max_types = 1 + static_cast<size_t>(nparams) + 2 * ntypeparams;
+    const QoreTypeInfo* stack_types[16];
+    type_vec_t heap_types;
+    const QoreTypeInfo** types = stack_types;
+    if (max_types > sizeof(stack_types) / sizeof(stack_types[0])) {
+        heap_types.resize(max_types);
+        types = heap_types.data();
+    }
+    size_t count = 0;
+    auto push = [&](const QoreTypeInfo* ti) {
+        if (ti) {
+            types[count++] = ti;
+        }
+    };
+    push(sig->getReturnTypeInfo());
+    for (unsigned i = 0; i < nparams; ++i) {
+        push(sig->getParamTypeInfo(i));
+    }
+    for (size_t i = 0; i < ntypeparams; ++i) {
+        push(usig->getTypeParameterDefaultTypeInfo(i));
+        push(usig->getTypeParameterBoundTypeInfo(i));
+    }
+    if (count) {
+        refs.addMortalParts(types, count);
     }
     referenced = true;
     return true;
@@ -7083,13 +7090,16 @@ bool QoreFunction::callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, co
         const QoreTypeInfo* receiver, const QoreTypeParamInstantiation* explicit_inst) const {
     const QoreClass* cls = getClass();
     const type_vec_t* explicit_type_args = explicit_inst ? &explicit_inst->type_args : nullptr;
-    const QoreParseOptions ppo = runtime_get_parse_options();
     const bool single = hasSingleCallVariant();
-    // without a class context in the reference, the code that makes the call decides which variants it can select
-    const bool same_variants = !cls || cctx || !hasNonPublicMethodVariants();
     // whether a variant matches every call only says if the classes after its own are searched: not asked for a function
     // or a method without other classes to search
     const bool more_classes = ilist.size() > 1;
+    // without a class context in the reference, the code that makes the call decides which variants it can select;
+    // asked lazily for this function only when the shadowing check needs it (-1 = unknown, 0 = false, 1 = true)
+    int8_t same_variants = (!cls || cctx) ? 1 : -1;
+    // parse options serve only the noop-variant test below; read lazily only if a candidate carries a noop flag
+    bool have_ppo = false;
+    QoreParseOptions ppo;
     bool has_candidate = false;
     QoreCallCandidates candidates(ilist, qore_call_variant_class_ctx(cls ? qore_class_private::get(*cls) : nullptr,
         cctx));
@@ -7103,8 +7113,14 @@ bool QoreFunction::callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, co
             // also for a noop variant: code with other parse options, which selects it, can call the reference
             has_candidate = true;
             const int64 vflags = v->getFlags();
-            if (qore_runtime_skip_noop_variant(v->getParseOptions(ppo), vflags)) {
-                continue;
+            if (vflags & (QCF_NOOP | QCF_RUNTIME_NOOP)) {
+                if (!have_ppo) {
+                    ppo = runtime_get_parse_options();
+                    have_ppo = true;
+                }
+                if (qore_runtime_skip_noop_variant(v->getParseOptions(ppo), vflags)) {
+                    continue;
+                }
             }
             if ((vflags & QCF_NO_PARTIAL_ARGS) && !target->hasVarArgs()
                     && qore_partial_call_args(v->getSignature(), target->getParamTypes().size())) {
@@ -7118,8 +7134,15 @@ bool QoreFunction::callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, co
             if (single) {
                 return false;
             }
-            every_call = every_call || (more_classes && same_variants && access.refTypes()
-                && qore_variant_takes_code_type_calls(v, target, receiver, explicit_type_args));
+            if (!every_call && more_classes) {
+                if (same_variants < 0) {
+                    same_variants = !hasNonPublicMethodVariants() ? 1 : 0;
+                }
+                if (same_variants && access.refTypes()
+                        && qore_variant_takes_code_type_calls(v, target, receiver, explicit_type_args)) {
+                    every_call = true;
+                }
+            }
         }
         // the search of a call ends with the first class that has a variant that matches: a call through the target
         // type cannot select a variant of a class after this one
