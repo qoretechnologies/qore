@@ -194,10 +194,10 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         seen_ids = restored;
         learn_changes = !exists changes;
         # a checkpoint of an earlier version has no start date, as the one of the action was not used; the known records
-        # stay known, so that nothing is reported again
+        # (at most MaxDeliveredIds) stay known, so that they are not reported again
         if (checkpoint.hasKey("start_date")
                 && !AbstractWatchDataProviderBase::keepsPosition(action_since, since, checkpoint.start_date)) {
-            since = action_since;
+            since = action_since ?? now_us();
         }
     }
 
@@ -253,8 +253,9 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
             string id = getRecordId(record) ?* getRecordDigest(record);
             string change = getRecordChange(record);
             *string last = delivered{id};
-            # the change that an ID of an earlier version was delivered with is not known
-            if (!exists last || (last != change && (last || !learning))) {
+            # the change that an ID of an earlier version was delivered with is not known: it is learned when the record
+            # is found by the first poll, or after an earlier start date has taken the provider back
+            if (!exists last || (last != change && (last || !(learning || isAtStartDate())))) {
                 notifyObservers(getEventName(), record);
             }
             # moved to the end: the first IDs are the ones that commitCheckpoint() drops

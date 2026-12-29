@@ -1115,6 +1115,40 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": d};
         assertEq(("g2",), start(d + 20D, (g1, g2)));
 
+        # what version 1.3 reported is not known with its change: it is learned when an earlier date takes the trigger
+        # back, and not reported again; the next change is
+        position = earlier + {"seen_ids": ("g1", "g2")};
+        assertEq((), start(d, ()));
+        assertEq(("", ""), position.seen_changes);
+        assertEq((), start(d - 3D, (g1, g2)));
+        assertEq(("g1",), start(d - 3D, (record("g1", d + 6h), g2)));
+        # the same without an earlier date: the change is new
+        position = earlier + {"seen_ids": ("g1", "g2"), "seen_changes": ("", ""), "start_date": d};
+        assertEq(("g1",), start(d, (g1,)));
+
+        # records that were found but not reported are reported when an earlier date takes the trigger back
+        {
+            # without a date, the trigger learns what was changed on the day of its first poll
+            position = NOTHING;
+            assertEq((), start(NOTHING, (g1, g2)));
+            assertEq((), start(NOTHING, (g1, g2)));
+            assertEq(("g1", "g2"), start(d, (g1, g2)));
+            assertEq((), start(d, (g1, g2)));
+            # what was changed on the day of the start date, but before it
+            hash<auto> g0 = record("g0", d - 2h);
+            position = NOTHING;
+            assertEq(("g1",), start(d, (g0, g1)));
+            assertEq((), start(d, (g0, g1)));
+            hash<auto> not_reported = position;
+            assertEq(("g0",), start(d - 3D, (g0, g1)));
+            assertEq((), start(d - 3D, (g0, g1)));
+            # its next change is reported without an earlier date
+            position = not_reported;
+            assertEq(("g0",), start(d, (record("g0", d + 5h), g1)));
+            # and an earlier date does not repeat that
+            assertEq((), start(d - 3D, (record("g0", d + 5h), g1)));
+        }
+
         # a new trigger; the date can be a text
         foreach auto since in ((d, "2026-04-01T10:00:00Z", "2026-04-01T12:00:00+02:00")) {
             position = NOTHING;
@@ -1129,6 +1163,18 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         for (int i = 0; i < 2; ++i) {
             assertEq((), start(next, ()));
             assertEq(next, position.since);
+        }
+        # another date takes its place, also a later one; without a date, the trigger starts from now
+        foreach date since in (next + 1D, next + 2D, next + 1h) {
+            assertEq((), start(since, (g1,)));
+            assertEq((since, since), (position.since, position.start_date));
+        }
+        # the first poll then learns what was changed on its day, also after a restart
+        for (int i = 0; i < 2; ++i) {
+            assertEq((), start(NOTHING, (g1, g2)));
+            assertLt(next - 5D, date(requested() + "T00:00:00Z"));
+            assertLt(next, position.since);
+            assertNothing(position.start_date);
         }
 
         # a date that is not from a form is part of the identity

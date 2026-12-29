@@ -306,7 +306,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     #! Returns @ref True if a provider goes on at its stored position, whatever start date its action has now
     /** A start date that is the same or a later one than the stored one does not count: it can be computed at each
         start, such as "a week ago", and the records since the last delivery must not be lost.  An earlier one, or the
-        first one, takes the provider back to that date.  A date after the position never skips records.
+        first one, takes the provider back to that date.  A date after the position never skips records.  A provider
+        that still waits for the stored date has not gone on from there: another date takes its place, also a later one,
+        and without a date the provider starts from now.
 
         @param start_date the start date of the action
         @param position the stored position
@@ -315,6 +317,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         @since DataProvider 3.63
     */
     private static bool keepsPosition(*date start_date, date position, auto stored_start_date) {
+        if (position == stored_start_date && position > now_us() && start_date != stored_start_date) {
+            return False;
+        }
         return !exists start_date || start_date >= position
             || (stored_start_date.typeCode() == NT_DATE && start_date >= stored_start_date);
     }

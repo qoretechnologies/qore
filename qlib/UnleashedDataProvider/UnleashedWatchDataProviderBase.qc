@@ -54,6 +54,11 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
 
         #! Constructor options for watch providers
         const WatchProviderConstructorOptions = WatchConstructorOptions;
+
+        #! The start of a change in the checkpoint that was not reported, as it was made before the provider started
+        /** @since UnleashedDataProvider 1.4
+        */
+        const NotReported = "-";
     }
 
     private {
@@ -80,7 +85,8 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
 
         #! The delivered records: the ID and the change that the record was delivered with
         /** The change is the return value of @ref getRecordChange(); it is an empty string for an ID from a checkpoint
-            of an earlier version, which did not store it
+            of an earlier version, which did not store it, and it has @ref NotReported before it if the record was found
+            but not delivered
         */
         hash<string, string> seen_ids = {};
 
@@ -194,15 +200,19 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
             restored{id} = changes ? changes[$#] : "";
         }
         since = checkpoint.since;
-        seen_ids = restored;
-        learn_changes = !exists changes;
-        # a checkpoint of an earlier version has no start date, as the one of the action was not used; the known records
-        # stay known, so that nothing is reported again
+        has_position = True;
+        # a checkpoint of an earlier version has no start date, as the one of the action was not used; the delivered
+        # records (at most MaxDeliveredIds) stay known, so that they are not reported again
         if (checkpoint.hasKey("start_date")
                 && !AbstractWatchDataProviderBase::keepsPosition(action_since, since, checkpoint.start_date)) {
-            since = action_since;
+            since = action_since ?? now_us();
+            # without a date, the next poll is a first one
+            has_position = exists action_since;
+            # a record that was not reported is reported now, if it was changed after the earlier start date
+            restored -= (select keys restored, restored{$1}.equalPartial(NotReported));
         }
-        has_position = True;
+        seen_ids = restored;
+        learn_changes = !exists changes;
     }
 
     #! Durably advances the poll-boundary cursor
@@ -248,7 +258,7 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
             # without a start date, the trigger starts from now, but the service takes a day and not a time: what was
             # changed earlier today, or before the first poll that succeeds, is not reported
             hash<string, string> learned = {};
-            map learned{getRecordId($1) ?* getRecordDigest($1)} = getRecordChange($1), records;
+            map learned{getRecordId($1) ?* getRecordDigest($1)} = NotReported + getRecordChange($1), records;
             commitCheckpoint(poll_start, learned, False);
             return;
         }
@@ -267,9 +277,17 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
             string id = getRecordId(record) ?* getRecordDigest(record);
             string change = getRecordChange(record);
             *string last = delivered{id};
-            # the change that an ID of an earlier version was delivered with is not known
-            if ((!exists last || (last != change && (last || !learning))) && !isBeforeStart(record)) {
-                notifyObservers(getEventName(), record);
+            # the change that an ID of an earlier version was delivered with is not known: it is learned when the record
+            # is found by the first poll, or after an earlier start date has taken the provider back
+            if (!exists last || (last && last != change && last != NotReported + change)
+                    || (last === "" && !learning && !isAtStartDate())) {
+                if (isBeforeStart(record)) {
+                    change = NotReported + change;
+                } else {
+                    notifyObservers(getEventName(), record);
+                }
+            } else if (last) {
+                change = last;
             }
             # moved to the end: the first IDs are the ones that commitCheckpoint() drops
             remove delivered{id};
@@ -287,6 +305,9 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
 
         @return @ref False if the provider has gone on from the start date, or there is none, or no time of the last
         change
+
+        @note If the first poll ended early and the trigger is started again with a later date or without one, what was
+        changed on the day of the first start date, but before it, is reported
 
         @since UnleashedDataProvider 1.4
     */

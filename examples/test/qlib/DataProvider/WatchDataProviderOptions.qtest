@@ -142,6 +142,20 @@ class FeedWatch inherits TimestampWatch {
     }
 }
 
+#! A trigger with records that can have no date
+class UndatedWatch inherits FeedWatch {
+    constructor(list<hash<auto>> records) : FeedWatch(records) {
+    }
+
+    private string getUndatedRecords() {
+        return WUR_CHANGED_LIST;
+    }
+
+    private list<hash<auto>> fetchRecords(date since) {
+        return records;
+    }
+}
+
 public class WatchDataProviderOptionsTest inherits QUnit::Test {
     public {
         #! the records of the feed
@@ -414,6 +428,9 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
                 "delivered": ("august",)},
             {"name": "a date after the last delivery", "row": {"choice": {}, "start_date": d},
                 "start_date": 2026-08-20Z, "delivered": ("august",)},
+            {"name": "a later date before the first delivery",
+                "row": {"last_check": d, "last_ids": (), "choice": {}, "start_date": d}, "start_date": 2026-07-01Z,
+                "delivered": ("june", "july", "august")},
             {"name": "an earlier date", "row": {"choice": {}, "start_date": 2026-07-01Z}, "start_date": d,
                 "delivered": ("june", "july", "august")},
             {"name": "the first date", "row": {"choice": {}}, "start_date": 2026-07-01Z,
@@ -429,6 +446,39 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
             if (c.delivered) {
                 assertEq((), start(new FeedWatch(Records, c.choice, c.follows ?? True)), c.name + ", next start");
             }
+        }
+
+        # a trigger that waits for a start date: another date takes its place, also a later one, and without a date the
+        # trigger starts from now
+        date next = now_us() + 7D;
+        date now = now_us();
+        foreach hash<auto> c in ((
+            {"stored": next, "start_date": next, "expected": next},
+            {"stored": next, "start_date": next + 1D, "expected": next + 1D},
+            {"stored": next, "start_date": next - 1D, "expected": next - 1D},
+            {"stored": next},
+            # the position is not the one of the start date
+            {"stored": d, "start_date": next + 1D, "expected": next},
+            {"start_date": next + 1D, "expected": next},
+        )) {
+            DataProviderDataContextHelper dch(exists c.start_date ? {"start_date": c.start_date} : NOTHING);
+            position = EarlierPosition + {"choice": {}, "last_check": next}
+                + (c.stored ? {"start_date": c.stored} : {});
+            FeedWatch watch(Records);
+            assertEq((), start(watch), sprintf("%y", c));
+            date last_check = watch.getLastCheck();
+            assertTrue(exists c.expected ? last_check == c.expected : last_check >= now && last_check <= now_us(),
+                sprintf("%y: %y", c, last_check));
+        }
+        # the same date again: a record without a date that came while the trigger was stopped is reported
+        {
+            DataProviderDataContextHelper dch({"start_date": next});
+            position = NOTHING;
+            list<hash<auto>> records = ({"id": "u1"},);
+            assertEq((), start(new UndatedWatch(records)));
+            assertEq((next, ("u1",)), (position.last_check, position.undated_ids));
+            push records, {"id": "u2"};
+            assertEq(("u2",), start(new UndatedWatch(records)));
         }
     }
 
