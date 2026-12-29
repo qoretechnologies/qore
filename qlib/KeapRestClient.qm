@@ -85,6 +85,9 @@ printf("Contacts: %y\n", result.body.contacts);
 
     @subsection keaprestclientv1_3 KeapRestClient v1.3
     - the connection test uses a parameter that version 2 of the Keap API has
+    - added @ref KeapRestClient::KeapRestClientIo::getUserId() "KeapRestClientIo::getUserId()" and
+      @ref KeapRestClient::KeapRestClientIo::setUserId() "KeapRestClientIo::setUserId()": all clients of a connection
+      share the ID of the user who signed in
 
     @subsection keaprestclientv1_2 KeapRestClient v1.2
     - the \c oauth2_* options that the caller gives to the client and the connection are used instead of being replaced
@@ -300,6 +303,13 @@ public class KeapRestConnection inherits RestClient::RestConnection {
         });
     }
 
+    private {
+        #! The user who signed in, for all clients of the connection and of its copies
+        /** The options of a connection do not change: after another sign-in there is another connection object
+        */
+        transient KeapUser user();
+    }
+
     #! creates the KeapRestConnection object
     /** @param name the name of the connection
         @param description connection description
@@ -430,7 +440,9 @@ public class KeapRestConnection inherits RestClient::RestConnection {
     /** @since KeapRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KeapRestClientIo(getClientCreationOptions(rtopts));
+        KeapRestClientIo rv(getClientCreationOptions(rtopts));
+        rv.shareUser(user);
+        return rv;
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object
@@ -439,16 +451,52 @@ public class KeapRestConnection inherits RestClient::RestConnection {
     }
 }
 
+#! The user who signed in to a connection
+/** @since KeapRestClient 1.3
+*/
+class KeapUser {
+    public {
+        #! The ID of the user in the account, if it has been looked up
+        *string id;
+    }
+}
+
 #! REST client for Keap REST API using multiplexed HTTP connections
 /** @see KeapRestClient for more information
 */
 public class KeapRestClientIo inherits RestClientIo::RestClientIo, KeapRestClientBase {
+    private {
+        #! The user who signed in
+        transient KeapUser user();
+    }
+
     #! Creates the object with the given options
     /** @param opts constructor options
         @param shared_mgr optional shared connection manager
     */
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(KeapRestClientBase::getOptions(opts), shared_mgr) {
+    }
+
+    #! Uses the user of the connection that creates the client
+    /** Each step gets a client of its own, so the client alone would not know the ID that another one has looked up
+    */
+    shareUser(KeapUser user) {
+        self.user = user;
+    }
+
+    #! Returns the ID in the account of the user who signed in, if it has been set
+    /** @since KeapRestClient 1.3
+    */
+    *string getUserId() {
+        return user.id;
+    }
+
+    #! Sets the ID in the account of the user who signed in, for all clients of the connection
+    /** @since KeapRestClient 1.3
+    */
+    setUserId(string id) {
+        user.id = id;
     }
 }
 }

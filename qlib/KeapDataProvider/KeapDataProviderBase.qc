@@ -37,6 +37,11 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
             "DELETE": False,
         };
 
+        #! The filter that finds a user by the email address
+        const UserFilters = {
+            "email": <KeapFilterInfo>{"name": "email", "fields": ("email_addresses.email",)},
+        };
+
         #! Base constructor options for Keap data providers
         const BaseConstructorOptions = {
             "keaprestclient": <DataProviderOptionInfo>{
@@ -288,6 +293,51 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
         return KeapRecords::read(list_info.name, doGet(path + "/" + id, {
             "fields": list_info.record_fields ? list_info.record_fields.join(",") : NOTHING,
         }));
+    }
+
+    #! Returns the ID of the user who signed in to the connection
+    /** Keap gives the user of a sign-in without the ID that the user has in the account, so the user is found there by
+        the email address.  The ID is looked up once for a connection
+
+        @throw KEAP-USER-ERROR Keap does not tell which user of the account signed in
+
+        @since KeapDataProvider 1.7
+    */
+    private string getOwnUserId() {
+        *string id = rest.getUserId();
+        if (id) {
+            return id;
+        }
+        string reason;
+        try {
+            hash<auto> info = doGet("oauth/connect/userinfo");
+            if (info.email.val()) {
+                hash<string, string> options = {"email": info.email};
+                list<hash<auto>> users = fetchAllPages("users", "users", {
+                    "filter": KeapQuery::getFilter(UserFilters, options),
+                }, NOTHING, *hash<auto> sub (hash<auto> user) {
+                    return KeapQuery::matches(user, UserFilters, options) ? user : NOTHING;
+                });
+                if (info.id.val()) {
+                    # more than one user can have the address, and a user with another global ID is somebody else
+                    list<hash<auto>> same = select users, $1.global_user_id == info.id;
+                    users = same ? same : (select users, !$1.global_user_id.val());
+                }
+                if (users.size() == 1) {
+                    id = string(users[0].id);
+                    rest.setUserId(id);
+                    return id;
+                }
+                reason = sprintf("%d users of the account have the email address and the ID of the sign-in",
+                    users.size());
+            } else {
+                reason = "the sign-in has no email address";
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            reason = sprintf("%s: %s", ex.err, ex.desc);
+        }
+        throw "KEAP-USER-ERROR", sprintf("Keap requires the user of a note, and the user of the connection cannot be "
+            "found (%s); select the user in the field \"User ID\"", reason);
     }
 
     #! Makes a REST request with retry and rate limit handling

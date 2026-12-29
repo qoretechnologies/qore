@@ -552,8 +552,8 @@
           "message": "Adresse e-mail du contact"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWw.desc": {
-          "source": "The contact's email address",
-          "message": "L'adresse e-mail du contact"
+          "source": "The contact's first email address. The other addresses of the contact stay as they are",
+          "message": "La première adresse e-mail du contact. Les autres adresses du contact restent inchangées"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
           "source": "First name",
@@ -580,8 +580,8 @@
           "message": "Numéro de téléphone du contact"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.desc": {
-          "source": "The contact's phone number",
-          "message": "Le numéro de téléphone du contact"
+          "source": "The contact's first phone number. The other numbers of the contact stay as they are",
+          "message": "Le premier numéro de téléphone du contact. Les autres numéros du contact restent inchangés"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.display_name": {
           "source": "Middle name",
@@ -1031,6 +1031,10 @@
           "source": "Associated contact",
           "message": "Contact associé"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Y29udGFjdF9pZA.desc": {
+          "source": "The ID of the contact of the opportunity. Keap requires it",
+          "message": "L'ID du contact de l'opportunité. Keap l'exige"
+        },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.display_name": {
           "source": "Stage ID",
           "message": "ID de l'étape"
@@ -1038,6 +1042,10 @@
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.short_desc": {
           "source": "Pipeline stage",
           "message": "Étape du pipeline"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.desc": {
+          "source": "The ID of the pipeline stage of the opportunity. Keap requires it",
+          "message": "L'ID de l'étape du pipeline de l'opportunité. Keap l'exige"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.display_name": {
           "source": "Estimated close time",
@@ -1290,6 +1298,38 @@
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.short_desc": {
           "source": "Date/time of the order",
           "message": "Date/heure de la commande"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.desc": {
+          "source": "The date and time of the order. If it is empty, the time of the step is used",
+          "message": "La date et l'heure de la commande. Si ce champ est vide, l'heure de l'étape est utilisée"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.display_name": {
+          "source": "Order type",
+          "message": "Type de commande"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.short_desc": {
+          "source": "The order type",
+          "message": "Le type de commande"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.desc": {
+          "source": "The type of the order. If it is empty, `OFFLINE` is used",
+          "message": "Le type de la commande. Si ce champ est vide, `OFFLINE` est utilisé"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.display_name": {
+          "source": "Offline",
+          "message": "Hors ligne"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.desc": {
+          "source": "Offline order",
+          "message": "Commande hors ligne"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.display_name": {
+          "source": "Online",
+          "message": "En ligne"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.desc": {
+          "source": "Online order",
+          "message": "Commande en ligne"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.cHJvbW9fY29kZXM.display_name": {
           "source": "Promo codes",
@@ -1615,6 +1655,18 @@
           "source": "The type of note",
           "message": "Le type de note"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "ID de l'utilisateur"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user who creates the note",
+          "message": "L'utilisateur qui crée la note"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user who creates the note. If it is empty, the user of the connection is used",
+          "message": "L'ID de l'utilisateur qui crée la note. Si ce champ est vide, l'utilisateur de la connexion est utilisé"
+        },
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.display_name": {
           "source": "Update a note",
           "message": "Mettre à jour une note"
@@ -1658,6 +1710,18 @@
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.Ym9keQ.short_desc": {
           "source": "Note body",
           "message": "Corps de la note"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "ID de l'utilisateur"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user of the note",
+          "message": "L'utilisateur de la note"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user of the note. If it is empty, the user who created the note stays",
+          "message": "L'ID de l'utilisateur de la note. Si ce champ est vide, l'utilisateur qui a créé la note est conservé"
         },
         "app.S2VhcA.action.ZGVsZXRlLW5vdGU.display_name": {
           "source": "Delete a note",

@@ -91,6 +91,10 @@ public class KeapCreateTagDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        *int category_id = remove req.category_id;
+        if (category_id) {
+            req.category = {"id": string(category_id)};
+        }
         return KeapRecords::read("tags", doPost("tags", req));
     }
 

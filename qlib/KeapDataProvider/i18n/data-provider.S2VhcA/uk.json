@@ -552,8 +552,8 @@
           "message": "Адреса електронної пошти контакту"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWw.desc": {
-          "source": "The contact's email address",
-          "message": "Адреса електронної пошти контакту"
+          "source": "The contact's first email address. The other addresses of the contact stay as they are",
+          "message": "Перша адреса електронної пошти контакту. Інші адреси контакту не змінюються"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.Z2l2ZW5fbmFtZQ.display_name": {
           "source": "First name",
@@ -580,8 +580,8 @@
           "message": "Номер телефону контакту"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVfbnVtYmVy.desc": {
-          "source": "The contact's phone number",
-          "message": "Номер телефону контакту"
+          "source": "The contact's first phone number. The other numbers of the contact stay as they are",
+          "message": "Перший номер телефону контакту. Інші номери контакту не змінюються"
         },
         "app.S2VhcA.action.dXBkYXRlLWNvbnRhY3Q.option.bWlkZGxlX25hbWU.display_name": {
           "source": "Middle name",
@@ -1031,6 +1031,10 @@
           "source": "Associated contact",
           "message": "Пов'язаний контакт"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Y29udGFjdF9pZA.desc": {
+          "source": "The ID of the contact of the opportunity. Keap requires it",
+          "message": "ID контакту нагоди. Keap його вимагає"
+        },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.display_name": {
           "source": "Stage ID",
           "message": "ID етапу"
@@ -1038,6 +1042,10 @@
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.short_desc": {
           "source": "Pipeline stage",
           "message": "Етап воронки"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.c3RhZ2VfaWQ.desc": {
+          "source": "The ID of the pipeline stage of the opportunity. Keap requires it",
+          "message": "ID етапу воронки нагоди. Keap його вимагає"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.ZXN0aW1hdGVkX2Nsb3NlX3RpbWU.display_name": {
           "source": "Estimated close time",
@@ -1290,6 +1298,38 @@
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.short_desc": {
           "source": "Date/time of the order",
           "message": "Дата/час замовлення"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdGltZQ.desc": {
+          "source": "The date and time of the order. If it is empty, the time of the step is used",
+          "message": "Дата й час замовлення. Якщо поле порожнє, використовується час кроку"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.display_name": {
+          "source": "Order type",
+          "message": "Тип замовлення"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.short_desc": {
+          "source": "The order type",
+          "message": "Тип замовлення"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.desc": {
+          "source": "The type of the order. If it is empty, `OFFLINE` is used",
+          "message": "Тип замовлення. Якщо поле порожнє, використовується `OFFLINE`"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.display_name": {
+          "source": "Offline",
+          "message": "Офлайн"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9GRkxJTkU.desc": {
+          "source": "Offline order",
+          "message": "Офлайн-замовлення"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.display_name": {
+          "source": "Online",
+          "message": "Онлайн"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfdHlwZQ.allowed-value.c3RyaW5nOk9OTElORQ.desc": {
+          "source": "Online order",
+          "message": "Онлайн-замовлення"
         },
         "app.S2VhcA.action.Y3JlYXRlLW9yZGVy.option.cHJvbW9fY29kZXM.display_name": {
           "source": "Promo codes",
@@ -1615,6 +1655,18 @@
           "source": "The type of note",
           "message": "Тип примітки"
         },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "ID користувача"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user who creates the note",
+          "message": "Користувач, який створює нотатку"
+        },
+        "app.S2VhcA.action.Y3JlYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user who creates the note. If it is empty, the user of the connection is used",
+          "message": "ID користувача, який створює нотатку. Якщо поле порожнє, використовується користувач підключення"
+        },
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.display_name": {
           "source": "Update a note",
           "message": "Оновити примітку"
@@ -1658,6 +1710,18 @@
         "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.Ym9keQ.short_desc": {
           "source": "Note body",
           "message": "Текст примітки"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "ID користувача"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.short_desc": {
+          "source": "The user of the note",
+          "message": "Користувач нотатки"
+        },
+        "app.S2VhcA.action.dXBkYXRlLW5vdGU.option.dXNlcl9pZA.desc": {
+          "source": "The ID of the user of the note. If it is empty, the user who created the note stays",
+          "message": "ID користувача нотатки. Якщо поле порожнє, залишається користувач, який створив нотатку"
         },
         "app.S2VhcA.action.ZGVsZXRlLW5vdGU.display_name": {
           "source": "Delete a note",

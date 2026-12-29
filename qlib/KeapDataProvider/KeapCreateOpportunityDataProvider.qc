@@ -40,13 +40,13 @@ public class KeapCreateOpportunityRequestDataType inherits HashDataType {
                 "type": StringOrNothingType,
                 "display_name": "Contact ID",
                 "short_desc": "The associated contact",
-                "desc": "The ID of the contact to associate with this opportunity",
+                "desc": "The ID of the contact of the opportunity. Keap requires it",
             },
             "stage_id": {
                 "type": StringOrNothingType,
                 "display_name": "Stage ID",
                 "short_desc": "The pipeline stage",
-                "desc": "The ID of the pipeline stage for this opportunity",
+                "desc": "The ID of the pipeline stage of the opportunity. Keap requires it",
             },
             "user_id": {
                 "type": StringOrNothingType,
@@ -123,6 +123,12 @@ public class KeapCreateOpportunityDataProvider inherits KeapDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
+        #! The fields that Keap requires and the names that they have in the form
+        const RequiredFields = {
+            "contact_id": "Contact ID",
+            "stage_id": "Stage ID",
+        };
+
         static *AbstractDataProviderType ResponseType = new KeapOpportunityDataType();
         static *AbstractDataProviderType RequestType = new KeapCreateOpportunityRequestDataType();
     }
@@ -147,6 +153,12 @@ public class KeapCreateOpportunityDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        # the form does not require these fields, so that saved automations stay valid
+        list<string> missing = map $1.value, RequiredFields.pairIterator(), !req{$1.key}.val();
+        if (missing) {
+            throw "KEAP-ERROR", sprintf("Keap requires a contact and a stage for an opportunity; fill in: %s",
+                (map sprintf("%y", $1), missing).join(", "));
+        }
         return KeapRecords::read("opportunities", doPost("opportunities", req));
     }
 

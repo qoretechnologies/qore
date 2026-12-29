@@ -52,15 +52,13 @@ public class KeapUpdateContactRequestDataType inherits HashDataType {
                 "type": EmailOrNothingType,
                 "display_name": "Email",
                 "short_desc": "The contact's email address",
-                "desc": "The contact's email address. Converted to the API's `email_addresses` "
-                    "array format automatically",
+                "desc": "The contact's first email address. The other addresses of the contact stay as they are",
             },
             "phone_number": {
                 "type": StringOrNothingType,
                 "display_name": "Phone number",
                 "short_desc": "The contact's phone number",
-                "desc": "The contact's phone number. Converted to the API's `phone_numbers` "
-                    "array format automatically",
+                "desc": "The contact's first phone number. The other numbers of the contact stay as they are",
             },
             "middle_name": {
                 "type": StringOrNothingType,
@@ -157,6 +155,12 @@ public class KeapUpdateContactDataProvider inherits KeapDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
+        #! The fields of an email address in a request
+        const EmailFields = ("email", "field", "opt_in_reason");
+
+        #! The fields of a phone number in a request
+        const PhoneFields = ("number", "field", "type", "extension", "number_e164");
+
         static *AbstractDataProviderType ResponseType = new KeapContactDataType();
         static *AbstractDataProviderType RequestType = new KeapUpdateContactRequestDataType();
     }
@@ -183,21 +187,52 @@ public class KeapUpdateContactDataProvider inherits KeapDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string id = remove req.contact_id;
         hash<auto> body = {} + req;
-        # Transform simple email → email_addresses array
-        if (body.email) {
-            body.email_addresses = ({"email": remove body.email, "field": "EMAIL1"},);
-        } else {
-            remove body.email;
-        }
-        # Transform simple phone_number → phone_numbers array
-        if (body.phone_number) {
-            body.phone_numbers = ({"number": remove body.phone_number, "field": "PHONE1"},);
-        } else {
-            remove body.phone_number;
+        *string email = remove body.email;
+        *string phone_number = remove body.phone_number;
+        if (email.val() || phone_number.val()) {
+            # Keap removes the addresses and the numbers that are not in the request
+            hash<auto> contact = doGet("contacts/" + id, {"fields": "email_addresses,phone_numbers"});
+            if (email.val()) {
+                body.email_addresses = replaceFirst(contact.email_addresses, EmailFields, email, "EMAIL1");
+            }
+            if (phone_number.val()) {
+                body.phone_numbers = replaceFirst(contact.phone_numbers, PhoneFields, phone_number, "PHONE1");
+            }
         }
         doPatch("contacts/" + id, body);
         # the answer does not have all fields
         return getRecord(KeapContactsDataProvider::ListInfo, "contacts", id);
+    }
+
+    #! Returns the addresses or the numbers of a contact with another value for the first one
+    /** @param entries the ones that the contact has
+        @param names the fields that a request can have; the first one has the value
+        @param value the new value
+        @param place the first place
+
+        @return all entries; the one of the first place stays as it is if it has the value already
+    */
+    private list<hash<auto>> replaceFirst(*list<auto> entries, list<string> names, string value, string place) {
+        list<hash<auto>> rv = ();
+        bool found = False;
+        foreach hash<auto> entry in (entries ?? ()) {
+            if (entry.field == place) {
+                # the other data of another address or number, such as an extension, is not the one of the new value
+                if (entry{names[0]} != value) {
+                    continue;
+                }
+                found = True;
+            }
+            if (*hash<auto> same = map {$1.key: $1.value}, entry{names}.pairIterator(), exists $1.value) {
+                push rv, same;
+            }
+        }
+        if (!found) {
+            hash<auto> first = {"field": place};
+            first{names[0]} = value;
+            unshift rv, first;
+        }
+        return rv;
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

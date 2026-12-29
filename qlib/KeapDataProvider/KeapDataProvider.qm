@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.70
-%requires(reexport) KeapRestClient
+%requires(reexport) KeapRestClient >= 1.3
 %requires Logger >= 1.12
 %try-module uuid
 %define NoUuid
@@ -225,7 +225,7 @@ module KeapDataProvider {
                     "short_desc": "Contact email address",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
-                    "desc": "The contact's email address",
+                    "desc": "The contact's first email address. The other addresses of the contact stay as they are",
                 },
                 "given_name": <ActionOptionInfo>{
                     "display_name": "First name",
@@ -243,7 +243,7 @@ module KeapDataProvider {
                     "display_name": "Phone number",
                     "short_desc": "Contact phone number",
                     "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "The contact's phone number",
+                    "desc": "The contact's first phone number. The other numbers of the contact stay as they are",
                 },
                 "middle_name": <ActionOptionInfo>{
                     "display_name": "Middle name",
@@ -631,6 +631,7 @@ module KeapDataProvider {
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact ID",
                     "short_desc": "Associated contact",
+                    "desc": "The ID of the contact of the opportunity. Keap requires it",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "contacts",
@@ -638,6 +639,7 @@ module KeapDataProvider {
                 "stage_id": <ActionOptionInfo>{
                     "display_name": "Stage ID",
                     "short_desc": "Pipeline stage",
+                    "desc": "The ID of the pipeline stage of the opportunity. Keap requires it",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "stages",
@@ -857,7 +859,18 @@ module KeapDataProvider {
                 "order_time": <ActionOptionInfo>{
                     "display_name": "Order time",
                     "short_desc": "Date/time of the order",
+                    "desc": "The date and time of the order. If it is empty, the time of the step is used",
                     "type": AbstractDataProviderTypeMap."*date",
+                },
+                "order_type": <ActionOptionInfo>{
+                    "display_name": "Order type",
+                    "short_desc": "The order type",
+                    "desc": "The type of the order. If it is empty, `OFFLINE` is used",
+                    "type": AbstractDataProviderTypeMap."*string",
+                    "allowed_values": (
+                        <AllowedValueInfo>{"value": "OFFLINE", "display_name": "Offline", "desc": "Offline order"},
+                        <AllowedValueInfo>{"value": "ONLINE", "display_name": "Online", "desc": "Online order"},
+                    ),
                 },
                 "promo_codes": <ActionOptionInfo>{
                     "display_name": "Promo codes",
@@ -1165,6 +1178,14 @@ module KeapDataProvider {
                         <AllowedValueInfo>{"value": "Other"},
                     ),
                 },
+                "user_id": <ActionOptionInfo>{
+                    "display_name": "User ID",
+                    "short_desc": "The user who creates the note",
+                    "desc": "The ID of the user who creates the note. If it is empty, the user of the connection is "
+                        "used",
+                    "type": AbstractDataProviderTypeMap."*string",
+                    "ref_data": "users",
+                },
             },
         };
 
@@ -1204,6 +1225,13 @@ module KeapDataProvider {
                     "display_name": "Body",
                     "short_desc": "Note body",
                     "type": AbstractDataProviderTypeMap."*string",
+                },
+                "user_id": <ActionOptionInfo>{
+                    "display_name": "User ID",
+                    "short_desc": "The user of the note",
+                    "desc": "The ID of the user of the note. If it is empty, the user who created the note stays",
+                    "type": AbstractDataProviderTypeMap."*string",
+                    "ref_data": "users",
                 },
             },
         };
@@ -1943,6 +1971,17 @@ module KeapDataProvider {
       the tag and were changed
     - the contact of the trigger for new notes is optional; without it, the new notes of all contacts are reported
     - the choice list of the stages is read from the address of version 2
+    - merging contacts uses the address of version 2, with both IDs in the body
+    - creating and updating a note send the text of the note by the name that version 2 has for it, and the user, whom
+      the API requires: the new option \c user_id, or else the user of the connection for a new note and the user who
+      created the note for an update.  If the user of the connection cannot be found, \c KEAP-USER-ERROR is thrown and
+      nothing is written
+    - creating a tag sends its category by the name of version 2
+    - updating a contact with an email address or a phone number replaces the first one of the contact and keeps the
+      other ones, which the API removes if they are not in the request
+    - creating an order sends the type of the order, which has the new option \c order_type (\c "OFFLINE" if it is
+      empty), and the time of the step if there is no \c order_time, as the API requires both
+    - creating an opportunity without a contact or a stage, which the API requires, is refused with \c KEAP-ERROR
 
     @subsection keapdataproviderv1_6 KeapDataProvider v1.6
     - the event actions declare the options of their events, and the values that are set on an action reach its event

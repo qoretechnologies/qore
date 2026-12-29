@@ -123,6 +123,10 @@ class KeapVersion2Handler inherits AbstractHttpRequestHandler {
         bool use_filters = True;
         #! called after a request was answered
         *code after_request;
+        #! the address of the server
+        string url;
+        #! the bodies of the requests that write
+        list<hash<auto>> bodies = ();
 
         #! The documented names of the lists: the fields that can be requested, the filters, and the orders
         const Lists = {
@@ -231,6 +235,46 @@ class KeapVersion2Handler inherits AbstractHttpRequestHandler {
             },
         };
 
+        #! The documented fields of the requests that write, and the ones of them that are required
+        const Writes = {
+            "POST contacts:merge": {
+                "fields": ("contact_id", "duplicate_contact_id"),
+                "required": ("contact_id", "duplicate_contact_id"),
+            },
+            "PATCH contacts/*": {
+                "fields": ("given_name", "email_addresses", "phone_numbers"),
+            },
+            "POST contacts/*/notes": {
+                "fields": ("title", "text", "type", "user_id", "is_pinned", "custom_fields"),
+                "required": ("user_id",),
+                "one_of": ("title", "type"),
+            },
+            "PATCH contacts/*/notes/*": {
+                "fields": ("title", "text", "type", "user_id", "is_pinned", "custom_fields", "contact_id"),
+                "required": ("user_id",),
+                "one_of": ("title", "type"),
+            },
+            "POST tags": {
+                "fields": ("name", "description", "category"),
+            },
+            "POST tags/*/contacts:applyTags": {
+                "fields": ("contact_ids",),
+                "required": ("contact_ids",),
+            },
+            "POST tags/*/contacts:removeTags": {
+                "fields": ("contact_ids",),
+                "required": ("contact_ids",),
+            },
+            "POST orders": {
+                "fields": ("contact_id", "order_title", "order_items", "order_time", "order_type", "promo_codes"),
+                "required": ("contact_id", "order_title", "order_time", "order_type"),
+            },
+            "POST opportunities": {
+                "fields": ("opportunity_title", "contact_id", "stage_id", "opportunity_notes"),
+                "required": ("opportunity_title", "contact_id", "stage_id"),
+            },
+        };
+
         #! The fields that a filter compares; a filter that is not here has no effect
         const FilterFields = {
             "contacts": {"email": "email_addresses.email", "given_name": "given_name", "family_name": "family_name",
@@ -242,6 +286,7 @@ class KeapVersion2Handler inherits AbstractHttpRequestHandler {
             "tags": {"name": "name", "category_id": "category.id"},
             "files": {"contact_id": "contact_id", "is_public": "is_public"},
             "emails": {"contact_id": "contact_id", "email": "sent_to_address"},
+            "users": {"email": "email_addresses.email"},
             "applied": {"tag_ids": "tag_id", "since_applied_time": "applied_at"},
         };
     }
@@ -265,6 +310,18 @@ class KeapVersion2Handler inherits AbstractHttpRequestHandler {
         }
         push requests, path + (params ? "?" + (map $1.key + "=" + $1.value, params.pairIterator()).join("&") : "");
         list<string> names = path.split("/");
+        if (hdr.method != "GET") {
+            return write(hdr.method, path, parse_json(body.toString()));
+        }
+        if (path == "oauth/connect/userinfo") {
+            return data.own_user
+                ? KeapVersion2Handler::reply(data.own_user)
+                : KeapVersion2Handler::refuse(path, 403);
+        }
+        if (names.size() == 4 && names[2] == "notes") {
+            *hash<auto> note = (select (data.notes ?? ()), $1.id == names[3])[0];
+            return note ? KeapVersion2Handler::reply(note) : KeapVersion2Handler::refuse(path, 404);
+        }
         if (path == "tags/-/contacts") {
             return !(params.filter =~ /(^|;)tag_ids==[^;]/)
                 || params.filter.split(";")[0].split(",").size() > 100
@@ -310,6 +367,29 @@ class KeapVersion2Handler inherits AbstractHttpRequestHandler {
             records = sort(records, int sub (auto l, auto r) { return l{order[0]} <=> r{order[0]}; });
         }
         return getPage(names[0], order[1] == "desc" ? reverse(records) : records, params);
+    }
+
+    #! Checks a request that writes; the answer has the fields of the request
+    private hash<HttpResponseInfo> write(string method, string path, hash<auto> body) {
+        *hash<auto> known = Writes{method + " " + regex_subst(path, "/[0-9]+", "/*", RE_Global)};
+        if (!known) {
+            return KeapVersion2Handler::refuse(method + " " + path, 404);
+        }
+        if (*string wrong = (select keys body, !inlist($1, known.fields))[0]) {
+            return KeapVersion2Handler::refuse(wrong);
+        }
+        if (*string missing = (select (known.required ?? ()), !body{$1}.val())[0]) {
+            return KeapVersion2Handler::refuse("without " + missing);
+        }
+        if (known.one_of && !(select known.one_of, body{$1}.val())) {
+            return KeapVersion2Handler::refuse("without " + known.one_of.join(" and "));
+        }
+        push bodies, body;
+        if (method == "PATCH" && path =~ /^contacts\/[0-9]+$/) {
+            # a list replaces the one that the contact has
+            data.contacts = map $1.id == path.split("/")[1] ? $1 + body : $1, data.contacts;
+        }
+        return KeapVersion2Handler::reply({"id": "42"} + body, method == "POST" ? 201 : 200);
     }
 
     #! Leaves out the fields that the documentation says are left out if they are not requested
@@ -685,6 +765,9 @@ public class KeapDataProviderTest inherits QUnit::Test {
         addTestCase("page tests", \pageTests());
         addTestCase("choice list tests", \choiceListTests());
         addTestCase("record tests", \recordTests());
+        addTestCase("write tests", \writeTests());
+        addTestCase("own user tests", \ownUserTests());
+        addTestCase("update contact tests", \updateContactTests());
         addTestCase("watch tests", \watchTests());
         addTestCase("contact of the trigger for notes", \noteContactTests());
         addTestCase("watch while reading tests", \watchWhileReadingTests());
@@ -1137,9 +1220,10 @@ public class KeapDataProviderTest inherits QUnit::Test {
         KeapVersion2Handler handler();
         server.setHandler("keap", "", NOTHING, handler);
         server.setDefaultHandler("keap", handler);
+        handler.url = "http://localhost:" + port + "/crm/rest/v2";
         run(handler, new KeapDataProvider::KeapDataProvider({
             "keaprestclient_options": {
-                "url": "http://localhost:" + port + "/crm/rest/v2",
+                "url": handler.url,
                 "token": "test-token",
             },
         }));
@@ -1540,6 +1624,269 @@ public class KeapDataProviderTest inherits QUnit::Test {
         assertEq("+14805550102", contact.phone1);
         assertEq({"id": "1"}, KeapRecords::read("orders", {"id": "1"}));
         assertEq({"id": "1"}, KeapRecords::read("affiliates", {"id": "1"}));
+    }
+
+    #! The steps that write use the documented addresses and names, with all fields that are required
+    writeTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            code run = auto sub (string list_name, string step, hash<auto> values) {
+                handler.requests = ();
+                handler.bodies = ();
+                return provider.getChildProvider(list_name).getChildProvider(step).doRequest(values);
+            };
+            code refused = sub (string error, *string text, string list_name, string step, hash<auto> values) {
+                assertThrows(error, text, sub () { run(list_name, step, values); });
+                assertEq((), handler.bodies);
+            };
+
+            run("contacts", "merge", {"contact_id": "5", "duplicate_contact_id": "6"});
+            assertRegex("^contacts:merge\\?fields=id,given_name,", handler.requests[0]);
+            assertEq(({"contact_id": "5", "duplicate_contact_id": "6"},), handler.bodies);
+
+            # the text of a note, and the user from the form: no user is looked up
+            hash<auto> note = run("notes", "create", {
+                "contact_id": "5", "title": "Call", "body": "Wants an offer", "type": "Call", "user_id": "33",
+            });
+            assertEq(("contacts/5/notes",), handler.requests);
+            assertEq(({"title": "Call", "text": "Wants an offer", "type": "Call", "user_id": "33"},), handler.bodies);
+            assertEq("Wants an offer", note.body);
+
+            # a note keeps what the form leaves open
+            handler.data = {"notes": (
+                {"id": "9", "title": "Old title", "type": "Call", "text": "Old", "created_by_user_id": "31"},
+                {"id": "10", "type": "Fax", "created_by_user_id": "31"},
+                {"id": "11", "text": "Old", "created_by_user_id": "31"},
+            )};
+            hash<auto> update = {"contact_id": "5", "note_id": "9"};
+            run("notes", "update", update + {"body": "New"});
+            assertEq(("contacts/5/notes/9", "contacts/5/notes/9"), handler.requests);
+            assertEq(({"user_id": "31", "title": "Old title", "type": "Call", "text": "New"},), handler.bodies);
+            run("notes", "update", update + {"title": "New title", "user_id": "33"});
+            assertEq(({"user_id": "33", "title": "New title", "type": "Call"},), handler.bodies);
+            run("notes", "update", update + {"note_id": "10", "body": ""});
+            assertEq(({"user_id": "31", "type": "Fax", "text": ""},), handler.bodies);
+            refused("KEAP-ERROR", "\"Title\"", "notes", "update", update + {"note_id": "11", "body": "New"});
+            run("notes", "update", update + {"note_id": "11", "title": "New title"});
+            assertEq(({"user_id": "31", "title": "New title"},), handler.bodies);
+            refused("REST-RESPONSE-ERROR", NOTHING, "notes", "update", update + {"note_id": "12", "title": "New"});
+
+            run("tags", "create", {"name": "VIP", "category_id": 3});
+            assertEq(({"name": "VIP", "category": {"id": "3"}},), handler.bodies);
+            run("tags", "create", {"name": "VIP", "description": "Text"});
+            assertEq(({"name": "VIP", "description": "Text"},), handler.bodies);
+            run("tags", "apply", {"contact_id": "5", "tag_ids": (7, "8")});
+            assertEq(("tags/7/contacts:applyTags", "tags/8/contacts:applyTags"), handler.requests);
+            assertEq(({"contact_ids": ("5",)}, {"contact_ids": ("5",)}), handler.bodies);
+            run("tags", "remove", {"contact_id": "5", "tag_id": "7"});
+            assertEq(("tags/7/contacts:removeTags",), handler.requests);
+            assertEq(({"contact_ids": ("5",)},), handler.bodies);
+
+            # an order always has a type and a time
+            hash<auto> order = {
+                "contact_id": "5", "order_title": "New order",
+                "order_items": ({"product_id": "11", "quantity": 1},),
+            };
+            date before = now_us();
+            run("orders", "create", order);
+            assertEq("OFFLINE", handler.bodies[0].order_type);
+            assertRegex("^[-0-9]{10}T[:0-9]{8}\\.[0-9]{3}Z$", handler.bodies[0].order_time);
+            date sent = date(handler.bodies[0].order_time);
+            assertTrue(sent >= before - 1s && sent <= now_us());
+            assertEq(order, handler.bodies[0] - ("order_type", "order_time"));
+            run("orders", "create", order + {"order_type": "ONLINE", "order_time": 2026-12-01T11:00:00+01:00});
+            assertEq(order + {"order_type": "ONLINE", "order_time": "2026-12-01T10:00:00.000Z"}, handler.bodies[0]);
+
+            hash<auto> opportunity = {"opportunity_title": "Ten chairs", "contact_id": "5", "stage_id": "2"};
+            run("opportunities", "create", opportunity);
+            assertEq((opportunity,), handler.bodies);
+            refused("KEAP-ERROR", "fill in: \"Contact ID\", \"Stage ID\"$", "opportunities", "create",
+                {"opportunity_title": "Ten chairs"});
+            assertEq((), handler.requests);
+            refused("KEAP-ERROR", "fill in: \"Stage ID\"$", "opportunities", "create",
+                opportunity + {"stage_id": ""});
+        });
+
+        # what Keap requires is not required in the forms, so that a saved automation stays valid
+        foreach hash<auto> i in ({"create-note": "user_id", "update-note": "user_id", "create-order": "order_type",
+            "create-opportunity": "stage_id"}.pairIterator()) {
+            hash<auto> option = DataProviderActionCatalog::getAppActionEx("Keap", i.key).options{i.value};
+            assertFalse(option.required ?? False, i.key);
+            assertTrue(option.desc.val(), i.key);
+        }
+    }
+
+    #! The user of a note is the one of the connection's sign-in, who is looked up once
+    ownUserTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            hash<auto> jane = {
+                "id": "31", "global_user_id": "9001",
+                "email_addresses": ({"email": "jane@example.com", "field": "EMAIL1"},),
+            };
+            hash<auto> joe = {
+                "id": "32", "global_user_id": "9002",
+                "email_addresses": ({"email": "joe@example.com", "field": "EMAIL1"},),
+            };
+            handler.data = {"users": (joe, jane), "own_user": {"email": "Jane@example.com", "id": "9001"}};
+            code add = sub (KeapRestClient::KeapRestClientIo rest) {
+                handler.requests = ();
+                handler.bodies = ();
+                (new KeapDataProvider::KeapDataProvider({"keaprestclient": rest})).getChildProvider("notes")
+                    .getChildProvider("create").doRequest({"contact_id": "5", "title": "Call"});
+            };
+            list<string> lookup = ("oauth/connect/userinfo", "users?page_size=100&filter=email==Jane@example.com");
+
+            code connect = KeapRestClient::KeapRestConnection sub (string token) {
+                return new KeapRestClient::KeapRestConnection("keap", "test", handler.url, {}, {
+                    "token": token, "oauth2_client_id": "id", "oauth2_client_secret": "secret",
+                });
+            };
+            KeapRestClient::KeapRestConnection conn = connect("first");
+            add(conn.getAsync());
+            assertEq(lookup + "contacts/5/notes", handler.requests);
+            assertEq(({"title": "Call", "user_id": "31"},), handler.bodies);
+            # the next step has another client of the same connection, or of a copy of it
+            foreach KeapRestClient::KeapRestConnection same in (conn, conn.copy()) {
+                add(same.getAsync());
+                assertEq(("contacts/5/notes",), handler.requests);
+                assertEq(({"title": "Call", "user_id": "31"},), handler.bodies);
+            }
+
+            # another user signs in, which makes another connection object
+            handler.data.own_user = {"email": "joe@example.com", "id": "9002"};
+            add(connect("second").getAsync());
+            assertEq(3, handler.requests.size());
+            assertEq("32", handler.bodies[0].user_id);
+            # a client without a connection
+            handler.data.own_user = {"email": "jane@example.com", "id": "9001"};
+            add(provider.getRestClient());
+            assertEq("31", handler.bodies[0].user_id);
+
+            # two users have the address: the one of the sign-in counts
+            code other = KeapRestClient::KeapRestClientIo sub (string token) {
+                return new KeapRestClient::KeapRestClientIo({"url": handler.url, "token": token});
+            };
+            handler.data.users = (joe + {"email_addresses": jane.email_addresses}, jane);
+            add(other("3"));
+            assertEq("31", handler.bodies[0].user_id);
+
+            # an answer with other users as well, and without their global IDs
+            handler.data.users = (joe - "global_user_id", jane - "global_user_id");
+            handler.use_filters = False;
+            add(other("4"));
+            assertEq("31", handler.bodies[0].user_id);
+            handler.use_filters = True;
+            handler.data.users = (joe + {"email_addresses": jane.email_addresses}, jane);
+
+            # without a user, nothing is written, and the next step looks again
+            code refused = sub (string reason) {
+                KeapRestClient::KeapRestClientIo client = other("5");
+                map assertThrows("KEAP-USER-ERROR", reason + ".*\"User ID\"", sub () { add(client); }), xrange(2);
+                assertEq("oauth/connect/userinfo", handler.requests[0]);
+                assertEq((), handler.bodies);
+            };
+            handler.data.own_user.id = "9009";
+            refused("0 users of the account");
+            handler.data.users = (jane,);
+            refused("0 users of the account");
+            handler.data.users = (joe,);
+            refused("0 users of the account");
+            handler.data.users = (jane - "global_user_id", jane + {"id": "33"} - "global_user_id");
+            refused("2 users of the account");
+            handler.data.own_user -= "id";
+            handler.data.users = (joe + {"email_addresses": jane.email_addresses}, jane);
+            refused("2 users of the account");
+
+            # Keap does not tell the global ID of the sign-in, or of the user
+            handler.data.users = (jane,);
+            add(other("6"));
+            assertEq("31", handler.bodies[0].user_id);
+            handler.data.own_user.id = "9001";
+            handler.data.users = (joe + {"email_addresses": jane.email_addresses}, jane - "global_user_id");
+            add(other("7"));
+            assertEq("31", handler.bodies[0].user_id);
+            handler.data.own_user = {"id": "9001"};
+            refused("no email address");
+            handler.data.own_user = {"email": "a;b@example.com"};
+            refused("SEARCH-OPTION-ERROR");
+            remove handler.data.own_user;
+            refused("REST-RESPONSE-ERROR");
+
+            # a note without a creator gets the user of the connection
+            handler.data = {
+                "users": (jane,),
+                "own_user": {"email": "jane@example.com"},
+                "notes": ({"id": "9", "title": "Old title"},),
+            };
+            provider.getChildProvider("notes").getChildProvider("update").doRequest({
+                "contact_id": "5", "note_id": "9", "body": "New",
+            });
+            assertEq({"user_id": "31", "title": "Old title", "text": "New"}, handler.bodies.last());
+        });
+    }
+
+    #! An update of the email address or the phone number of a contact keeps the other ones
+    updateContactTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            list<auto> emails = (
+                {"email": "two@example.com", "field": "EMAIL2", "opt_in_reason": "Fair"},
+                {"email": "one@example.com", "field": "EMAIL1", "opt_in_reason": "Form"},
+                {"email": "three@example.com", "field": "EMAIL3"},
+            );
+            list<auto> phones = (
+                {"number": "+14805550101", "field": "PHONE1", "type": "Work", "extension": "12"},
+                {"number": "+14805550102", "field": "PHONE2", "type": "Mobile", "number_e164": "+14805550102"},
+            );
+            code run = hash<auto> sub (hash<auto> values, *hash<auto> stored) {
+                handler.data = {"contacts": ({"id": "5"} + (stored ?? {
+                    # the answer has more fields than a request can have
+                    "email_addresses": (map $1 + {"is_opt_in": True, "email_opt_status": NOTHING}, emails),
+                    "phone_numbers": phones,
+                }),)};
+                handler.requests = ();
+                handler.bodies = ();
+                return provider.getChildProvider("contacts").getChildProvider("update")
+                    .doRequest({"contact_id": "5"} + values);
+            };
+
+            hash<auto> contact = run({"email": "new@example.com"});
+            assertEq("contacts/5?fields=email_addresses,phone_numbers", handler.requests[0]);
+            assertEq(({"email_addresses": ({"field": "EMAIL1", "email": "new@example.com"}, emails[0], emails[2])},),
+                handler.bodies);
+            assertEq("new@example.com", contact.email);
+            assertEq("+14805550101", contact.phone1);
+
+            # the extension of the other number does not stay
+            contact = run({"phone_number": "+14805550109", "given_name": "Jane"});
+            assertEq(({
+                "given_name": "Jane",
+                "phone_numbers": ({"field": "PHONE1", "number": "+14805550109"}, phones[1]),
+            },), handler.bodies);
+            assertEq("one@example.com", contact.email);
+
+            # the same values: nothing changes, also not the extension
+            run({"email": "one@example.com", "phone_number": "+14805550101"});
+            assertEq(({"email_addresses": emails, "phone_numbers": phones},), handler.bodies);
+
+            # no address or number, or none in the first place
+            run({"email": "new@example.com", "phone_number": "+14805550109"}, {"email_addresses": (emails[0],)});
+            assertEq(({
+                "email_addresses": ({"field": "EMAIL1", "email": "new@example.com"}, emails[0]),
+                "phone_numbers": ({"field": "PHONE1", "number": "+14805550109"},),
+            },), handler.bodies);
+
+            # neither of them in the form: nothing is read before
+            foreach hash<auto> values in ({}, {"email": NOTHING, "phone_number": ""}) {
+                run({"given_name": "Jane"} + values);
+                assertEq(2, handler.requests.size());
+                assertEq("contacts/5", handler.requests[0]);
+                assertEq(({"given_name": "Jane"},), handler.bodies);
+            }
+
+            # a contact that cannot be read is not written
+            assertThrows("REST-RESPONSE-ERROR", sub () { run({"contact_id": "6", "email": "new@example.com"}); });
+            assertEq(1, handler.requests.size());
+            assertEq((), handler.bodies);
+        });
     }
 
     #! New records are found by their date; the requests of the triggers
