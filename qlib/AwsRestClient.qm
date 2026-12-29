@@ -2353,10 +2353,9 @@ hash<RestClient::RestResponseInfo> response = future.get();
             *code signer, *hash<RestClient::RestRequestContext> request_context) {
         hash<auto> prepared = RestClientIo::prepareAsyncRequestAttempt(method, \path, body, \hdr, raw,
             \negotiate_context, shdr, signer, request_context);
-        # a path of encoded variables (RestRequestContext::path_is_encoded) is canonicalized as the synchronous
-        # requests with encoded paths canonicalize it: it is not encoded once more as a path of unencoded variables
-        signRequest(method, path, prepared.serialized_body, \hdr,
-            prepared.request_context ? prepared.request_context.path_is_encoded : NOTHING);
+        # the prepared path is encoded as it is sent, whether the caller gave it encoded or not: it is signed as the
+        # path of a synchronous request
+        signRequest(method, path, prepared.serialized_body, \hdr);
         return prepared + {
             "request_headers": hdr,
         };
