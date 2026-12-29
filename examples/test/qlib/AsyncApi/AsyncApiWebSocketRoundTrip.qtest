@@ -1,0 +1,1419 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback WebSocket and SSE round trips over HTTP/1.1, HTTP/2 and HTTP/3 with AsyncAPI validation
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires DataProvider
+%requires ConnectionProvider
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ServerSentEventHandler
+%requires ServerSentEventClient
+%requires AsyncApi
+%requires AsyncApiDataProvider
+%requires json
+%requires yaml
+%requires ../../TestCertificates.qm
+
+%exec-class AsyncApiWebSocketRoundTripTest
+
+#! Logger appender that records every rendered log line for leak checks
+class CapturingAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        Mutex m();
+        list<string> lines = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push lines, string(params);
+        }
+    }
+
+    list<string> getLines() {
+        AutoLock al(m);
+        return lines;
+    }
+
+    clear() {
+        AutoLock al(m);
+        lines = ();
+    }
+}
+
+#! WebSocket connection that records exact wire text and sends validated JSON replies
+class OrderWsConnection inherits WebSocketConnection {
+    public {
+        Queue received_wire;
+        *string bad_outgoing_err;
+    }
+
+    constructor(WebSocketHandler handler, Queue q) : WebSocketConnection(handler) {
+        received_wire = q;
+    }
+
+    gotMessage(string msg) {
+        received_wire.push(msg);
+        hash<auto> parsed = parse_json(msg);
+        if (parsed.action == "trigger_bad_send") {
+            try {
+                send(make_json({"bad_field": "PEER_OUTGOING_CANARY_8812"}));
+            } catch (hash<ExceptionInfo> ex) {
+                bad_outgoing_err = ex.err + ": " + ex.desc;
+            }
+            # Send valid response after catching invalid outgoing
+            send(make_json({
+                "order_id": parsed.order_id,
+                "status": "checked",
+            }));
+            return;
+        }
+        send(make_json({
+            "order_id": parsed.order_id,
+            "status": "accepted",
+        }));
+    }
+
+    gotMessage(binary msg) {
+        received_wire.push(msg);
+    }
+}
+
+class OrderWsHandler inherits WebSocketHandler {
+    public {
+        Queue received_wire();
+        *OrderWsConnection last_conn;
+    }
+
+    constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        OrderWsConnection conn(self, received_wire);
+        last_conn = conn;
+        return conn;
+    }
+}
+
+class SingleEventSseHandler inherits ServerSentEventHandler {
+    public {
+        hash<auto> payload;
+        string ev_name;
+    }
+
+    constructor(string ev_name, hash<auto> payload, *hash<auto> opts) : ServerSentEventHandler(NOTHING, opts) {
+        self.ev_name = ev_name;
+        self.payload = payload;
+    }
+
+    connectionRegisteredImpl(ServerSentEventConnection conn) {
+        conn.send(<SseMessageInfo>{
+            "event": ev_name,
+            "data": payload,
+        });
+    }
+}
+
+class RecordingObserver inherits DataProvider::Observer {
+    public {
+        Mutex m();
+        Condition cond();
+        list<hash<auto>> events = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        AutoLock al(m);
+        push events, {"event_id": event_id, "data": data_};
+        cond.broadcast();
+    }
+
+    bool waitForEvent(string event_id, timeout t = 10s) {
+        int deadline = clock_get_monotonic_us() + int(t) * 1000;
+        AutoLock al(m);
+        while (True) {
+            foreach hash<auto> ev in (events) {
+                if (ev.event_id == event_id) {
+                    return True;
+                }
+            }
+            int rem_ms = (deadline - clock_get_monotonic_us()) / 1000;
+            if (rem_ms <= 0) {
+                return False;
+            }
+            cond.wait(m, rem_ms);
+        }
+    }
+}
+
+class SimpleObservable inherits DataProvider::Observable {
+    emit(string event_id, hash<auto> data_) {
+        notifyObservers(event_id, data_);
+    }
+}
+
+class DummyTransport inherits AsyncApiDataProvider::AbstractAsyncApiTransport {
+    public {
+        list<hash<auto>> sent = ();
+        *code recv_cb;
+        bool connected = True;
+    }
+
+    send(string channel, auto msg, *hash<auto> headers) {
+        push sent, {"channel": channel, "msg": msg, "headers": headers};
+    }
+
+    auto subscribe(string channel, code callback, *hash<auto> options) {
+        recv_cb = callback;
+        return "sub-1";
+    }
+
+    unsubscribe(auto handle) {
+        delete recv_cb;
+    }
+
+    string getProtocol() {
+        return "ws";
+    }
+
+    bool isConnected() {
+        return connected;
+    }
+
+    connect() {
+        connected = True;
+    }
+
+    deliver(auto msg, *hash<auto> headers) {
+        if (recv_cb) {
+            recv_cb(msg, headers);
+        }
+    }
+}
+
+#! Subclass of MessageObject that counts schema acceptance visits (for C1 memoization/caching verification)
+class CountingMessageObject inherits AsyncApi::MessageObject {
+    public {
+        int total_calls = 0;
+        int uncached_visits = 0;
+    }
+
+    constructor(hash<auto> oh, AsyncApi::AsyncApi3Schema schema) : AsyncApi::MessageObject(oh, schema) {
+    }
+
+    int recomputeTextFrameMode() {
+        return computeTextFrameMode();
+    }
+
+    private int collectTextFrameAcceptance(AsyncApi::SchemaObject s, reference<hash<string, int>> memo,
+            reference<hash<string, bool>> visiting) {
+        ++total_calls;
+        if (!memo.hasKey(get_object_unique_hash(s)) && !visiting{get_object_unique_hash(s)}) {
+            ++uncached_visits;
+        }
+        return AsyncApi::MessageObject::collectTextFrameAcceptance(s, \memo, \visiting);
+    }
+}
+
+class AsyncApiWebSocketRoundTripTest inherits Test {
+    private {
+        const PublishOnlyWsDoc = "/** @WEBSOCKET /orders
+    @ASYNCAPI
+    @summary Order updates stream
+    @publish OrderUpdated
+    - order_id (int): Order identifier
+    - status (string): Current status
+    - note (*string): Optional note
+    @ENDASYNCAPI
+*/";
+
+        const SubscribeOnlyWsDoc = "/** @WEBSOCKET /commands
+    @ASYNCAPI
+    @summary Command channel
+    @subscribe RunCommand
+    - cmd (string): Command name
+    - timeout_ms (*int): Optional timeout
+    @ENDASYNCAPI
+*/";
+
+        const BidirectionalWsDoc = "/** @WEBSOCKET /orders
+    @ASYNCAPI
+    @summary Bidirectional order channel
+    @subscribe OrderCommand
+    - action (string): Command action
+    - order_id (int): Order identifier
+    - meta (*hash): Optional metadata
+      - source (string): Required source when meta is provided
+      - tag (*string): Optional tag
+    - items (*list): Optional line items
+      - sku (string): Item SKU
+      - qty (int): Quantity
+      - memo (*string): Optional memo
+    @publish OrderStatus
+    - order_id (int): Order identifier
+    - status (string): Order status
+    - detail (*string): Optional detail
+    @ENDASYNCAPI
+*/";
+
+        const SseDoc = "/** @SSE /events
+    @ASYNCAPI
+    @summary Order event stream
+    @publish OrderEvent
+    @eventName order.updated
+    - order_id (int): Order identifier
+    - status (string): Order status
+    - note (*string): Optional note
+    @ENDASYNCAPI
+*/";
+    }
+
+    constructor() : Test("AsyncApiWebSocketRoundTripTest", "1.0") {
+        addTestCase("generator emits resolvable schemas without dangling ops", \testGeneratorResolvableSchemas());
+        addTestCase("generator emits required lists for non-optional fields", \testGeneratorRequiredFields());
+        addTestCase("perspective parsing, serialization, options, and matrix", \testPerspectiveMatrix());
+        addTestCase("text-frame JSON validation rules and zero peer-text leak", \testTextFrameValidationRules());
+        addTestCase("text-frame mode memoization, caching, empty/whitespace, D1 scalars, and defaultContentType",
+            \testTextFrameReviewConditions());
+        addTestCase("WebSocket generated-schema round trip over H1.1, H2, and H3", \testWebSocketRoundTripH1H2H3());
+        addTestCase("SSE single-op shared schema across server and clients", \testSseSharedSchema());
+        addTestCase("AsyncApiDataProvider server-perspective swap", \testAsyncApiDataProviderPerspective());
+        set_return_value(main());
+    }
+
+    #! Recursively verifies that every $ref in a generated AsyncAPI document resolves to an existing target
+    private static assertAllRefsResolve(hash<auto> doc, auto node, string path = "#") {
+        if (node.typeCode() == NT_HASH) {
+            if (node.hasKey("$ref") && node."$ref".typeCode() == NT_STRING) {
+                string ref = node."$ref";
+                if (ref !~ /^#\//) {
+                    throw "TEST-REF-ERROR", sprintf("non-local $ref %y at %s", ref, path);
+                }
+                list<string> segs = ref.substr(2).split("/");
+                auto cur = doc;
+                foreach string seg in (segs) {
+                    if (cur.typeCode() != NT_HASH || !cur.hasKey(seg)) {
+                        throw "TEST-REF-ERROR", sprintf("dangling $ref %y at %s (missing segment %y)",
+                            ref, path, seg);
+                    }
+                    cur = cur{seg};
+                }
+            }
+            foreach hash<auto> kv in (node.pairIterator()) {
+                assertAllRefsResolve(doc, kv.value, path + "/" + kv.key);
+            }
+        } else if (node.typeCode() == NT_LIST) {
+            for (int i = 0; i < node.size(); ++i) {
+                assertAllRefsResolve(doc, node[i], sprintf("%s[%d]", path, i));
+            }
+        }
+    }
+
+    private static hash<auto> generateFromDoc(string doc_comment, string title = "Test API") {
+        list<hash<AsyncApi::ChannelSchemaInfo>> channels =
+            AsyncApi::AsyncApiSchemaTokenizer::parseChannelBlocks(doc_comment);
+        AsyncApi::AsyncApiSchemaGenerator gen({"title": title, "version": "1.0.0"});
+        foreach hash<AsyncApi::ChannelSchemaInfo> ch in (channels) {
+            gen.addChannel(ch);
+        }
+        return gen.generate();
+    }
+
+    testGeneratorResolvableSchemas() {
+        # 1. Publish-only @WEBSOCKET channel: previously crashed AsyncApi3Loader::fromString() on dangling subscribe ref
+        hash<auto> pub_doc = generateFromDoc(PublishOnlyWsDoc);
+        assertAllRefsResolve(pub_doc, pub_doc);
+        assertEq("client", pub_doc{"x-qore-perspective"}, "generated schema carries x-qore-perspective: client");
+        assertFalse(pub_doc.operations.hasKey("subscribeToEvents"), "no dangling subscribeToEvents on publish-only");
+        assertFalse(pub_doc.operations.hasKey("receiveEvents"), "no generic receiveEvents on custom channel");
+        assertFalse(pub_doc.components.messages.hasKey("SubscribeMessage"), "no orphan SubscribeMessage");
+        assertFalse(pub_doc.components.messages.hasKey("EventMessage"), "no orphan EventMessage");
+        assertFalse(pub_doc.components.schemas.hasKey("SubscribePayload"), "no orphan SubscribePayload");
+        assertFalse(pub_doc.components.schemas.hasKey("EventPayload"), "no orphan EventPayload");
+        assertFalse(pub_doc.components.schemas.hasKey("EventData"), "no orphan EventData");
+
+        AsyncApi::AsyncApi3Schema pub_schema = AsyncApi::AsyncApi3Loader::fromString(make_yaml(pub_doc, BlockStyle));
+        assertEq(AsyncApi::AsyncApiPerspective::Client, pub_schema.getPerspective());
+        assertEq(AsyncApi::AsyncApiPerspective::Client,
+            Serializable::deserialize(Serializable::serialize(pub_schema)).getPerspective(),
+            "perspective preserved through Serializable round trip");
+
+        # Also verify fromFile() works with a generated YAML file
+        TmpDir tmp("asyncapi-gen-");
+        string yaml_path = tmp.path + "/orders.asyncapi.yaml";
+        {
+            File f();
+            f.open2(yaml_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(make_yaml(pub_doc, BlockStyle));
+        }
+        AsyncApi::AsyncApi3Schema from_file = AsyncApi::AsyncApi3Loader::fromFile(yaml_path);
+        assertEq(AsyncApi::AsyncApiPerspective::Client, from_file.getPerspective());
+        assertEq(("orders",), from_file.getChannelNames());
+
+        # 2. Subscribe-only @WEBSOCKET channel: previously crashed on dangling event ref
+        hash<auto> sub_doc = generateFromDoc(SubscribeOnlyWsDoc);
+        assertAllRefsResolve(sub_doc, sub_doc);
+        assertFalse(sub_doc.operations.hasKey("subscribeToEvents"));
+        assertFalse(sub_doc.operations.hasKey("receiveEvents"));
+        AsyncApi::AsyncApi3Schema sub_schema = AsyncApi::AsyncApi3Loader::fromString(make_json(sub_doc));
+        assertEq(AsyncApi::AsyncApiPerspective::Client, sub_schema.getPerspective());
+
+        # 3. Bidirectional @WEBSOCKET channel
+        hash<auto> bidir_doc = generateFromDoc(BidirectionalWsDoc);
+        assertAllRefsResolve(bidir_doc, bidir_doc);
+        assertFalse(bidir_doc.operations.hasKey("subscribeToEvents"));
+        assertFalse(bidir_doc.operations.hasKey("receiveEvents"));
+        AsyncApi::AsyncApi3Schema bidir_schema = AsyncApi::AsyncApi3Loader::fromString(make_yaml(bidir_doc, BlockStyle));
+        assertEq(AsyncApi::AsyncApiPerspective::Client, bidir_schema.getPerspective());
+
+        # 4. @SSE, @MQTT, @KAFKA publish-only channels all load without dangling refs
+        hash<auto> sse_doc = generateFromDoc(SseDoc);
+        assertAllRefsResolve(sse_doc, sse_doc);
+        AsyncApi::AsyncApi3Schema sse_schema = AsyncApi::AsyncApi3Loader::fromString(make_yaml(sse_doc, BlockStyle));
+        assertEq(AsyncApi::AsyncApiPerspective::Client, sse_schema.getPerspective());
+
+        hash<auto> mqtt_doc = generateFromDoc("/** @MQTT sensors/temp
+    @ASYNCAPI
+    @summary Temp
+    @publish Reading
+    - value (float): Temperature
+    @ENDASYNCAPI
+*/");
+        assertAllRefsResolve(mqtt_doc, mqtt_doc);
+        AsyncApi::AsyncApi3Loader::fromString(make_yaml(mqtt_doc, BlockStyle));
+
+        hash<auto> kafka_doc = generateFromDoc("/** @KAFKA orders.created
+    @ASYNCAPI
+    @summary Orders
+    @publish Created
+    - id (int): Order ID
+    @ENDASYNCAPI
+*/");
+        assertAllRefsResolve(kafka_doc, kafka_doc);
+        AsyncApi::AsyncApi3Loader::fromString(make_yaml(kafka_doc, BlockStyle));
+
+        # 5. Default empty generator (no channels) still emits generic subscribeToEvents/receiveEvents and loads cleanly
+        AsyncApi::AsyncApiSchemaGenerator empty_gen({"title": "Default API", "version": "1.0.0"});
+        hash<auto> default_doc = empty_gen.generate();
+        assertAllRefsResolve(default_doc, default_doc);
+        assertTrue(default_doc.operations.hasKey("subscribeToEvents"));
+        assertTrue(default_doc.operations.hasKey("receiveEvents"));
+        assertTrue(default_doc.components.messages.hasKey("SubscribeMessage"));
+        assertTrue(default_doc.components.messages.hasKey("EventMessage"));
+        AsyncApi::AsyncApi3Loader::fromString(make_yaml(default_doc, BlockStyle));
+    }
+
+    testGeneratorRequiredFields() {
+        hash<auto> doc = generateFromDoc(BidirectionalWsDoc);
+        hash<auto> cmd_payload = doc.components.messages.OrderCommand.payload;
+        assertEq(("action", "order_id"), cmd_payload.required, "root required fields exclude *optional");
+        assertEq(("source",), cmd_payload.properties.meta.required, "nested object required fields");
+        assertEq(("sku", "qty"), cmd_payload.properties.items.items.required, "nested array item required fields");
+
+        hash<auto> status_payload = doc.components.messages.OrderStatus.payload;
+        assertEq(("order_id", "status"), status_payload.required, "publish message required fields");
+
+        # All-optional message omits required key
+        hash<auto> opt_doc = generateFromDoc("/** @WEBSOCKET /opt
+    @ASYNCAPI
+    @publish OptMsg
+    - a (*string): opt a
+    - b (*int): opt b
+    @ENDASYNCAPI
+*/");
+        assertFalse(opt_doc.components.messages.OptMsg.payload.hasKey("required"),
+            "all-optional object omits empty required list");
+
+        # @EVENT @info schema also populates required for non-* fields
+        list<hash<AsyncApi::EventSchemaInfo>> evs = AsyncApi::AsyncApiSchemaTokenizer::parseEventBlocks(
+            "/** @EVENT ORDER_PLACED
+    @EVENTSCHEMA
+    @summary Order placed
+    @class ORDER
+    @severity INFO
+    @info
+    - order_id (int): Order ID
+    - note (*string): Optional note
+    - details (hash): Details
+      - code (string): Required code
+      - extra (*string): Optional extra
+    @ENDEVENTSCHEMA
+*/");
+        assertEq(("order_id", "details"), evs[0].info_schema.required);
+        assertEq(("code",), evs[0].info_schema.properties.details.required);
+
+        # Loaded validator actually enforces required fields
+        AsyncApi::AsyncApi3Schema schema = AsyncApi::AsyncApi3Loader::fromString(make_json(doc));
+        hash<auto> hdrs = {};
+        auto empty_msg = {};
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            schema.validateOutgoingMessage("orders", \empty_msg, \hdrs);
+        });
+        auto missing_nested = {"action": "create", "order_id": 1, "meta": {"tag": "v1"}};
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            schema.validateOutgoingMessage("orders", \missing_nested, \hdrs);
+        });
+        auto missing_item_req = {"action": "create", "order_id": 1, "items": ({"sku": "A1"},)};
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            schema.validateOutgoingMessage("orders", \missing_item_req, \hdrs);
+        });
+        auto valid_min = {"action": "create", "order_id": 1};
+        schema.validateOutgoingMessage("orders", \valid_min, \hdrs);
+        auto valid_full = {
+            "action": "create",
+            "order_id": 2,
+            "meta": {"source": "api"},
+            "items": ({"sku": "A1", "qty": 3},),
+        };
+        schema.validateOutgoingMessage("orders", \valid_full, \hdrs);
+    }
+
+    private static AsyncApi::AsyncApi3Schema makePerspectiveSchema(*string perspective, string op_action) {
+        hash<auto> doc = {
+            "asyncapi": "3.0.0",
+            "info": {"title": "Perspective Test", "version": "1.0.0"},
+            "channels": {
+                "ch": {
+                    "address": "/ch",
+                    "messages": {
+                        "msg": {"$ref": "#/components/messages/Msg"},
+                    },
+                },
+            },
+            "operations": {
+                "op1": {
+                    "action": op_action,
+                    "channel": {"$ref": "#/channels/ch"},
+                    "messages": ({"$ref": "#/channels/ch/messages/msg"},),
+                },
+            },
+            "components": {
+                "messages": {
+                    "Msg": {
+                        "contentType": "application/json",
+                        "payload": {
+                            "type": "object",
+                            "required": ("id",),
+                            "properties": {
+                                "id": {"type": "integer"},
+                            },
+                        },
+                    },
+                },
+            },
+        };
+        if (exists perspective) {
+            doc{"x-qore-perspective"} = perspective;
+        }
+        return new AsyncApi::AsyncApi3Schema("", doc);
+    }
+
+    testPerspectiveMatrix() {
+        # Loader validation of x-qore-perspective
+        assertThrows("INVALID-FIELD-TYPE", sub () {
+            new AsyncApi::AsyncApi3Schema("", {
+                "asyncapi": "3.0.0",
+                "x-qore-perspective": 123,
+                "info": {"title": "Bad", "version": "1.0"},
+            });
+        });
+        assertThrows("INVALID-FIELD-VALUE", sub () {
+            new AsyncApi::AsyncApi3Schema("", {
+                "asyncapi": "3.0.0",
+                "x-qore-perspective": "peer",
+                "info": {"title": "Bad", "version": "1.0"},
+            });
+        });
+
+        # Server option validation across all 3 server modules
+        AsyncApi::AsyncApi3Schema client_send = makePerspectiveSchema("client", "send");
+        AsyncApi::AsyncApi3Schema client_recv = makePerspectiveSchema("client", "receive");
+        AsyncApi::AsyncApi3Schema server_send = makePerspectiveSchema("server", "send");
+        AsyncApi::AsyncApi3Schema server_recv = makePerspectiveSchema("server", "receive");
+        AsyncApi::AsyncApi3Schema unmarked_send = makePerspectiveSchema(NOTHING, "send");
+        AsyncApi::AsyncApi3Schema unmarked_recv = makePerspectiveSchema(NOTHING, "receive");
+
+        assertEq(AsyncApi::AsyncApiPerspective::Client, client_send.getPerspective());
+        assertEq(AsyncApi::AsyncApiPerspective::Server, server_send.getPerspective());
+        assertEq(NOTHING, unmarked_send.getPerspective());
+
+        assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", sub () {
+            new OrderWsHandler({"validator": client_send, "asyncapi_channel": "ch", "asyncapi_perspective": "bad"});
+        });
+        assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", sub () {
+            new OrderWsHandler({"validator": client_send, "asyncapi_channel": "ch", "asyncapi_perspective": 42});
+        });
+        assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", sub () {
+            new OrderWsHandler({"asyncapi_perspective": "client"});
+        });
+        assertThrows("SERVERSENTEVENTHANDLER-OPTION-ERROR", sub () {
+            new ServerSentEventHandler(NOTHING, {
+                "validator": client_recv, "asyncapi_channel": "ch", "asyncapi_perspective": "bad",
+            });
+        });
+        assertThrows("SERVERSENTEVENTHANDLER-OPTION-ERROR", sub () {
+            new ServerSentEventHandler(NOTHING, {"asyncapi_perspective": "client"});
+        });
+        SimpleObservable obs_src();
+        assertThrows("SSE-BRIDGE-OPTION-ERROR", sub () {
+            new SseObservableBridge(obs_src, {
+                "validator": client_recv, "asyncapi_channel": "ch", "asyncapi_perspective": "bad",
+            });
+        });
+        assertThrows("SSE-BRIDGE-OPTION-ERROR", sub () {
+            new SseObservableBridge(obs_src, {"asyncapi_perspective": "client"});
+        });
+
+        # Server resolution: option -> doc mark -> "server"
+        # 1. Client-marked doc (no option): server incoming checks send, server outgoing checks receive
+        {
+            OrderWsHandler h({"validator": client_send, "asyncapi_channel": "ch"});
+            WebSocketConnection c = h.getConnectionImpl({}, {}, "c1");
+            c.setAsyncApiValidator(client_send, "ch");
+            auto in_msg = '{"id": 1}';
+            c.validateIncomingMessage(\in_msg);
+            assertEq('{"id": 1}', in_msg, "wire text preserved");
+            hash<auto> hdrs = {};
+            try {
+                auto out_msg = '{"id": 1}';
+                c.validateOutgoingMessage(\out_msg, \hdrs);
+                fail("expected ASYNCAPI-VALIDATION-ERROR on missing receive op");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("ASYNCAPI-VALIDATION-ERROR", ex.err);
+                assertRegex("asyncapi_perspective", ex.desc, "direction mismatch error names asyncapi_perspective");
+            }
+        }
+        {
+            OrderWsHandler h({"validator": client_recv, "asyncapi_channel": "ch"});
+            WebSocketConnection c = h.getConnectionImpl({}, {}, "c2");
+            c.setAsyncApiValidator(client_recv, "ch");
+            hash<auto> hdrs = {};
+            auto out_msg = '{"id": 2}';
+            c.validateOutgoingMessage(\out_msg, \hdrs);
+            assertEq('{"id": 2}', out_msg);
+        }
+
+        # 2. Unmarked doc (no option): defaults to server (incoming = receive, outgoing = send)
+        {
+            OrderWsHandler h({"validator": unmarked_recv, "asyncapi_channel": "ch"});
+            WebSocketConnection c = h.getConnectionImpl({}, {}, "c3");
+            c.setAsyncApiValidator(unmarked_recv, "ch");
+            auto in_msg = '{"id": 3}';
+            c.validateIncomingMessage(\in_msg);
+        }
+        {
+            OrderWsHandler h({"validator": unmarked_send, "asyncapi_channel": "ch"});
+            WebSocketConnection c = h.getConnectionImpl({}, {}, "c4");
+            c.setAsyncApiValidator(unmarked_send, "ch");
+            hash<auto> hdrs = {};
+            auto out_msg = '{"id": 4}';
+            c.validateOutgoingMessage(\out_msg, \hdrs);
+            # Explicit option "client" overrides default "server" on unmarked doc
+            c.setAsyncApiValidator(unmarked_send, "ch", AsyncApi::AsyncApiPerspective::Client);
+            assertEq(AsyncApi::AsyncApiPerspective::Client, c.getAsyncApiPerspective());
+            auto in_msg = '{"id": 4}';
+            c.validateIncomingMessage(\in_msg);
+        }
+
+        # 3. Contradicting mark + explicit option: option wins
+        {
+            OrderWsHandler h({
+                "validator": client_send,
+                "asyncapi_channel": "ch",
+                "asyncapi_perspective": "server",
+            });
+            WebSocketConnection c = h.getConnectionImpl({}, {}, "c5");
+            c.setAsyncApiValidator(client_send, "ch", "server");
+            hash<auto> hdrs = {};
+            auto out_msg = '{"id": 5}';
+            c.validateOutgoingMessage(\out_msg, \hdrs);
+            try {
+                auto in_msg = '{"id": 5}';
+                c.validateIncomingMessage(\in_msg);
+                fail("expected ASYNCAPI-VALIDATION-ERROR when explicit server overrides client mark");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("ASYNCAPI-VALIDATION-ERROR", ex.err);
+                assertRegex("asyncapi_perspective", ex.desc);
+            }
+        }
+        {
+            OrderWsHandler h({
+                "validator": server_recv,
+                "asyncapi_channel": "ch",
+                "asyncapi_perspective": "client",
+            });
+            WebSocketConnection c = h.getConnectionImpl({}, {}, "c6");
+            c.setAsyncApiValidator(server_recv, "ch", AsyncApi::AsyncApiPerspective::Client);
+            hash<auto> hdrs = {};
+            auto out_msg = '{"id": 6}';
+            c.validateOutgoingMessage(\out_msg, \hdrs);
+        }
+
+        # 4. ServerSentEventConnection and SseObservableBridge respect mark and explicit option
+        {
+            ServerSentEventHandler sse_h(NOTHING, {"validator": client_recv, "asyncapi_channel": "ch"});
+            Socket sock();
+            ServerSentEventConnection sse_c(sse_h, sock, {}, {}, "s1");
+            sse_c.setAsyncApiValidator(client_recv, "ch");
+            sse_c.send(<SseMessageInfo>{"event": "ev", "data": {"id": 10}});
+
+            # Explicit option overrides contradicting server mark on SSE connection
+            sse_c.setAsyncApiValidator(server_recv, "ch", AsyncApi::AsyncApiPerspective::Client);
+            assertEq(AsyncApi::AsyncApiPerspective::Client, sse_c.getAsyncApiPerspective());
+            sse_c.send(<SseMessageInfo>{"event": "ev", "data": {"id": 11}});
+
+            # SseObservableBridge with client-marked receive op
+            SseObservableBridge b1(obs_src, {"validator": client_recv, "asyncapi_channel": "ch"});
+            b1.pushMessage(<SseMessageInfo>{"event": "ev", "data": {"id": 12}});
+            b1.close();
+            assertRegex('"id":12', b1.nextChunk());
+
+            # SseObservableBridge with unmarked receive op + explicit client option
+            SseObservableBridge b2(obs_src, {
+                "validator": unmarked_recv,
+                "asyncapi_channel": "ch",
+                "asyncapi_perspective": "client",
+            });
+            b2.pushMessage(<SseMessageInfo>{"event": "ev", "data": {"id": 13}});
+            b2.close();
+            assertRegex('"id":13', b2.nextChunk());
+
+            # SseObservableBridge with server-marked send op (no option)
+            SseObservableBridge b3(obs_src, {"validator": server_send, "asyncapi_channel": "ch"});
+            b3.pushMessage(<SseMessageInfo>{"event": "ev", "data": {"id": 14}});
+            b3.close();
+            assertRegex('"id":14', b3.nextChunk());
+        }
+
+        # 5. Client side swaps on server-marked doc, unchanged on client-marked or unmarked
+        {
+            hash<auto> hdrs = {};
+            auto v = {"id": 20};
+            server_send.validateClientIncomingMessage("ch", \v, hdrs);
+            server_recv.validateClientOutgoingMessage("ch", \v, \hdrs);
+            client_recv.validateClientIncomingMessage("ch", \v, hdrs);
+            client_send.validateClientOutgoingMessage("ch", \v, \hdrs);
+            unmarked_recv.validateClientIncomingMessage("ch", \v, hdrs);
+            unmarked_send.validateClientOutgoingMessage("ch", \v, \hdrs);
+        }
+    }
+
+    private static AsyncApi::AsyncApi3Schema makeTextFrameSchema(*string content_type, hash<auto> payload) {
+        hash<auto!> msg_def = {"payload": payload};
+        if (exists content_type) {
+            msg_def.contentType = content_type;
+        }
+        return new AsyncApi::AsyncApi3Schema("", {
+            "asyncapi": "3.0.0",
+            "info": {"title": "TextFrame Test", "version": "1.0.0"},
+            "channels": {
+                "ws": {
+                    "address": "/ws",
+                    "messages": {"m": {"$ref": "#/components/messages/M"}},
+                },
+            },
+            "operations": {
+                "recv": {
+                    "action": "receive",
+                    "channel": {"$ref": "#/channels/ws"},
+                    "messages": ({"$ref": "#/channels/ws/messages/m"},),
+                },
+                "snd": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/ws"},
+                    "messages": ({"$ref": "#/channels/ws/messages/m"},),
+                },
+            },
+            "components": {
+                "messages": {"M": msg_def},
+            },
+        });
+    }
+
+    testTextFrameValidationRules() {
+        OrderWsHandler h();
+        WebSocketConnection c = h.getConnectionImpl({}, {}, "tf");
+        string canary = "SECRET_PEER_CANARY_7741";
+
+        # 1. Explicit contentType: application/json with string schema -> ALWAYS parse JSON
+        {
+            c.setAsyncApiValidator(makeTextFrameSchema("application/json", {"type": "string"}), "ws");
+            auto ok = '"hello"';
+            c.validateIncomingMessage(\ok);
+            assertEq('"hello"', ok, "wire text preserved");
+            try {
+                auto bad = canary;
+                c.validateIncomingMessage(\bad);
+                fail("bare non-JSON must be rejected when contentType is application/json");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err);
+                assertFalse(ex.desc.find(canary) >= 0, "peer text must not appear in error: " + ex.desc);
+            }
+        }
+
+        # 2. Explicit contentType: application/vnd.qore+json -> ALWAYS parse JSON
+        {
+            c.setAsyncApiValidator(makeTextFrameSchema("application/vnd.qore+json; charset=utf-8", {
+                "type": "object",
+                "required": ("k",),
+                "properties": {"k": {"type": "string"}},
+            }), "ws");
+            auto ok = '{"k": "v"}';
+            c.validateIncomingMessage(\ok);
+            assertEq('{"k": "v"}', ok);
+            try {
+                auto bad = "not-json-" + canary;
+                c.validateIncomingMessage(\bad);
+                fail("non-JSON must be rejected for *+json");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err);
+                assertFalse(ex.desc.find(canary) >= 0);
+            }
+        }
+
+        # 3. Explicit non-JSON contentType: text/plain -> validate raw text
+        {
+            c.setAsyncApiValidator(makeTextFrameSchema("text/plain", {"type": "string", "minLength": 3}), "ws");
+            auto ok = "plain hello";
+            c.validateIncomingMessage(\ok);
+            assertEq("plain hello", ok);
+        }
+
+        # 4. No explicit contentType + string-only schema -> validate raw text (WebSocketHandler.qtest compat)
+        {
+            c.setAsyncApiValidator(makeTextFrameSchema(NOTHING, {"type": "string"}), "ws");
+            auto ok = "bare hello";
+            c.validateIncomingMessage(\ok);
+            assertEq("bare hello", ok);
+        }
+
+        # 5. No explicit contentType + non-string schemas (object, array, integer, number, boolean, oneOf non-strings)
+        foreach hash<auto> tc in ((
+            {"schema": {"type": "object", "required": ("a",), "properties": {"a": {"type": "integer"}}}, "ok": '{"a": 1}'},
+            {"schema": {"type": "array", "items": {"type": "integer"}}, "ok": "[1, 2, 3]"},
+            {"schema": {"type": "integer"}, "ok": "42"},
+            {"schema": {"type": "number"}, "ok": "3.14"},
+            {"schema": {"type": "boolean"}, "ok": "true"},
+            {"schema": {"oneOf": ({"type": "object", "required": ("x",)}, {"type": "array"})}, "ok": "[1]"},
+        )) {
+            c.setAsyncApiValidator(makeTextFrameSchema(NOTHING, tc.schema), "ws");
+            auto ok = tc.ok;
+            c.validateIncomingMessage(\ok);
+            assertEq(tc.ok, ok);
+            try {
+                auto bad = "broken " + canary;
+                c.validateIncomingMessage(\bad);
+                fail("non-JSON must be rejected for non-string schema");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err);
+                assertFalse(ex.desc.find(canary) >= 0);
+            }
+        }
+
+        # 6. No explicit contentType + accepts both (oneOf [object, string] and untyped {})
+        {
+            c.setAsyncApiValidator(makeTextFrameSchema(NOTHING, {
+                "oneOf": (
+                    {"type": "object", "required": ("id",), "properties": {"id": {"type": "integer"}}},
+                    {"type": "string"},
+                ),
+            }), "ws");
+            auto ok_obj = '{"id": 9}';
+            c.validateIncomingMessage(\ok_obj);
+            assertEq('{"id": 9}', ok_obj);
+            auto ok_raw = "not json text";
+            c.validateIncomingMessage(\ok_raw);
+            assertEq("not json text", ok_raw);
+            # Valid JSON object that fails object schema MUST NOT fall back to string
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                auto bad_obj = '{"wrong": 1}';
+                c.validateIncomingMessage(\bad_obj);
+            });
+        }
+        {
+            c.setAsyncApiValidator(makeTextFrameSchema(NOTHING, {}), "ws");
+            auto ok_json = '{"anything": [1, 2]}';
+            c.validateIncomingMessage(\ok_json);
+            auto ok_raw = "plain text fallback";
+            c.validateIncomingMessage(\ok_raw);
+        }
+
+        # 7. Deeply nested JSON (> 224 levels via json_peer_parse_options()) is rejected without peer text
+        {
+            string deep = strmul("[", 230) + strmul("]", 230);
+            c.setAsyncApiValidator(makeTextFrameSchema("application/json", {"type": "array"}), "ws");
+            try {
+                auto d = deep;
+                c.validateIncomingMessage(\d);
+                fail("230-level nested JSON must be refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err);
+                assertFalse(ex.desc.find("[[[[") >= 0);
+            }
+            # Also refused on untyped / both schema (no fallback on nesting limit)
+            c.setAsyncApiValidator(makeTextFrameSchema(NOTHING, {}), "ws");
+            try {
+                auto d = deep;
+                c.validateIncomingMessage(\d);
+                fail("230-level nested JSON must be refused even on untyped schema");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err);
+                assertFalse(ex.desc.find("[[[[") >= 0);
+            }
+        }
+
+        # 8. const mismatch does not leak peer value
+        {
+            c.setAsyncApiValidator(makeTextFrameSchema("application/json", {
+                "type": "object",
+                "required": ("action",),
+                "properties": {"action": {"type": "string", "const": "subscribe"}},
+            }), "ws");
+            try {
+                auto bad = make_json({"action": canary});
+                c.validateIncomingMessage(\bad);
+                fail("const mismatch must fail");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err);
+                assertFalse(ex.desc.find(canary) >= 0, "const mismatch must not leak peer value: " + ex.desc);
+            }
+        }
+    }
+
+    testTextFrameReviewConditions() {
+        OrderWsHandler h();
+        WebSocketConnection c = h.getConnectionImpl({}, {}, "rc");
+
+        # C1: 20-level diamond DAG of anyOf with two $ref edges per level visits each SchemaObject once at construction
+        # and zero times per validated message (mode cached once per MessageObject)
+        {
+            hash<auto> comp_schemas = {};
+            for (int i = 0; i < 20; ++i) {
+                string next_ref = sprintf("#/components/schemas/L%d", i + 1);
+                comp_schemas{sprintf("L%d", i)} = {
+                    "anyOf": ({"$ref": next_ref}, {"$ref": next_ref}),
+                };
+            }
+            comp_schemas.L20 = {
+                "type": "object",
+                "required": ("a",),
+                "properties": {"a": {"type": "integer"}},
+            };
+            AsyncApi::AsyncApi3Schema dag_schema("", {
+                "asyncapi": "3.0.0",
+                "info": {"title": "DAG Test", "version": "1.0.0"},
+                "components": {"schemas": comp_schemas},
+            });
+            CountingMessageObject cm({"payload": {"$ref": "#/components/schemas/L0"}}, dag_schema);
+            assertEq(21, cm.uncached_visits, "20-level diamond DAG visits each of the 21 SchemaObjects once");
+            assertEq(41, cm.total_calls, "20-level diamond DAG makes 2*20+1 memoized calls, not 2^20");
+            # Validating messages uses the cached mode with zero further schema walks
+            cm.validateTextFramePayload("ws", "recv", '{"a": 1}');
+            cm.validateTextFramePayload("ws", "recv", '{"a": 2}');
+            assertEq(41, cm.total_calls, "cached mode performs zero extra schema walks per message");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                cm.validateTextFramePayload("ws", "recv", "not-json");
+            });
+
+            # Also verify a cycle in SchemaObject graph terminates without depth cap (counts as accepts both)
+            AsyncApi::SchemaObject cyc("cyc", {"type": "any"}, dag_schema);
+            cyc.anyOf = (cyc,);
+            CountingMessageObject cyc_cm({}, dag_schema);
+            cyc_cm.payload = cyc;
+            assertEq(2, cyc_cm.recomputeTextFrameMode(),
+                "cyclic schema counts as accepts both (mode 2) and terminates");
+            assertEq(1, cyc_cm.uncached_visits, "cyclic schema visits self once");
+
+            # Directly exercise validateTextFramePayload through a real 40-level linear chain (exceeds old cap of 32)
+            hash<auto> deep_schemas = {};
+            for (int i = 0; i < 40; ++i) {
+                deep_schemas{sprintf("D%d", i)} = {
+                    "anyOf": ({"$ref": sprintf("#/components/schemas/D%d", i + 1)},),
+                };
+            }
+            deep_schemas.D40 = {"type": "object", "required": ("x",), "properties": {"x": {"type": "integer"}}};
+            AsyncApi::AsyncApi3Schema deep_schema("", {
+                "asyncapi": "3.0.0",
+                "info": {"title": "Deep Chain", "version": "1.0.0"},
+                "components": {"schemas": deep_schemas},
+            });
+            CountingMessageObject deep_cm({"payload": {"$ref": "#/components/schemas/D0"}}, deep_schema);
+            assertEq(41, deep_cm.uncached_visits, "40-level chain resolves past old depth limit of 32");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                deep_cm.validateTextFramePayload("ws", "recv", "bare text");
+            });
+        }
+
+        # C2: Empty and whitespace-only text
+        {
+            # With schema accepting strings and objects (no contentType): raw text -> passes!
+            c.setAsyncApiValidator(makeTextFrameSchema(NOTHING, {
+                "oneOf": (
+                    {"type": "object", "required": ("id",), "properties": {"id": {"type": "integer"}}},
+                    {"type": "string"},
+                ),
+            }), "ws");
+            foreach string ws_text in (("", "   ", "\t\r\n")) {
+                auto v = ws_text;
+                c.validateIncomingMessage(\v);
+                assertEq(ws_text, v, "empty/whitespace text passes as raw text where strings are accepted");
+            }
+
+            # With JSON contentType: empty/whitespace text -> refused as "is not valid JSON"!
+            c.setAsyncApiValidator(makeTextFrameSchema("application/json", {"type": "string"}), "ws");
+            foreach string ws_text in (("", "   ", "\t\r\n")) {
+                try {
+                    auto v = ws_text;
+                    c.validateIncomingMessage(\v);
+                    fail("empty/whitespace text must be refused with JSON contentType");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("SCHEMA-VALIDATION-ERROR", ex.err);
+                    assertRegex("is not valid JSON", ex.desc);
+                }
+            }
+        }
+
+        # D1: Mixed schema (object + string), no contentType:
+        # 42, true, null pass as strings; non-matching JSON object or array stays refused
+        {
+            c.setAsyncApiValidator(makeTextFrameSchema(NOTHING, {
+                "oneOf": (
+                    {"type": "object", "required": ("id",), "properties": {"id": {"type": "integer"}}},
+                    {"type": "string"},
+                ),
+            }), "ws");
+            foreach string scalar_text in (("42", "true", "false", "null")) {
+                auto v = scalar_text;
+                c.validateIncomingMessage(\v);
+                assertEq(scalar_text, v, sprintf("D1 scalar %y passes as raw string on object|string schema", scalar_text));
+            }
+            # Non-matching JSON object stays refused
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                auto v = '{"wrong": 1}';
+                c.validateIncomingMessage(\v);
+            });
+            # Non-matching JSON array stays refused
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                auto v = "[1]";
+                c.validateIncomingMessage(\v);
+            });
+        }
+
+        # L1: Document defaultContentType applies to messages without a contentType of their own
+        {
+            AsyncApi::AsyncApi3Schema def_json_schema("", {
+                "asyncapi": "3.0.0",
+                "defaultContentType": "application/json",
+                "info": {"title": "Default CT JSON", "version": "1.0.0"},
+                "channels": {
+                    "ws": {
+                        "address": "/ws",
+                        "messages": {
+                            "strMsg": {"$ref": "#/components/messages/StrMsg"},
+                            "plainOverride": {"$ref": "#/components/messages/PlainOverride"},
+                        },
+                    },
+                },
+                "operations": {
+                    "recvStr": {
+                        "action": "receive",
+                        "channel": {"$ref": "#/channels/ws"},
+                        "messages": ({"$ref": "#/channels/ws/messages/strMsg"},),
+                    },
+                    "sendPlain": {
+                        "action": "send",
+                        "channel": {"$ref": "#/channels/ws"},
+                        "messages": ({"$ref": "#/channels/ws/messages/plainOverride"},),
+                    },
+                },
+                "components": {
+                    "messages": {
+                        "StrMsg": {
+                            # No contentType: inherits document defaultContentType (application/json)
+                            "payload": {"type": "string"},
+                        },
+                        "PlainOverride": {
+                            # Own non-JSON contentType overrides document defaultContentType
+                            "contentType": "text/plain",
+                            "payload": {"type": "string"},
+                        },
+                    },
+                },
+            });
+            assertEq("application/json", def_json_schema.getDeclaredDefaultContentType());
+            c.setAsyncApiValidator(def_json_schema, "ws");
+            auto quoted = '"hello"';
+            c.validateIncomingMessage(\quoted);
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                auto bare = "hello";
+                c.validateIncomingMessage(\bare);
+            });
+            # Message with its own text/plain contentType overrides document defaultContentType
+            hash<auto> hdrs = {};
+            auto plain = "bare text";
+            c.validateOutgoingMessage(\plain, \hdrs);
+
+            # Document with defaultContentType: text/plain validates raw text even on untyped/string messages
+            AsyncApi::AsyncApi3Schema def_plain_schema("", {
+                "asyncapi": "3.0.0",
+                "defaultContentType": "text/plain",
+                "info": {"title": "Default CT Plain", "version": "1.0.0"},
+                "channels": {
+                    "ws": {
+                        "address": "/ws",
+                        "messages": {"m": {"$ref": "#/components/messages/M"}},
+                    },
+                },
+                "operations": {
+                    "recv": {
+                        "action": "receive",
+                        "channel": {"$ref": "#/channels/ws"},
+                        "messages": ({"$ref": "#/channels/ws/messages/m"},),
+                    },
+                },
+                "components": {
+                    "messages": {
+                        "M": {"payload": {"type": "string"}},
+                    },
+                },
+            });
+            c.setAsyncApiValidator(def_plain_schema, "ws");
+            auto raw_plain = "bare text";
+            c.validateIncomingMessage(\raw_plain);
+        }
+    }
+
+    testWebSocketRoundTripH1H2H3() {
+        # Generate schema straight from @WEBSOCKET doc comment, load via AsyncApi3Loader
+        hash<auto> doc = generateFromDoc(BidirectionalWsDoc, "Order RoundTrip API");
+        AsyncApi::AsyncApi3Schema schema = AsyncApi::AsyncApi3Loader::fromString(make_yaml(doc, BlockStyle));
+        assertEq(AsyncApi::AsyncApiPerspective::Client, schema.getPerspective());
+
+        CapturingAppender cap();
+        Logger logger("ws-rt", LoggerLevel::getLevelInfo());
+        logger.addAppender(cap);
+
+        # No asyncapi_perspective option needed on server: doc's x-qore-perspective: "client" is used automatically
+        OrderWsHandler handler({
+            "validator": schema,
+            "asyncapi_channel": "orders",
+            "logger": logger,
+        });
+
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        server.setDefaultHandler("ws", handler);
+        hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        });
+        server.waitForAsyncIo();
+        on_exit {
+            server.stop();
+            AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+            ctrl.stopClear();
+        }
+
+        string canary = "PEER_SECRET_LEAK_CANARY_9421";
+
+        foreach hash<auto> t in ((
+            {"http_version": "1.1", "transport": "HTTP/1.1"},
+            {"http_version": "2.0", "transport": "HTTP/2"},
+            {"http_version": "3.0", "transport": "HTTP/3"},
+        )) {
+            cap.clear();
+            Queue replies();
+            WebSocketClient wsc(sub (*data msg) {
+                if (exists msg) {
+                    replies.push(msg);
+                }
+            }, {
+                "url": sprintf("wss://127.0.0.1:%d/orders", linfo.port),
+                "ssl_verify_cert": False,
+                "http_version": t.http_version,
+                "validator": schema,
+                "asyncapi_channel": "orders",
+                "logger": logger,
+            });
+            wsc.connect();
+            on_exit wsc.disconnect();
+
+            string actual_proto = wsc.isHttp3() ? "HTTP/3" : (wsc.isHttp2() ? "HTTP/2" : "HTTP/1.1");
+            assertEq(t.transport, actual_proto, t.transport + ": negotiated protocol");
+
+            # 1. Valid JSON message round trip; exact wire text preserved at gotMessage() and client callback
+            string valid_wire = '{"action":"create","order_id":101,"meta":{"source":"client"}}';
+            wsc.send(valid_wire);
+            string server_saw = handler.received_wire.get(10s);
+            assertEq(valid_wire, server_saw, t.transport + ": server gotMessage() keeps exact wire text");
+            string client_reply = replies.get(10s);
+            hash<auto> reply_hash = parse_json(client_reply);
+            assertEq(101, reply_hash.order_id, t.transport + ": valid reply order_id");
+            assertEq("accepted", reply_hash.status, t.transport + ": valid reply status");
+
+            # 2. Invalid incoming messages: missing required field, non-JSON with canary, deeply nested JSON
+            wsc.send('{"action":"create"}');
+            wsc.send("not-json-" + canary);
+            wsc.send(strmul("[", 230) + strmul("]", 230));
+
+            # 3. Follow-up valid message proves connection stayed open and all 3 invalid frames were dropped
+            string trigger_wire = '{"action":"trigger_bad_send","order_id":102}';
+            wsc.send(trigger_wire);
+            string server_saw2 = handler.received_wire.get(10s);
+            assertEq(trigger_wire, server_saw2, t.transport + ": invalid frames dropped before gotMessage()");
+            string client_reply2 = replies.get(10s);
+            hash<auto> reply2 = parse_json(client_reply2);
+            assertEq(102, reply2.order_id, t.transport + ": follow-up reply after dropped invalid frames");
+            assertEq("checked", reply2.status, t.transport + ": server send() rejected invalid outgoing");
+            assertTrue(handler.last_conn.bad_outgoing_err.val(), t.transport + ": server caught bad outgoing");
+            assertRegex("^SCHEMA-VALIDATION-ERROR:", handler.last_conn.bad_outgoing_err);
+            assertFalse(handler.last_conn.bad_outgoing_err.find("PEER_OUTGOING_CANARY_8812") >= 0);
+
+            # 4. Verify zero occurrences of raw peer canary text in captured server/client logs
+            foreach string line in (cap.getLines()) {
+                assertFalse(line.find(canary) >= 0,
+                    sprintf("%s: peer text leaked into log: %s", t.transport, line));
+            }
+        }
+    }
+
+    testSseSharedSchema() {
+        # Test 1: Generated @SSE schema (client-marked, single receive op) shared by server and all SSE clients
+        hash<auto> sse_doc = generateFromDoc(SseDoc, "Order SSE API");
+        AsyncApi::AsyncApi3Schema client_marked = AsyncApi::AsyncApi3Loader::fromString(make_yaml(sse_doc, BlockStyle));
+
+        # Test 2: Server-marked single send op schema shared by server and all SSE clients
+        AsyncApi::AsyncApi3Schema server_marked = new AsyncApi::AsyncApi3Schema("", {
+            "asyncapi": "3.0.0",
+            "x-qore-perspective": "server",
+            "info": {"title": "Server-Marked SSE API", "version": "1.0.0"},
+            "channels": {
+                "events": {
+                    "address": "/events",
+                    "messages": {"ev": {"$ref": "#/components/messages/OrderEvent"}},
+                },
+            },
+            "operations": {
+                "sendOrderEvent": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/events"},
+                    "messages": ({"$ref": "#/channels/events/messages/ev"},),
+                },
+            },
+            "components": {
+                "messages": {
+                    "OrderEvent": {
+                        "contentType": "application/json",
+                        "payload": {
+                            "type": "object",
+                            "required": ("order_id", "status"),
+                            "properties": {
+                                "order_id": {"type": "integer"},
+                                "status": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+            },
+        });
+
+        foreach hash<auto> tc in ((
+            {"label": "generated client-marked SSE", "schema": client_marked},
+            {"label": "server-marked SSE", "schema": server_marked},
+        )) {
+            Logger logger("sse-rt", LoggerLevel::getLevelInfo());
+            SingleEventSseHandler handler("order.updated", {"order_id": 77, "status": "shipped"}, {
+                "validator": tc.schema,
+                "asyncapi_channel": "events",
+                "logger": logger,
+            });
+            HttpServer server(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+            server.setDefaultHandler("sse", handler);
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            on_exit server.stop();
+
+            string url = sprintf("http://127.0.0.1:%d/events", port);
+
+            # SseObservable
+            {
+                HttpClientIo::HttpClientConnectionManager mgr();
+                HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/events", NOTHING, NOTHING, {
+                    "serialization": "json",
+                    "validator": tc.schema,
+                    "asyncapi_channel": "events",
+                });
+                RecordingObserver rec();
+                obs.registerObserver(rec);
+                obs.observersReady();
+                on_exit obs.stopEvents();
+                assertTrue(rec.waitForEvent(HttpClientStreamingIo::EVENT_SSE_DATA, 10s),
+                    tc.label + ": SseObservable received validated event");
+                list<hash<auto>> data_evs = (select rec.events, $1.event_id == HttpClientStreamingIo::EVENT_SSE_DATA);
+                assertEq(77, data_evs[0].data.data.order_id, tc.label + ": SseObservable payload");
+            }
+
+            # ServerSentEventClientIo
+            {
+                ServerSentEventClientIo sse_io({
+                    "url": url,
+                    "data": "json",
+                    "validator": tc.schema,
+                    "asyncapi_channel": "events",
+                    "logger": logger,
+                });
+                RecordingObserver rec();
+                sse_io.registerObserver(rec);
+                sse_io.observersReady();
+                on_exit sse_io.stopEvents();
+                assertTrue(rec.waitForEvent(ServerSentEventClient::EVENT_SSE_DATA, 10s),
+                    tc.label + ": ServerSentEventClientIo received validated event");
+                list<hash<auto>> data_evs = (select rec.events, $1.event_id == ServerSentEventClient::EVENT_SSE_DATA);
+                assertEq(77, data_evs[0].data.data.order_id, tc.label + ": ServerSentEventClientIo payload");
+            }
+
+            # ServerSentEventClient (legacy H1; uses sse:// scheme)
+            {
+                ServerSentEventClient sse_c({
+                    "url": sprintf("sse://127.0.0.1:%d/events", port),
+                    "data": "json",
+                    "validator": tc.schema,
+                    "asyncapi_channel": "events",
+                    "logger": logger,
+                });
+                RecordingObserver rec();
+                sse_c.registerObserver(rec);
+                sse_c.observersReady();
+                on_exit sse_c.stopEvents();
+                assertTrue(rec.waitForEvent(ServerSentEventClient::EVENT_SSE_DATA, 10s),
+                    tc.label + ": ServerSentEventClient received validated event");
+                list<hash<auto>> data_evs = (select rec.events, $1.event_id == ServerSentEventClient::EVENT_SSE_DATA);
+                assertEq(77, data_evs[0].data.data.order_id, tc.label + ": ServerSentEventClient payload");
+            }
+        }
+    }
+
+    testAsyncApiDataProviderPerspective() {
+        # Server-marked schema: server "receive" = client sends; server "send" = client observes
+        AsyncApi::AsyncApi3Schema server_schema = new AsyncApi::AsyncApi3Schema("", {
+            "asyncapi": "3.0.0",
+            "x-qore-perspective": "server",
+            "info": {"title": "DP Perspective", "version": "1.0.0"},
+            "channels": {
+                "orders": {
+                    "address": "/orders",
+                    "messages": {
+                        "cmd": {"$ref": "#/components/messages/Cmd"},
+                        "evt": {"$ref": "#/components/messages/Evt"},
+                    },
+                },
+            },
+            "operations": {
+                "serverReceivesCmd": {
+                    "action": "receive",
+                    "channel": {"$ref": "#/channels/orders"},
+                    "messages": ({"$ref": "#/channels/orders/messages/cmd"},),
+                },
+                "serverSendsEvt": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/orders"},
+                    "messages": ({"$ref": "#/channels/orders/messages/evt"},),
+                },
+            },
+            "components": {
+                "messages": {
+                    "Cmd": {
+                        "contentType": "application/json",
+                        "payload": {
+                            "type": "object",
+                            "required": ("cmd",),
+                            "properties": {"cmd": {"type": "string"}},
+                        },
+                    },
+                    "Evt": {
+                        "contentType": "application/json",
+                        "payload": {
+                            "type": "object",
+                            "required": ("ok",),
+                            "properties": {"ok": {"type": "boolean"}},
+                        },
+                    },
+                },
+            },
+        });
+
+        DummyTransport transport();
+        AsyncApiDataProvider::AsyncApiDataProvider dp({
+            "schema": server_schema,
+            "transport": transport,
+        });
+
+        # serverReceivesCmd (action=receive in server POV) -> client can send requests
+        AbstractDataProvider cmd_op = dp.getChildProviderPath("orders/serverReceivesCmd");
+        hash<DataProviderInfo> cmd_info = cmd_op.getInfo();
+        assertTrue(cmd_info.supports_request, "server receive op supports client request");
+        assertFalse(cmd_info.supports_observable, "server receive op is not client observable");
+        cmd_op.doRequest({"cmd": "ping"});
+        assertEq(1, transport.sent.size());
+        assertEq("ping", transport.sent[0].msg.cmd);
+        assertThrows("INVALID-REQUEST", sub () {
+            cmd_op.doRequest({});
+        });
+
+        # serverSendsEvt (action=send in server POV) -> client can observe events
+        AbstractDataProvider evt_op = dp.getChildProviderPath("orders/serverSendsEvt");
+        hash<DataProviderInfo> evt_info = evt_op.getInfo();
+        assertTrue(evt_info.supports_observable, "server send op supports client observable");
+        assertFalse(evt_info.supports_request, "server send op does not support client request");
+        RecordingObserver rec();
+        cast<DataProvider::Observable>(evt_op).registerObserver(rec);
+        cast<DataProvider::DelayedObservable>(evt_op).observersReady();
+        transport.deliver({"ok": True});
+        assertEq(1, rec.events.size());
+        assertTrue(rec.events[0].data.ok);
+    }
+}
