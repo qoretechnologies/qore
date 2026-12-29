@@ -40,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.16";
+    version = "1.17";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -378,6 +378,11 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
     runtime options duplicate existing functionality and are confusing and error-prone to use.
 */
 /** @page mapperrelnotes Release Notes
+
+    @section mapperv1_17 Mapper v1.17
+    - @ref Mapper::Mapper::mapBulk() "mapBulk()" leaves out a missing column mapped by its own name when its
+      type accepts any value including @ref nothing and the column has no default, as for a nullable UUID column
+      (<a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
 
     @section mapperv1_16 Mapper v1.16
     - the \c number_format option refuses a string whose thousands separators do not separate groups of three digits: it
@@ -3511,6 +3516,12 @@ Mapper mapv(DataMap);
             *hash<string, bool> direct_types = type.getDirectTypeHash();
             # note: v_is_list implies do_list
             int tc = v.typeCode();
+            # A missing optional column that accepts every type stays absent from a batch. An explicit
+            # NOTHING is a supplied value, and a default or a transformation still has to run (qore#10216).
+            if (do_list && tc == NT_NOTHING && direct_types{NT_ALL} && direct_types{NT_NOTHING}
+                && !exists default_value && m.name == key && !rec.hasKey(key) && !(m - ("name", "field"))) {
+                return;
+            }
             if (v_is_list || (do_list && tc == NT_LIST)) {
                 softlist<auto> v0;
                 if (exists default_value) {

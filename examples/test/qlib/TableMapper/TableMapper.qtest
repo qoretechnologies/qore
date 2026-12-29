@@ -421,6 +421,7 @@ public class TableMapperTest inherits QUnit::Test {
             addTestCase(ctx.name("OutputTableMapper"), \outputTableMapperTest(), ctx);
             addTestCase(ctx.name("OutputTableMapper"), \rawOutputTableMapperTest(), ctx);
             addTestCase(ctx.name("InboundTableMapper sequence column positions"), \sequencePositionTest(), ctx);
+            addTestCase(ctx.name("InboundTableMapper batches without a column"), \missingColumnTest(), ctx);
         }
         set_return_value(main());
     }
@@ -1251,6 +1252,69 @@ public class TableMapperTest inherits QUnit::Test {
 
     hash asHash(auto h) {
         return cast<hash>(h);
+    }
+
+    #! A column that a batch does not have, mapped by its own name and by another one
+    /** A batch or a record without the column inserts the default value of the database, whichever way the column is
+        mapped (qore#10216)
+    */
+    missingColumnTest(TableMapperContext ctx) {
+        useContext(ctx);
+        AbstractDatasource ds = table.getDatasource();
+        Database db(ds);
+        string name = "tm_missing_col";
+        {
+            *AbstractTable old = db.getTable(name);
+            if (old) {
+                old.dropCommit();
+            }
+        }
+        AbstractTable t = db.makeTable(name, {"columns": {
+            "id": {"qore_type": Type::Int, "notnull": True},
+            "a": {"qore_type": Type::Int, "default_value": 7},
+        }});
+        t.create();
+        ds.commit();
+        on_exit {
+            ds.rollback();
+            db.getTable(name).dropCommit();
+        }
+        code rows = list<auto> sub () {
+            return map ($1.id.toInt(), exists $1.a && $1.a !== NULL ? $1.a.toInt() : NOTHING),
+                t.selectRows({"orderby": "id"});
+        };
+        # queues batches or records and gives the rows of the table, or the code of the error
+        code insert = auto sub (auto from, list<auto> input) {
+            on_exit t.rollback();
+            InboundTableMapper mapper(t, {"id": True, "a": from}, {"insert_block": 10});
+            try {
+                map mapper.queueData($1), input;
+                mapper.flush();
+            } catch (hash<ExceptionInfo> ex) {
+                mapper.discard();
+                return ex.err;
+            }
+            return rows();
+        };
+        # the input field "a" is mapped by its own name, and "b" by another one
+        code check = auto sub (code<list<auto>(string)> get_input, string label) {
+            auto rv = insert(True, get_input("a"));
+            assertEq(insert("b", get_input("b")), rv, label + ": the same with another name");
+            return rv;
+        };
+        assertEq(((1, 7), (2, 7)), check(list<auto> sub (string f) { return ({"id": (1, 2)},); },
+            "a batch without the column"), "a batch without the column");
+        assertEq(((1, 10), (2, 20)), check(list<auto> sub (string f) { return ({"id": (1, 2), f: (10, 20)},); },
+            "a batch with the column"), "a batch with the column");
+        assertEq(((1, 7), (2, 20)), check(list<auto> sub (string f) { return ({"id": 1}, {"id": 2, f: 20}); },
+            "the first record without the column"), "the first record without the column");
+        assertEq(((1, 10), (2, 7)), check(list<auto> sub (string f) { return ({"id": 1, f: 10}, {"id": 2}); },
+            "the second record without the column"), "the second record without the column");
+        # two batches in one block of which only one has the column
+        check(list<auto> sub (string f) { return ({"id": (1, 2)}, {"id": (3, 4), f: (30, 40)}); },
+            "the first batch without the column");
+        check(list<auto> sub (string f) { return ({"id": (1, 2), f: (10, 20)}, {"id": (3, 4)}); },
+            "the second batch without the column");
     }
 
     #! A mapper inserts rows with a sequence column first, in the middle or last, with and without a column of a
