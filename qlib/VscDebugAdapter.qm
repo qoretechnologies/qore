@@ -924,7 +924,7 @@ vda.run();
         all threads of the program have ended and the exception that ended it has been written.  Otherwise, as with a
         remote debug server, the session ends when no thread of the program is left in the list of the debugger.
 
-        @since VscDebugAdapter 0.4.1
+        @since VscDebugAdapter 0.4.2
     */
     private bool reportsRunEnd() {
         return False;

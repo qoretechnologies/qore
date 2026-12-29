@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.9";
+    version = "1.10";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -425,8 +425,10 @@ hash<auto> sub myTool(*hash<auto> args) {
 
     @section McpServerHandler_relnotes McpServerHandler Release Notes
 
-    @subsection McpServerHandler_1_9 McpServerHandler v1.9
+    @subsection McpServerHandler_1_10 McpServerHandler v1.10
     - publishing tool input schemas for nested lists describes each element type once per list level
+
+    @subsection McpServerHandler_1_9 McpServerHandler v1.9
     - a hashdecl that refers to itself can be the input type of a tool; the type of a hashdecl that the input type refers
       to more than once is described once in the \c "$defs" of the input schema, as other types are
       (<a href="https://github.com/qoretechnologies/qore/issues/10289">issue 10289</a>)

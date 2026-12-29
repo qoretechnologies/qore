@@ -32,7 +32,7 @@
 %requires json
 
 module GeminiBodyShape {
-    version = "1.6";
+    version = "1.7";
     desc = "Shared Gemini generateContent wire format: request/response shapers "
         "plus the common AbstractGeminiModelProvider base — shared between the "
         "native GeminiRestClient provider and the Vertex AI Gemini-on-Vertex "
@@ -250,9 +250,12 @@ try {
 */
 /** @page geminibodyshaperelnotes Release Notes
 
-    @section geminibodyshape_1_6 GeminiBodyShape v1.6
+    @section geminibodyshape_1_7 GeminiBodyShape v1.7
     - Vertex AI can share nested response definitions. Gemini reports a configuration error before sending a
       response schema over 1 MiB when expanding repeated definitions inline.
+    - a definition referred to once below a composition of the same definition keeps its members
+
+    @section geminibodyshape_1_6 GeminiBodyShape v1.6
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
       json module returns; a deeper document is handled like other invalid JSON
 
