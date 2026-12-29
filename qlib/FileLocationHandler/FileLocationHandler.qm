@@ -35,10 +35,10 @@
 # for creating HttpClientIo options at runtime; HttpClientIo is loaded dynamically, see FileLocationHandlerHttp.qc
 %requires reflection
 # for non-blocking FTP retrieval; FtpClientIo requires nothing from this module, so there is no cycle
-%requires FtpClientIo >= 1.1
+%requires FtpClientIo >= 1.2
 
 module FileLocationHandler {
-    version = "3.23";
+    version = "3.24";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -244,7 +244,8 @@ string text = h.getTextFile("ftps", "ftp.example.com/data.txt", {"ssl_verify_cer
 
     An option that a handler declares with type \c int (the \c file_permissions, \c max_file_len and
     \c stream_read_io_timeout options of the file handler, the \c timeout, \c connect_timeout and
-    \c max_response_body_size options of the HTTP handlers and the \c timeout, \c connect_timeout and
+    \c max_response_body_size options of the HTTP handlers, the \c max_response_body_size option of the FTP and SFTP
+    handlers and the \c timeout, \c connect_timeout and
     \c max_redirects options of the REST handlers) takes the same values in a location string and when it is given
     to a read or write method of a handler: an \c int, or a string that is an integer in decimal notation as a whole
     (an optional \c "-" and digits, no leading zero, white space or other characters, and a value that fits an
@@ -376,7 +377,8 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orde
     with the connection's value, and raise the same error, so that a location cannot be used to test a guess.  A
     connection fixes its security settings in this way, so that a location string cannot send the connection's
     requests and credentials elsewhere or weaken how the server is authenticated:
-    - an FTP connection fixes \c ssl_ca_cert_data and \c ssl_verify_cert, and keeps \c ssl_ca_file secret
+    - an FTP connection fixes \c max_response_body_size, \c ssl_ca_cert_data and \c ssl_verify_cert, and keeps
+      \c ssl_ca_file secret
     - an HTTP connection fixes \c max_response_body_size, \c ssl_cert_data, \c ssl_pinned_cert and
       \c ssl_verify_cert, and keeps \c proxy, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password and
       \c ssl_key_path secret (the paths name local files, which a location cannot confirm by a guess either)
@@ -722,6 +724,12 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_24 FileLocationHandler v3.24
+    - the \c max_response_body_size option of \c ftp, \c ftps and \c sftp locations limits the size of a file that is
+      received into memory; a larger file raises \c FTP-RESPONSE-BODY-TOO-LARGE or
+      \c SFTPCLIENT-RESPONSE-BODY-TOO-LARGE; for \c sftp, the option needs the \c ssh2 module 2.2 or later,
+      otherwise it raises \c UNIMPLEMENTED (<a href="https://github.com/qoretechnologies/qore/issues/10295">issue 10295</a>)
 
     @section filelocationhandler_v3_23 FileLocationHandler v3.23
     - the declaration of an option says if its value or some of its entries are sensitive

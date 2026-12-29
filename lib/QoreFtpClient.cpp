@@ -645,6 +645,9 @@ struct qore_ftp_private {
     //! The trust store that verifies the server; nullptr = the CA certificates of the process; holds a reference
     QoreSSLTrustStore* ssl_trust_store = nullptr;
 
+    //! The maximum size in bytes of a file or a listing received into memory, 0 = no limit (qore#10296)
+    std::atomic<int64> max_response_body_size{0};
+
     bool control_connected = false,
         loggedin = false,
         secure = false,
@@ -1370,7 +1373,8 @@ struct qore_ftp_private {
                 recv_output_stream->ref();
                 dop = new FtpDataPollOperationPriv(dop_obj, dsock, dconnect, secure_data, recv_output_stream);
             } else {
-                dop = new FtpDataPollOperationPriv(dop_obj, dsock, dconnect, secure_data);
+                dop = new FtpDataPollOperationPriv(dop_obj, dsock, dconnect, secure_data,
+                    max_response_body_size.load(std::memory_order_relaxed));
             }
         } else if (send_input_stream) {
             send_input_stream->ref();
@@ -1703,7 +1707,7 @@ struct qore_ftp_private {
                 false, recv_output_stream);
         } else {
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                false, true);
+                false, true, max_response_body_size.load(std::memory_order_relaxed));
         }
         data_op_obj->setPrivate(CID_FTPDATAPOLLOPERATION, data_op);
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
@@ -3077,6 +3081,20 @@ void QoreFtpClient::setSslVerifyMode(int mode) {
 
 int QoreFtpClient::getSslVerifyMode() const {
     return priv->ssl_verify_mode.load(std::memory_order_relaxed);
+}
+
+int QoreFtpClient::setMaxResponseBodySize(int64 size, ExceptionSink* xsink) {
+    if (size < 0) {
+        xsink->raiseException("FTP-OPTION-ERROR", "the maximum response body size must not be negative (value passed: "
+            QLLD ")", size);
+        return -1;
+    }
+    priv->max_response_body_size.store(size, std::memory_order_relaxed);
+    return 0;
+}
+
+int64 QoreFtpClient::getMaxResponseBodySize() const {
+    return priv->max_response_body_size.load(std::memory_order_relaxed);
 }
 
 // returns true if the control connection can only be established with a secure connection

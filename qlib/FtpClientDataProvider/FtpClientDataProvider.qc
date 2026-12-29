@@ -42,6 +42,13 @@ public class FtpClientDataProvider inherits AbstractDataProvider {
 
         #! Constructor arguments
         const ConstructorOptions = {
+            "max_response_body_size": <DataProviderOptionInfo>{
+                "display_name": "Maximum response body size",
+                "short_desc": "Sets the maximum size of a file or a listing received into memory",
+                "type": AbstractDataProviderTypeMap."int",
+                "desc": "The maximum size in bytes of a file or a directory listing that is received into memory; "
+                    "if the server sends more, the transfer fails; `0` or no value means no limit",
+            },
             "ssl_ca_cert_data": <DataProviderOptionInfo>{
                 "display_name": "CA certificate data",
                 "short_desc": "CA certificate data that the server is verified against",
@@ -156,6 +163,9 @@ public class FtpClientDataProvider inherits AbstractDataProvider {
         }
         if (options."timeout") {
             ftp.setTimeout(options."timeout");
+        }
+        if (options.max_response_body_size) {
+            ftp.setMaxResponseBodySize(options.max_response_body_size);
         }
         return ftp;
     }

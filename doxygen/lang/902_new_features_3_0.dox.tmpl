@@ -582,6 +582,12 @@
     @ref Qore::FtpClient::get() "FtpClient::get()" writes to an output stream of any class, including one implemented
     in %Qore, and a failed transfer closes the control connection; see @ref Qore::FtpClient "FtpClient".
 
+    @par Maximum Size of FTP Files and Listings Received into Memory
+    @ref Qore::FtpClient::setMaxResponseBodySize() "FtpClient::setMaxResponseBodySize()" and the
+    \c max_response_body_size option of FTP connections, the FTP poller and the FTP data provider end a transfer that
+    is larger (see @ref ftpclient_response_limit;
+    <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>).
+
     @section new_features_3_0_tls TLS and Certificates
 
     @par Per-Connection TLS Verification Settings

@@ -153,6 +153,10 @@ module FtpClientDataProvider {
     - the constructor options \c ssl_ca_file, \c ssl_ca_cert_data and \c ssl_verify_cert give the CA certificates that
       an \c ftps server is verified against, and the verification of the server, as those of an FTP connection
       (<a href="https://github.com/qoretechnologies/qore/issues/10268">issue 10268</a>)
+    - the new \c max_response_body_size constructor option, and the limit of a given @ref Qore::FtpClient "FtpClient"
+      (see @ref Qore::FtpClient::setMaxResponseBodySize() "FtpClient::setMaxResponseBodySize()"), limit the size of a
+      file or a directory listing that is received into memory
+      (<a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
 
     @subsection ftpclientdataprovider_v2_3 FtpClientDataProvider v2.3
     - sandboxed code that a data provider was lent to changes the public members of the provider only with data and not

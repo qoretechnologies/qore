@@ -25,7 +25,7 @@
 %modern
 
 module FtpClientIo {
-    version = "1.1";
+    version = "1.2";
     desc = "Async FTP client I/O via poll operations";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -56,6 +56,11 @@ module FtpClientIo {
       orchestrator for complete FTP operations (connect + login + data transfer)
 
     @section ftpclientio_relnotes Release Notes
+
+    @subsection ftpclientio_1_2 FtpClientIo 1.2
+    - @ref FtpClientIo::FtpClientPollOperation "FtpClientPollOperation" takes a maximum size of a file or a directory
+      listing that is received
+      (<a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
 
     @subsection ftpclientio_1_1 FtpClientIo 1.1
     - @ref FtpClientIo::FtpClientPollOperation "FtpClientPollOperation" takes a trust store with the CA certificates
