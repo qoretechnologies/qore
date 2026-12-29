@@ -7,12 +7,16 @@
 %requires QUnit
 %requires Util
 %requires DataProvider
+%requires BaseLinkerDataProvider
+%requires BaseLinkerRestClient
 %requires BitbucketDataProvider
 %requires BitbucketRestClient
 %requires BitlyDataProvider
 %requires BitlyRestClient
 %requires CdsRestClient
 %requires CdsRestDataProvider
+%requires Cin7CoreDataProvider
+%requires Cin7CoreRestClient
 %requires ClickFunnelsDataProvider
 %requires ClickFunnelsRestClient
 %requires ConfluenceDataProvider
@@ -25,12 +29,17 @@
 %requires KeapRestClient
 %requires KlaviyoDataProvider
 %requires KlaviyoRestClient
+%requires OneDriveDataProvider
 %requires OneDriveRestClient
 %requires SharePointDataProvider
 %requires SmartSheetDataProvider
 %requires SmartSheetRestClient
 %requires UnbounceDataProvider
 %requires UnbounceRestClient
+%requires UnleashedDataProvider
+%requires UnleashedRestClient
+%requires XeroDataProvider
+%requires XeroRestClient
 %requires reflection
 
 %exec-class EventActionOptionsTest
@@ -537,6 +546,51 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 "connection": keys UnbounceDataProviderBase::BaseConstructorOptions,
                 "required": {UnbounceDataProvider::EVENT_LEAD_ADDED: ("page_id",)},
             },
+            {
+                "app": XeroDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new XeroEventsDataProvider(
+                        new XeroRestClient::XeroRestClientIo({"token": "x", "tenant_id": "x"}));
+                },
+                "connection": (),
+                "required": {},
+            },
+            {
+                "app": UnleashedDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new UnleashedEventsDataProvider(
+                        new UnleashedRestClient::UnleashedRestClientIo({"api_id": "x", "apikey": "x"}));
+                },
+                "connection": keys UnleashedDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": OneDriveDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new OneDriveEventsDataProvider(
+                        new OneDriveRestClient::OneDriveRestClientIo({"token": "x"}));
+                },
+                "connection": keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": BaseLinkerDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new BaseLinkerEventsDataProvider(
+                        new BaseLinkerRestClient::BaseLinkerRestClientIo({"token": "x"}));
+                },
+                "connection": keys BaseLinkerDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": Cin7CoreDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new Cin7CoreEventsDataProvider(
+                        new Cin7CoreRestClient::Cin7CoreRestClientIo({"account_id": "x", "apikey": "x"}));
+                },
+                "connection": keys Cin7CoreDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
         );
     }
 
@@ -646,6 +700,37 @@ public class EventActionOptionsTest inherits QUnit::Test {
         foreach hash<auto> i in (PositionIndependent.pairIterator()) {
             map assertTrue(used{i.key + ":" + $1} ?? False, i.key + ": " + $1), keys i.value;
         }
+
+        # the start that is set on the action is the start of the event; the names are given here on purpose: a
+        # comparison of declarations does not find an option that an event reads but does not declare
+        hash<string, string> starts = {
+            XeroDataProvider::AppName: "start_date",
+            UnleashedDataProvider::AppName: "since",
+            BaseLinkerDataProvider::AppName: "since",
+            Cin7CoreDataProvider::AppName: "since",
+        };
+        int count = 0;
+        foreach hash<auto> app in (getApplications()) {
+            *string key = starts{app.app};
+            if (!key) {
+                continue;
+            }
+            ++count;
+            code get_parent = app.parent;
+            AbstractDataProvider parent = get_parent();
+            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.app)) {
+                if (action.action_code != DPAT_EVENT) {
+                    continue;
+                }
+                string name = (action.path =~ x/([^\/]+)$/)[0];
+                string label = app.app + " " + name;
+                assertEq({key: NOTHING}, getIdentity(parent, name, {}), label);
+                foreach date start in ((2026-01-01Z, 2026-02-01Z)) {
+                    assertEq({key: start}, getIdentity(parent, name, {"since": start}), label);
+                }
+            }
+        }
+        assertEq(starts.size(), count);
 
         # the position of an event that has one already stays valid
         AbstractDataProvider parent = new CdsEventsDataProvider(new CdsRestClient::CdsRestClientIo({

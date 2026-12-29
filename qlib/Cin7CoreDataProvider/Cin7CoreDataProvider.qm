@@ -40,7 +40,7 @@
 module Cin7CoreDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3.1";
+    version = "1.4";
     desc = "User module providing a data provider API for Cin7Core (DEAR Inventory) services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -670,6 +670,9 @@ module Cin7CoreDataProvider {
             "desc": "Fires when a new payment is detected on a sale via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PAYMENT,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Cin7CoreEventsDataProvider::ChildMap{EVENT_NEW_PAYMENT},
+                Cin7CoreEventsDataProvider::ConnectionOptions),
             "data_provider_info": Cin7CoreNewPaymentWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreSalePaymentDataType(); },
         };
@@ -685,6 +688,9 @@ module Cin7CoreDataProvider {
             "desc": "Fires when a new sale credit note is authorized via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SALE_CREDIT_NOTE_AUTHORIZED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Cin7CoreEventsDataProvider::ChildMap{EVENT_NEW_SALE_CREDIT_NOTE_AUTHORIZED},
+                Cin7CoreEventsDataProvider::ConnectionOptions),
             "data_provider_info": Cin7CoreNewSaleCreditNoteWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreCreditNoteDataType(); },
         };
@@ -700,6 +706,9 @@ module Cin7CoreDataProvider {
             "desc": "Fires when a new sale invoice is authorized via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SALE_INVOICE_AUTHORIZED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Cin7CoreEventsDataProvider::ChildMap{EVENT_NEW_SALE_INVOICE_AUTHORIZED},
+                Cin7CoreEventsDataProvider::ConnectionOptions),
             "data_provider_info": Cin7CoreNewSaleInvoiceWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreInvoiceDataType(); },
         };
@@ -715,6 +724,9 @@ module Cin7CoreDataProvider {
             "desc": "Fires when sale tracking or shipment information changes via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SALE_TRACKING_CHANGED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Cin7CoreEventsDataProvider::ChildMap{EVENT_SALE_TRACKING_CHANGED},
+                Cin7CoreEventsDataProvider::ConnectionOptions),
             "data_provider_info": Cin7CoreSaleTrackingWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreFulfilmentDataType(); },
         };
@@ -730,6 +742,9 @@ module Cin7CoreDataProvider {
             "desc": "Fires when a sale order is voided via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SALE_VOIDED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Cin7CoreEventsDataProvider::ChildMap{EVENT_SALE_VOIDED},
+                Cin7CoreEventsDataProvider::ConnectionOptions),
             "data_provider_info": Cin7CoreSaleVoidedWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreSaleDataType(); },
         };
@@ -745,6 +760,9 @@ module Cin7CoreDataProvider {
             "desc": "Fires when product stock/inventory levels change via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_STOCK_LEVEL_UPDATE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Cin7CoreEventsDataProvider::ChildMap{EVENT_STOCK_LEVEL_UPDATE},
+                Cin7CoreEventsDataProvider::ConnectionOptions),
             "data_provider_info": Cin7CoreStockLevelUpdateWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreProductAvailabilityDataType(); },
         };
@@ -760,6 +778,9 @@ module Cin7CoreDataProvider {
             "desc": "Fires when a customer is created or modified via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CUSTOMER_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Cin7CoreEventsDataProvider::ChildMap{EVENT_CUSTOMER_UPDATED},
+                Cin7CoreEventsDataProvider::ConnectionOptions),
             "data_provider_info": Cin7CoreCustomerUpdatedWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreCustomerDataType(); },
         };
@@ -775,6 +796,9 @@ module Cin7CoreDataProvider {
             "desc": "Fires when a supplier is created or modified via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUPPLIER_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Cin7CoreEventsDataProvider::ChildMap{EVENT_SUPPLIER_UPDATED},
+                Cin7CoreEventsDataProvider::ConnectionOptions),
             "data_provider_info": Cin7CoreSupplierUpdatedWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreSupplierDataType(); },
         };
@@ -834,6 +858,11 @@ printf("Created customer: %s\n", new_customer.ID);
     @endcode
 
     @section cin7coredataproviderrelnotes Release Notes
+
+    @subsection cin7coredataproviderv1_4 Cin7CoreDataProvider v1.4
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
 
     @subsection cin7coredataproviderv1_3_1 Cin7CoreDataProvider v1.3.1
     - fixed adding a sale pack or a shipment and updating a stock adjustment with lines, and updating a sale payment

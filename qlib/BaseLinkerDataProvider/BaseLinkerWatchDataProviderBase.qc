@@ -35,18 +35,15 @@ public const WatchConstructorOptions = BaseLinkerDataProviderBase::BaseConstruct
         "short_desc": "Polling interval in seconds",
         "type": AbstractDataProviderType::get(SoftIntOrNothingType),
         "desc": "The polling interval in seconds (minimum " + MinPollInterval + ", default "
-            + DefaultPollInterval + "). BaseLinker retains journal logs for only 3 days, so "
-            "choose an interval well below that; defaults are sized to respect the 100 req/min "
-            "rate limit.",
+            + DefaultPollInterval + "). BaseLinker keeps its journal for only 3 days, so the interval must "
+            "be well below that, and it accepts at most 100 requests a minute.",
         "default_value": DefaultPollInterval,
     },
     "since": <DataProviderOptionInfo>{
         "display_name": "Since",
         "short_desc": "Only return journal entries after this date/time",
         "type": AbstractDataProviderType::get(DateOrNothingType),
-        "desc": "Journal cursor start as a date/time value. If not provided, polling starts "
-            "from now (no historical backfill). The date is converted to Unix seconds before "
-            "being passed to the BaseLinker `getJournalList` API.",
+        "desc": "Only return journal entries after this date/time. If not provided, starts from now.",
     },
 };
 

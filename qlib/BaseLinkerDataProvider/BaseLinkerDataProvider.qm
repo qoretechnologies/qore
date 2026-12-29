@@ -38,7 +38,7 @@
 module BaseLinkerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2.1";
+    version = "1.4";
     desc = "BaseLinker e-commerce multichannel integration data provider";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -864,6 +864,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 1.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_CREATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_CREATED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Downloaded
@@ -878,6 +881,9 @@ module BaseLinkerDataProvider {
                 "from `getJournalList` `log_type` 2.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_DOWNLOADED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_DOWNLOADED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Paid
@@ -892,6 +898,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 3.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_PAID,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_PAID},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Removed
@@ -906,6 +915,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 4.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_REMOVED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_REMOVED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Orders Merged
@@ -920,6 +932,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 5.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDERS_MERGED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDERS_MERGED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Split
@@ -934,6 +949,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 6.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_SPLIT,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_SPLIT},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Invoice Issued
@@ -948,6 +966,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 7.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INVOICE_ISSUED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_INVOICE_ISSUED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Receipt Issued
@@ -962,6 +983,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 8.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_RECEIPT_ISSUED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_RECEIPT_ISSUED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Package Created
@@ -976,6 +1000,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 9.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PACKAGE_CREATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_PACKAGE_CREATED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Package Deleted
@@ -990,6 +1017,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 10.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PACKAGE_DELETED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_PACKAGE_DELETED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Delivery Data Edited
@@ -1004,6 +1034,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 11.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DELIVERY_DATA_EDITED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_DELIVERY_DATA_EDITED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Product Added
@@ -1018,6 +1051,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 12.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_PRODUCT_ADDED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_PRODUCT_ADDED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Product Edited
@@ -1032,6 +1068,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 13.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_PRODUCT_EDITED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_PRODUCT_EDITED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Product Removed
@@ -1046,6 +1085,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 14.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_PRODUCT_REMOVED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_PRODUCT_REMOVED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Blacklist Added
@@ -1060,6 +1102,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 15.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_BLACKLIST_ADDED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_BLACKLIST_ADDED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Data Edited
@@ -1074,6 +1119,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 16.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_DATA_EDITED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_DATA_EDITED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Copied
@@ -1088,6 +1136,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 17.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_COPIED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_COPIED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Order Status Changed
@@ -1102,6 +1153,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 18.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_STATUS_CHANGED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_ORDER_STATUS_CHANGED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Invoice Deleted
@@ -1116,6 +1170,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 19.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INVOICE_DELETED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_INVOICE_DELETED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Receipt Deleted
@@ -1130,6 +1187,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 20.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_RECEIPT_DELETED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_RECEIPT_DELETED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Invoice Edited
@@ -1144,6 +1204,9 @@ module BaseLinkerDataProvider {
                 "`log_type` 21.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INVOICE_EDITED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_INVOICE_EDITED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
 
         # Package Status Changed
@@ -1158,6 +1221,9 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 22.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PACKAGE_STATUS_CHANGED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BaseLinkerEventsDataProvider::ChildMap{EVENT_PACKAGE_STATUS_CHANGED},
+                BaseLinkerEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -1196,6 +1262,11 @@ module BaseLinkerDataProvider {
     with traffic.
 
     @section baselinker_dataprovider_relnotes Release Notes
+
+    @subsection baselinker_dataprovider_v1_4 BaseLinkerDataProvider v1.4
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
 
     @subsection baselinker_dataprovider_v1_2_1 BaseLinkerDataProvider v1.2.1
     - fixed searching the products, prices and stock of an inventory, which raised a \c RUNTIME-TYPE-ERROR exception

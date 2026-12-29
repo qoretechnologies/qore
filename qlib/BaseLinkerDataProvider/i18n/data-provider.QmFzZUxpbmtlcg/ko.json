@@ -3455,6 +3455,30 @@
           "source": "Fires when a new order is created in BaseLinker. (Polled from `getJournalList` `log_type` 1.)",
           "message": "BaseLinker에서 새 주문이 생성될 때 발생합니다. (`getJournalList` `log_type` 1에서 폴링됨.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.display_name": {
           "source": "Order downloaded",
           "message": "주문 다운로드됨"
@@ -3466,6 +3490,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.desc": {
           "source": "Fires when an order is downloaded from a connected shop. (Polled from `getJournalList` `log_type` 2.)",
           "message": "연결된 상점에서 주문이 다운로드될 때 발생합니다. (`getJournalList` `log_type` 2에서 폴링됨.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.display_name": {
           "source": "Order paid",
@@ -3479,6 +3527,30 @@
           "source": "Fires when an order is marked paid. (Polled from `getJournalList` `log_type` 3.)",
           "message": "주문이 결제 완료로 표시될 때 실행됩니다. (`getJournalList` `log_type` 3에서 폴링됨)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.display_name": {
           "source": "Order removed",
           "message": "주문 삭제됨"
@@ -3490,6 +3562,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.desc": {
           "source": "Fires when an order is removed. (Polled from `getJournalList` `log_type` 4.)",
           "message": "주문이 삭제될 때 실행됩니다. (`getJournalList` `log_type` 4에서 폴링됨)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.display_name": {
           "source": "Orders merged",
@@ -3503,6 +3599,30 @@
           "source": "Fires when two or more orders are merged. (Polled from `getJournalList` `log_type` 5.)",
           "message": "둘 이상의 주문이 병합될 때 실행됩니다. (`getJournalList` `log_type` 5에서 폴링됨)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.display_name": {
           "source": "Order split",
           "message": "주문 분할"
@@ -3514,6 +3634,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.desc": {
           "source": "Fires when an order is split. (Polled from `getJournalList` `log_type` 6.)",
           "message": "주문이 분할될 때 발생합니다. (`getJournalList` `log_type` 6에서 폴링됨.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.display_name": {
           "source": "Invoice issued",
@@ -3527,6 +3671,30 @@
           "source": "Fires when an invoice is issued. (Polled from `getJournalList` `log_type` 7.)",
           "message": "송장이 발행될 때 발생합니다. (`getJournalList` `log_type` 7에서 폴링됨.)"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.display_name": {
           "source": "Receipt issued",
           "message": "영수증 발행됨"
@@ -3538,6 +3706,30 @@
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.desc": {
           "source": "Fires when a receipt is issued. (Polled from `getJournalList` `log_type` 8.)",
           "message": "영수증이 발행될 때 실행됩니다. (`getJournalList` `log_type` 8에서 폴링됨)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.display_name": {
           "source": "Package created",
@@ -3551,6 +3743,30 @@
           "source": "Fires when a courier package is created. (Polled from `getJournalList` `log_type` 9.)",
           "message": "택배 패키지가 생성될 때 실행됩니다. (`getJournalList` `log_type` 9에서 폴링됨)"
         },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.display_name": {
           "source": "Package deleted",
           "message": "패키지 삭제됨"
@@ -3562,6 +3778,30 @@
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.desc": {
           "source": "Fires when a courier package is deleted. (Polled from `getJournalList` `log_type` 10.)",
           "message": "택배 패키지가 삭제될 때 실행됩니다. (`getJournalList` `log_type` 10에서 폴링됨)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Delivery data edited",
@@ -3575,6 +3815,30 @@
           "source": "Fires when delivery data on an order is edited. (Polled from `getJournalList` `log_type` 11.)",
           "message": "주문의 배송 데이터가 편집될 때 발생합니다. (`getJournalList` `log_type` 11에서 폴링됨.)"
         },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.display_name": {
           "source": "Order product added",
           "message": "주문 상품 추가됨"
@@ -3586,6 +3850,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.desc": {
           "source": "Fires when a product is added to an order. (Polled from `getJournalList` `log_type` 12.)",
           "message": "주문에 상품이 추가될 때 실행됩니다. (`getJournalList` `log_type` 12에서 폴링됨)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.display_name": {
           "source": "Order product edited",
@@ -3599,6 +3887,30 @@
           "source": "Fires when a product line on an order is edited. (Polled from `getJournalList` `log_type` 13.)",
           "message": "주문의 상품 항목이 수정될 때 실행됩니다. (`getJournalList` `log_type` 13에서 폴링됨)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.display_name": {
           "source": "Order product removed",
           "message": "주문 상품 삭제됨"
@@ -3610,6 +3922,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.desc": {
           "source": "Fires when a product line is removed from an order. (Polled from `getJournalList` `log_type` 14.)",
           "message": "주문에서 상품 항목이 삭제될 때 실행됩니다. (`getJournalList` `log_type` 14에서 폴링됨)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.display_name": {
           "source": "Blacklist entry added",
@@ -3623,6 +3959,30 @@
           "source": "Fires when a buyer is added to the blacklist. (Polled from `getJournalList` `log_type` 15.)",
           "message": "구매자가 블랙리스트에 추가될 때 실행됩니다(`getJournalList` `log_type` 15에서 폴링됨)."
         },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Order data edited",
           "message": "주문 데이터 편집됨"
@@ -3634,6 +3994,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.desc": {
           "source": "Fires when general order data is edited. (Polled from `getJournalList` `log_type` 16.)",
           "message": "일반 주문 데이터가 편집될 때 발생합니다. (`getJournalList` `log_type` 16에서 폴링됨.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.display_name": {
           "source": "Order copied",
@@ -3647,6 +4031,30 @@
           "source": "Fires when an order is copied. (Polled from `getJournalList` `log_type` 17.)",
           "message": "주문이 복사될 때 발생합니다. (`getJournalList` `log_type` 17에서 폴링됨.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.display_name": {
           "source": "Order status changed",
           "message": "주문 상태 변경됨"
@@ -3658,6 +4066,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.desc": {
           "source": "Fires when an order's status changes. (Polled from `getJournalList` `log_type` 18.)",
           "message": "주문 상태가 변경될 때 실행됩니다. (`getJournalList` `log_type` 18에서 폴링됨)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.display_name": {
           "source": "Invoice deleted",
@@ -3671,6 +4103,30 @@
           "source": "Fires when an invoice is deleted. (Polled from `getJournalList` `log_type` 19.)",
           "message": "송장이 삭제될 때 발생합니다. (`getJournalList` `log_type` 19에서 폴링됨.)"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.display_name": {
           "source": "Receipt deleted",
           "message": "영수증 삭제됨"
@@ -3682,6 +4138,30 @@
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.desc": {
           "source": "Fires when a receipt is deleted. (Polled from `getJournalList` `log_type` 20.)",
           "message": "영수증이 삭제될 때 실행됩니다. (`getJournalList` `log_type` 20에서 폴링됨)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.display_name": {
           "source": "Invoice edited",
@@ -3695,6 +4175,30 @@
           "source": "Fires when an invoice is edited. (Polled from `getJournalList` `log_type` 21.)",
           "message": "송장이 편집될 때 발생합니다. (`getJournalList` `log_type` 21에서 폴링됨.)"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.display_name": {
           "source": "Package status changed",
           "message": "패키지 상태 변경됨"
@@ -3706,6 +4210,30 @@
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.desc": {
           "source": "Fires when a courier package's status changes. (Polled from `getJournalList` `log_type` 22.)",
           "message": "택배 패키지의 상태가 변경될 때 실행됩니다. (`getJournalList` `log_type` 22에서 폴링됨)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "폴링 간격(초, 최소 30, 기본값 120). BaseLinker는 저널을 3일 동안만 보관하므로 간격은 그보다 훨씬 짧아야 하며, 분당 최대 100개의 요청을 받습니다."
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.short_desc": {
+          "source": "Only return journal entries after this date/time",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.desc": {
+          "source": "Only return journal entries after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 저널 항목만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         }
       }
     }

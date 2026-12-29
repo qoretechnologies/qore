@@ -42,7 +42,7 @@
 module XeroDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.6";
     desc = "user module providing a data provider API for Xero";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -149,6 +149,7 @@ module XeroDataProvider {
                     "desc": cls.getConstant("Desc").getValue(),
                     "action_code": DPAT_EVENT,
                     "action_val": i.key,
+                    "options": DataProviderActionCatalog::getEventActionOptions(cls),
                     "groups": ("Events",),
                 };
             }
@@ -320,6 +321,11 @@ printf("%d employees\n", employees.size());
     @endcode
 
     @section xerodataproviderrelnotes Release Notes
+
+    @subsection xerodataproviderv1_6 XeroDataProvider v1.6
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
 
     @subsection xerodataproviderv1_4 XeroDataProvider v1.4
     - an update or a delete in a record table compares each record found with the whole condition before anything is
