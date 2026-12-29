@@ -94,6 +94,8 @@ module DebugProgramControl {
     @subsection dc_v0_3_2 v0.3.2
     - a command of a stopped thread whose result cannot be sent, as it holds an object, is answered with an error; the
       thread stays stopped
+    - a program is debugged until its last thread has ended: a thread that runs on after the main code of the program
+      stops at its breakpoints, and its end is sent to the clients
 
     @subsection dc_v0_3_1 v0.3.1
     - the internal cleanup that takes a lock also completes in a thread that is canceled
@@ -782,13 +784,22 @@ public namespace DebugProgramControl {
             });
         }
 
-        #! run and remove program from debugging
+        #! Runs a program and removes it from debugging when all of its threads have ended
+        /** A thread that the program started can run on after the main code of the program has ended; it is debugged
+            until it ends, so that it stops at its breakpoints and its end is reported to the clients (see
+            waitForProgramThreads()).
+
+            @param pgm the program to run
+
+            @return the return value of the program
+        */
         private *int runAndDetach(Program pgm) {
             ProgramControl pc = pgm.getProgram();
             # I would be called in Program::destructor() but this is more transparent
             # a run that ends without entering the code of the program, as of a program without statements, ends the
             # wait of launchProgram() here
             on_exit removeProgram(pc);
+            on_exit waitForProgramThreads(pgm);
             try {
                 return pgm.run();
             } catch (hash<ExceptionInfo> ex) {
@@ -799,6 +810,19 @@ public namespace DebugProgramControl {
                 }
                 rethrow;
             }
+        }
+
+        #! Waits until all threads of a program have ended, after the main code of the program has ended
+        /** The program is referenced and debugged while its threads run: the library gives a debugger no more events
+            of a program that was removed from it or that has no references, so the clients would wait for the end of a
+            thread that ended later.
+
+            @param pgm the program whose main code has ended
+
+            @since DebugProgramControl 0.3.2
+        */
+        private waitForProgramThreads(Program pgm) {
+            pgm.waitForThreads();
         }
 
         #! Ends a debugged program
