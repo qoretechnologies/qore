@@ -56,6 +56,14 @@ constexpr unsigned QSB_LIMIT_MEMORY = (1u << 3);
 //! all limits that a call can enforce
 constexpr unsigned QSB_LIMIT_ALL = QSB_LIMIT_WALL_TIME | QSB_LIMIT_STACK | QSB_LIMIT_CPU_TIME | QSB_LIMIT_MEMORY;
 
+//! The time in microseconds that the cleanup of trusted code has after the wall or CPU time limit of a call has run
+//! out, or after an interrupt of a sandbox (see "Cleanup after a limit" in design/sandbox-resource-limits.md)
+/** One time for all cleanups of a call, on all its threads; it starts with the first check for cancellation that a
+    cleanup makes after the limit has run out.  Long enough for the rollback or commit of a distant database.
+    QORE_SANDBOX_CLEANUP_BYTES is the memory that they may use beyond a memory limit
+*/
+constexpr int64_t QORE_SANDBOX_CLEANUP_TIME_US = 5 * 1000 * 1000;
+
 //! The CPU clock of a thread, which other threads can read; see QoreSandboxCallBudget
 /** Linux and the BSDs: pthread_getcpuclockid(); macOS: the thread's Mach port and thread_info().  Where neither is
     available, init() fails and a call with a CPU-time limit fails closed.
@@ -160,6 +168,13 @@ public:
         return expired.load(std::memory_order_acquire);
     }
 
+    //! Returns true if the cleanup of trusted code can go on although the budget has expired
+    /** The first call starts the time that all cleanups of the call share (QORE_SANDBOX_CLEANUP_TIME_US), and the
+        watchdog wakes the waits of the budget's threads at its end.  Always false if the budget marks limits that
+        cannot be enforced, or if the watchdog cannot be used
+    */
+    DLLLOCAL bool cleanupTimeLeft();
+
     //! Records that the code that ran under this budget ended with the time of another budget of the same sandbox, so
     //! that no other code of the sandbox runs under this one (qore#9751)
     /** Belongs to the budget, as several deletions can share it.  The code that runs under it already is not stopped
@@ -191,10 +206,12 @@ public:
         return derefNotLast(refs);
     }
 
-    //! Expires the budget at its deadline, or measures the CPU time of its threads; see QoreTimedEvent
+    //! Expires the budget at its deadline, or measures the CPU time of its threads; for an expired budget, the end
+    //! of the time of the call's cleanups (cleanupTimeLeft()); see QoreTimedEvent
     DLLLOCAL int64 onEvent(int64 now) override;
 
-    //! Sets the sandbox limit bit of the threads of a budget that onEvent() expired; see QoreTimedEvent
+    //! Sets the sandbox limit bit of the threads of a budget that onEvent() expired, and ends their waits; see
+    //! QoreTimedEvent
     DLLLOCAL void fireEvent() override;
 
 private:
@@ -220,6 +237,8 @@ private:
     int64 deadline_us;
     //! true once the deadline has passed or the CPU time is used up; set under the watchdog lock
     std::atomic<bool> expired{false};
+    //! the monotonic end of the time of the call's cleanups, 0 if it has not started; set under the watchdog lock
+    std::atomic<int64> cleanup_deadline_us{0};
     //! the limit that expired the budget (@ref QSB_LIMIT_WALL_TIME or @ref QSB_LIMIT_CPU_TIME); set before expired
     unsigned expired_kind = 0;
     //! true once the budget is used up without having expired (see setUsedUp()); other threads can hold the budget
@@ -542,6 +561,11 @@ public:
 
     //! Returns the outermost expired budget, or nullptr if no budget of the thread has expired
     DLLLOCAL const QoreSandboxCallBudget* findExpired() const;
+
+    //! As findExpired(), for the cleanup of trusted code: leaves out the budgets whose cleanup time lasts
+    /** @param extra set to true if an expired budget was left out
+    */
+    DLLLOCAL const QoreSandboxCallBudget* findExpiredInCleanup(bool& extra) const;
 
     //! Returns the stack limit in bytes of the frame that set the given stack limit address, or 0 if none did
     /** Used to report which limit a thread exceeded (see check_stack())

@@ -42,6 +42,10 @@
 
 class ExceptionSink;
 
+//! The memory in bytes that the cleanups of trusted code may use in a call that exceeds a memory limit, beyond what the
+//! call uses when the first of them runs (see QORE_SANDBOX_CLEANUP_TIME_US)
+constexpr int64_t QORE_SANDBOX_CLEANUP_BYTES = 1024 * 1024;
+
 //! The memory used by the data of one sandbox: one per QoreSandboxManager
 /** Referenced by its manager and by every charge that charges it, so it outlives the manager while data charged to
     it is alive.  \c used includes the bytes that threads have borrowed and not used yet (see QoreSandboxMemTls).
@@ -131,6 +135,18 @@ public:
     //! Returns the innermost account over its limit, or nullptr
     DLLLOCAL QoreSandboxMemoryAccount* findOverLimit() const;
 
+    //! Returns true if the cleanup of trusted code may use \a n more bytes although a limit is exceeded
+    /** The first call after the limit was exceeded sets what the call's cleanups may use, live data only
+    */
+    DLLLOCAL bool cleanupAllows(int64_t n);
+
+    //! Ends what cleanupAllows() started: no limit is exceeded any more
+    DLLLOCAL void endCleanup() {
+        if (cleanup_limit.load(std::memory_order_relaxed)) {
+            cleanup_limit.store(0, std::memory_order_relaxed);
+        }
+    }
+
     //! Returns the smallest number of bytes that any account with a limit has left (INT64_MAX if none has a limit)
     DLLLOCAL int64_t remaining() const;
 
@@ -140,6 +156,8 @@ public:
 private:
     //! references (in units of REF_UNIT) and charged bytes
     std::atomic<uint64_t> state{REF_UNIT};
+    //! the most bytes that can be charged while cleanups of trusted code run over a limit, 0 if none has run
+    std::atomic<int64_t> cleanup_limit{0};
 
     DLLLOCAL ~QoreSandboxCharge();
 };
@@ -306,6 +324,11 @@ DLLLOCAL QoreSandboxCharge* qore_sb_set_charge(QoreSandboxCharge* charge);
 /** Returns the thread's borrowed bytes first, so that they do not count against the limit
 */
 DLLLOCAL QoreSandboxMemoryAccount* qore_sb_find_over_limit();
+
+//! Returns true if the cleanup of trusted code on this thread can go on although a memory limit is exceeded
+/** Called after qore_sb_find_over_limit() returned an account; see QoreSandboxCharge::cleanupAllows()
+*/
+DLLLOCAL bool qore_sb_cleanup_allows();
 
 //! Raises \c SANDBOX-MEMORY-LIMIT for an account over its limit
 DLLLOCAL void qore_sb_raise_memory_limit(QoreSandboxMemoryAccount* account, ExceptionSink* xsink,

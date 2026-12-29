@@ -1,0 +1,792 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cleanup of trusted code that sandboxed code calls, after a limit of the call has run out or its sandbox was
+# interrupted.  Each row is a call of a sandbox in a thread of its own; it prints one line, and all lines are printed in
+# the order of the rows, so that the output is the same in every execution mode and in a compiled program.
+#
+# Usage: cleanup-rows.q [<regular expression for the names of the rows to run>]
+
+%modern
+%no-child-restrictions
+
+#! the limit of the calls, in milliseconds
+const Limit = 200;
+#! the time that another thread holds the locks: longer than the limit, much shorter than the time of the cleanups
+const Held = 700;
+#! the time of the cleanups after a limit
+const CleanupTime = 5000;
+
+#! what the sandboxed Program can call
+const Code = "
+auto sub call(code c) { return c(); }
+sub loop() { while (True) {} }
+sub in_exit(code c) { on_exit { usleep(1ms); c(); } while (True) {} }
+sub in_exit_loop(code c) { on_exit { int i = 0; while (i < 10) { ++i; } c(); } while (True) {} }
+class InDestructor {
+    private { code c; }
+    constructor(code c) { self.c = c; }
+    destructor() { usleep(1ms); c(); }
+}
+sub in_destructor(code c) { InDestructor o(c); while (True) {} }
+# keeps an object of the host at each level up to the stack limit, and runs until another limit ends it there
+int sub deep(code make) {
+    auto o = make();
+    try {
+        return deep(make) + 1;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != 'STACK-LIMIT-EXCEEDED') { rethrow; }
+        while (True) {}
+    }
+}
+";
+
+sub spin(int ms) {
+    date end = now_us() + milliseconds(ms);
+    while (now_us() < end) {}
+}
+
+class Row {
+    public {
+        string name;
+        #! the result, and what it must be
+        string result = "not run";
+    }
+
+    private {
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        #! what the host's code takes and gives back
+        Mutex m();
+        RWLock rw();
+        Gate g();
+        Queue q();
+        #! what the host's code notes
+        Queue notes();
+        #! what exceeds the memory limit, in use until free() is called or the row ends
+        list<string> data = ();
+        #! runs the row
+        code<auto(Row)> body;
+        #! notes how long the call took
+        int ms = 0;
+        #! how many objects of the host the call has made (see DeepHolder)
+        int made = 0;
+        #! True once the call has the block or the object whose cleanup is tested
+        bool entered = False;
+    }
+
+    constructor(string name, code<auto(Row)> body) {
+        self.name = name;
+        self.body = body;
+        p.parse(Code, "sandbox");
+        p.setSandboxManager(sm);
+    }
+
+    run() {
+        try {
+            result = body(self);
+        } catch (hash<ExceptionInfo> ex) {
+            result = sprintf("FAILED %s: %s", ex.err, ex.desc);
+        }
+    }
+
+    SandboxManager getManager() {
+        return sm;
+    }
+
+    Program getProgram() {
+        return p;
+    }
+
+    setLimit(string kind) {
+        switch (kind) {
+            case "wall": sm.setWallTimeLimit(Limit); break;
+            case "cpu": sm.setCPUTimeLimit(Limit); break;
+            case "memory": sm.setMemoryLimit(4 * 1024 * 1024); break;
+            case "interrupt": break;
+            default: throw "UNKNOWN", kind;
+        }
+    }
+
+    #! runs until the limit ends it
+    exceed(string kind) {
+        if (kind == "memory") {
+            while (True) { data += strmul("x", 10000); }
+        }
+        while (True) {}
+    }
+
+    #! frees the memory
+    free() {
+        data = ();
+    }
+
+    #! what a host does in a cleanup: takes and gives back locks, writes and wakes
+    cleanup(*int spin_ms) {
+        if (spin_ms) {
+            spin(spin_ms);
+        }
+        m.lock(); m.unlock();
+        rw.writeLock(); rw.writeUnlock();
+        g.enter(); g.exit();
+        q.push(1);
+        note("cleaned");
+    }
+
+    note(string text) {
+        notes.push(text);
+    }
+
+    noteMade() {
+        ++made;
+    }
+
+    #! said by the call when it has the block or the object whose cleanup is tested
+    enter() {
+        entered = True;
+    }
+
+    #! True if the limit ran out before that, as on a busy machine: the call has tested nothing
+    bool isUntested() {
+        return !entered && !notes.size();
+    }
+
+    #! waits for the lock, which another thread never gives back while the call runs
+    waitForLock() {
+        m.lock();
+        on_exit m.unlock();
+        note("locked");
+    }
+
+    Mutex getLock() {
+        return m;
+    }
+
+    Queue getQueue() {
+        return q;
+    }
+
+    #! calls the host's code from the sandbox; another thread holds the locks for held_ms from the start of the call,
+    #! or until its end if it is negative
+    string call(code c, int held_ms = 0, *string function) {
+        Counter ended();
+        Queue release();
+        if (held_ms) {
+            Counter ready(1);
+            ended.inc();
+            background sub () {
+                on_exit ended.dec();
+                m.lock();
+                rw.readLock();
+                g.enter();
+                on_exit { g.exit(); rw.readUnlock(); m.unlock(); }
+                ready.dec();
+                if (held_ms > 0) {
+                    usleep(held_ms * 1000);
+                } else {
+                    release.get();
+                }
+            }();
+            ready.waitForZero();
+        }
+        string err = "returned";
+        date start = now_us();
+        try {
+            p.callFunction(function ?? "call", c);
+        } catch (hash<ExceptionInfo> ex) {
+            # a cancellation of the thread stays pending until it is cleared
+            clear_thread_cancel();
+            # the first exception of the chain is that of the call
+            while (ex.next) {
+                ex = ex.next;
+            }
+            err = ex.err;
+        }
+        ms = (now_us() - start).durationMilliseconds();
+        release.push(True);
+        ended.waitForZero();
+        return err;
+    }
+
+    #! what the call left: the notes, and whether its locks are free
+    string left() {
+        list<auto> l = ();
+        while (notes.size()) {
+            l += notes.get();
+        }
+        return sprintf("%s, lock %s", l ? (foldl $1 + " " + $2, l) : "nothing", isFree() ? "free" : "HELD");
+    }
+
+    private bool isFree() {
+        bool free = !m.trylock();
+        if (free) {
+            m.unlock();
+        }
+        return free;
+    }
+
+    #! what the objects of a call at the stack limit left
+    string leftDeep() {
+        int cleaned = 0;
+        while (notes.size()) {
+            notes.get();
+            ++cleaned;
+        }
+        return sprintf("%s, lock %s", made > 10 && cleaned == made ? "all" : sprintf("%d of %d", cleaned, made),
+            isFree() ? "free" : "HELD");
+    }
+
+    #! says if the call ended between the two times
+    string took(int from, int to) {
+        return ms >= from && ms < to ? "in time" : sprintf("after %d ms, not in %d - %d ms", ms, from, to);
+    }
+}
+
+#! a trusted class with a cleanup in its destructor
+class Holder {
+    private { code c; }
+
+    constructor(code c) {
+        self.c = c;
+    }
+
+    destructor() {
+        c();
+    }
+}
+
+#! a trusted class whose objects the sandbox keeps up to its stack limit
+class DeepHolder {
+    private { Row r; }
+
+    constructor(Row r) {
+        self.r = r;
+        r.noteMade();
+    }
+
+    destructor() {
+        r.cleanup();
+    }
+}
+
+# the forms of a cleanup in the host's code; "over" is what ends the body of the block
+
+sub on_exit_exception(Row r, string kind) {
+    on_exit r.cleanup();
+    r.enter();
+    r.exceed(kind);
+}
+
+sub on_error_exception(Row r, string kind) {
+    on_error r.cleanup();
+    r.enter();
+    r.exceed(kind);
+}
+
+sub destructor_exception(Row r, string kind) {
+    Holder h(sub () { r.cleanup(); });
+    r.enter();
+    r.exceed(kind);
+}
+
+# the block is left normally, and the limit runs out in its exit block
+sub on_exit_normal(Row r, string kind) {
+    int i = 1;
+    on_exit { r.cleanup(300); ++i; }
+    r.enter();
+    ++i;
+}
+
+sub on_success_normal(Row r, string kind) {
+    int i = 1;
+    on_success { r.cleanup(300); ++i; }
+    r.enter();
+    ++i;
+}
+
+int sub on_exit_return(Row r, string kind) {
+    on_exit { r.cleanup(300); }
+    r.enter();
+    return 1;
+}
+
+sub on_exit_break(Row r, string kind) {
+    while (True) {
+        on_exit { r.cleanup(300); }
+        r.enter();
+        break;
+    }
+}
+
+sub on_exit_nested(Row r, string kind) {
+    on_exit {
+        on_exit { r.cleanup(300); }
+        r.note("outer");
+    }
+    r.enter();
+}
+
+const Forms = {
+    "on_exit, exception": \on_exit_exception(),
+    "on_error, exception": \on_error_exception(),
+    "destructor, exception": \destructor_exception(),
+    "on_exit, left normally": \on_exit_normal(),
+    "on_success, left normally": \on_success_normal(),
+    "on_exit, return": \on_exit_return(),
+    "on_exit, break": \on_exit_break(),
+    "on_exit in on_exit": \on_exit_nested(),
+};
+
+# the ways out of an exit block after which ordinary code must have no time left
+
+sub leave_exception() {
+    try {
+        on_exit throw "OUT";
+        int i = 1;
+        ++i;
+    } catch (hash<ExceptionInfo> ex) {}
+}
+
+sub leave_success_exception() {
+    try {
+        on_success { on_exit throw "OUT"; int i = 1; ++i; }
+        int i = 1;
+        ++i;
+    } catch (hash<ExceptionInfo> ex) {}
+}
+
+sub leave_loop() {
+    foreach int i in (xrange(1, 3)) {
+        on_exit { int j = i; ++j; }
+        if (i == 1) {
+            continue;
+        }
+        if (i == 2) {
+            break;
+        }
+    }
+}
+
+int sub leave_return() {
+    foreach int i in (1, 2) {
+        on_exit { int j = i; ++j; }
+        on_exit { on_exit { int j = i; ++j; } if (i) { ++i; } }
+        return i;
+    }
+    return 0;
+}
+
+sub leave_function_exception() {
+    on_exit { int i = 1; ++i; throw "OUT"; }
+    int i = 1;
+    ++i;
+}
+
+list<Row> rows = ();
+sub add(string name, code<auto(Row)> body) {
+    if (!ARGV[0] || regex(name, ARGV[0])) {
+        rows += new Row(name, body);
+    }
+}
+
+sub add_forms(string kind, string form, code c, int held) {
+    add(sprintf("%s: %s, lock %s", kind, form, held ? "held" : "free"), string sub (Row r) {
+        r.setLimit(kind);
+        string err;
+        # a call whose limit ran out too early is made again; the row fails if this happens each time
+        int calls = 0;
+        do {
+            err = r.call(sub () { c(r, kind); }, held);
+        } while (r.isUntested() && ++calls < 10);
+        return sprintf("%s; %s; %s", err, r.left(), r.took(0, 4000));
+    });
+}
+
+# the time ends: a lock that is never given back, a loop that never ends
+sub add_ends(string kind) {
+    add(kind + ": lock never given back", string sub (Row r) {
+        r.setLimit(kind);
+        string err = r.call(sub () { on_exit r.waitForLock(); r.exceed(kind); }, -1);
+        return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime, CleanupTime + 4000));
+    });
+    add(kind + ": destructor, lock never given back", string sub (Row r) {
+        r.setLimit(kind);
+        string err = r.call(sub () { Holder h(sub () { r.waitForLock(); }); r.exceed(kind); }, -1);
+        return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime, CleanupTime + 4000));
+    });
+    add(kind + ": a loop without an end in the cleanup", string sub (Row r) {
+        r.setLimit(kind);
+        string err = r.call(sub () { on_exit { r.note("begun"); while (True) {} } r.exceed(kind); });
+        return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime, CleanupTime + 4000));
+    });
+}
+
+foreach string kind in ("wall", "cpu", "memory") {
+    foreach hash<auto> i in (Forms.pairIterator()) {
+        # a memory limit is exceeded by the body only
+        if (kind == "memory" && i.key !~ /exception/) {
+            continue;
+        }
+        add_forms(kind, i.key, i.value, 0);
+        add_forms(kind, i.key, i.value, Held);
+    }
+    # no time bound after a memory limit
+    if (kind != "memory") {
+        add_ends(kind);
+    }
+}
+
+add("two cleanups share the time", string sub (Row r) {
+    r.setLimit("wall");
+    string err = r.call(sub () {
+        on_exit { r.note("second"); usleep(4s); r.note("FULL TIME"); }
+        on_exit { usleep(3s); r.note("first"); }
+        r.exceed("wall");
+    });
+    return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime, CleanupTime + 1500));
+});
+
+add("a thread of the call shares the time", string sub (Row r) {
+    r.setLimit("wall");
+    Counter c(1);
+    string err = r.call(sub () {
+        background sub () {
+            on_exit c.dec();
+            try {
+                on_exit { usleep(4s); r.note("FULL TIME"); }
+                # the thread sees the limit when the first cleanup has used 3 seconds; the wait ends also if that
+                # cleanup does not run, so that the program ends and the row fails
+                defer_thread_cancel(sub () { r.getQueue().get(20s); });
+                r.exceed("wall");
+            } catch (hash<ExceptionInfo> ex) {}
+        }();
+        on_exit { usleep(3s); r.note("first"); r.getQueue().push(1); c.waitForZero(); r.note("second"); }
+        r.exceed("wall");
+    });
+    return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime - 500, CleanupTime + 1500));
+});
+
+add("the sandbox's own exit block gets nothing", string sub (Row r) {
+    r.setLimit("wall");
+    string err = r.call(sub () { r.note("RUN"); }, 0, "in_exit");
+    return sprintf("%s; %s; %s", err, r.left(), r.took(0, 2000));
+});
+
+# without a call before the check, as each call of the sandbox's code takes the mark of a cleanup away
+add("a loop in the sandbox's own exit block gets nothing", string sub (Row r) {
+    r.setLimit("wall");
+    string err = r.call(sub () { r.note("RUN"); }, 0, "in_exit_loop");
+    return sprintf("%s; %s; %s", err, r.left(), r.took(0, 2000));
+});
+
+add("the sandbox's own destructor gets nothing", string sub (Row r) {
+    r.setLimit("wall");
+    string err = r.call(sub () { r.note("RUN"); }, 0, "in_destructor");
+    return sprintf("%s; %s; %s", err, r.left(), r.took(0, 2000));
+});
+
+sub add_sandbox_code(string form) {
+    add("code of the sandbox that the host's " + form + " calls gets nothing", string sub (Row r) {
+        r.setLimit("wall");
+        code cleanup = sub () {
+            try {
+                r.getProgram().callFunction("loop");
+            } catch (hash<ExceptionInfo> ex) {
+                r.note(ex.err);
+            }
+            r.cleanup();
+        };
+        string err = r.call(sub () {
+            if (form == "destructor") {
+                Holder h(cleanup);
+                r.exceed("wall");
+            }
+            on_exit cleanup();
+            r.exceed("wall");
+        });
+        return sprintf("%s; %s; %s", err, r.left(), r.took(0, 2000));
+    });
+}
+map add_sandbox_code($1), ("exit block", "destructor");
+
+add("the outer one of two sandboxes has the limit", string sub (Row r) {
+    r.setLimit("wall");
+    Row inner("inner", string sub (Row i) { return ""; });
+    string err = r.call(sub () {
+        on_exit r.note("outer");
+        inner.getProgram().callFunction("call", sub () { on_exit r.cleanup(); r.exceed("wall"); });
+    }, Held);
+    return sprintf("%s; %s; %s", err, r.left(), r.took(0, 3000));
+});
+
+add("the inner one of two sandboxes has the limit", string sub (Row r) {
+    Row inner("inner", string sub (Row i) { return ""; });
+    inner.setLimit("wall");
+    string err = r.call(sub () {
+        try {
+            inner.getProgram().callFunction("call", sub () { on_exit r.cleanup(); r.exceed("wall"); });
+        } catch (hash<ExceptionInfo> ex) {
+            r.note(ex.err);
+        }
+        usleep(100ms);
+        r.note("goes on");
+    }, Held);
+    return sprintf("%s; %s; %s", err, r.left(), r.took(0, 3000));
+});
+
+add("the next call has its whole limit", string sub (Row r) {
+    r.setLimit("wall");
+    string err = r.call(sub () { on_exit r.cleanup(); r.exceed("wall"); }, Held);
+    err += " " + r.call(sub () { spin(100); r.note("next"); });
+    err += " " + r.call(sub () { r.exceed("wall"); });
+    return sprintf("%s; %s; %s", err, r.left(), r.took(Limit, 2000));
+});
+
+add("the time of the inner sandbox's limit ends, that of the outer one's does not", string sub (Row r) {
+    # the inner limit runs out first and its time is used up while the outer one, which ran out later, has time left
+    r.getManager().setWallTimeLimit(3000);
+    Row inner("inner", string sub (Row i) { return ""; });
+    inner.setLimit("wall");
+    string err = r.call(sub () {
+        inner.getProgram().callFunction("call", sub () { on_exit r.waitForLock(); r.exceed("wall"); });
+    }, -1);
+    return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime, CleanupTime + 2000));
+});
+
+sub add_started(string form) {
+    add("a " + form + " that the cleanup starts has no time of its own", string sub (Row r) {
+        r.setLimit("wall");
+        Counter c(1);
+        ThreadPool pool(2);
+        on_exit { pool.stop(); pool.stopWait(); }
+        code work = sub () {
+            on_exit c.dec();
+            try {
+                while (True) {}
+            } catch (hash<ExceptionInfo> ex) {}
+        };
+        string err = r.call(sub () {
+            Holder h(sub () {
+                try {
+                    if (form == "thread") {
+                        background work();
+                    } else {
+                        pool.submit(work);
+                    }
+                    c.waitForZero();
+                } catch (hash<ExceptionInfo> ex) {
+                    # a thread that cannot be started any more is right, too
+                }
+                r.cleanup();
+            });
+            r.exceed("wall");
+        });
+        return sprintf("%s; %s; %s", err, r.left(), r.took(0, 3000));
+    });
+}
+map add_started($1), ("thread", "pool task");
+
+sub add_way(string way, code c) {
+    add("no time after an exit block that was left by " + way, string sub (Row r) {
+        r.setLimit("wall");
+        string err = r.call(sub () {
+            map c(), xrange(5);
+            r.exceed("wall");
+        });
+        return sprintf("%s; %s; %s", err, r.left(), r.took(Limit, 2500));
+    });
+}
+map add_way($1.key, $1.value), {
+    "an exception": \leave_exception(),
+    "an exception in on_success": \leave_success_exception(),
+    "continue and break": \leave_loop(),
+    "return": \leave_return(),
+    "an exception out of the function": sub () {
+        try {
+            leave_function_exception();
+        } catch (hash<ExceptionInfo> ex) {}
+    },
+}.pairIterator();
+
+add("a cleanup uses a little memory after a memory limit", string sub (Row r) {
+    r.setLimit("memory");
+    string err = r.call(sub () {
+        on_exit {
+            list<string> l = map strmul("y", 10000), xrange(50);
+            r.note(sprintf("%d strings", l.size()));
+        }
+        r.exceed("memory");
+    });
+    return sprintf("%s; %s", err, r.left());
+});
+
+add("a cleanup cannot use much memory after a memory limit", string sub (Row r) {
+    r.setLimit("memory");
+    string err = r.call(sub () {
+        list<string> l = ();
+        on_exit {
+            try {
+                while (True) { l += strmul("y", 10000); }
+            } catch (hash<ExceptionInfo> ex) {
+                r.note(ex.err);
+            }
+            r.note(l.size() > 50 && l.size() < 200 ? "about 1 MB" : sprintf("%d strings", l.size()));
+        }
+        r.exceed("memory");
+    });
+    return sprintf("%s; %s", err, r.left());
+});
+
+add("a second cleanup after the memory was freed", string sub (Row r) {
+    r.setLimit("memory");
+    string err = r.call(sub () {
+        for (int i = 0; i < 3; ++i) {
+            try {
+                on_exit {
+                    list<string> l = map strmul("y", 10000), xrange(50);
+                    r.note(sprintf("%d strings", l.size()));
+                    r.free();
+                }
+                r.exceed("memory");
+            } catch (hash<ExceptionInfo> ex) {
+                r.note(ex.err);
+            }
+        }
+    });
+    return sprintf("%s; %s", err, r.left());
+});
+
+add("a second cleanup after a higher memory limit", string sub (Row r) {
+    # the megabyte counts from the memory in use when the cleanup begins, not from that of an earlier cleanup
+    r.setLimit("memory");
+    string err = r.call(sub () {
+        foreach int mb in (4, 8) {
+            r.getManager().setMemoryLimit(mb * 1024 * 1024);
+            try {
+                on_exit {
+                    list<string> l = map strmul("y", 10000), xrange(50);
+                    r.note(sprintf("%d strings", l.size()));
+                    r.free();
+                }
+                r.exceed("memory");
+            } catch (hash<ExceptionInfo> ex) {
+                r.note(ex.err);
+            }
+        }
+    });
+    return sprintf("%s; %s", err, r.left());
+});
+
+# an interrupt: requested when the call has run for the time of the limit
+string sub interrupt(Row r, code c, int held = 0) {
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        usleep(Limit * 1000);
+        r.getManager().requestInterrupt();
+    }();
+    string err = r.call(c, held);
+    done.waitForZero();
+    r.getManager().clearInterrupt();
+    return err;
+}
+
+sub add_interrupt(string form, code c, int held) {
+    add(sprintf("interrupt: %s, lock %s", form, held ? "held" : "free"), string sub (Row r) {
+        string err = interrupt(r, sub () { c(r, "interrupt"); }, held);
+        return sprintf("%s; %s; %s", err, r.left(), r.took(0, 4000));
+    });
+}
+foreach hash<auto> i in (Forms.pairIterator()) {
+    add_interrupt(i.key, i.value, 0);
+    add_interrupt(i.key, i.value, Held);
+}
+
+add("interrupt: lock never given back", string sub (Row r) {
+    string err = interrupt(r, sub () { on_exit r.waitForLock(); r.exceed("interrupt"); }, -1);
+    return sprintf("%s; %s; %s", err, r.left(), r.took(CleanupTime, CleanupTime + 4000));
+});
+
+add("interrupt: the next one gives the time again", string sub (Row r) {
+    string err = interrupt(r, sub () { on_exit r.waitForLock(); r.exceed("interrupt"); }, -1);
+    err += " " + interrupt(r, sub () { on_exit r.cleanup(); r.exceed("interrupt"); }, Held);
+    return sprintf("%s; %s; %s", err, r.left(), r.took(0, 4000));
+});
+
+add("interrupt: the sandbox's own exit block gets nothing", string sub (Row r) {
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        usleep(Limit * 1000);
+        r.getManager().requestInterrupt();
+    }();
+    string err = r.call(sub () { r.note("RUN"); }, 0, "in_exit");
+    done.waitForZero();
+    return sprintf("%s; %s; %s", err, r.left(), r.took(0, 2000));
+});
+
+# the time is over where the stack is used up as well: the destructors run with what they have beyond both limits
+sub add_deep(string kind, int size) {
+    add(sprintf("%s: destructors up to a stack limit of %d KB", kind, size), string sub (Row r) {
+        r.setLimit(kind);
+        r.getManager().setMaxStackSize(size * 1024);
+        code make = DeepHolder sub () { return new DeepHolder(r); };
+        string err;
+        if (kind == "interrupt") {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                usleep(Limit * 1000);
+                r.getManager().requestInterrupt();
+            }();
+            err = r.call(make, 0, "deep");
+            done.waitForZero();
+        } else {
+            err = r.call(make, 0, "deep");
+        }
+        return sprintf("%s; %s; %s", err, r.leftDeep(), r.took(0, 4000));
+    });
+}
+foreach string kind in ("wall", "cpu", "interrupt") {
+    foreach int size in (256, 260, 300) {
+        add_deep(kind, size);
+    }
+}
+
+add("a cancelled thread: as before", string sub (Row r) {
+    Queue tid();
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        int t = tid.get();
+        usleep(Limit * 1000);
+        cancel_thread(t, "test");
+    }();
+    string err = r.call(sub () { on_exit r.cleanup(); tid.push(gettid()); r.exceed("wall"); });
+    done.waitForZero();
+    return sprintf("%s; %s; %s", err, r.left(), r.took(0, 2000));
+});
+
+# a few rows at a time: most of them wait
+Queue todo();
+map todo.push($1), rows;
+Counter running();
+for (int i = 0; i < 8; ++i) {
+    running.inc();
+    background sub () {
+        on_exit running.dec();
+        while (True) {
+            Row r;
+            try {
+                r = todo.get(-1);
+            } catch (hash<ExceptionInfo> ex) {
+                # all rows are taken
+                break;
+            }
+            r.run();
+        }
+    }();
+}
+running.waitForZero();
+map printf("%s: %s\n", $1.name, $1.result), rows;

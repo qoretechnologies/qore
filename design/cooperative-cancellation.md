@@ -1270,19 +1270,19 @@ deferral depth, pushed for the destructor code of a trusted class.  `qore_check_
 ```cpp
 if (td && td->cancel_defer_count) return false;      // cleanup critical sections, thread teardown
 bits = thread_list.getCancelBits(tid);
-if (bits & QCR_SANDBOX_LIMIT) { /* raise an expired budget or a memory limit */ }
-if (td && td->dtor_cancel_defer_count) return false; // a trusted destructor: never a sandbox limit
-/* thread cancellation, program interrupt */
+if (bits & QCR_SANDBOX_LIMIT) { /* raise an expired budget or a memory limit, unless a cleanup has time left */ }
+if (td && td->inTrustedDestructor()) return false;   // a trusted destructor
+/* thread cancellation, program interrupt (unless an exit block of trusted code has time left) */
 ```
 
-- **A sandbox limit is never deferred in a destructor.**  CPU and wall-time budgets and memory limits
+- **A sandbox limit is deferred only for a bounded time.**  CPU and wall-time budgets and memory limits
   are enforced only through `qore_check_cancel()` (`QCR_SANDBOX_LIMIT`), so a destructor deferral that
   returned before that check would let a destructor in a sandbox call run unbounded: a trusted
   destructor waiting for something that sandboxed code controls, or looping in code that sandboxed
-  code supplies.  An expired budget or a memory limit therefore raises `SANDBOX-TIMEOUT` /
-  `SANDBOX-MEMORY-LIMIT` at the destructor's next cancellation point, and the pending cancellation
-  stays pending.  The destructor is then cut short, which is the accepted cost: the call it runs in
-  is over its limits.
+  code supplies.  The cleanups of trusted code have a time and an amount of memory that all of them
+  share; see "Cleanup after a limit" in `sandbox-resource-limits.md`.  After that, an expired budget or a
+  memory limit raises `SANDBOX-TIMEOUT` / `SANDBOX-MEMORY-LIMIT` at the destructor's next cancellation
+  point, and the pending cancellation stays pending.
 - **Waits register while only the destructor deferral is active, for a sandbox limit only.**
   `qore_is_cancel_deferred()` reports only `cancel_defer_count`, so condition waits, descriptor waits
   and sleeps in a trusted destructor stay registered for a wakeup: a sandbox limit wakes them at once.
@@ -1533,9 +1533,10 @@ again (`QoreThreadList::clearScopeCancel()`), as `clearSandboxLimit()` does: a r
 seen by that walk or sets the bit again afterwards; if the walk sees one, it is delivered at once.  A test hook
 (`dbg_cancel_scope_clear_window()`) makes a request between the two walks.
 
-**Delivery order.**  At a check, broadest first: a full deferral delivers nothing; a sandbox limit; a trusted
-destructor's deferral delivers nothing below it; an external request that applies; a Program interrupt; the
-outermost requested scope.  `THREAD-CANCELLED` has an untyped hash (`hash<auto>`) with the keys of
+**Delivery order.**  At a check, broadest first: a full deferral delivers nothing; a sandbox limit, unless a cleanup
+of trusted code has time left (see "Cleanup after a limit" in `sandbox-resource-limits.md`); a trusted destructor's
+deferral delivers nothing below it; an external request that applies; a Program interrupt, with the same exception for
+an exit block; the outermost requested scope.  `THREAD-CANCELLED` has an untyped hash (`hash<auto>`) with the keys of
 `hash<ThreadCancelInfo>` as its `arg` (`source` `"thread"` or `"scope"`, `reason`, `scope_id`, `expired`, `tid`):
 handlers of any exception read keys of other errors' arguments (`ex.arg.status_code ?? -1`), which a hashdecl
 refuses with `INVALID-MEMBER` (qore#8313); `thread_cancel_info()` returns the keys as a `hash<ThreadCancelInfo>`.
