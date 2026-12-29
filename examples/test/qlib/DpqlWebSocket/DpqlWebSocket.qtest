@@ -67,6 +67,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
         addTestCase("Serialize request", \testSerialize());
         addTestCase("No-context completion error", \testNoContextCompletion());
         addTestCase("Invalid JSON request", \testInvalidJson());
+        addTestCase("Values of a wrong type", \testWrongType());
         addTestCase("Unknown message type", \testUnknownMessage());
         addTestCase("Authentication callback", \testAuthCallback());
         addTestCase("Max connections", \testMaxConnections());
@@ -331,6 +332,27 @@ public class DpqlWebSocketTest inherits QUnit::Test {
         client.send("{");
         hash<auto> response = waitMessage(msgs, "error");
         assertEq("JSON-PARSE-ERROR", response.error);
+
+        client.disconnect();
+    }
+
+    #! a value of a wrong type is answered with an error, and the connection stays open (qore#10424)
+    testWrongType() {
+        checkModule();
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
+        Queue msgs = cx.messages;
+        WebSocketClient client = cx.client;
+
+        client.send(make_json({"type": "ping", "id": 1}));
+        hash<auto> response = waitMessage(msgs, "error");
+        assertEq(("INVALID-REQUEST", NOTHING), (response.error, response.id));
+
+        client.send(make_json({"type": "tokenize", "id": "text", "text": {"a": 1}}));
+        response = waitMessage(msgs, "error");
+        assertEq(("INVALID-REQUEST", "text"), (response.error, response.id));
+
+        client.send(make_json({"type": "ping", "id": "after"}));
+        assertEq("after", waitMessage(msgs, "pong").id);
 
         client.disconnect();
     }
