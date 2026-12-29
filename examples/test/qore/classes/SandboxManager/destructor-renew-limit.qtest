@@ -1,0 +1,3187 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - sandbox time budgets for governed object destruction
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class DestructorRenewLimitTest
+
+#! Host object whose destructor always runs
+class HostMarker {
+    public {
+        Counter c;
+    }
+
+    constructor(Counter c) {
+        self.c = c;
+    }
+
+    destructor() {
+        c.inc();
+    }
+}
+
+#! Host base class whose destructor always runs even when a sandboxed subclass reaches its time limit
+class HostBase {
+    public {
+        Counter hc;
+    }
+
+    constructor(Counter hc) {
+        self.hc = hc;
+    }
+
+    destructor() {
+        hc.inc();
+    }
+}
+
+#! Host object whose destructor makes repeated ordinary calls into a sandboxed Program
+class HostSandboxCaller {
+    public {
+        code fn;
+        int gap_ms;
+        int n;
+        Queue q;
+    }
+
+    constructor(code fn, int gap_ms, int n, Queue q) {
+        self.fn = fn;
+        self.gap_ms = gap_ms;
+        self.n = n;
+        self.q = q;
+    }
+
+    destructor() {
+        for (int i = 0; i < n; ++i) {
+            string r;
+            try {
+                r = fn(i);
+            } catch (hash<ExceptionInfo> ex) {
+                r = ex.err;
+            }
+            q.push(r);
+            if (gap_ms > 0) {
+                usleep(gap_ms * 1000);
+            }
+        }
+    }
+}
+
+#! Host wrapper with no destructor of its own
+class HostHolder {
+    public {
+        auto a;
+        auto b;
+        auto c;
+    }
+
+    constructor(auto a, auto b, auto c) {
+        self.a = a;
+        self.b = b;
+        self.c = c;
+    }
+}
+
+#! Host object whose destructor sleeps for a fixed duration
+class HostSlow {
+    public {
+        int ms;
+        *Counter c;
+    }
+
+    constructor(int ms, *Counter c) {
+        self.ms = ms;
+        self.c = c;
+    }
+
+    destructor() {
+        usleep(ms * 1000);
+        if (c) {
+            c.inc();
+        }
+    }
+}
+
+#! Host base class whose destructor calls an overridable method
+class HostBaseHook {
+    onEnd() {
+    }
+
+    destructor() {
+        onEnd();
+    }
+}
+
+#! Host object whose destructor invokes a closure
+class HostClosureHolder {
+    private {
+        code f;
+    }
+
+    constructor(code f) {
+        self.f = f;
+    }
+
+    destructor() {
+        f();
+    }
+}
+
+sub host_start_bg(Counter ran, Counter done) {
+    background sub () {
+        on_exit done.dec();
+        ran.inc();
+    }();
+}
+
+#! Host class whose destructor starts a background thread for its own work
+class HostBgWorker {
+    public {
+        Counter ran;
+        Counter failed;
+        Counter done;
+        bool wait_in_dtor;
+    }
+
+    constructor(Counter ran, Counter failed, Counter done, bool wait_in_dtor = False) {
+        self.ran = ran;
+        self.failed = failed;
+        self.done = done;
+        self.wait_in_dtor = wait_in_dtor;
+    }
+
+    destructor() {
+        try {
+            host_start_bg(ran, done);
+            if (wait_in_dtor) {
+                done.waitForZero(5s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (!wait_in_dtor) {
+                done.dec();
+            }
+            failed.inc();
+        }
+    }
+}
+
+#! Host class whose destructor burns CPU then invokes a callback (triggers markUsedUp on outer deletion budget)
+class HostCpuCaller {
+    private {
+        code cb;
+    }
+
+    constructor(code cb) {
+        self.cb = cb;
+    }
+
+    destructor() {
+        date end = now_us() + 20ms;
+        while (now_us() < end) {}
+        cb();
+    }
+}
+
+#! Host base class whose destructor throws a host error that must never be dropped by timeout deduplication
+class HostErrBase {
+    destructor() {
+        throw "HOST-CLEANUP-ERR", "must not be dropped";
+    }
+}
+
+class DestructorRenewLimitTest inherits QUnit::Test {
+    const LimitMs = 100;
+
+    constructor() : QUnit::Test("DestructorRenewLimitTest", "1.0", \ARGV) {
+        addTestCase("delete o: wall-time budget shared across governed destructor chain", \deleteWallLimitTest());
+        addTestCase("last-deref: wall-time budget shared across governed destructor chain", \derefWallLimitTest());
+        addTestCase("CPU-time budget shared across governed destructor chain", \cpuLimitTest());
+        addTestCase("per-owner isolation: sm1 budget does not affect sm2 destructors", \perOwnerIsolationTest());
+        addTestCase("host objects and host base classes always run", \hostNeverSkippedTest());
+        addTestCase("cycle destruction in deferred deletion loop shares budget", \cycleRenewalTest());
+        addTestCase("short chain within limit runs all destructors with no error", \shortRenewalOkTest());
+        addTestCase("host destructor ordinary calls into sandbox keep independent wall budgets", \hostDestructorCallsSandboxWallTest());
+        addTestCase("host member destructor ordinary calls into sandbox keep independent wall budgets", \hostMemberDestructorCallsSandboxTest());
+        addTestCase("host destructor ordinary calls keep independent CPU budgets and survive prior timeout", \hostDestructorCallsSandboxCpuAndHangTest());
+        addTestCase("host work between two sandbox objects does not consume their budgets", \hostBoxSlowBetweenSandboxObjectsTest());
+        addTestCase("governed container shares budget across its member objects", \governedContainerBoundsMembersTest());
+        addTestCase("deep deferred host chain isolates governed subtrees from host siblings", \deferredHostThenGovernedSubtreeTest());
+        addTestCase("host object held by sandbox object keeps independent call budgets", \hostCallerInSandboxObjectTest());
+        addTestCase("governed destructor renewing via function call stays bounded", \renewViaFunctionCallInDestructorTest());
+        addTestCase("in-call release with time left stays bounded by the call budget", \inCallReleaseWithTimeLeftTest());
+        addTestCase("in-call release after call timeout still runs cleanup destructors", \inCallReleaseAfterTimeoutTest());
+        addTestCase("uncontrolled vs restricted matrix across calls, host release, and Program deletion", \uncontrolledMatrixTest());
+        addTestCase("in-call host and sandbox destructors release host lock after timeout", \inCallDestructorLockTest());
+        addTestCase("Rule 3: existing objects never skipped, own guard in cleanup vs after second budget", \rule3ExistingObjectsAndGuardTest());
+        addTestCase("Rule 3: foreach releasing 3 locks under cleanup budget vs after second budget", \rule3ForeachLocksTest());
+        addTestCase("Rule 3: two uncontrolled sandboxes isolate expired budgets", \rule3TwoSandboxesUncontrolledTest());
+        addTestCase("Rule 3: host destructor callbacks and no new budget after cleanup expiry", \rule3HostCallbackAndClosureChainsTest());
+        addTestCase("Rule 3: copy, deserialize, create_object, and reflection newObject chains bounded", \rule3AltConstructionChainsTest());
+        addTestCase("Rule 3: background thread renewing chain in destructor bounded", \rule3ThreadInDestructorTest());
+        addTestCase("CPU-only used-up deletion budget and host background thread in destructor", \usedUpBudgetAndHostThreadTest());
+        addTestCase("exact-budget timeout deduplication preserves host errors, on_exit errors, and other sandboxes", \exactBudgetDedupTest());
+        addTestCase("on_exit block in governed destructor under B2 (host release) is bounded and refuses renewal", \exitBlockInB2Test());
+        addTestCase("memory limit stays enforced under second cleanup budget in host->sandbox calls and destructors",
+            \cleanupMemoryLimitTest());
+        addTestCase("destructor cleanup budget keeps stack slice at stack limit (single, host-call, two-sandbox)",
+            \cleanupStackLimitJoinTest());
+        set_return_value(main());
+    }
+
+    private Program makeRenewerProgram(SandboxManager sm, string name) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+class R {
+    public {
+        Counter c;
+        int cap;
+        *R next;
+        auto extra;
+    }
+    constructor(Counter c, int cap, auto extra) {
+        self.c = c;
+        self.cap = cap;
+        self.extra = extra;
+    }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) {
+            self.next = new R(c, cap);
+        }
+        int s = 0;
+        for (int i = 0; i < 20000; ++i) { s += i; }
+    }
+}
+R sub get(Counter c, int cap, auto extra) {
+    return new R(c, cap, extra);
+}
+", name);
+        return p;
+    }
+
+    private int countExceptions(*hash<ExceptionInfo> ex, *string expected_err) {
+        int n = 0;
+        bool matched = !exists expected_err;
+        while (ex) {
+            ++n;
+            if (exists expected_err && ex.err == expected_err) {
+                matched = True;
+            }
+            ex = ex.next;
+        }
+        return matched ? n : -n;
+    }
+
+    deleteWallLimitTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p = makeRenewerProgram(sm, "delete-wall");
+        Counter c();
+        int cap = 100000;
+        object o = p.callFunction("get", c, cap);
+        int t = clock_getmicros();
+        *hash<ExceptionInfo> caught;
+        try {
+            delete o;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        int ms = (clock_getmicros() - t) / 1000;
+        assertTrue(exists caught, "delete o reported wall-time expiration");
+        assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"),
+            sprintf("expected SANDBOX-TIMEOUT (got %y)", caught.err));
+        assertGt(0, c.getCount(), "at least one destructor ran");
+        assertLt(cap, c.getCount(), sprintf("governed destructor chain stopped early (runs=%d, cap=%d)",
+            c.getCount(), cap));
+    }
+
+    derefWallLimitTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p = makeRenewerProgram(sm, "deref-wall");
+        Counter c();
+        int cap = 100000;
+        *object o = p.callFunction("get", c, cap);
+        *hash<ExceptionInfo> caught;
+        try {
+            o = NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "last-deref reported wall-time expiration");
+        assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"),
+            sprintf("expected SANDBOX-TIMEOUT (got %y)", caught.err));
+        assertGt(0, c.getCount(), "at least one destructor ran");
+        assertLt(cap, c.getCount(), sprintf("governed destructor chain stopped early (runs=%d, cap=%d)",
+            c.getCount(), cap));
+    }
+
+    cpuLimitTest() {
+        SandboxManager sm();
+        sm.setCPUTimeLimit(LimitMs);
+        Program p = makeRenewerProgram(sm, "cpu-limit");
+        Counter c();
+        int cap = 100000;
+        object o = p.callFunction("get", c, cap);
+        *hash<ExceptionInfo> caught;
+        try {
+            delete o;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "CPU-time limit reported expiration");
+        assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"),
+            sprintf("expected SANDBOX-TIMEOUT (got %y)", caught.err));
+        assertLt(cap, c.getCount(), sprintf("CPU-limited chain stopped early (runs=%d, cap=%d)",
+            c.getCount(), cap));
+    }
+
+    perOwnerIsolationTest() {
+        SandboxManager sm1();
+        sm1.setWallTimeLimit(LimitMs);
+        SandboxManager sm2();
+        sm2.setWallTimeLimit(5000);
+
+        Program p2(PO_NEW_STYLE);
+        p2.setSandboxManager(sm2);
+        p2.parse("
+%modern
+class R2 {
+    public { Counter c2; }
+    constructor(Counter c2) { self.c2 = c2; }
+    destructor() { c2.inc(); }
+}
+R2 sub get2(Counter c2) { return new R2(c2); }
+", "owner-sm2");
+
+        Program p1 = makeRenewerProgram(sm1, "owner-sm1");
+        Counter c1();
+        Counter c2();
+        object o2 = p2.callFunction("get2", c2);
+        object o1 = p1.callFunction("get", c1, 100000, o2);
+        remove o2;
+
+        *hash<ExceptionInfo> caught;
+        try {
+            delete o1;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "sm1 reported wall-time expiration");
+        assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"), "sm1 raised SANDBOX-TIMEOUT");
+        assertLt(100000, c1.getCount(), "sm1 renewal stopped early");
+        assertEq(1, c2.getCount(), "sm2 destructor ran despite sm1 expiring");
+    }
+
+    hostNeverSkippedTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.importClass("HostMarker");
+        p.importClass("HostBase");
+        p.parse("
+%modern
+class SubR inherits HostBase {
+    public {
+        Counter sc;
+        Counter mc;
+        int cap;
+        *SubR next;
+        *HostMarker hm;
+    }
+    constructor(Counter sc, Counter hc, Counter mc, int cap) : HostBase(hc) {
+        self.sc = sc;
+        self.mc = mc;
+        self.cap = cap;
+        self.hm = new HostMarker(mc);
+    }
+    destructor() {
+        sc.inc();
+        if (sc.getCount() < cap) {
+            self.next = new SubR(sc, hc, mc, cap);
+        }
+        for (int i = 0; i < 2000; ++i) {}
+    }
+}
+SubR sub getSub(Counter sc, Counter hc, Counter mc, int cap) {
+    return new SubR(sc, hc, mc, cap);
+}
+", "host-never-skipped");
+
+        Counter sc();
+        Counter hc();
+        Counter mc();
+        object o = p.callFunction("getSub", sc, hc, mc, 100000);
+        *hash<ExceptionInfo> caught;
+        try {
+            delete o;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "sandboxed subclass reported wall-time expiration");
+        assertLt(100000, sc.getCount(), "sandboxed subclass renewal stopped early");
+        # Every created SubR (including the last one whose sandbox destructor was skipped) must run HostBase and HostMarker destructors!
+        assertGe(sc.getCount(), hc.getCount(), "every HostBase destructor ran (never skipped)");
+        assertGe(sc.getCount(), mc.getCount(), "every HostMarker destructor ran (never skipped)");
+    }
+
+    cycleRenewalTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+class Cyc {
+    public {
+        Counter c;
+        int cap;
+        *Cyc peer;
+    }
+    constructor(Counter c, int cap) {
+        self.c = c;
+        self.cap = cap;
+    }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) {
+            Cyc a(c, cap);
+            Cyc b(c, cap);
+            a.peer = b;
+            b.peer = a;
+            self.peer = a;
+        }
+        for (int i = 0; i < 2000; ++i) {}
+    }
+}
+Cyc sub getCyc(Counter c, int cap) {
+    Cyc a(c, cap);
+    Cyc b(c, cap);
+    a.peer = b;
+    b.peer = a;
+    return a;
+}
+", "cycle-renew");
+
+        Counter c();
+        *object o = p.callFunction("getCyc", c, 100000);
+        *hash<ExceptionInfo> caught;
+        try {
+            o = NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "cycle renewal reported wall-time expiration");
+        assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"), "cycle renewal raised SANDBOX-TIMEOUT");
+        assertLt(100000, c.getCount(), sprintf("cycle renewal stopped early (runs=%d)", c.getCount()));
+    }
+
+    shortRenewalOkTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(5000);
+        Program p = makeRenewerProgram(sm, "short-ok");
+        Counter c();
+        object o = p.callFunction("get", c, 5);
+        delete o;
+        assertEq(5, c.getCount(), "all 5 destructors ran within limit with no exception");
+    }
+
+    private list<string> drainQueue(Queue q) {
+        list<string> rv = ();
+        while (q.size()) {
+            rv += q.get();
+        }
+        return rv;
+    }
+
+    private Program makeHelperProgram(SandboxManager sm, string name) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+class S {
+    public {
+        Counter c;
+        int us;
+    }
+    constructor(Counter c, int us) {
+        self.c = c;
+        self.us = us;
+    }
+    destructor() {
+        int t = clock_getmicros();
+        while (clock_getmicros() - t < us) {}
+        c.inc();
+    }
+}
+class Box {
+    public {
+        list<auto> items;
+    }
+    constructor(list<auto> items) {
+        self.items = items;
+    }
+}
+string sub work(int us) {
+    int t = clock_getmicros();
+    while (clock_getmicros() - t < us) {}
+    return 'ok';
+}
+string sub hang() {
+    while (True) {}
+    return 'x';
+}
+S sub makeS(Counter c, int us) {
+    return new S(c, us);
+}
+Box sub makeBox(Counter c, int us, int n) {
+    return new Box(map new S(c, us), xrange(0, n));
+}
+", name);
+        return p;
+    }
+
+    hostDestructorCallsSandboxWallTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p = makeHelperProgram(sm, "host-dtor-wall");
+        Queue q();
+        HostSandboxCaller h(string sub (int i) { return p.callFunction("work", 10000); }, 60, 5, q);
+        delete h;
+        assertEq(("ok", "ok", "ok", "ok", "ok"), drainQueue(q),
+            "5 short sandbox calls 60 ms apart in a host destructor each get their own wall budget");
+    }
+
+    hostMemberDestructorCallsSandboxTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p = makeHelperProgram(sm, "host-member-wall");
+        Queue q();
+        *HostSandboxCaller h = new HostSandboxCaller(
+            string sub (int i) { return p.callFunction("work", 10000); }, 60, 5, q);
+        *HostHolder holder = new HostHolder(h);
+        remove h;
+        holder = NOTHING;
+        assertEq(("ok", "ok", "ok", "ok", "ok"), drainQueue(q),
+            "host caller released as a member of another host object keeps independent call budgets");
+    }
+
+    hostDestructorCallsSandboxCpuAndHangTest() {
+        # CPU limit: 5 calls of 40 ms each under a 100 ms per-call CPU limit must all succeed
+        {
+            SandboxManager sm();
+            sm.setCPUTimeLimit(LimitMs);
+            Program p = makeHelperProgram(sm, "host-dtor-cpu");
+            Queue q();
+            HostSandboxCaller h(string sub (int i) { return p.callFunction("work", 40000); }, 0, 5, q);
+            delete h;
+            assertEq(("ok", "ok", "ok", "ok", "ok"), drainQueue(q),
+                "5 CPU-bounded calls in a host destructor each get their own CPU budget");
+        }
+        # Wall limit: if call 0 hangs and times out, calls 1..4 must still succeed
+        {
+            SandboxManager sm();
+            sm.setWallTimeLimit(LimitMs);
+            Program p = makeHelperProgram(sm, "host-dtor-hang");
+            Queue q();
+            HostSandboxCaller h(string sub (int i) {
+                return i ? p.callFunction("work", 5000) : p.callFunction("hang");
+            }, 0, 5, q);
+            delete h;
+            assertEq(("SANDBOX-TIMEOUT", "ok", "ok", "ok", "ok"), drainQueue(q),
+                "a hanging first call in a host destructor does not fail later independent calls");
+        }
+    }
+
+    hostBoxSlowBetweenSandboxObjectsTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p = makeHelperProgram(sm, "host-slow-between");
+        Counter c();
+        HostHolder box(p.callFunction("makeS", c, 100), new HostSlow(200), p.callFunction("makeS", c, 100));
+        delete box;
+        assertEq(2, c.getCount(), "host destructor work between two sandbox objects does not exhaust their budgets");
+    }
+
+    governedContainerBoundsMembersTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p = makeHelperProgram(sm, "governed-container");
+        Counter c();
+        object box = p.callFunction("makeBox", c, 15000, 20);
+        *hash<ExceptionInfo> caught;
+        try {
+            delete box;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "governed container reported wall-time expiration");
+        assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"), "governed container raised SANDBOX-TIMEOUT");
+        assertGt(0, c.getCount(), "at least one member destructor ran");
+        assertLt(20, c.getCount(), sprintf("governed container stopped member destructors early (runs=%d)",
+            c.getCount()));
+    }
+
+    deferredHostThenGovernedSubtreeTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p_renew = makeRenewerProgram(sm, "deferred-renew");
+        Program p_ok = makeHelperProgram(sm, "deferred-ok");
+
+        Counter renew_c();
+        Counter slow_c();
+        Counter ok_c();
+
+        # Build a host chain deeper than QORE_OBJECT_DELETE_RECURSION_DEPTH (32) so the deferred deletion loop starts
+        # on a host object, then pops a governed renewing object, a slow host sibling, and a second governed object.
+        *HostHolder leaf = new HostHolder(
+            p_renew.callFunction("get", renew_c, 100000),
+            new HostSlow(200, slow_c),
+            p_ok.callFunction("makeS", ok_c, 100));
+        *HostHolder head = leaf;
+        remove leaf;
+        for (int i = 0; i < 40; ++i) {
+            head = new HostHolder(head);
+        }
+
+        *hash<ExceptionInfo> caught;
+        try {
+            head = NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "deferred governed subtree reported wall-time expiration");
+        assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"), "deferred governed subtree raised SANDBOX-TIMEOUT");
+        assertGt(0, renew_c.getCount(), "deferred renewing destructor started");
+        assertLt(100000, renew_c.getCount(), "deferred renewing subtree was bounded");
+        assertEq(1, slow_c.getCount(), "sibling host destructor ran");
+        assertEq(1, ok_c.getCount(), "sibling governed object after host work kept its own fresh budget");
+    }
+
+    hostCallerInSandboxObjectTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+string sub f() {
+    int t = clock_getmicros();
+    while (clock_getmicros() - t < 10000) {}
+    return 'ok';
+}
+class Hold {
+    public { auto a; }
+    constructor(auto a) { self.a = a; }
+}
+class HoldD inherits Hold {
+    constructor(auto a) : Hold(a) {}
+    destructor() {
+        int t = clock_getmicros();
+        while (clock_getmicros() - t < 90000) {}
+    }
+}
+Hold sub hold(auto a) { return new Hold(a); }
+HoldD sub holdd(auto a) { return new HoldD(a); }
+", "host-in-sandbox");
+
+        # Holder without a destructor
+        {
+            Queue q();
+            *HostSandboxCaller h = new HostSandboxCaller(
+                string sub (int i) { return p.callFunction("f"); }, 60, 5, q);
+            auto g = p.callFunction("hold", h);
+            remove h;
+            g = NOTHING;
+            assertEq(("ok", "ok", "ok", "ok", "ok"), drainQueue(q),
+                "host caller held by sandbox object without destructor keeps independent call budgets");
+        }
+        # Holder whose own destructor consumes 90 ms of the 100 ms wall limit first
+        {
+            Queue q();
+            *HostSandboxCaller h = new HostSandboxCaller(
+                string sub (int i) { return p.callFunction("f"); }, 60, 5, q);
+            auto g = p.callFunction("holdd", h);
+            remove h;
+            g = NOTHING;
+            assertEq(("ok", "ok", "ok", "ok", "ok"), drainQueue(q),
+                "host caller held by sandbox object with 90 ms destructor keeps independent call budgets");
+        }
+    }
+
+    renewViaFunctionCallInDestructorTest() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(LimitMs);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+class RF {
+    public {
+        Counter c;
+        int cap;
+        *RF next;
+    }
+    constructor(Counter c, int cap) {
+        self.c = c;
+        self.cap = cap;
+    }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) {
+            self.next = makeNext(c, cap);
+        }
+        for (int i = 0; i < 2000; ++i) {}
+    }
+}
+RF sub makeNext(Counter c, int cap) {
+    return new RF(c, cap);
+}
+", "renew-via-fn");
+
+        Counter c();
+        int cap = 100000;
+        object o = p.callFunction("makeNext", c, cap);
+        *hash<ExceptionInfo> caught;
+        try {
+            delete o;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "function-renewing governed destructor reported wall-time expiration");
+        assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"),
+            sprintf("expected SANDBOX-TIMEOUT (got %y)", caught.err));
+        assertGt(0, c.getCount(), "at least one destructor ran");
+        assertLt(cap, c.getCount(), sprintf("function-renewing chain stopped early (runs=%d, cap=%d)",
+            c.getCount(), cap));
+    }
+
+    inCallReleaseWithTimeLeftTest() {
+        # Releasing a renewing governed object inside a running call of its sandbox (with time left)
+        # uses the call's own budget rather than starting a separate release scope, and stays bounded.
+        foreach bool cpu in (False, True) {
+            SandboxManager sm();
+            if (cpu) {
+                sm.setCPUTimeLimit(LimitMs);
+            } else {
+                sm.setWallTimeLimit(LimitMs);
+            }
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+class R {
+    public {
+        Counter c;
+        int cap;
+        *R next;
+    }
+    constructor(Counter c, int cap) {
+        self.c = c;
+        self.cap = cap;
+    }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) {
+            self.next = new R(c, cap);
+        }
+        int s = 0;
+        for (int i = 0; i < 20000; ++i) { s += i; }
+    }
+}
+sub run(Counter c, int cap) {
+    R r(c, cap);
+    delete r;
+}
+", "in-call-left");
+            Counter c();
+            int cap = 100000;
+            *hash<ExceptionInfo> caught;
+            try {
+                p.callFunction("run", c, cap);
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertTrue(exists caught, sprintf("in-call release (cpu=%y) reported timeout", cpu));
+            assertEq(1, countExceptions(caught, "SANDBOX-TIMEOUT"),
+                sprintf("in-call release (cpu=%y) reported SANDBOX-TIMEOUT once (got %y)", cpu, caught.err));
+            assertGt(0, c.getCount(), sprintf("in-call release (cpu=%y) ran at least one destructor", cpu));
+            assertLt(cap, c.getCount(), sprintf("in-call release (cpu=%y) stopped early (%d < %d)",
+                cpu, c.getCount(), cap));
+        }
+    }
+
+    inCallReleaseAfterTimeoutTest() {
+        # When a call into a sandbox exceeds its wall or CPU time limit, unwinding its locals still runs
+        # their cleanup destructors (e.g. unlocking a host Mutex) rather than skipping them via a release scope.
+        const string Code = "
+%modern
+class G { private { Counter c; } constructor(Counter c) { self.c = c; } destructor() { c.inc(); } }
+class L { private { Counter c; Mutex m; } constructor(Counter c, Mutex m) { self.c = c; self.m = m; m.lock(); } destructor() { m.unlock(); c.inc(); } }
+class Box { public { auto a; auto b; } constructor(auto a, auto b) { self.a = a; self.b = b; } destructor() { a = a; } }
+sub spin() { while (True) { } }
+sub plain(Counter c, Mutex m) { G g(c); spin(); }
+sub two(Counter c, Mutex m) { G g(c); G h(c); spin(); }
+sub lock(Counter c, Mutex m) { L l(c, m); spin(); }
+sub box(Counter c, Mutex m) { Box b(new G(c), new G(c)); spin(); }
+sub deep(Counter c, Mutex m, int n = 5) { G g(c); if (n) { deep(c, m, n - 1); } else { spin(); } }
+sub atexit(Counter c, Mutex m) { on_exit c.inc(); spin(); }
+";
+        hash<string, int> expected = {
+            "plain": 1,
+            "two": 2,
+            "lock": 1,
+            "box": 2,
+            "deep": 6,
+            "atexit": 1,
+        };
+        foreach string kind in ("sandbox", "restricted") {
+            foreach int limit in (LimitMs, -LimitMs) {
+                foreach hash<auto> row in (expected.pairIterator()) {
+                    SandboxManager sm();
+                    sm.setUncontrolledApiPolicy(True);
+                    if (limit > 0) {
+                        sm.setWallTimeLimit(limit);
+                    } else {
+                        sm.setCPUTimeLimit(-limit);
+                    }
+                    Program p(PO_NEW_STYLE | (kind == "restricted" ? PO_NO_FILESYSTEM | PO_NO_NETWORK : 0));
+                    p.setSandboxManager(sm);
+                    p.parse(Code, "sb");
+                    Counter c();
+                    Mutex m();
+                    *hash<ExceptionInfo> caught;
+                    try {
+                        p.callFunction(row.key, c, m);
+                    } catch (hash<ExceptionInfo> ex) {
+                        caught = ex;
+                    }
+                    int lock_rc = m.trylock();
+                    if (!lock_rc) {
+                        m.unlock();
+                    }
+                    string label = sprintf("%s %s limit=%d", kind, row.key, limit);
+                    assertEq(row.value, c.getCount(), label + ": destructor count");
+                    assertEq(0, lock_rc, label + ": host mutex unlocked");
+                    assertEq(1, countExceptions(caught, "SANDBOX-TIMEOUT"), label + ": one SANDBOX-TIMEOUT");
+                }
+            }
+        }
+    }
+
+    uncontrolledMatrixTest() {
+        # Matrix of renewing chains (R, chain_left, chain_after, chain_two) and non-renewing lock-releasing
+        # destructors (D, DE, DD) across wall & CPU limits, with and without setUncontrolledApiPolicy(True).
+        const int Cap = 200000;
+        const int MatLimit = 50;
+        const string Code = "
+%modern
+class R {
+    private { Counter c; int cap; *R next; }
+    constructor(Counter c, int cap) { self.c = c; self.cap = cap; }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = new R(c, cap); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+class L {
+    private { Counter c; Mutex m; }
+    constructor(Counter c, Mutex m) { self.c = c; self.m = m; m.lock(); }
+    destructor() { m.unlock(); c.inc(); }
+}
+class D {
+    private { Counter c; Mutex m; }
+    constructor(Counter c, Mutex m) { self.c = c; self.m = m; m.lock(); }
+    destructor() { on_exit { m.unlock(); c.inc(); } while (True) {} }
+}
+class DE {
+    private { Counter c; Mutex m; }
+    constructor(Counter c, Mutex m) { self.c = c; self.m = m; m.lock(); }
+    destructor() { on_exit { m.unlock(); c.inc(); } while (True) {} }
+}
+class DD {
+    private { Counter c; Mutex m; *L l; }
+    constructor(Counter c, Mutex m) { self.c = c; self.m = m; l = new L(c, m); }
+    destructor() { on_exit { c.inc(); } while (True) {} }
+}
+our auto held;
+sub hold_R(Counter c, int cap) { held = new R(c, cap); }
+sub hold_D(Counter c, Mutex m) { held = new D(c, m); }
+sub hold_DE(Counter c, Mutex m) { held = new DE(c, m); }
+sub hold_DD(Counter c, Mutex m) { held = new DD(c, m); }
+R sub make_R(Counter c, int cap) { return new R(c, cap); }
+D sub make_D(Counter c, Mutex m) { return new D(c, m); }
+DE sub make_DE(Counter c, Mutex m) { return new DE(c, m); }
+DD sub make_DD(Counter c, Mutex m) { return new DD(c, m); }
+sub chain_left(Counter c, int cap) { R r(c, cap); delete r; }
+sub chain_after(Counter c, int cap) { R r(c, cap); while (True) {} }
+sub chain_two(Counter c, int cap) { R a(c, cap); R b(c, cap); while (True) {} }
+";
+        foreach bool uncontrolled in (True, False) {
+            foreach bool cpu in (False, True) {
+                code make_pgm = Program sub () {
+                    SandboxManager sm();
+                    if (uncontrolled) {
+                        sm.setUncontrolledApiPolicy(True);
+                    }
+                    if (cpu) {
+                        sm.setCPUTimeLimit(MatLimit);
+                    } else {
+                        sm.setWallTimeLimit(MatLimit);
+                    }
+                    Program p(PO_NEW_STYLE);
+                    p.setSandboxManager(sm);
+                    p.parse(Code, "matrix");
+                    return p;
+                };
+                string tag = sprintf("uncontrolled=%y cpu=%y", uncontrolled, cpu);
+
+                # 1. In-call renewing chains: chain_left, chain_after, chain_two
+                foreach string fn in ("chain_left", "chain_after", "chain_two") {
+                    Program p = make_pgm();
+                    Counter c();
+                    *hash<ExceptionInfo> caught;
+                    try {
+                        p.callFunction(fn, c, Cap);
+                    } catch (hash<ExceptionInfo> ex) {
+                        caught = ex;
+                    }
+                    assertTrue(exists caught, tag + " " + fn + ": reported timeout");
+                    assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"), tag + " " + fn + ": SANDBOX-TIMEOUT");
+                    assertLt(Cap, c.getCount(), sprintf("%s %s: bounded (%d < %d)", tag, fn, c.getCount(), Cap));
+                }
+
+                # 2. Host releases R and Program deleted R
+                foreach bool del_pgm in (False, True) {
+                    Program p = make_pgm();
+                    Counter c();
+                    *hash<ExceptionInfo> caught;
+                    if (del_pgm) {
+                        p.callFunction("hold_R", c, Cap);
+                        try {
+                            delete p;
+                        } catch (hash<ExceptionInfo> ex) {
+                            caught = ex;
+                        }
+                    } else {
+                        *object o = p.callFunction("make_R", c, Cap);
+                        try {
+                            o = NOTHING;
+                        } catch (hash<ExceptionInfo> ex) {
+                            caught = ex;
+                        }
+                    }
+                    string lbl = sprintf("%s %s R", tag, del_pgm ? "del_pgm" : "host_rel");
+                    assertTrue(exists caught, lbl + ": reported timeout");
+                    assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"), lbl + ": SANDBOX-TIMEOUT");
+                    assertLt(Cap, c.getCount(), sprintf("%s: bounded (%d < %d)", lbl, c.getCount(), Cap));
+                }
+
+                # 3. Host releases & Program deleted for D, DE, DD
+                if (uncontrolled) {
+                    foreach string cls in ("D", "DE", "DD") {
+                        int expected_dtors = cls == "DD" ? 2 : 1;
+                        foreach bool del_pgm in (False, True) {
+                            Program p = make_pgm();
+                            Counter c();
+                            Mutex m();
+                            *hash<ExceptionInfo> caught;
+                            if (del_pgm) {
+                                p.callFunction("hold_" + cls, c, m);
+                                try {
+                                    delete p;
+                                } catch (hash<ExceptionInfo> ex) {
+                                    caught = ex;
+                                }
+                            } else {
+                                *object o = p.callFunction("make_" + cls, c, m);
+                                try {
+                                    o = NOTHING;
+                                } catch (hash<ExceptionInfo> ex) {
+                                    caught = ex;
+                                }
+                            }
+                            int lrc = m.trylock();
+                            if (!lrc) {
+                                m.unlock();
+                            }
+                            string lbl = sprintf("%s %s %s", tag, del_pgm ? "del_pgm" : "host_rel", cls);
+                            assertEq(expected_dtors, c.getCount(), lbl + ": destructor count");
+                            assertEq(0, lrc, lbl + ": lock free");
+                            assertEq(1, countExceptions(caught, "SANDBOX-TIMEOUT"), lbl + ": one SANDBOX-TIMEOUT");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    inCallDestructorLockTest() {
+        # Host or sandbox destructor running inside a call that times out still releases the lock object cleanly.
+        const string Code = "
+%modern
+class L {
+    private { Counter c; Mutex m; }
+    constructor(Counter c, Mutex m) { self.c = c; self.m = m; m.lock(); }
+    destructor() { m.unlock(); c.inc(); }
+}
+class S {
+    private { L l; }
+    constructor(Counter c, Mutex m) { l = new L(c, m); }
+    destructor() { while (True) {} }
+}
+sub run_host(Counter c, Mutex m) { HostClosureHolder h(sub () { L l(c, m); while (True) {} }); delete h; }
+sub run_sb(Counter c, Mutex m) { S s(c, m); delete s; }
+";
+        foreach bool host_dtor in (True, False) {
+            foreach bool cpu in (False, True) {
+                SandboxManager sm();
+                sm.setUncontrolledApiPolicy(True);
+                if (cpu) {
+                    sm.setCPUTimeLimit(LimitMs);
+                } else {
+                    sm.setWallTimeLimit(LimitMs);
+                }
+                Program p(PO_NEW_STYLE);
+                p.importClass("HostClosureHolder");
+                p.setSandboxManager(sm);
+                p.parse(Code, "incall-dtor-lock");
+                Counter c();
+                Mutex m();
+                *hash<ExceptionInfo> caught;
+                try {
+                    p.callFunction(host_dtor ? "run_host" : "run_sb", c, m);
+                } catch (hash<ExceptionInfo> ex) {
+                    caught = ex;
+                }
+                int lrc = m.trylock();
+                if (!lrc) {
+                    m.unlock();
+                }
+                string lbl = sprintf("host_dtor=%y cpu=%y", host_dtor, cpu);
+                assertEq(1, countExceptions(caught, "SANDBOX-TIMEOUT"), lbl + ": one SANDBOX-TIMEOUT");
+                assertEq(1, c.getCount(), lbl + ": lock object destructor ran once");
+                assertEq(0, lrc, lbl + ": lock free");
+            }
+        }
+    }
+
+    rule3ExistingObjectsAndGuardTest() {
+        # 1. Existing objects are never skipped (100 objects with infinite loop in destructor all enter and stop)
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(50);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+class G {
+    private { Counter c; }
+    constructor(Counter c) { self.c = c; }
+    destructor() { c.inc(); while (True) {} }
+}
+sub many(Counter c, int n) { list<auto> l = map new G(c), xrange(0, n); while (True) {} }
+", "existing-objs");
+            Counter c();
+            *hash<ExceptionInfo> caught;
+            try {
+                p.callFunction("many", c, 100);
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertTrue(exists caught, "existing objects reported SANDBOX-TIMEOUT");
+            assertEq(100, c.getCount(), "all 100 existing objects ran their destructors");
+        }
+
+        # 2. Cleanup using a guard class of the sandbox's own: destructor() { MyGuard g(m1); list.clear(); m2.unlock(); }
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(50);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+class MyGuard {
+    private { Mutex m; Counter u; }
+    constructor(Mutex m, Counter u) { self.m = m; self.u = u; m.lock(); }
+    destructor() { m.unlock(); u.inc(); }
+}
+class Owner {
+    private { Mutex m1; Mutex m2; Counter u; list<int> items; }
+    constructor(Mutex m1, Mutex m2, Counter u) {
+        self.m1 = m1; self.m2 = m2; self.u = u;
+        self.items = (1, 2, 3);
+        m2.lock();
+    }
+    destructor() {
+        { MyGuard g(m1, u); }
+        items = ();
+        m2.unlock();
+    }
+}
+sub run(Mutex m1, Mutex m2, Counter u) { Owner o(m1, m2, u); while (True) {} }
+", "own-guard");
+            Mutex m1();
+            Mutex m2();
+            Counter u();
+            *hash<ExceptionInfo> caught;
+            try {
+                p.callFunction("run", m1, m2, u);
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertEq(1, countExceptions(caught, "SANDBOX-TIMEOUT"), "own guard: one SANDBOX-TIMEOUT");
+            assertEq(1, u.getCount(), "own guard destructor ran");
+            assertEq(0, m1.trylock(), "m1 free");
+            m1.unlock();
+            assertEq(0, m2.trylock(), "m2 free");
+            m2.unlock();
+        }
+
+        # 3. Guard behind a chain that used up the second budget: guard construction is refused with SANDBOX-TIMEOUT
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(30);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+class Burn {
+    private { int cap; Counter c; *Burn next; }
+    constructor(Counter c, int cap) { self.c = c; self.cap = cap; }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = new Burn(c, cap); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+class MyGuard {
+    private { Counter g; }
+    constructor(Counter g) { self.g = g; }
+    destructor() { g.inc(); }
+}
+class AfterBurn {
+    private { Counter g; Counter refused; Mutex m2; }
+    constructor(Counter g, Counter refused, Mutex m2) {
+        self.g = g; self.refused = refused; self.m2 = m2;
+        m2.lock();
+    }
+    destructor() {
+        try {
+            MyGuard guard(g);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == 'SANDBOX-TIMEOUT') {
+                refused.inc();
+            }
+        }
+        m2.unlock();
+    }
+}
+sub run(Counter burn_c, Counter g, Counter refused, Mutex m2) {
+    # Destroyed in reverse declaration order: b burns B2, then a runs after B2 is expired
+    AfterBurn a(g, refused, m2);
+    Burn b(burn_c, 20000);
+    while (True) {}
+}
+", "guard-after-b2");
+            Counter burn_c();
+            Counter g();
+            Counter refused();
+            Mutex m2();
+            *hash<ExceptionInfo> caught;
+            try {
+                p.callFunction("run", burn_c, g, refused, m2);
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertTrue(exists caught, "guard-after-b2: timeout reported");
+            assertLt(20000, burn_c.getCount(), "burn chain stopped early");
+            assertEq(0, g.getCount(), "guard behind exhausted B2 was refused");
+            assertEq(1, refused.getCount(), "guard construction raised SANDBOX-TIMEOUT");
+            assertEq(0, m2.trylock(), "straight-line m2.unlock() still ran");
+            m2.unlock();
+        }
+    }
+
+    rule3ForeachLocksTest() {
+        # Destructor releasing 3 locks in a foreach loop:
+        # (a) under the cleanup budget B2 -> all 3 locks are released;
+        # (b) after a renewing chain exhausted B2 -> foreach stops at loop check so locks remain held.
+        const string Code = "
+%modern
+class Burn {
+    private { int cap; Counter c; *Burn next; }
+    constructor(Counter c, int cap) { self.c = c; self.cap = cap; }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = new Burn(c, cap); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+class ThreeLocks {
+    private { list<Mutex> locks; }
+    constructor(list<Mutex> locks) {
+        self.locks = locks;
+        foreach Mutex m in (locks) { m.lock(); }
+    }
+    destructor() {
+        foreach Mutex m in (locks) { m.unlock(); }
+    }
+}
+sub run_under_b2(list<Mutex> locks) {
+    ThreeLocks t(locks);
+    while (True) {}
+}
+sub run_after_b2(Counter burn_c, list<Mutex> locks) {
+    ThreeLocks t(locks);
+    Burn b(burn_c, 20000);
+    while (True) {}
+}
+";
+        # (a) under B2: all 3 locks released
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(50);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Code, "foreach-b2");
+            list<Mutex> locks = (new Mutex(), new Mutex(), new Mutex());
+            try { p.callFunction("run_under_b2", locks); } catch () {}
+            int freed = 0;
+            foreach Mutex m in (locks) {
+                if (!m.trylock()) {
+                    ++freed;
+                    m.unlock();
+                }
+            }
+            assertEq(3, freed, "under B2: foreach released all 3 locks");
+        }
+        # (b) after B2 expired: foreach stops at loop check
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(30);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Code, "foreach-after-b2");
+            list<Mutex> locks = (new Mutex(), new Mutex(), new Mutex());
+            Counter burn_c();
+            try { p.callFunction("run_after_b2", burn_c, locks); } catch () {}
+            int freed = 0;
+            foreach Mutex m in (locks) {
+                if (!m.trylock()) {
+                    ++freed;
+                    m.unlock();
+                } else {
+                    m.unlock();
+                }
+            }
+            assertLt(20000, burn_c.getCount(), "burn chain stopped early");
+            assertEq(0, freed, "after B2 expired: foreach loop stopped at cancellation check");
+        }
+    }
+
+    rule3TwoSandboxesUncontrolledTest() {
+        # Two uncontrolled sandboxes: sm1 burning B1+B2 does not affect sm2's destructor or object construction.
+        SandboxManager sm1();
+        sm1.setUncontrolledApiPolicy(True);
+        sm1.setWallTimeLimit(30);
+        SandboxManager sm2();
+        sm2.setUncontrolledApiPolicy(True);
+        sm2.setWallTimeLimit(5000);
+
+        Program p2(PO_NEW_STYLE);
+        p2.setSandboxManager(sm2);
+        p2.parse("
+%modern
+class G2 {
+    private { Counter c; }
+    constructor(Counter c) { self.c = c; }
+    destructor() { c.inc(); }
+}
+class O2 {
+    private { Counter c; }
+    constructor(Counter c) { self.c = c; }
+    destructor() { G2 g(c); c.inc(); }
+}
+O2 sub make2(Counter c) { return new O2(c); }
+", "sb2-uncontrolled");
+
+        Program p1(PO_NEW_STYLE);
+        p1.setSandboxManager(sm1);
+        p1.parse("
+%modern
+class Burn1 {
+    private { Counter c; int cap; auto other; *Burn1 next; }
+    constructor(Counter c, int cap, auto other) { self.c = c; self.cap = cap; self.other = other; }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = new Burn1(c, cap, NOTHING); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+Burn1 sub make1(Counter c, int cap, auto other) { return new Burn1(c, cap, other); }
+", "sb1-uncontrolled");
+
+        Counter c1();
+        Counter c2();
+        object o2 = p2.callFunction("make2", c2);
+        object o1 = p1.callFunction("make1", c1, 20000, o2);
+        remove o2;
+        *hash<ExceptionInfo> caught;
+        try {
+            delete o1;
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "sm1 reported timeout");
+        assertLt(20000, c1.getCount(), "sm1 chain stopped early");
+        assertEq(2, c2.getCount(), "sm2 destructor and its own guard G2 both ran unaffected by sm1");
+    }
+
+    rule3HostCallbackAndClosureChainsTest() {
+        # Host base destructor calling sandboxed subclass method (Hook inherits HostBaseHook) and
+        # host closure holder calling sandbox closure (HostClosureHolder) both inside and outside a call,
+        # plus no new budget through a destructor calling back into the sandbox after B2 expires.
+        const int Max = 40;
+        const string Code = "
+%modern
+class Hook inherits HostBaseHook {
+    private { Counter c; int max; }
+    constructor(Counter c, int max) { self.c = c; self.max = max; }
+    onEnd() {
+        c.inc();
+        if (c.getCount() < max) { Hook h(c, max); }
+        while (True) {}
+    }
+}
+sub hook(Counter c, int max) { Hook h(c, max); while (True) {} }
+Hook sub make_hook(Counter c, int max) { return new Hook(c, max); }
+sub link(Counter c, int max, code make) {
+    c.inc();
+    if (c.getCount() < max) { make(sub () { link(c, max, make); }); }
+    while (True) {}
+}
+sub viahost(Counter c, int max, code make) {
+    on_exit make(sub () { link(c, max, make); });
+    while (True) {}
+}
+code sub make_link(Counter c, int max, code make) {
+    return sub () { link(c, max, make); };
+}
+int sub ping(Counter calls) {
+    calls.inc();
+    return calls.getCount();
+}
+";
+        code make_pgm = Program sub () {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(25);
+            Program p(PO_NEW_STYLE);
+            p.importClass("HostBaseHook");
+            p.setSandboxManager(sm);
+            p.parse(Code, "host-callbacks");
+            return p;
+        };
+
+        # Inside call: Hook inherits HostBaseHook
+        {
+            Program p = make_pgm();
+            Counter c();
+            *hash<ExceptionInfo> caught;
+            try { p.callFunction("hook", c, Max); } catch (hash<ExceptionInfo> ex) { caught = ex; }
+            assertTrue(exists caught, "inside Hook: timeout reported");
+            assertGt(0, c.getCount(), "inside Hook: ran");
+        }
+        # Inside call: HostClosureHolder
+        {
+            Program p = make_pgm();
+            Counter c();
+            *hash<ExceptionInfo> caught;
+            try {
+                p.callFunction("viahost", c, Max, sub (code f) { HostClosureHolder h(f); });
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertTrue(exists caught, "inside HostClosureHolder: timeout reported");
+            assertGt(0, c.getCount(), "inside HostClosureHolder: ran");
+        }
+        # Outside call: Hook inherits HostBaseHook (host releases Hook)
+        {
+            Program p = make_pgm();
+            Counter c();
+            *object o = p.callFunction("make_hook", c, Max);
+            *hash<ExceptionInfo> caught;
+            try { o = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
+            assertTrue(exists caught, "outside Hook: timeout reported");
+            assertGt(0, c.getCount(), "outside Hook: ran");
+        }
+        # Outside call: HostClosureHolder calling sandbox closure
+        {
+            Program p = make_pgm();
+            Counter c();
+            code fn = p.callFunction("make_link", c, Max, sub (code f) { HostClosureHolder h(f); });
+            *HostClosureHolder h = new HostClosureHolder(fn);
+            *hash<ExceptionInfo> caught;
+            try { h = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
+            assertTrue(exists caught, "outside HostClosureHolder: timeout reported");
+            assertGt(0, c.getCount(), "outside HostClosureHolder: ran");
+        }
+        # No new budget through a destructor calling into the sandbox after B2 is over
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(30);
+            Program p(PO_NEW_STYLE);
+            p.importClass("HostClosureHolder");
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+class Burn {
+    private { Counter c; int cap; *Burn next; }
+    constructor(Counter c, int cap) { self.c = c; self.cap = cap; }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = new Burn(c, cap); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+sub entry(Counter called) {
+    called.inc();
+}
+sub run(Counter burn_c, code host_cb) {
+    # Destroyed in reverse order: b burns B2, then h's host destructor tries to call back into the sandbox
+    HostClosureHolder h(host_cb);
+    Burn b(burn_c, 20000);
+    while (True) {}
+}
+", "no-new-budget");
+            Counter burn_c();
+            Counter called();
+            Counter refused();
+            code host_cb = sub () {
+                try {
+                    p.callFunction("entry", called);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "SANDBOX-TIMEOUT") {
+                        refused.inc();
+                    }
+                }
+            };
+            try { p.callFunction("run", burn_c, host_cb); } catch () {}
+            assertLt(20000, burn_c.getCount(), "no-new-budget: burn chain stopped early");
+            assertEq(0, called.getCount(), "no-new-budget: sandbox entry refused after B2 expired");
+            assertEq(1, refused.getCount(), "no-new-budget: refused with SANDBOX-TIMEOUT");
+        }
+    }
+
+    rule3AltConstructionChainsTest() {
+        # copy(), Serializable::deserialize(), create_object(), and reflection Class::newObject()
+        # each as a renewing chain under setUncontrolledApiPolicy(True) must stop once B2 expires.
+        const int Cap = 20000;
+        const int AltLimit = 40;
+        const string Code = "
+%modern
+%requires reflection
+class CopyChain {
+    public { Counter c; int cap; *CopyChain next; }
+    constructor(Counter c, int cap) { self.c = c; self.cap = cap; }
+    copy() { }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = self.copy(); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+our Counter deser_c;
+our int deser_cap;
+our binary deser_bin;
+class DeserChain inherits Serializable {
+    public { int tag = 1; }
+    private:internal { *DeserChain next; }
+    destructor() {
+        deser_c.inc();
+        if (deser_c.getCount() < deser_cap) {
+            next = Serializable::deserialize(deser_bin);
+        }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+class CreateObjChain {
+    public { Counter c; int cap; *CreateObjChain next; }
+    constructor(Counter c, int cap) { self.c = c; self.cap = cap; }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = create_object('CreateObjChain', c, cap); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+class ReflChain {
+    public { Counter c; int cap; *ReflChain next; }
+    constructor(Counter c, int cap) { self.c = c; self.cap = cap; }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = Class::forName('ReflChain').newObject(c, cap); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+CopyChain sub make_copy(Counter c, int cap) { return new CopyChain(c, cap); }
+DeserChain sub make_deser(Counter c, int cap) {
+    deser_c = c;
+    deser_cap = cap;
+    DeserChain d();
+    deser_bin = d.serialize();
+    return d;
+}
+CreateObjChain sub make_create(Counter c, int cap) { return new CreateObjChain(c, cap); }
+ReflChain sub make_refl(Counter c, int cap) { return new ReflChain(c, cap); }
+";
+        foreach string kind in ("copy", "deser", "create", "refl") {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(AltLimit);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Code, "alt-" + kind);
+            Counter c();
+            *object o = p.callFunction("make_" + kind, c, Cap);
+            *hash<ExceptionInfo> caught;
+            try {
+                o = NOTHING;
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertTrue(exists caught, kind + " chain: timeout reported");
+            assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"), kind + " chain: SANDBOX-TIMEOUT");
+            assertGt(0, c.getCount(), kind + " chain: ran at least one destructor");
+            assertLt(Cap, c.getCount(), sprintf("%s chain: bounded (%d < %d)", kind, c.getCount(), Cap));
+        }
+    }
+
+    rule3ThreadInDestructorTest() {
+        # A renewing chain that starts background threads from its destructor stops cleanly when B2 expires.
+        const int Max = 40;
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setWallTimeLimit(30);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+sub spawn_next(Counter c1, Counter active1, int m1) {
+    background sub () {
+        on_exit active1.dec();
+        try {
+            ThreadRenewer t(c1, active1, m1);
+            while (True) {}
+        } catch () {
+        }
+    }();
+}
+class ThreadRenewer {
+    private { Counter c; Counter active; int max; }
+    constructor(Counter c, Counter active, int max) {
+        self.c = c; self.active = active; self.max = max;
+    }
+    destructor() {
+        c.inc();
+        if (c.getCount() < max) {
+            active.inc();
+            try {
+                spawn_next(c, active, max);
+            } catch (hash<ExceptionInfo> ex) {
+                active.dec();
+                rethrow;
+            }
+        }
+        while (True) {}
+    }
+}
+sub run(Counter c, Counter active, int max) {
+    ThreadRenewer t(c, active, max);
+    while (True) {}
+}
+", "thread-renew");
+        Counter c();
+        Counter active();
+        *hash<ExceptionInfo> caught;
+        try {
+            p.callFunction("run", c, active, Max);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        int rc = active.waitForZero(10s);
+        assertEq(0, rc, "all background threads exited cleanly");
+        assertTrue(exists caught, "thread renewing chain reported timeout");
+        assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"), "thread renewing chain raised SANDBOX-TIMEOUT");
+        assertGt(0, c.getCount(), "at least one ThreadRenewer destructor ran");
+        assertLt(Max, c.getCount(), sprintf("thread renewing chain stopped early (%d < %d)", c.getCount(), Max));
+    }
+
+    usedUpBudgetAndHostThreadTest() {
+        # 1. CPU-only limit, restricted sandbox Program deletion: HostCpuCaller uses up its own budget so markUsedUp()
+        # marks the deletion budget used_up (expired==false); then HostBgWorker starts a background thread -> no
+        # assertion failure, host thread runs cleanly, and deletion reports CPU SANDBOX-TIMEOUT.
+        {
+            SandboxManager sm();
+            sm.setCPUTimeLimit(30);
+            Program p(PO_NEW_STYLE);
+            p.importClass("HostCpuCaller");
+            p.importClass("HostBgWorker");
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+class Spin { destructor() { while (True) {} } }
+our list<auto> held;
+sub setup(Counter ran, Counter failed, Counter done) {
+    held = (new HostCpuCaller(sub () { Spin s(); delete s; }), new HostBgWorker(ran, failed, done, True));
+}
+", "cpu-usedup-host-bg");
+            Counter ran();
+            Counter failed();
+            Counter done(1);
+            p.callFunction("setup", ran, failed, done);
+            *hash<ExceptionInfo> caught;
+            try {
+                delete p;
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertEq(0, done.waitForZero(5s), "host background thread completed");
+            assertTrue(exists caught, "CPU-only used-up deletion reported timeout");
+            assertGt(0, countExceptions(caught, "SANDBOX-TIMEOUT"), "CPU-only deletion raised SANDBOX-TIMEOUT");
+            assertEq(1, ran.getCount(), "host destructor background thread ran after CPU-only used-up budget");
+            assertEq(0, failed.getCount(), "host destructor background thread did not fail");
+        }
+
+        # 2. Host class starting a background thread after sandbox expiry continues normally for BOTH restricted
+        # and uncontrolled sandboxes.
+        foreach bool uncontrolled in (False, True) {
+            SandboxManager sm();
+            if (uncontrolled) {
+                sm.setUncontrolledApiPolicy(True);
+            }
+            sm.setWallTimeLimit(30);
+            Program p(PO_NEW_STYLE);
+            p.importClass("HostBgWorker");
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+class Burn {
+    private { Counter c; int cap; *Burn next; }
+    constructor(Counter c, int cap) { self.c = c; self.cap = cap; }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = new Burn(c, cap); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+sub run(Counter burn_c, Counter ran, Counter failed, Counter done) {
+    HostBgWorker h(ran, failed, done);
+    Burn b(burn_c, 20000);
+    while (True) {}
+}
+", sprintf("host-bg-%y", uncontrolled));
+            Counter burn_c();
+            Counter ran();
+            Counter failed();
+            Counter done(1);
+            try { p.callFunction("run", burn_c, ran, failed, done); } catch () {}
+            string lbl = sprintf("uncontrolled=%y", uncontrolled);
+            assertEq(0, done.waitForZero(5s), lbl + ": host class background thread completed");
+            assertEq(1, ran.getCount(), lbl + ": host class background thread ran");
+            assertEq(0, failed.getCount(), lbl + ": host class background thread did not fail");
+        }
+    }
+
+    exactBudgetDedupTest() {
+        # 1. Host base class error after duplicate SANDBOX-TIMEOUT must not be dropped
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(30);
+            Program p(PO_NEW_STYLE);
+            p.importClass("HostErrBase");
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+class SubErr inherits HostErrBase {
+    destructor() { while (True) {} }
+}
+class Burn {
+    private { Counter c; int cap; *Burn next; }
+    constructor(Counter c, int cap) { self.c = c; self.cap = cap; }
+    destructor() {
+        c.inc();
+        if (c.getCount() < cap) { next = new Burn(c, cap); }
+        for (int i = 0; i < 400; ++i) {}
+    }
+}
+sub run(Counter burn_c) {
+    SubErr s();
+    Burn b(burn_c, 20000);
+    while (True) {}
+}
+", "dedup-host-err");
+            Counter burn_c();
+            list<string> errs = ();
+            try {
+                p.callFunction("run", burn_c);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertTrue(inlist("HOST-CLEANUP-ERR", errs),
+                sprintf("HOST-CLEANUP-ERR preserved alongside duplicate SANDBOX-TIMEOUT (got %y)", errs));
+        }
+
+        # 2. on_exit error raised in a destructor after SANDBOX-TIMEOUT must not be dropped
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(30);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+class OnExitErr {
+    destructor() {
+        on_exit throw 'ON-EXIT-ERR', 'must not be dropped';
+        while (True) {}
+    }
+}
+sub run() {
+    OnExitErr o();
+    while (True) {}
+}
+", "dedup-onexit-err");
+            list<string> errs = ();
+            try {
+                p.callFunction("run");
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertTrue(inlist("ON-EXIT-ERR", errs),
+                sprintf("ON-EXIT-ERR preserved alongside SANDBOX-TIMEOUT (got %y)", errs));
+        }
+
+        # 3. Host destructor calling a second sandbox that runs out of its own time: both SANDBOX-TIMEOUTs reported
+        {
+            SandboxManager sm2();
+            sm2.setWallTimeLimit(30);
+            Program p2(PO_NEW_STYLE);
+            p2.setSandboxManager(sm2);
+            p2.parse("%modern\nsub hang2() { while (True) {} }", "dedup-sb2");
+
+            SandboxManager sm1();
+            sm1.setUncontrolledApiPolicy(True);
+            sm1.setWallTimeLimit(30);
+            Program p1(PO_NEW_STYLE);
+            p1.importClass("HostClosureHolder");
+            p1.setSandboxManager(sm1);
+            p1.parse("
+%modern
+class Spin1 {
+    destructor() { while (True) {} }
+}
+our list<auto> held;
+sub setup(code fn) {
+    held = (new Spin1(), new HostClosureHolder(fn));
+}
+", "dedup-sb1");
+            p1.callFunction("setup", sub () { p2.callFunction("hang2"); });
+            int sb_timeouts = 0;
+            try {
+                delete p1;
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    if (e.err == "SANDBOX-TIMEOUT") {
+                        ++sb_timeouts;
+                    }
+                    e = e.next;
+                }
+            }
+            assertEq(2, sb_timeouts,
+                sprintf("both sm1 and sm2 SANDBOX-TIMEOUTs reported (got %d)", sb_timeouts));
+        }
+
+        # 4. Two host objects in one release call into the sandbox after the budget ended:
+        #    locals are released in LIFO order, so h2 (created second) runs first and lets SANDBOX-TIMEOUT through,
+        #    and h1 (created first) runs second, catches SANDBOX-TIMEOUT, and rethrows with its own error;
+        #    replaceTop() must clear sandbox_budget_id so h1's rethrown error is NOT dropped as a duplicate.
+        {
+            SandboxManager sm();
+            sm.setWallTimeLimit(40);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+sub ping() { while (True) {} }
+sub run(code mk1, code mk2) {
+    auto h1 = mk1();
+    auto h2 = mk2();
+    while (True) {}
+}
+", "dedup-rethrow");
+            list<string> errs = ();
+            try {
+                p.callFunction("run",
+                    object sub () {
+                        return new HostClosureHolder(sub () {
+                            try {
+                                p.callFunction("ping");
+                            } catch (hash<ExceptionInfo> ex) {
+                                rethrow "HOST-RETHROW-ERR", "host rethrow after sandbox timeout";
+                            }
+                        });
+                    },
+                    object sub () {
+                        return new HostClosureHolder(sub () {
+                            p.callFunction("ping");
+                        });
+                    }
+                );
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertEq(1, (select errs, $1 == "SANDBOX-TIMEOUT").size(),
+                sprintf("duplicate SANDBOX-TIMEOUT deduplicated to one (errs=%y)", errs));
+            assertTrue(inlist("HOST-RETHROW-ERR", errs),
+                sprintf("second host destructor's rethrown HOST-RETHROW-ERR not dropped (errs=%y)", errs));
+        }
+    }
+
+    #! Verifies an on_exit block inside a governed destructor running under B2 (host release) is bounded by B2
+    #! and cannot renew governed objects after B2 expires (both restricted and uncontrolled sandboxes)
+    exitBlockInB2Test() {
+        # 1. Restricted sandbox: host releases object directly (B2), destructor's on_exit tries to spin and renew
+        {
+            SandboxManager sm();
+            sm.setWallTimeLimit(40);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+our int renewed;
+class ExitRenew {
+    destructor() {
+        on_exit {
+            while (True) {
+                ++renewed;
+                ExitRenew next();
+                delete next;
+            }
+        }
+        while (True) {}
+    }
+}
+object sub makeObj() {
+    return new ExitRenew();
+}
+int sub getRenewed() {
+    return renewed ?? 0;
+}
+", "b2-onexit-restricted");
+            object o = p.callFunction("makeObj");
+            int t0 = clock_getmicros();
+            bool caught = False;
+            try {
+                delete o;
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex.err == "SANDBOX-TIMEOUT";
+            }
+            int elapsed_ms = (clock_getmicros() - t0) / 1000;
+            assertTrue(caught, "restricted B2 on_exit raised SANDBOX-TIMEOUT");
+            assertLt(5000, elapsed_ms, sprintf("restricted B2 on_exit bounded promptly (elapsed=%d ms)", elapsed_ms));
+            assertEq(0, p.callFunction("getRenewed"), "restricted B2 on_exit did not renew after expiry");
+        }
+
+        # 2. Uncontrolled sandbox (Rule 3): host releases object directly (B2), destructor's on_exit tries to renew
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(40);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("
+%modern
+our int on_exit_entered;
+our bool renewal_refused;
+class ExitRenewUncontrolled {
+    destructor() {
+        on_exit {
+            ++on_exit_entered;
+            try {
+                ExitRenewUncontrolled next();
+                delete next;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == 'SANDBOX-TIMEOUT') {
+                    renewal_refused = True;
+                }
+            }
+        }
+        while (True) {}
+    }
+}
+object sub makeObj() {
+    return new ExitRenewUncontrolled();
+}
+hash<auto> sub getState() {
+    return {'entered': on_exit_entered ?? 0, 'refused': renewal_refused ?? False};
+}
+", "b2-onexit-uncontrolled");
+            object o = p.callFunction("makeObj");
+            int t0 = clock_getmicros();
+            bool caught = False;
+            try {
+                delete o;
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex.err == "SANDBOX-TIMEOUT";
+            }
+            int elapsed_ms = (clock_getmicros() - t0) / 1000;
+            assertTrue(caught, "uncontrolled B2 on_exit raised SANDBOX-TIMEOUT");
+            assertLt(5000, elapsed_ms,
+                sprintf("uncontrolled B2 on_exit bounded promptly (elapsed=%d ms)", elapsed_ms));
+            hash<auto> st = p.callFunction("getState");
+            assertGe(1, st.entered, "uncontrolled B2 on_exit block ran");
+            assertLe(2, st.entered, sprintf("uncontrolled B2 on_exit bounded (entered=%d)", st.entered));
+            assertTrue(st.refused, "uncontrolled B2 on_exit renewal refused with SANDBOX-TIMEOUT");
+        }
+    }
+
+    #! Verifies that the sandbox's memory limit remains enforced under the second (cleanup) budget for both
+    #! host-to-sandbox calls from a host member destructor and direct governed member destructors (qore#9788)
+    cleanupMemoryLimitTest() {
+        const string Src = "
+%modern
+class Slow { destructor() { while (True) {} } }
+class Quick { destructor() {} }
+class AllocDtor {
+    destructor() {
+        list<string> l = ();
+        string chunk = strmul('v', 8192);
+        for (int i = 0; i < 400000; ++i) {
+            push l, chunk + i;
+            if (!(i % 100)) {
+                cnt = i;
+            }
+        }
+    }
+}
+class Holder {
+    public { auto a; auto b; }
+    constructor(auto a, auto b) { self.a = a; self.b = b; }
+    destructor() {}
+}
+auto sub make(bool slow, object h) {
+    return new Holder(h, slow ? new Slow() : new Quick());
+}
+auto sub makeAllocDtor(bool slow) {
+    return new Holder(new AllocDtor(), slow ? new Slow() : new Quick());
+}
+our int cnt;
+int sub getCnt() { return cnt ?? 0; }
+int sub alloc() {
+    list<string> l = ();
+    string chunk = strmul('v', 8192);
+    for (int i = 0; i < 400000; ++i) {
+        push l, chunk + i;
+        if (!(i % 100)) {
+            cnt = i;
+        }
+    }
+    return l.size();
+}
+";
+        # 1. Host destructor calling sandbox function across uncontrolled x first-budget-expired matrix
+        foreach bool unc in (True, False) {
+            foreach bool slow in (False, True) {
+                SandboxManager sm();
+                sm.setUncontrolledApiPolicy(unc);
+                sm.setWallTimeLimit(500);
+                sm.setMemoryLimit(8 * 1024 * 1024);
+                Program p(PO_NEW_STYLE);
+                p.setSandboxManager(sm);
+                p.parse(Src, sprintf("mem-host-%y-%y", unc, slow));
+                *string call_err;
+                auto h = p.callFunction("make", slow, new HostClosureHolder(sub () {
+                    try {
+                        p.callFunction("alloc");
+                    } catch (hash<ExceptionInfo> ex) {
+                        call_err = ex.err;
+                    }
+                }));
+                try {
+                    remove h;
+                } catch (hash<ExceptionInfo> ex) {
+                    # SANDBOX-TIMEOUT from Slow::destructor() when slow == True
+                }
+                string tag = sprintf("host-call unc=%y slow=%y", unc, slow);
+                if (!unc && slow) {
+                    # Restricted sandbox refuses host->sandbox call after first budget expired
+                    assertTrue(call_err == "SANDBOX-TIMEOUT" || call_err == "SANDBOX-MEMORY-LIMIT",
+                        sprintf("%s: refused/bounded (got %y)", tag, call_err));
+                } else {
+                    assertEq("SANDBOX-MEMORY-LIMIT", call_err,
+                        sprintf("%s: hit SANDBOX-MEMORY-LIMIT (cnt=%d)", tag, p.callFunction("getCnt")));
+                    assertLt(400000, p.callFunction("getCnt"),
+                        sprintf("%s: stopped at memory limit (cnt=%d)", tag, p.callFunction("getCnt")));
+                }
+            }
+        }
+
+        # 2. Direct governed member destructor allocating under second cleanup budget (uncontrolled)
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(500);
+            sm.setMemoryLimit(8 * 1024 * 1024);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Src, "mem-direct-dtor");
+            auto h = p.callFunction("makeAllocDtor", True);
+            list<string> errs = ();
+            try {
+                remove h;
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertTrue(inlist("SANDBOX-MEMORY-LIMIT", errs),
+                sprintf("direct governed dtor under cleanup budget hit SANDBOX-MEMORY-LIMIT (errs=%y, cnt=%d)",
+                    errs, p.callFunction("getCnt")));
+            assertLt(400000, p.callFunction("getCnt"),
+                sprintf("direct governed dtor stopped at memory limit (cnt=%d)", p.callFunction("getCnt")));
+        }
+    }
+
+    #! Verifies that cleanup frames whose expired parent budget is on the frames below are passed over for the
+    #! stack-guard slice (single sandbox, two-sandbox own+creator composition, and host calls under b2), while
+    #! nested calls, cleanup frames without their parent on the frames, and another sandbox's limits stay enforced
+    #! (qore#9788)
+    cleanupStackLimitJoinTest() {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+        if (PlatformCPU != "x86_64" && PlatformCPU != "aarch64" && PlatformCPU != "arm64") {
+            testSkip(sprintf("no slice of the stack guard for destructors on %s", PlatformCPU));
+        }
+
+        const int StackLimit = 200000;
+        const string Src = "
+%modern
+our int cleaned;
+our int reenter_depth;
+class Guard {
+    destructor() {
+        cleaned = (cleaned ?? 0) + 1;
+    }
+}
+int sub getCleaned() { return cleaned ?? 0; }
+int sub getReenterDepth() { return reenter_depth ?? 0; }
+nothing sub resetCounters() { cleaned = 0; reenter_depth = 0; }
+int sub probe(int n) {
+    Guard g();
+    if (n <= 0) {
+        return 1;
+    }
+    return probe(n - 1) + 1;
+}
+nothing sub dive(int n) {
+    Guard g();
+    if (n <= 0) {
+        while (True) {}
+    }
+    dive(n - 1);
+}
+class HostBox {
+    public {
+        *object h;
+    }
+    constructor(object h) {
+        self.h = h;
+    }
+    destructor() {
+        remove h;
+    }
+}
+int sub probeHost(int n, Queue hq) {
+    Guard g();
+    if (n <= 0) {
+        *object keep = hq.size() ? new HostBox(hq.get()) : NOTHING;
+        return 1;
+    }
+    return probeHost(n - 1, hq) + 1;
+}
+nothing sub diveWithHost(int n, Queue hq) {
+    Guard g();
+    if (n <= 0) {
+        HostBox keep(hq.get());
+        while (True) {}
+    }
+    diveWithHost(n - 1, hq);
+}
+nothing sub reenter(int n) {
+    Guard g();
+    reenter_depth = (reenter_depth ?? 0) + 1;
+    if (n <= 0) {
+        return;
+    }
+    reenter(n - 1);
+}
+";
+        # find the deepest recursion depth that fits just under StackLimit for the current execution mode
+        code findDepth = int sub (Program p) {
+            int lo = 1;
+            int hi = 1;
+            while (hi < 4096) {
+                try {
+                    p.callFunction("probe", hi);
+                    lo = hi;
+                    hi *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) / 2;
+                try {
+                    p.callFunction("probe", mid);
+                    lo = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hi = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            return lo;
+        };
+
+        code findHostDepth = int sub (Program p) {
+            Queue empty_hq();
+            int lo = 1;
+            int hi = 1;
+            while (hi < 4096) {
+                try {
+                    p.callFunction("probeHost", hi, empty_hq);
+                    lo = hi;
+                    hi *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) / 2;
+                try {
+                    p.callFunction("probeHost", mid, empty_hq);
+                    lo = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hi = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            return lo;
+        };
+
+        # 1. Single uncontrolled sandbox: time limit + stack limit; b1 expires at max depth; all Guards clean up
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(5000);
+            sm.setMaxStackSize(StackLimit);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Src, "stack-join-single");
+            int d = findDepth(p);
+            assertGt(2, d, sprintf("single sandbox reached measurable stack depth (%d)", d));
+            p.callFunction("resetCounters");
+            sm.setWallTimeLimit(80);
+            list<string> errs = ();
+            try {
+                p.callFunction("dive", d);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertEq(("SANDBOX-TIMEOUT",), errs, sprintf("single sandbox: no STACK-LIMIT-EXCEEDED (errs=%y)", errs));
+            assertEq(d + 1, p.callFunction("getCleaned"),
+                sprintf("single sandbox: all %d Guard destructors ran at stack limit", d + 1));
+        }
+
+        # 2. Counter-row: host destructor calls back into sandbox under b2 (destructor == false) near b1's stack limit;
+        #    reenter() must still be bounded by b1's stack limit (STACK-LIMIT-EXCEEDED), and Guard destructors
+        #    released at reenter()'s deepest level still run
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(5000);
+            sm.setMaxStackSize(StackLimit);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Src, "stack-join-host-counter");
+            Queue empty_hq();
+            int d = 1;
+            {
+                int lo = 1;
+                int hi = 1;
+                while (hi < 4096) {
+                    try {
+                        p.callFunction("probeHost", hi, empty_hq);
+                        lo = hi;
+                        hi *= 2;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            break;
+                        }
+                        rethrow;
+                    }
+                }
+                while (lo + 1 < hi) {
+                    int mid = (lo + hi) / 2;
+                    try {
+                        p.callFunction("probeHost", mid, empty_hq);
+                        lo = mid;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            hi = mid;
+                        } else {
+                            rethrow;
+                        }
+                    }
+                }
+                d = lo;
+            }
+            assertGt(3, d);
+            int target_d = d - 3;
+            p.callFunction("resetCounters");
+            sm.setWallTimeLimit(80);
+            Queue q();
+            Queue hq();
+            hq.push(new HostSandboxCaller(string sub (int i) {
+                p.callFunction("reenter", 200);
+                return "OK";
+            }, 0, 1, q));
+            list<string> errs = ();
+            try {
+                p.callFunction("diveWithHost", target_d, hq);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertEq(("SANDBOX-TIMEOUT",), errs,
+                sprintf("host-to-sandbox diveWithHost timed out cleanly (errs=%y)", errs));
+            string reenter_err = q.get(5s);
+            assertEq("STACK-LIMIT-EXCEEDED", reenter_err,
+                sprintf("host-to-sandbox call under b2 stayed bounded by b1 stack limit (err=%y, depth=%d)",
+                    reenter_err, p.callFunction("getReenterDepth")));
+            assertLt(200, p.callFunction("getReenterDepth"));
+            # all diveWithHost Guard destructors still ran cleanly under b2
+            assertGe(target_d + 1, p.callFunction("getCleaned"),
+                sprintf("host call under b2: all %d diveWithHost Guard destructors ran (cleaned=%d)",
+                    target_d + 1, p.callFunction("getCleaned")));
+        }
+
+        # 3. Two-sandbox composition (creator B + own A): [b1_A, b1_B, b2_A] where b1_A is NOT directly below b2_A;
+        #    A expires at max depth while B is still active; A's Guard destructors still get the stack slice
+        {
+            SandboxManager smB();
+            smB.setUncontrolledApiPolicy(True);
+            smB.setWallTimeLimit(5000);
+            smB.setMaxStackSize(StackLimit);
+            SandboxManager smA();
+            smA.setUncontrolledApiPolicy(True);
+            smA.setWallTimeLimit(5000);
+            smA.setMaxStackSize(StackLimit);
+
+            Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            creator.setSandboxManager(smB);
+            creator.parse("
+%modern
+Program sub makeChild(SandboxManager sm, string src) {
+    Program child(PO_NEW_STYLE);
+    child.setSandboxManager(sm);
+    child.parse(src, \"stack-join-child\");
+    return child;
+}
+", "stack-join-creator");
+            Program pA = creator.callFunction("makeChild", smA, Src);
+            int d = findDepth(pA);
+            assertGt(2, d, sprintf("two-sandbox reached measurable stack depth (%d)", d));
+            pA.callFunction("resetCounters");
+            smA.setWallTimeLimit(80);
+            list<string> errs = ();
+            try {
+                pA.callFunction("dive", d);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertEq(("SANDBOX-TIMEOUT",), errs, sprintf("two-sandbox: no STACK-LIMIT-EXCEEDED (errs=%y)", errs));
+            assertEq(d + 1, pA.callFunction("getCleaned"),
+                sprintf("two-sandbox: all %d Guard destructors ran at stack limit", d + 1));
+        }
+
+        # 4. Case 1 ([call b1_X] [destructor: b2_X, b1_Y]): X creates child Program P with tighter stack limit Y;
+        #    when b1_X expires and releases an object of P, b1_Y is its own entry tightened by b1_X (no extra slice
+        #    beyond X's limit)
+        {
+            SandboxManager smX();
+            smX.setUncontrolledApiPolicy(True);
+            smX.setWallTimeLimit(5000);
+            smX.setMaxStackSize(StackLimit);
+            SandboxManager smY();
+            smY.setUncontrolledApiPolicy(True);
+            smY.setWallTimeLimit(5000);
+            smY.setMaxStackSize(StackLimit - 16384);
+
+            Program pX(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            pX.setSandboxManager(smX);
+            pX.parse("
+%modern
+our int y_depth;
+our *string y_err;
+Program sub makeY(SandboxManager smY) {
+    Program pY(PO_NEW_STYLE);
+    pY.setSandboxManager(smY);
+    pY.parse(\"
+%modern
+our int d_reached;
+our *string d_err;
+int sub getDepth() { return d_reached ?? 0; }
+*string sub getErr() { return d_err; }
+nothing sub rec(int n) {
+    d_reached = (d_reached ?? 0) + 1;
+    if (n > 0) { rec(n - 1); }
+}
+class YDtor {
+    destructor() {
+        try {
+            rec(200);
+        } catch (hash<ExceptionInfo> ex) {
+            d_err = ex.err;
+        }
+    }
+}
+object sub makeObj() { return new YDtor(); }
+\", \"stack-join-y\");
+    return pY;
+}
+int sub probeX(int n) {
+    if (n <= 0) { return 1; }
+    return probeX(n - 1) + 1;
+}
+nothing sub diveX(int n, object yobj) {
+    if (n <= 0) {
+        auto keep = yobj;
+        while (True) {}
+    }
+    diveX(n - 1, yobj);
+}
+", "stack-join-x");
+            Program pY = pX.callFunction("makeY", smY);
+            object yobj = pY.callFunction("makeObj");
+            int lo = 1;
+            int hi = 1;
+            while (hi < 4096) {
+                try {
+                    pX.callFunction("probeX", hi);
+                    lo = hi;
+                    hi *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) / 2;
+                try {
+                    pX.callFunction("probeX", mid);
+                    lo = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hi = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            smX.setWallTimeLimit(80);
+            try {
+                pX.callFunction("diveX", lo > 2 ? lo - 2 : lo, yobj);
+            } catch (hash<ExceptionInfo> ex) {
+                # expected SANDBOX-TIMEOUT
+            }
+            remove yobj;
+            assertEq("STACK-LIMIT-EXCEEDED", pY.callFunction("getErr"),
+                sprintf("case 1 [b1_X][b2_X,b1_Y]: Y destructor stayed bounded by X (depth=%d)",
+                    pY.callFunction("getDepth")));
+            assertLt(200, pY.callFunction("getDepth"));
+        }
+
+        # 5. Case 2 ([call b1_A] [destructor b1_B] [destructor b2_A, b2_B]): passing over cleanup frames stops at
+        #    b1_B (tightened by b1_A) and does not merge into b1_A
+        {
+            SandboxManager smA();
+            smA.setUncontrolledApiPolicy(True);
+            smA.setWallTimeLimit(5000);
+            smA.setMaxStackSize(StackLimit);
+            SandboxManager smB();
+            smB.setUncontrolledApiPolicy(True);
+            smB.setWallTimeLimit(80);
+            smB.setMaxStackSize(StackLimit);
+
+            Program pB(PO_NEW_STYLE);
+            pB.setSandboxManager(smB);
+            pB.parse("
+%modern
+our int inner_cleaned;
+int sub getInnerCleaned() { return inner_cleaned ?? 0; }
+class InnerB {
+    destructor() { inner_cleaned = (inner_cleaned ?? 0) + 1; }
+}
+class OuterB {
+    public { auto inner; }
+    constructor() { inner = new InnerB(); }
+    destructor() {
+        try {
+            while (True) {}
+        } catch (hash<ExceptionInfo> ex) {
+            # b1_B expired; member inner's destructor now runs under b2_B on top of [b1_A][b1_B]
+        }
+    }
+}
+object sub makeOuterB() { return new OuterB(); }
+", "stack-join-b2");
+            Program pA(PO_NEW_STYLE);
+            pA.setSandboxManager(smA);
+            pA.parse(Src, "stack-join-a2");
+            int d = findHostDepth(pA);
+            assertGt(3, d);
+            Queue hq5();
+            hq5.push(pB.callFunction("makeOuterB"));
+            smA.setWallTimeLimit(80);
+            try {
+                pA.callFunction("diveWithHost", d - 3, hq5);
+            } catch (hash<ExceptionInfo> ex) {
+                # expected SANDBOX-TIMEOUT
+            }
+            assertEq(1, pB.callFunction("getInnerCleaned"),
+                "case 2 [b1_A][b1_B][b2_B]: inner destructor still ran cleanly");
+        }
+
+        # 6. Host call under b2 releasing sandboxed Guard objects at its deepest level: passing over cleanup frames
+        #    finds b1 below b2, so every released Guard destructor gets the stack slice and runs cleanly
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(5000);
+            sm.setMaxStackSize(StackLimit);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Src + "\nobject sub makeGuard() { return new Guard(); }\n", "stack-join-host-release");
+            Queue empty_hq();
+            int d = 1;
+            {
+                int lo = 1;
+                int hi = 1;
+                while (hi < 4096) {
+                    try {
+                        p.callFunction("probeHost", hi, empty_hq);
+                        lo = hi;
+                        hi *= 2;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            break;
+                        }
+                        rethrow;
+                    }
+                }
+                while (lo + 1 < hi) {
+                    int mid = (lo + hi) / 2;
+                    try {
+                        p.callFunction("probeHost", mid, empty_hq);
+                        lo = mid;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            hi = mid;
+                        } else {
+                            rethrow;
+                        }
+                    }
+                }
+                d = lo;
+            }
+            assertGt(3, d);
+            int target_d = d - 3;
+            p.callFunction("resetCounters");
+            # create 3 Guard objects held only in a host Queue and released under b2 at the deepest level
+            Queue gq();
+            gq.push(p.callFunction("makeGuard"));
+            gq.push(p.callFunction("makeGuard"));
+            gq.push(p.callFunction("makeGuard"));
+            Queue q();
+            Queue hq();
+            hq.push(new HostSandboxCaller(string sub (int i) {
+                # release all 3 sandboxed Guard objects from a host call while b2 is active at max depth
+                while (gq.size()) {
+                    object g = gq.get();
+                    remove g;
+                }
+                return "RELEASED";
+            }, 0, 1, q));
+            sm.setWallTimeLimit(80);
+            list<string> errs = ();
+            try {
+                p.callFunction("diveWithHost", target_d, hq);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertEq(("SANDBOX-TIMEOUT",), errs,
+                sprintf("host release under b2: no STACK-LIMIT-EXCEEDED (errs=%y)", errs));
+            assertEq("RELEASED", q.get(5s));
+            assertEq(target_d + 1 + 3, p.callFunction("getCleaned"),
+                sprintf("host release under b2: all %d + 3 Guard destructors ran", target_d + 1));
+        }
+
+        # 7. Order 1 ([b1_B] [b2_A, mem_A] where b1_A is only in an object-release scope, not on frames):
+        #    b2_A and mem_A are NOT passed over, so B's stack limit still clamps A's destructor stack slice
+        {
+            int saved_stack = get_default_thread_stack_size();
+            on_exit set_default_thread_stack_size(saved_stack);
+            set_default_thread_stack_size(512 * 1024);
+            Queue res();
+            background sub () {
+                try {
+                    SandboxManager smB();
+                    smB.setUncontrolledApiPolicy(True);
+                    smB.setWallTimeLimit(5000);
+                    smB.setMaxStackSize(430 * 1024);
+                    SandboxManager smA();
+                    smA.setUncontrolledApiPolicy(True);
+                    smA.setWallTimeLimit(5000);
+                    smA.setMemoryLimit(64 * 1024 * 1024);
+
+                    Program pA(PO_NEW_STYLE);
+                    pA.setSandboxManager(smA);
+                    pA.parse("
+%modern
+our int max_d;
+nothing sub diveA(int d) {
+    max_d = d;
+    diveA(d + 1);
+}
+class NoExpireA {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+}
+class ExpireA {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+    destructor() { while (True) {} }
+}
+object sub makeNoExpireA(auto h) { return new NoExpireA(h); }
+object sub makeExpireA(auto h) { return new ExpireA(h); }
+nothing sub runWithHostDtor(code mk) {
+    auto g = mk(sub () { try { diveA(1); } catch (hash<ExceptionInfo> ex) {} });
+    remove g;
+}
+int sub getMaxD() { return max_d ?? 0; }
+nothing sub resetMaxD() { max_d = 0; }
+", "stack-join-ord1-a");
+
+                    Program pB(PO_NEW_STYLE);
+                    pB.setSandboxManager(smB);
+                    pB.parse("
+%modern
+nothing sub diveRel(int n, Queue q) {
+    if (n <= 0) {
+        auto obj = q.get();
+        remove obj;
+        return;
+    }
+    diveRel(n - 1, q);
+}
+", "stack-join-ord1-b");
+
+                    code mk = object sub (code fn) { return new HostClosureHolder(fn); };
+
+                    # Warm up JIT/tiered compilation before measuring baseline vs b2
+                    {
+                        Queue qw();
+                        qw.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
+                            try {
+                                pA.callFunction("runWithHostDtor", mk);
+                            } catch (hash<ExceptionInfo> ex) {
+                            }
+                        })));
+                        try {
+                            pB.callFunction("diveRel", 1, qw);
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                        pA.callFunction("resetMaxD");
+                    }
+
+                    Queue q1();
+                    q1.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
+                        try {
+                            pA.callFunction("runWithHostDtor", mk);
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                    })));
+                    try {
+                        pB.callFunction("diveRel", 1, q1);
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    int baseline_d = pA.callFunction("getMaxD");
+
+                    smA.setWallTimeLimit(40);
+                    pA.callFunction("resetMaxD");
+                    Queue q2();
+                    q2.push(pA.callFunction("makeExpireA", new HostClosureHolder(sub () {
+                        try {
+                            pA.callFunction("runWithHostDtor", mk);
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                    })));
+                    try {
+                        pB.callFunction("diveRel", 1, q2);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # expected SANDBOX-TIMEOUT from ExpireA
+                    }
+                    int b2_d = pA.callFunction("getMaxD");
+
+                    # Run a second baseline after b2 so any background JIT compilation of diveA() during b2 is reflected
+                    smA.setWallTimeLimit(5000);
+                    pA.callFunction("resetMaxD");
+                    Queue q3();
+                    q3.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
+                        try {
+                            pA.callFunction("runWithHostDtor", mk);
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                    })));
+                    try {
+                        pB.callFunction("diveRel", 1, q3);
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    int baseline_max = max(baseline_d, pA.callFunction("getMaxD"));
+                    res.push({"ok": True, "baseline": baseline_max, "b2": b2_d});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            }();
+            hash<auto> r = res.get(15s);
+            assertTrue(r.ok, sprintf("order 1 thread succeeded: %y", r));
+            assertGe(1, r.baseline, sprintf("order 1 baseline ran (baseline=%d)", r.baseline));
+            assertGe(1, r.b2, sprintf("order 1 b2 ran (b2=%d)", r.b2));
+            assertLe(r.baseline, r.b2,
+                sprintf("order 1 [b1_B][b2_A,mem_A]: B stack limit held (b2=%d <= baseline=%d)",
+                    r.b2, r.baseline));
+        }
+
+        # 8. Order 2a ([b1_A expired] [b1_B] [b2_A] with thread's own limit tighter than both A and B, else branch):
+        #    frames[top] is b1_B (not frames.back() == b2_A), so A does not run in B's entry and B's limit holds
+        {
+            int saved_stack = get_default_thread_stack_size();
+            on_exit set_default_thread_stack_size(saved_stack);
+            set_default_thread_stack_size(512 * 1024);
+            Queue res();
+            background sub () {
+                try {
+                    SandboxManager smA();
+                    smA.setUncontrolledApiPolicy(True);
+                    smA.setWallTimeLimit(5000);
+                    smA.setMaxStackSize(1024 * 1024);
+                    SandboxManager smB();
+                    smB.setUncontrolledApiPolicy(True);
+                    smB.setWallTimeLimit(5000);
+                    smB.setMaxStackSize(420 * 1024);
+
+                    Program pA(PO_NEW_STYLE);
+                    pA.setSandboxManager(smA);
+                    pA.parse("
+%modern
+our int max_d;
+nothing sub recurse(int n) {
+    max_d = (max_d ?? 0) + 1;
+    if (n <= 0) {
+        return;
+    }
+    recurse(n - 1);
+}
+class ProbeA {
+    destructor() {
+        on_exit {
+            max_d = (max_d ?? 0) + 1;
+            try {
+                recurse(200);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+}
+object sub makeProbeA() { return new ProbeA(); }
+nothing sub callB(code fn) { fn(); }
+int sub getMaxD() { return max_d ?? 0; }
+nothing sub resetMaxD() { max_d = 0; }
+", "stack-join-ord2a-a");
+
+                    Program pB(PO_NEW_STYLE);
+                    pB.setSandboxManager(smB);
+                    pB.parse("
+%modern
+int sub probeB(int n, Queue q, bool w) {
+    if (n <= 0) {
+        auto o = q.size() ? q.get() : NOTHING;
+        remove o;
+        return 1;
+    }
+    return probeB(n - 1, q, w) + 1;
+}
+nothing sub diveB(int n, Queue q, bool wait_expire) {
+    if (n <= 0) {
+        auto obj = q.get();
+        if (wait_expire) {
+            while (True) {}
+        }
+        throw \"DONE\";
+    }
+    diveB(n - 1, q, wait_expire);
+}
+", "stack-join-ord2a-b");
+
+                    Queue eq();
+                    int lo = 1;
+                    int hi = 1;
+                    while (hi < 4096) {
+                        try {
+                            pA.callFunction("callB", sub () { pB.callFunction("probeB", hi, eq, False); });
+                            lo = hi;
+                            hi *= 2;
+                        } catch (hash<ExceptionInfo> ex) {
+                            if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                                break;
+                            }
+                            rethrow;
+                        }
+                    }
+                    while (lo + 1 < hi) {
+                        int mid = (lo + hi) / 2;
+                        try {
+                            pA.callFunction("callB", sub () { pB.callFunction("probeB", mid, eq, False); });
+                            lo = mid;
+                        } catch (hash<ExceptionInfo> ex) {
+                            if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                                hi = mid;
+                            } else {
+                                rethrow;
+                            }
+                        }
+                    }
+                    int d = lo > 1 ? lo - 1 : 1;
+                    pA.callFunction("resetMaxD");
+                    Queue q1();
+                    q1.push(pA.callFunction("makeProbeA"));
+                    try {
+                        pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q1, False); });
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    int baseline_d = pA.callFunction("getMaxD");
+
+                    smA.setWallTimeLimit(40);
+                    pA.callFunction("resetMaxD");
+                    Queue q2();
+                    q2.push(pA.callFunction("makeProbeA"));
+                    try {
+                        pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q2, True); });
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    int b2_d = pA.callFunction("getMaxD");
+                    smA.setWallTimeLimit(5000);
+                    pA.callFunction("resetMaxD");
+                    Queue q3();
+                    q3.push(pA.callFunction("makeProbeA"));
+                    try {
+                        pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q3, False); });
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    int baseline_max = max(baseline_d, pA.callFunction("getMaxD"));
+                    res.push({"ok": True, "baseline": baseline_max, "b2": b2_d, "lo": lo});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            }();
+            hash<auto> r = res.get(15s);
+            assertTrue(r.ok, sprintf("order 2a thread succeeded: %y", r));
+            assertGe(1, r.baseline, sprintf("order 2a baseline exit block ran (baseline=%d)", r.baseline));
+            assertGe(1, r.b2, sprintf("order 2a b2 exit block ran (b2=%d)", r.b2));
+            assertLe(r.baseline, r.b2,
+                sprintf("order 2a [b1_A expired][b1_B][b2_A] (thread limit in force): B limit held (b2=%d <= baseline=%d)",
+                    r.b2, r.baseline));
+        }
+
+        # 9. Guard for order 2b ([b1_Z expired] [b1_W] [b2_Z] with W's sandbox stack limit in force):
+        #    innermost loop starts at top (b1_W), not b2_Z, so Z's destructor stays bounded by W's stack limit
+        {
+            SandboxManager smZ();
+            smZ.setUncontrolledApiPolicy(True);
+            smZ.setWallTimeLimit(5000);
+            smZ.setMaxStackSize(240000);
+            SandboxManager smW();
+            smW.setUncontrolledApiPolicy(True);
+            smW.setWallTimeLimit(5000);
+            smW.setMaxStackSize(160000);
+
+            Program pZ(PO_NEW_STYLE);
+            pZ.setSandboxManager(smZ);
+            pZ.parse("
+%modern
+our int z_depth;
+our *string z_err;
+nothing sub zDive(int n) {
+    z_depth = (z_depth ?? 0) + 1;
+    if (n <= 0) {
+        return;
+    }
+    zDive(n - 1);
+}
+class ObjZ {
+    destructor() {
+        try {
+            zDive(200);
+        } catch (hash<ExceptionInfo> ex) {
+            z_err = ex.err;
+        }
+    }
+}
+object sub makeObjZ() { return new ObjZ(); }
+nothing sub callW(code fn) { fn(); }
+int sub getZDepth() { return z_depth ?? 0; }
+*string sub getZErr() { return z_err; }
+", "stack-join-ord2b-z");
+
+            Program pW(PO_NEW_STYLE);
+            pW.setSandboxManager(smW);
+            pW.parse("
+%modern
+int sub probeW(int n, Queue q) {
+    if (n <= 0) {
+        auto o = q.size() ? q.get() : NOTHING;
+        remove o;
+        return 1;
+    }
+    return probeW(n - 1, q) + 1;
+}
+nothing sub diveW(int n, Queue q) {
+    if (n <= 0) {
+        auto obj = q.get();
+        while (True) {}
+    }
+    diveW(n - 1, q);
+}
+", "stack-join-ord2b-w");
+
+            Queue eq();
+            int lo = 1;
+            int hi = 1;
+            while (hi < 4096) {
+                try {
+                    pZ.callFunction("callW", sub () { pW.callFunction("probeW", hi, eq); });
+                    lo = hi;
+                    hi *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) / 2;
+                try {
+                    pZ.callFunction("callW", sub () { pW.callFunction("probeW", mid, eq); });
+                    lo = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hi = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            smZ.setWallTimeLimit(40);
+            Queue qz();
+            qz.push(pZ.callFunction("makeObjZ"));
+            try {
+                pZ.callFunction("callW", sub () { pW.callFunction("diveW", lo > 2 ? lo - 2 : 1, qz); });
+            } catch (hash<ExceptionInfo> ex) {
+                # expected SANDBOX-TIMEOUT from b1_Z
+            }
+            assertEq("STACK-LIMIT-EXCEEDED", pZ.callFunction("getZErr"),
+                sprintf("order 2b [b1_Z expired][b1_W][b2_Z]: Z destructor stayed bounded by W (depth=%d)",
+                    pZ.callFunction("getZDepth")));
+            assertLt(200, pZ.callFunction("getZDepth"));
+        }
+
+        # 10. Guard for two cleanup frames only, both b1 in object-release scope ([b2_A] [b2_B]):
+        #     neither b2 has its b1 on frames, so each is an entry of its own and A's stack limit holds for B
+        {
+            const int StackA = 200000;
+            const int StackB = 98304;
+            SandboxManager smA();
+            smA.setUncontrolledApiPolicy(True);
+            smA.setWallTimeLimit(5000);
+            smA.setMaxStackSize(StackA);
+            SandboxManager smB();
+            smB.setUncontrolledApiPolicy(True);
+            smB.setWallTimeLimit(5000);
+            smB.setMaxStackSize(StackB);
+
+            Program pB(PO_NEW_STYLE);
+            pB.setSandboxManager(smB);
+            pB.parse("
+%modern
+our int max_d;
+class NoExpireB {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+}
+class ExpireB {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+    destructor() { while (True) {} }
+}
+nothing sub recurse(int n) {
+    max_d = (max_d ?? 0) + 1;
+    if (n <= 0) {
+        return;
+    }
+    recurse(n - 1);
+}
+nothing sub diveB(int n, bool do_work) {
+    if (n <= 0) {
+        on_exit {
+            if (do_work) {
+                max_d = (max_d ?? 0) + 1;
+                try {
+                    recurse(200);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+        }
+        return;
+    }
+    diveB(n - 1, do_work);
+}
+object sub makeNoExpireB(auto h) { return new NoExpireB(h); }
+object sub makeExpireB(auto h) { return new ExpireB(h); }
+nothing sub runDeepB() {
+    int lo = 0;
+    int hi = 1;
+    while (hi < 200) {
+        try {
+            diveB(hi, False);
+            lo = hi;
+            hi *= 2;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == \"STACK-LIMIT-EXCEEDED\") {
+                break;
+            }
+            rethrow;
+        }
+    }
+    while (lo + 1 < hi) {
+        int mid = (lo + hi) / 2;
+        try {
+            diveB(mid, False);
+            lo = mid;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == \"STACK-LIMIT-EXCEEDED\") {
+                hi = mid;
+            } else {
+                rethrow;
+            }
+        }
+    }
+    diveB(lo > 1 ? lo - 1 : 0, True);
+}
+int sub getMaxD() { return max_d ?? 0; }
+nothing sub resetMaxD() { max_d = 0; }
+", "stack-join-ord3-b");
+
+            Program pA(PO_NEW_STYLE);
+            pA.setSandboxManager(smA);
+            pA.parse("
+%modern
+class NoExpireA {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+}
+class ExpireA {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+    destructor() { while (True) {} }
+}
+int sub probeA(int n, Queue q) {
+    if (n <= 0) {
+        auto o = q.size() ? q.get() : NOTHING;
+        remove o;
+        return 1;
+    }
+    return probeA(n - 1, q) + 1;
+}
+nothing sub diveA(int n, Queue q) {
+    if (n <= 0) {
+        auto o = q.get();
+        remove o;
+        return;
+    }
+    diveA(n - 1, q);
+}
+object sub makeNoExpireA(auto h) { return new NoExpireA(h); }
+object sub makeExpireA(auto h) { return new ExpireA(h); }
+", "stack-join-ord3-a");
+
+            Queue eq();
+            int loA = 1;
+            int hiA = 1;
+            while (hiA < 4096) {
+                try {
+                    pA.callFunction("probeA", hiA, eq);
+                    loA = hiA;
+                    hiA *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (loA + 1 < hiA) {
+                int mid = (loA + hiA) / 2;
+                try {
+                    pA.callFunction("probeA", mid, eq);
+                    loA = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hiA = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            # Warm up JIT/tiered compilation outside diveA so LLVM does not compile inside A's stack limit
+            pB.callFunction("runDeepB");
+            pB.callFunction("resetMaxD");
+            int depthA = loA > 4 ? loA / 3 : 1;
+            # Baseline: [b1_A] [b1_B]
+            Queue q1();
+            q1.push(pB.callFunction("makeNoExpireB", new HostClosureHolder(sub () {
+                try {
+                    pB.callFunction("runDeepB");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            })));
+            pA.callFunction("diveA", depthA, q1);
+            int baseline_d = pB.callFunction("getMaxD");
+
+            # Both b1_A and b1_B expire in object-release scopes -> [b2_A] [b2_B]
+            # Give A a longer wall limit than B so b2_A stays alive while ExpireB spins out b1_B
+            smA.setWallTimeLimit(300);
+            smB.setWallTimeLimit(120);
+            pB.callFunction("resetMaxD");
+            Queue q2();
+            q2.push(pB.callFunction("makeExpireB", new HostClosureHolder(sub () {
+                try {
+                    pB.callFunction("runDeepB");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            })));
+            object expA = pA.callFunction("makeExpireA", new HostClosureHolder(sub () {
+                try {
+                    pA.callFunction("diveA", depthA, q2);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }));
+            try {
+                remove expA;
+            } catch (hash<ExceptionInfo> ex) {
+                # expected SANDBOX-TIMEOUT from ExpireA
+            }
+            int b2_d = pB.callFunction("getMaxD");
+            smA.setWallTimeLimit(5000);
+            smB.setWallTimeLimit(5000);
+            pB.callFunction("resetMaxD");
+            Queue q3();
+            q3.push(pB.callFunction("makeNoExpireB", new HostClosureHolder(sub () {
+                try {
+                    pB.callFunction("runDeepB");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            })));
+            pA.callFunction("diveA", depthA, q3);
+            int baseline_max = max(baseline_d, pB.callFunction("getMaxD"));
+            assertGe(1, baseline_max, sprintf("order 3 baseline exit block ran (baseline=%d)", baseline_max));
+            assertGe(1, b2_d, sprintf("order 3 b2 exit block ran (b2_d=%d)", b2_d));
+            assertLe(baseline_max, b2_d,
+                sprintf("order 3 [b2_A][b2_B]: A stack limit held for B (b2_d=%d <= baseline=%d)",
+                    b2_d, baseline_max));
+        }
+    }
+}

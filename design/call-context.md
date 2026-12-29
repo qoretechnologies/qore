@@ -32,8 +32,9 @@ Not captured: thread capability scopes (a new thread starts with none, design/th
 work generation (the worker keeps its own).  `CallContext::timeLimitRemainingUs()` (and
 `QoreCallContext::timeLimitRemainingUs()` / `QoreSandboxCapture::timeLimitRemainingUs()`) reports the remaining
 microseconds of the tightest captured wall-time or CPU-time limit (`0` if expired, used up, or unenforceable, and
-`NOTHING` / `-1` if no wall or CPU time limit applies; memory-only and stack-only limits return no time limit, and
-captures inside a trusted build only see budgets entered within that build).
+`NOTHING` / `-1` if no wall or CPU time limit applies; memory-only and stack-only limits return no time limit, nor does
+a CPU time limit for each period, which starts again with each period, and captures inside a trusted build only see
+budgets entered within that build).
 
 ## Rules of `with_call_context()`
 

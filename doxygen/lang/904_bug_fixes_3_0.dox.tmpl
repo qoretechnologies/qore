@@ -2516,6 +2516,10 @@
       deletions from code with any functional-domain restriction on shared objects that this %Program did not create;
       writes and update scopes inside an unsandboxed user module's own methods stay allowed, as a module decides what
       its callers may change (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>)
+    - releasing a sandboxed object shares one @ref sandbox_program_deletion_limit "time budget" per sandbox across its
+      destructors; under @ref Qore::SandboxManager::setUncontrolledApiPolicy() "setUncontrolledApiPolicy(True)",
+      existing destructors are never skipped, one further budget is granted, and post-expiry governed object creation,
+      governed thread starts, and host-to-sandbox calls are refused (<a href="https://github.com/qoretechnologies/qore/issues/9788">issue 9788</a>)
     - security fix: @ref function_param_no_argument "a call without arguments" of a builtin with an untyped first
       parameter and others that accept no value (@ref Qore::Serializable::serialize() "Serializable::serialize()") or
       with only variable arguments (@ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()") no longer crashes the

@@ -232,7 +232,7 @@ QoreExceptionBase::QoreExceptionBase(const QoreExceptionBase& old) : type(old.ty
         desc(old.desc.refSelf()), arg(old.arg.refSelf()), debug_id(old.debug_id),
         diagnostic_pgm_id(old.diagnostic_pgm_id), diagnostic_index(old.diagnostic_index),
         diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed),
-        host_origin(old.host_origin), parser_origin(old.parser_origin), loc_pids(old.loc_pids) {
+        host_origin(old.host_origin), parser_origin(old.parser_origin), sandbox_budget_id(old.sandbox_budget_id), loc_pids(old.loc_pids) {
 #ifdef DEBUG
     QoreDbgExceptionConstructionScope dbg_scope;
 #endif
@@ -426,8 +426,10 @@ QoreException* QoreException::replaceTop(const QoreListNode& new_ex, ExceptionSi
     }
     if (new_ex.size() > 0) {
         // replacing the exception with user-supplied values clears the runtime deleted-object tag (qore#9112)
+        // and any sandbox budget tag so a host rethrow with new values is never dropped as a duplicate (qore#9788)
         deleted_obj = nullptr;
         parser_origin = false;
+        sandbox_budget_id = 0;
         // the text is the code's own from now on: the exception is only counted as one of the stack limit
         stack_failures = countStackLimit();
         stack_limit = false;

@@ -860,6 +860,10 @@ public:
     //! Releases a temporary strong reference retained while a collectable recursive set is torn down
     DLLLOCAL virtual void releaseCycleReference(ExceptionSink* xsink) = 0;
 
+    //! Activates a per-owner release budget guard if this object is governed by a sandbox (qore#9788)
+    DLLLOCAL virtual void activateReleaseBudget(class QoreObjectReleaseBudgetGuard& guard) const {
+    }
+
     // returns the name of the object
     DLLLOCAL virtual const char* getName() const = 0;
 

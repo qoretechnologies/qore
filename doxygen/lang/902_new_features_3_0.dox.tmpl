@@ -1034,6 +1034,12 @@
     @ref Qore::SandboxManager::getSandboxedProgramId() "SandboxManager::getSandboxedProgramId()"
     (<a href="https://github.com/qoretechnologies/qore/issues/7110">issue 7110</a>).
 
+    @par CPU Time Limit for Each Period and CPU Time of Running Calls
+    @ref Qore::SandboxManager::setCPUPeriodLimit() "SandboxManager::setCPUPeriodLimit()" limits the CPU time that a call
+    into a sandbox may use in each period, for calls that run for a long time (see @ref sandbox_cpu_period_limit), and
+    @ref Qore::SandboxManager::getCallCPUTimes() "SandboxManager::getCallCPUTimes()" returns the CPU time of the running
+    calls (<a href="https://github.com/qoretechnologies/qore/issues/10150">issue 10150</a>).
+
     @par SandboxManager Default Policy for Binding and Listening
     @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "SandboxManager::setNetworkBindDefaultPolicy()" sets a
     default policy for binds separate from the one for connections, denied by default for tenant isolation and the

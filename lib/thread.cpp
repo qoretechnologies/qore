@@ -2648,6 +2648,8 @@ public:
     QoreThreadResourceCleanupScope* cleanup_routine = nullptr;
     //! the innermost deletion of a Program whose budgets the governed code that it runs shares (qore#9751)
     QoreProgramDeletionBudgetScope* deletion_budget = nullptr;
+    //! reusable scope for outermost governed object releases outside a Program deletion or running call (qore#9788)
+    QoreProgramDeletionBudgetScope object_release_scope;
 
     //! the bound of the release of the thread's values at its end, for all the steps of the end (see end_thread_data())
     QoreReleaseBound end_bound{QoreReleaseBound::RB_THREAD_END};
@@ -6088,6 +6090,26 @@ int64 qore_sandbox_dbg_cpu_used() {
     return budget ? qore_sandbox_dbg_measure_cpu(budget) : -1;
 }
 
+bool qore_sandbox_dbg_age_cpu_period(int64 ms) {
+    ThreadData* td = thread_data.get();
+    QoreSandboxCallBudget* budget = td ? td->sandbox_budgets.findCPUBudget() : nullptr;
+    if (!budget) {
+        return false;
+    }
+    qore_sandbox_dbg_age_cpu_period(budget, ms);
+    return true;
+}
+
+bool qore_sandbox_dbg_end_cpu_period_in(int64 ms) {
+    ThreadData* td = thread_data.get();
+    QoreSandboxCallBudget* budget = td ? td->sandbox_budgets.findCPUBudget() : nullptr;
+    if (!budget) {
+        return false;
+    }
+    qore_sandbox_dbg_end_cpu_period_in(budget, ms);
+    return true;
+}
+
 int64 qore_sandbox_dbg_budget_frames() {
     ThreadData* td = thread_data.get();
     return td ? static_cast<int64>(td->sandbox_budgets.frameCount()) : 0;
@@ -6585,26 +6607,185 @@ QoreProgramDeletionBudgetScope::QoreProgramDeletionBudgetScope(qore_program_priv
     t->deletion_budget = this;
 }
 
-int QoreProgramDeletionBudgetScope::deletedProgramExpired(ThreadData* td, const QoreProgram* pgm) {
+void QoreProgramDeletionBudgetScope::activateObjectRelease(ThreadData* t) noexcept {
+    assert(!td && t && !t->deletion_budget);
+    td = t;
+    prev = nullptr;
+    t->deletion_budget = this;
+}
+
+void QoreObjectReleaseBudgetGuard::activate(const QoreSandboxManager* obj_own,
+        const QoreSandboxManager* obj_creator) noexcept {
+    assert(!scope);
+    if (!qore_sandbox_seen()) {
+        return;
+    }
+    ThreadData* t = thread_data.get();
+    // already inside an outer Program deletion or governed object release scope, inside a trusted build,
+    // or inside a running call of the object's own sandbox (whose call budget already governs the release;
+    // qore#9788)
+    if (!t || t->deletion_budget || t->sandbox_budgets.inBuild()
+            || t->sandbox_budgets.hasActiveFor(obj_own, obj_creator)) {
+        return;
+    }
+    scope = &t->object_release_scope;
+    scope->activateObjectRelease(t);
+}
+
+void QoreObjectReleaseBudgetGuard::destroy() noexcept {
+    scope->reset();
+    scope = nullptr;
+}
+
+static bool qore_sandbox_has_over_on_thread_td(const ThreadData* td) {
+    if (!td) {
+        return false;
+    }
+    if (td->sandbox_budgets.hasAnyFramesOver()) {
+        return true;
+    }
+    for (const QoreProgramDeletionBudgetScope* d = td->deletion_budget; d; d = d->getPrev()) {
+        for (const QoreSandboxCallBudget* b : d->getBudgets()) {
+            if (b->isOver()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool qore_sandbox_has_over_on_thread() {
+    if (!qore_sandbox_seen()) {
+        return false;
+    }
+    return qore_sandbox_has_over_on_thread_td(thread_data.get());
+}
+
+bool qore_sandbox_check_post_expiry_for_manager(const QoreSandboxManager* own,
+        const QoreSandboxManager* creator, ExceptionSink* xsink, const char* operation) {
+    ThreadData* td = thread_data.get();
+    if (!td || !qore_sandbox_has_over_on_thread_td(td)) {
+        return false;
+    }
+    return td->sandbox_budgets.checkPostExpiryFor(own, creator, td->deletion_budget, xsink, operation);
+}
+
+bool qore_sandbox_check_post_expiry_any(ExceptionSink* xsink, const char* operation) {
+    ThreadData* td = thread_data.get();
+    if (!td || !qore_sandbox_has_over_on_thread_td(td)) {
+        return false;
+    }
+    return td->sandbox_budgets.checkPostExpiryAny(td->deletion_budget, xsink, operation);
+}
+
+int QoreProgramDeletionBudgetScope::checkPostExpiryForDeletedProgram(ThreadData* td, const QoreProgram* pgm,
+        ExceptionSink* xsink, const char* operation) {
+    if (!td || !td->deletion_budget) {
+        return -1;
+    }
+    for (const QoreProgramDeletionBudgetScope* d = td->deletion_budget; d; d = d->prev) {
+        if (d->pgm == pgm) {
+            if (!d->own && !d->creator) {
+                return 0;
+            }
+            return td->sandbox_budgets.checkPostExpiryFor(d->own, d->creator, td->deletion_budget, xsink, operation)
+                ? 1 : 0;
+        }
+    }
+    return -1;
+}
+
+int qore_sandbox_check_post_expiry_for_deleted_program(const QoreProgram* pgm, ExceptionSink* xsink,
+        const char* operation) {
+    return QoreProgramDeletionBudgetScope::checkPostExpiryForDeletedProgram(thread_data.get(), pgm, xsink, operation);
+}
+
+bool qore_sandbox_check_post_expiry_thread(ExceptionSink* xsink) {
+    if (!qore_sandbox_seen()) {
+        return false;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td || !qore_sandbox_has_over_on_thread_td(td)) {
+        return false;
+    }
+    // Only refuse when the code currently starting the thread is governed by the expired sandbox:
+    // host classes and unrelated sandboxes continue normally for both restricted and uncontrolled sandboxes (qore#9788)
+    QoreProgram* pgm = td->current_pgm;
+    if (!pgm) {
+        return false;
+    }
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    QoreSandboxManager* own_ptr;
+    QoreSandboxManager* creator_ptr;
+    pp->getSandboxManagerRefs(own_ptr, creator_ptr);
+    ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    if (!own && !creator) {
+        return false;
+    }
+    return td->sandbox_budgets.checkPostExpiryFor(*own, *creator, td->deletion_budget, xsink, "starting a thread");
+}
+
+void qore_sandbox_suppress_duplicate_timeout(ExceptionSink* de, ExceptionSink* xsink) {
+    if (!de || !*de || !qore_sandbox_seen()) {
+        return;
+    }
+    qore_es_private::removeDuplicateSandboxTimeouts(de, xsink);
+}
+
+void QoreProgramDeletionBudgetScope::recordForDynamic(ThreadData* td, const void* owner) noexcept {
+    QoreProgramDeletionBudgetScope* d = td->deletion_budget;
+    if (!d || td->sandbox_budgets.inBuild()) {
+        return;
+    }
+    try {
+        // Separate recorded budgets so later one-by-one attachments do not merge across entries; if a destructor
+        // governed by two sandboxes starts a thread, the two budgets are two entries there (safe side).
+        td->sandbox_budgets.separateEntries(owner);
+        td->sandbox_budgets.captureOwnerUnique(owner, d->budgets);
+    } catch (std::bad_alloc&) {
+        // budgets already recorded stay intact; any unrecorded sandbox falls back to per-object budgets
+    }
+}
+
+int QoreProgramDeletionBudgetScope::deletedProgramExpired(ThreadData* td, const QoreProgram* pgm,
+        ExceptionSink* xsink) {
     for (const QoreProgramDeletionBudgetScope* d = td->deletion_budget; d; d = d->prev) {
         if (d->pgm == pgm) {
             // a deletion that runs within a call of its sandbox has no budgets of its own: it is a part of the call,
             // whose budget is on the thread's frames; one within a deletion that runs code of the sandbox has none
             // either if the outer deletion's budget is on the frames: it is found with the outer deletion
-            return expiredFor(td, d->own, d->creator) ? 1 : 0;
+            return expiredFor(td, d->own, d->creator, xsink) ? 1 : 0;
         }
     }
     return -1;
 }
 
 bool QoreProgramDeletionBudgetScope::expiredFor(ThreadData* td, const QoreSandboxManager* own,
-        const QoreSandboxManager* creator) {
+        const QoreSandboxManager* creator, ExceptionSink* xsink) {
+    bool has_pgm_deletion = false;
     for (const QoreProgramDeletionBudgetScope* d = td->deletion_budget; d; d = d->prev) {
-        if (QoreSandboxBudgetStack::overFor(d->budgets, own, creator)) {
+        if (d->pgm) {
+            has_pgm_deletion = true;
+        }
+        if (QoreSandboxCallBudget* b = QoreSandboxBudgetStack::findOverFor(d->budgets, own, creator)) {
+            if (xsink && b->isExpired() && b->tryMarkReported()) {
+                td->sandbox_budgets.raise(b, xsink, "destructor");
+            }
             return true;
         }
     }
-    return td->sandbox_budgets.frameExpiredFor(own, creator);
+    // only a Program deletion running within a call of its sandbox shares the outer call's frame budget;
+    // an object-release scope (d->pgm == nullptr) checks only budgets recorded in the release scope
+    if (has_pgm_deletion) {
+        if (QoreSandboxCallBudget* b = td->sandbox_budgets.findFrameExpiredFor(own, creator)) {
+            if (xsink && b->isExpired() && b->tryMarkReported()) {
+                td->sandbox_budgets.raise(b, xsink, "destructor");
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 void QoreProgramDeletionBudgetScope::governedEnd(ThreadData* td, const void* owner) {
@@ -6631,15 +6812,32 @@ QoreObjectDestructorBudgets::QoreObjectDestructorBudgets(const QoreSandboxProven
     // limit, whose budgets would otherwise expire one after the other); the budgets of the helper are on the top of
     // the stack, as nothing ran under them yet
     if (t->deletion_budget) {
-        t->sandbox_budgets.leave(t->tid, &provenance);
-        QoreProgramDeletionBudgetScope::attachFor(t, context->manager, context->provenance_manager, &provenance);
-        // a sandbox that the deletions have no budget for gets one of its own, as before
-        if (context->manager) {
-            t->sandbox_budgets.enter(t->tid, context->manager, &provenance);
+        // When an outermost object-release scope was just activated and has no recorded budgets yet,
+        // provenance already entered the object's sandbox budget(s) — record them directly without a
+        // redundant leave + attach + re-enter (qore#9788)
+        if (!t->deletion_budget->getBudgets().empty() || t->deletion_budget->getPrev()) {
+            t->sandbox_budgets.leave(t->tid, &provenance);
+            QoreProgramDeletionBudgetScope::attachFor(t, context->manager, context->provenance_manager, &provenance);
+            // a sandbox that the deletions have no budget for gets one of its own, as before
+            if (context->manager) {
+                t->sandbox_budgets.enter(t->tid, context->manager, &provenance);
+            }
+            if (context->provenance_manager) {
+                t->sandbox_budgets.enter(t->tid, context->provenance_manager, &provenance);
+            }
         }
-        if (context->provenance_manager) {
-            t->sandbox_budgets.enter(t->tid, context->provenance_manager, &provenance);
+        QoreProgramDeletionBudgetScope::recordForDynamic(t, &provenance);
+        // Rule 3 (qore#9788): if an uncontrolled sandbox's first budget expired, attach its one-time cleanup budget
+        // so existing objects' destructors can finish cleanup
+        if (qore_sandbox_has_over_on_thread_td(t)) {
+            t->sandbox_budgets.attachCleanupOrCheckRefuse(t->tid, context->manager, context->provenance_manager,
+                &provenance, t->deletion_budget, nullptr, false, "destructor");
         }
+    } else if (qore_sandbox_has_over_on_thread_td(t)) {
+        // inside a running call of an uncontrolled sandbox whose first budget expired, attach its one-time cleanup
+        // budget so unwinding locals (and own guard classes) can finish cleanup before refusal begins (qore#9788)
+        t->sandbox_budgets.attachCleanupOrCheckRefuse(t->tid, context->manager, context->provenance_manager,
+            &provenance, nullptr, nullptr, false, "destructor");
     }
     try {
         t->sandbox_budgets.captureOwner(&provenance, sandbox_part);
@@ -6744,7 +6942,7 @@ bool qore_class_private::isGovernedCode() const {
     return rv;
 }
 
-bool qore_class_private::deletionTimeOver() const {
+bool qore_class_private::deletionTimeOver(ExceptionSink* xsink) const {
     ThreadData* td = thread_data.get();
     // sys (a builtin class) is never over its deletion time: a trusted destructor runs past the budget (qore#9751)
     if (!td || !td->deletion_budget || sys) {
@@ -6755,7 +6953,7 @@ bool qore_class_private::deletionTimeOver() const {
         return false;
     }
     // the Program that is being deleted, to which no reference can be taken
-    int rc = QoreProgramDeletionBudgetScope::deletedProgramExpired(td, p);
+    int rc = QoreProgramDeletionBudgetScope::deletedProgramExpired(td, p, xsink);
     if (rc >= 0) {
         return rc;
     }
@@ -6770,25 +6968,29 @@ bool qore_class_private::deletionTimeOver() const {
     ref->deref();
     ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
     ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
-    return (own || creator) && QoreProgramDeletionBudgetScope::expiredFor(td, *own, *creator);
+    return (own || creator) && QoreProgramDeletionBudgetScope::expiredFor(td, *own, *creator, xsink);
 }
 
-QoreProgramDeletionBudgetScope::~QoreProgramDeletionBudgetScope() {
+void QoreProgramDeletionBudgetScope::reset() noexcept {
     if (td) {
         assert(td->deletion_budget == this);
         td->deletion_budget = prev;
+        td = nullptr;
+        prev = nullptr;
     }
     qore_sandbox_budgets_deref(budgets);
     if (own) {
         own->deref(nullptr);
+        own = nullptr;
     }
     if (creator) {
         creator->deref(nullptr);
+        creator = nullptr;
     }
 }
 
 void QoreProgramDeletionBudgetScope::attachFor(ThreadData* td, const QoreSandboxManager* own,
-        const QoreSandboxManager* creator, const void* owner) {
+        const QoreSandboxManager* creator, const void* owner, bool include_object_release) {
     if (td->sandbox_budgets.inBuild()) {
         return;
     }
@@ -6800,6 +7002,9 @@ void QoreProgramDeletionBudgetScope::attachFor(ThreadData* td, const QoreSandbox
     QoreSandboxBudgetList l;
     try {
         for (QoreProgramDeletionBudgetScope* d = td->deletion_budget; d; d = d->prev) {
+            if (!include_object_release && !d->pgm) {
+                continue;
+            }
             td->sandbox_budgets.selectFor(d->budgets, own, creator, l);
         }
     } catch (std::bad_alloc&) {
@@ -12734,17 +12939,24 @@ void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgr
     }
 }
 
-QORE_INTERN_NOINLINE void ProgramThreadCountContextHelper::enterSandboxBudgets(ThreadData* td,
-        qore_program_private* pp) {
+QORE_INTERN_NOINLINE bool ProgramThreadCountContextHelper::enterSandboxBudgets(ThreadData* td,
+        qore_program_private* pp, ExceptionSink* xsink) {
     QoreSandboxManager* own_ptr;
     QoreSandboxManager* creator_ptr;
     pp->getSandboxManagerRefs(own_ptr, creator_ptr);
     ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
     ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    // Rule 3 (qore#9788): if an uncontrolled sandbox's first budget expired on this thread, share one cleanup budget
+    // across calls from host code into the sandbox, and refuse entry at once when that second budget is used up
+    if (qore_sandbox_has_over_on_thread_td(td)
+            && td->sandbox_budgets.attachCleanupOrCheckRefuse(td->tid, *own, *creator, this, td->deletion_budget,
+                xsink, true, "entering a Program")) {
+        return true;
+    }
     // the governed code that the deletion of a Program of these sandboxes runs shares the budgets of the deletion
     // (qore#9751): they are attached first, and no budget is started then for their sandboxes below
     if (td->deletion_budget) {
-        QoreProgramDeletionBudgetScope::attachFor(td, *own, *creator, this);
+        QoreProgramDeletionBudgetScope::attachFor(td, *own, *creator, this, false);
     }
     // the sandbox of the code that created the Program has call budgets in it as well: a call into the Program by
     // trusted code is a call of that sandbox (a call made inside a budget of the manager starts none)
@@ -12764,6 +12976,7 @@ QORE_INTERN_NOINLINE void ProgramThreadCountContextHelper::enterSandboxBudgets(T
             td->sandbox_budgets.joinEntry(this, call.frame, *own, *creator);
         }
     }
+    return false;
 }
 
 void ProgramThreadCountContextHelper::noteDestructorEntryIntern() {
@@ -12969,7 +13182,11 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
 
 bool ProgramThreadCountContextHelper::enterSandboxedProgram(ThreadData* td, ExceptionSink* xsink,
         qore_program_private* pp) {
-    enterSandboxBudgets(td, pp);
+    if (enterSandboxBudgets(td, pp, xsink)) {
+        restoreContext();
+        restore = false;
+        return true;
+    }
     // the code of another tenant does not run in a trusted build that a tenant called (qore#6536)
     if (td->sandbox_budgets.isIsolationRefused()) {
         td->sandbox_budgets.raiseIsolation(xsink, "entering a Program");
@@ -15557,23 +15774,24 @@ QoreSandboxLimitCaps qore_sandbox_limit_caps() {
     // the limits of the calls of the thread: every enclosing call enforces its own (see
     // design/sandbox-resource-limits.md)
     if (ThreadData* td = thread_data.get()) {
-        td->sandbox_budgets.tightenLimitCaps(caps.wall_time_ms, caps.cpu_time_ms, caps.stack_bytes, caps.memory_bytes);
+        td->sandbox_budgets.tightenLimitCaps(caps);
     }
     // the sandbox that the threads of the code are counted against (as in QoreInheritedSandbox::capture()), whose
     // limits also cap the calls that the code makes into sandboxes from now on, also if they are tighter than when the
     // calls of the thread started
     QoreSandboxContext ctx(false);
     if (const QoreSandboxManager* sm = ctx.manager) {
-        auto tighten = [](int64& cap, int64 limit) {
-            if (limit > 0 && (cap <= 0 || limit < cap)) {
-                cap = limit;
+        int64 max_threads = sm->getMaxThreads();
+        if (max_threads > 0 && (caps.max_threads <= 0 || max_threads < caps.max_threads)) {
+            caps.max_threads = max_threads;
+        }
+        caps.tighten(QoreSandboxCallLimits(*sm));
+        // a composition reports the CPU time limit for each period of one of its members only
+        if (const auto* members = QoreSandboxComposition::members(*sm)) {
+            for (const auto* member : *members) {
+                caps.tighten(QoreSandboxCallLimits(*member));
             }
-        };
-        tighten(caps.max_threads, sm->getMaxThreads());
-        tighten(caps.wall_time_ms, sm->getWallTimeLimit());
-        tighten(caps.cpu_time_ms, sm->getCPUTimeLimit());
-        tighten(caps.stack_bytes, sm->getMaxStackSize());
-        tighten(caps.memory_bytes, sm->getMemoryLimit());
+        }
     }
     return caps;
 }
@@ -29000,6 +29218,9 @@ static int q_check_thread_start_allowed(ExceptionSink* xsink, int flags) {
             "up");
         return -1;
     }
+    if (!(flags & QTF_NO_SANDBOX_INHERIT) && qore_sandbox_check_post_expiry_thread(xsink)) {
+        return -1;
+    }
     return q_check_thread_start_isolation(xsink);
 }
 
@@ -29012,6 +29233,9 @@ static int q_check_background_start_allowed(ExceptionSink* xsink) {
     if (qore_thread_start_closed.load(std::memory_order_acquire)) {
         xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: the Qore library is being cleaned "
             "up");
+        return -1;
+    }
+    if (qore_sandbox_check_post_expiry_thread(xsink)) {
         return -1;
     }
     return q_check_thread_start_isolation(xsink);
@@ -33722,7 +33946,8 @@ unsigned QoreExceptionReleaseScope::peak() const noexcept {
     return td ? td->exception_release_peak : 0;
 }
 
-QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed, const qore_class_private* cls)
+QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed, const qore_class_private* cls,
+        ExceptionSink* xsink)
         : td(thread_data.get()) {
     if (!td) {
         return;
@@ -33774,11 +33999,12 @@ QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed, const qor
         }
     }
     ++td->dtor_runs;
-    // the destructor of a class of a sandbox, run by the deletion of a Program of that sandbox once the deletion's
-    // budget is used up, is skipped without an exception: the deletion reports the end of its time once (qore#9751).
-    // Never for a builtin class (cls->sys): the cancel-helper call sites now pass a builtin class too, so the test
-    // excludes it here (it was excluded before by a null cls)
-    if (cls && !cls->sys && td->deletion_budget && cls->deletionTimeOver()) {
+    // the destructor of a class of a restricted sandbox, run by a deletion or release whose budget is used up,
+    // is skipped; if the budget expired between destructors and has not been reported yet, report it once via xsink
+    // (qore#9751, qore#9788).  Never for a builtin class (cls->sys): the cancel-helper call sites pass builtin
+    // classes too so QoreDestructorSkipHelper can check them, so exclude cls->sys here.  For an uncontrolled
+    // sandbox (sandboxed == false), destructors of existing objects are never skipped (Rule 3, qore#9788).
+    if (sandboxed && cls && !cls->sys && td->deletion_budget && cls->deletionTimeOver(xsink)) {
         skip_dtor = true;
     }
     if (!sandboxed) {
@@ -33793,9 +34019,26 @@ QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed, const qor
     td->cancel_defer_count = 0;
     td->dtor_cancel_defer_count = 0;
     suspended = true;
-    // a request that a cancellation point would deliver now: the destructor is skipped; the request stays pending
+    // a request that a cancellation point would deliver now: the destructor is skipped; the request stays pending.
+    // if a sandbox budget expired between destructors and has not been reported yet, report it once via xsink so a
+    // release that is the last statement of a call does not silently skip destructors without raising SANDBOX-TIMEOUT
     if (!skip_dtor) {
-        skip_dtor = qore_check_cancel(nullptr, "destructor");
+        if (xsink && !*xsink) {
+            if (const QoreSandboxCallBudget* exp = td->sandbox_budgets.findExpired()) {
+                if (!exp->isReported()) {
+                    skip_dtor = qore_check_cancel(xsink, "destructor");
+                    if (*xsink && qore_value_is_string(xsink->getExceptionErr(), "SANDBOX-TIMEOUT")) {
+                        exp->tryMarkReported();
+                    }
+                } else {
+                    skip_dtor = qore_check_cancel(nullptr, "destructor");
+                }
+            } else {
+                skip_dtor = qore_check_cancel(nullptr, "destructor");
+            }
+        } else {
+            skip_dtor = qore_check_cancel(nullptr, "destructor");
+        }
     }
 }
 
