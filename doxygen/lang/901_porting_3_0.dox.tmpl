@@ -1208,6 +1208,12 @@
     \c http_fields_at_top_level set to @ref False, as they read the fields of a response at its top level (see
     @ref restclientv2_7 "RestClient v2.7"; issue #6869).
 
+    @par REST Clients Raise a Server's Error Code Only if It Has the Form of One
+    @ref restclientintro "RestClient", @ref restclientiointro "RestClientIo" and the clients based on them raise the
+    code in an answer's body only if it is one according to @ref HttpUtil::RemoteErrorCodeForm "RemoteErrorCodeForm"
+    (ex: \c SOME-ERROR, \c ValueError, but not \c THREAD-CANCELLED, which tells that the calling code was stopped);
+    otherwise they raise their own code, such as \c REST-RESPONSE-ERROR, and the description contains the text.
+
     @par Concurrent Steps of a Socket Poll Operation
     On a native socket or accept operation, @ref Qore::SocketPollOperation::continuePoll() "continuePoll()" raises
     \c SOCKET-POLL-OPERATION-ERROR if another step is running and \c SOCKET-POLL-OPERATION-ENDED after a failure or

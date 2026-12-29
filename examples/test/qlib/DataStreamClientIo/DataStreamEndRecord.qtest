@@ -402,13 +402,17 @@ l50Xb2GWQesIt9k5jF5IOw==
         checkStatus(502, binary('{"code":"permission_denied","message":"denied"}'), "application/json",
             "CONNECT-ERROR");
         checkStatus(502, binary("err: SERVICE-ERROR\ndesc: refused\narg: 17"), "text/x-yaml", "SERVICE-ERROR");
+        # a text that is no code is given in the description (qore#10238)
+        checkStatus(502, binary("err: not a code\ndesc: refused\narg: 17"), "text/x-yaml", NOTHING,
+            "HTTP status code 502 received for Connect request: server-side error: not a code: refused");
         # Neither the data frame nor a successful end record can turn this response into a success.
         checkStatus(203, connect_frame_message(binary("value")) + connect_frame_message(binary("{}"),
             CONNECT_FLAG_END_STREAM));
     }
 
     private checkStatus(int status, binary body, string type = ConnectStreamMimeTypeYaml,
-            string expected = "CONNECT-HTTP-ERROR") {
+            *string expected, *string desc) {
+        expected = expected ?? "CONNECT-HTTP-ERROR";
         binary resp = binary(sprintf("HTTP/1.1 %d Refused\r\nContent-Type: %s\r\n%sConnection: close\r\n\r\n",
             status, type, status == 204 ? "" : sprintf("Content-Length: %d\r\n", body.size())))
             + body;
@@ -434,6 +438,9 @@ l50Xb2GWQesIt9k5jF5IOw==
                 assertEq(17, caught.arg);
             } else {
                 assertEq(status, caught.arg.status_code);
+                if (desc) {
+                    assertEq(desc, caught.desc);
+                }
                 if (status == 502) {
                     assertEq(body.size() > 8192 ? "" : body.toString("utf-8"), caught.arg.body);
                     assertFalse(caught.desc =~ /xxxx|html/);
@@ -476,6 +483,20 @@ l50Xb2GWQesIt9k5jF5IOw==
         record = binary(make_json({"error": {"code": "internal", "message": "refused"},
             "metadata": {"qore-error-bin": (detail.toBase64(),)}}));
         assertEq("internal: refused", connect_get_end_error(record, True));
+
+        # a text that is no code, or tells that the calling code was stopped, is not raised (qore#10238)
+        foreach string text in ("not a code", "Some-Error", strmul("A", 200), "THREAD-CANCELLED", "PROGRAM-INTERRUPTED",
+                "LLM-CANCELLED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT", "STACK-LIMIT-EXCEEDED")
+        {
+            detail = binary(make_yaml({"err": text, "desc": "own text", "arg": {"id": 3}}));
+            record = binary(make_json({"error": {"code": "internal", "message": text + ": own text"},
+                "metadata": {"qore-error-bin": (detail.toBase64(),)}}));
+            seen = ();
+            assertEq("internal: " + text + ": own text", connect_get_end_error(record, True, sub (auto arg) {
+                push seen, arg;
+            }), text);
+            assertEq((), seen, text);
+        }
     }
 
     ownErrorTest() {

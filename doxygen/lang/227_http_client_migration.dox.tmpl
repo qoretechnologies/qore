@@ -324,7 +324,7 @@ sh.sendData(data, True);
 
     |!HTTPClient / RestClient|!HttpClientIo / RestClientIo
     |\c HTTP-CLIENT-RECEIVE-ERROR for an HTTP error status (\c HTTPClient)|none: the response is returned
-    |\c HTTP-CLIENT-RECEIVE-ERROR, \c REST-RESPONSE-ERROR, or a server-defined error (\c RestClient)|\c REST-RESPONSE-ERROR with the @ref RestClient::RestResponseInfo "RestResponseInfo" hash as the argument, or the server-defined error of a body with \c err and \c desc keys; \c error_passthru returns the response instead
+    |\c HTTP-CLIENT-RECEIVE-ERROR, \c REST-RESPONSE-ERROR, or a server-defined error (\c RestClient)|\c REST-RESPONSE-ERROR with the @ref RestClient::RestResponseInfo "RestResponseInfo" hash as the argument, or the server-defined error of a body with \c err and \c desc keys if \c err has the form of an error code; \c error_passthru returns the response instead
     |\c SOCKET-TIMEOUT|\c HTTPCLIENT-TIMEOUT
     |\c SOCKET-CONNECT-ERROR, \c SOCKET-SSL-ERROR when connecting|\c HTTPCLIENT-CONNECT-ERROR; the argument has the \c err and \c desc of the transport error; when HTTP/3 and HTTP/2 connections are raced in \c "auto" mode and the TCP connection is refused, \c SOCKET-CONNECT-ERROR
     |\c SOCKET-SEND-ERROR, \c SOCKET-RECV-ERROR, and other transport errors of a request|\c HTTPCLIENT-REQUEST-ERROR

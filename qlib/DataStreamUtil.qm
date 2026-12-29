@@ -27,7 +27,7 @@
 
 %requires yaml
 %requires Mime >= 1.7
-%requires HttpUtil
+%requires HttpUtil >= 1.7
 
 %try-module xml
 %define NoXml
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.13";
+    version = "1.14";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -328,6 +328,13 @@ message: "Hello, Hello, World!!"
     module for automatic dual-protocol handling.
 */
 /** @page datastreamutilrelnotes Release Notes
+
+    @section datastreamutil_v1_14 DataStreamUtil v1.14
+    - an error that the server reports with a text that has not the form of an error code raises
+      \c DATASTREAM-CLIENT-RECEIVE-ERROR with that text in the description, or \c CONNECT-HTTP-ERROR for a refused
+      Connect request; @ref DataStreamUtil::connect_get_end_error() returns the code and the message of the end record
+      in this case; see @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
 
     @section datastreamutil_v1_13 DataStreamUtil v1.13
     - @ref DataStreamUtil::connect_raise_http_error() reports HTTP refusals, including the status of a Connect error.
@@ -1079,7 +1086,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
                         if (remote_error_callback) {
                             remote_error_callback(arg);
                         }
-                        throw record.err, record.desc, arg;
+                        # any text that the server gives is not the code of an exception (qore#10238)
+                        hash<RemoteErrorInfo> error = http_get_remote_error(record.err, record.desc);
+                        throw error.code ?? "DATASTREAM-CLIENT-RECEIVE-ERROR", error.desc, arg;
                     }
                     if (send_aborted) {
                         if (status_code) {
@@ -1748,6 +1757,10 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @return the code and the message of the error; \c "unknown" is given for a missing code.  A record that cannot be
         read can have an error, so it gives one as well, which starts with @ref ConnectEndRecordError
 
+        With \a raise_remote, the exception that a DataStream server gives in the record is raised only if its code has
+        the form of one (see @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"); otherwise the code and
+        the message of the error are returned
+
         @since DataStreamUtil 1.6
         @since DataStreamUtil 1.13 the arguments \a raise_remote, \a note_error and \a include_status
     */
@@ -1775,7 +1788,8 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             }
             if (!remote || remote.err.typeCode() != NT_STRING || !remote.err.val()
                     || remote.desc.typeCode() != NT_STRING
-                    || remote.err == "THREAD-CANCELLED" || remote.err == "PROGRAM-INTERRUPTED") {
+                    # any text that the server gives is not the code of an exception (qore#10238)
+                    || !http_get_remote_error(remote.err, remote.desc).code) {
                 string code = obj.error.code ?* "unknown";
                 return obj.error.message.val() ? sprintf("%s: %s", code, obj.error.message) : code;
             }
@@ -1802,6 +1816,11 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @param encoding content encoding of a compressed Connect message
         @param max_decoded_size maximum size after decompression
         @param include_status keep the status in the synchronous client's framed DataStream error argument
+
+        @throw CONNECT-ERROR the body is an error in the form of the Connect protocol
+        @throw CONNECT-HTTP-ERROR the body gives no error, or one whose code has not the form of an exception code (see
+        @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"); its text is then in the description
+        @throw <error code> the code of the DataStream error in the body
 
         @since DataStreamUtil 1.13
     */
@@ -1843,13 +1862,19 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                     && (!exists parsed.message || parsed.message.typeCode() == NT_STRING)) {
                 throw "CONNECT-ERROR", parsed.message ?? parsed.code, parsed + {"status_code": status};
             }
-            if (parsed.err.typeCode() == NT_STRING && parsed.err.val() && parsed.desc.typeCode() == NT_STRING
-                    && parsed.err != "THREAD-CANCELLED" && parsed.err != "PROGRAM-INTERRUPTED") {
-                auto arg = framed && include_status ? ds_http_error_arg(parsed.arg, status) : parsed.arg;
-                note_error(arg);
-                throw parsed.err, parsed.file
-                    ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), parsed.desc)
-                    : sprintf("server-side error: %s", parsed.desc), arg;
+            if (parsed.err.typeCode() == NT_STRING && parsed.err.val() && parsed.desc.typeCode() == NT_STRING) {
+                # any text that the server gives is not the code of an exception (qore#10238)
+                hash<RemoteErrorInfo> error = http_get_remote_error(parsed.err, parsed.desc);
+                string desc = parsed.file
+                    ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), error.desc)
+                    : sprintf("server-side error: %s", error.desc);
+                if (error.code) {
+                    auto arg = framed && include_status ? ds_http_error_arg(parsed.arg, status) : parsed.arg;
+                    note_error(arg);
+                    throw error.code, desc, arg;
+                }
+                throw "CONNECT-HTTP-ERROR", sprintf("HTTP status code %d received for Connect request: %s", status,
+                    desc), {"status_code": status, "body": text};
             }
         }
         throw "CONNECT-HTTP-ERROR", sprintf("HTTP status code %d received for Connect request", status),

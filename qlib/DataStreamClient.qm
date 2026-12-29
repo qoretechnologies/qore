@@ -26,11 +26,11 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires(reexport) DataStreamUtil >= 1.13
-%requires RestClient >= 2.50
+%requires(reexport) DataStreamUtil >= 1.14
+%requires RestClient >= 2.51
 %requires yaml
 %requires Mime >= 1.7
-%requires HttpUtil
+%requires HttpUtil >= 1.7
 # masks the request target in debug output
 %requires HttpServerUtil >= 1.12
 %requires Logger >= 1.8
@@ -217,6 +217,10 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       \c Authorization from \c token, the \c token_api_key_header header, and \c Accept-Encoding from
       \c content_encoding), while DataStream's own defaults still override @ref RestClient::RestClient "RestClient"'s
       defaults and explicit caller \c headers still take precedence
+    - an error that the server reports with a text that has not the form of an error code raises
+      \c DATASTREAM-CLIENT-RECEIVE-ERROR with that text in the description; see
+      @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
 
     @subsection datastreamclient_v1_22 DataStreamClient v1.22
     - Connect streams require HTTP 200. The client reports errors from refusal bodies and DataStream error end records.
@@ -964,7 +968,9 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         if (rhdr.status_code >= 300 && rmd.err && rmd.desc) {
             hash<auto> arg = ds_http_error_arg(rmd.arg, rhdr.status_code);
             RestDiagnostics::noteRemoteError(arg);
-            throw rmd.err, rmd.desc, arg;
+            # any text that the server gives is not the code of an exception (qore#10238)
+            hash<RemoteErrorInfo> error = http_get_remote_error(rmd.err, rmd.desc);
+            throw error.code ?? "DATASTREAM-CLIENT-RECEIVE-ERROR", error.desc, arg;
         }
 
         if (send_aborted) {
@@ -1895,9 +1901,11 @@ rest.setContentEncoding("gzip");
                 hash<auto> arg = ds_http_error_arg(rv.body.arg, rv.status_code);
                 RestDiagnostics::noteRemoteError(arg);
                 # the server gives the location of the exception only with debugging enabled (qore#6780)
-                throw rv.body.err, rv.body.file
-                    ? sprintf("server-side error: %s: %s", get_ex_pos(rv.body), rv.body.desc)
-                    : sprintf("server-side error: %s", rv.body.desc), arg;
+                # any text that the server gives is not the code of an exception (qore#10238)
+                hash<RemoteErrorInfo> error = http_get_remote_error(rv.body.err, rv.body.desc);
+                throw error.code ?? "DATASTREAM-CLIENT-RECEIVE-ERROR", rv.body.file
+                    ? sprintf("server-side error: %s: %s", get_ex_pos(rv.body), error.desc)
+                    : sprintf("server-side error: %s", error.desc), arg;
             }
             # the response headers and status message can hold a URL with credentials (qore#8885, qore#9392)
             # and echoed credential-derived header values (qore#9536); RestDiagnostics::redact() masks both
