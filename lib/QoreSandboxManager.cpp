@@ -4412,6 +4412,12 @@ void qore_program_private::getCreatorSandboxRefs(QoreSandboxManager*& creator, Q
     }
 }
 
+bool qore_program_private::lostSandbox() {
+    // the marks are written with the slots under this lock: a thread that found a slot empty finds its mark
+    AutoLocker al(sm_lock);
+    return own_manager_lost || creator_manager_lost;
+}
+
 int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace,
         ExceptionSink* refill_xsink) {
     // the manager that denies every policy access exists before the Program can be governed by a policy, so that the
@@ -4446,6 +4452,7 @@ int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool addi
             setSandboxedFlag();
         }
         own_manager_additive.store(sm && additive, std::memory_order_release);
+        own_manager_lost = !sm && (cur || own_manager_lost);
         old = sandbox_manager.exchange(sm, std::memory_order_acq_rel);
         // after the manager is published: a thread that finds the new generation finds the manager (see
         // ProgramThreadCountContextHelper::sandboxChainClear())
@@ -4976,6 +4983,13 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
                         std::memory_order_release);
                 }
             }
+        }
+        if (sandbox_manager.load(std::memory_order_relaxed)) {
+            own_manager_lost = true;
+        }
+        if (creator_sandbox_manager.load(std::memory_order_relaxed)
+            || creator_policy_manager.load(std::memory_order_relaxed)) {
+            creator_manager_lost = true;
         }
         sm = sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_sm = creator_sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
@@ -12612,6 +12626,10 @@ QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm, Qor
         creator_policy->deref();
     }
     return creator;
+}
+
+bool qore_program_lost_sandbox(const QoreProgram* pgm) {
+    return !pgm || qore_program_private::get(*const_cast<QoreProgram*>(pgm))->lostSandbox();
 }
 
 QoreSandboxManagerHelper::~QoreSandboxManagerHelper() {
