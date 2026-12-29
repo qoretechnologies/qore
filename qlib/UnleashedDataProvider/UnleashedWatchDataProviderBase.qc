@@ -69,8 +69,11 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         */
         *date configured_since;
 
-        #! Set of seen IDs for deduplication
-        hash<string, bool> seen_ids = {};
+        #! The delivered records: the ID and the change that the record was delivered with
+        /** The change is the return value of @ref getRecordChange(); it is an empty string for an ID from a checkpoint
+            of an earlier version, which did not store it
+        */
+        hash<string, string> seen_ids = {};
     }
 
     #! Creates the object with a REST client
@@ -104,7 +107,7 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
 
     #! Performs a single polling operation
     #! The upstream feed carries no reliable per-record ordering key
-    /** Records are deduplicated by ID and the cursor is a wall-clock poll boundary, so no ordering
+    /** Records are deduplicated by ID and change and the cursor is a wall-clock poll boundary, so no ordering
         guarantee can be offered; consumers must not assume that events arrive in source order.
 
         This provider is a documented exemption from the shared ordered template
@@ -139,66 +142,82 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
             throw "WATCH-CHECKPOINT-ERROR", "invalid watch checkpoint; expecting version 1, an absolute since "
                 "date/time value, and a seen_ids list";
         }
-        hash<string, bool> restored = {};
+        # an earlier version stored the IDs only
+        *list<auto> changes;
+        if (exists checkpoint.seen_changes) {
+            if (checkpoint.seen_changes.typeCode() != NT_LIST
+                    || checkpoint.seen_changes.size() != checkpoint.seen_ids.size()
+                    || (select checkpoint.seen_changes, $1.typeCode() != NT_STRING)) {
+                throw "WATCH-CHECKPOINT-ERROR", "invalid watch checkpoint; seen_changes must be a list with one string "
+                    "for each of the seen_ids";
+            }
+            changes = checkpoint.seen_changes;
+        }
+        hash<string, string> restored = {};
         foreach auto id in (checkpoint.seen_ids) {
             if (id.typeCode() != NT_STRING || !id.val()) {
                 throw "WATCH-CHECKPOINT-ERROR", "invalid watch checkpoint; record IDs must be non-empty strings";
             }
-            restored{id} = True;
+            restored{id} = changes ? changes[$#] : "";
         }
         since = checkpoint.since;
         seen_ids = restored;
     }
 
     #! Durably advances the poll-boundary cursor
-    /** The IDs delivered are stored with the boundary, because a wall-clock cursor alone cannot tell
-        a record that has already been delivered from one that arrived in the same instant.
+    /** The IDs delivered and their changes are stored with the boundary, because a wall-clock cursor alone cannot
+        tell a record that has already been delivered from one that arrived in the same instant.
     */
-    private commitCheckpoint(date poll_start, hash<string, bool> delivered) {
+    private commitCheckpoint(date poll_start, hash<string, string> delivered) {
         if (!poll_start.absolute()) {
             throw "WATCH-CHECKPOINT-ERROR", "cannot persist a relative date/time value as a watch cursor";
+        }
+        # Bound the delivered set: drop the 5000 IDs that were not found for the longest time, which are the ones least
+        # likely to reappear in a future poll window; %Qore hashes keep insertion order, and pollOnce() moves each ID
+        # that it finds to the end
+        if (delivered.size() > MaxDeliveredIds) {
+            delivered -= (keys delivered)[0..(DeliveredIdPruneCount - 1)];
         }
         persistCheckpoint({
             "version": 1,
             "since": poll_start,
             "seen_ids": keys delivered,
+            "seen_changes": delivered.values(),
         });
         since = poll_start;
         seen_ids = delivered;
     }
 
     #! Polls once, advancing the cursor only after every record has been delivered
-    /** @note The cursor is advanced only once the whole sweep has succeeded. Advancing it after a
-        partial sweep would move the poll boundary past records that were never delivered.
+    /** @note The poll boundary is advanced only once the whole sweep has succeeded. Advancing it after a
+        partial sweep would move it past records that were never delivered.
     */
     private pollOnce() {
         date poll_start = now_us();
         list<hash<auto>> records = pollOnceImpl();
 
-        hash<string, bool> delivered = seen_ids;
+        hash<string, string> delivered = seen_ids;
+        date boundary = since;
+        # also when the sweep ends early: the records delivered so far are not delivered again, and the boundary stays
+        # where it is, so that the remaining records are swept again
+        on_exit commitCheckpoint(boundary, delivered);
         foreach hash<auto> record in (records) {
             if (isStopping()) {
-                # the cursor stays where it is, so the remaining records are swept again
                 return;
             }
-            string id = getRecordId(record);
-            if (!delivered{id}) {
+            # a record without an ID is recognized by its contents
+            string id = getRecordId(record) ?* getRecordDigest(record);
+            string change = getRecordChange(record);
+            *string last = delivered{id};
+            # with an ID of an earlier version, the change that it was delivered with is not known: it is learned
+            if (!exists last || (last && last != change)) {
                 notifyObservers(getEventName(), record);
-                delivered{id} = True;
             }
+            # moved to the end: the first IDs are the ones that commitCheckpoint() drops
+            remove delivered{id};
+            delivered{id} = change;
         }
-
-        # Bound the delivered set: drop the 5000 least recently added IDs. %Qore hashes keep
-        # insertion order, so the leading keys are the ones added earliest and therefore the ones
-        # least likely to reappear in a future poll window.
-        if (delivered.size() > MaxDeliveredIds) {
-            list<string> all_keys = keys delivered;
-            foreach string key in (all_keys[0..(DeliveredIdPruneCount - 1)]) {
-                remove delivered{key};
-            }
-        }
-
-        commitCheckpoint(poll_start, delivered);
+        boundary = poll_start;
     }
 
     #! Called when a polling error occurs
@@ -211,6 +230,22 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
 
     #! Get the unique ID from a record - override in subclasses
     abstract string getRecordId(hash<auto> record);
+
+    #! Returns the last change of a record: a delivered record is delivered again when it has another one
+    /** @param record the record
+
+        @return the time of the last change as the service gives it, or a digest of the record if there is none
+
+        @since UnleashedDataProvider 1.4
+    */
+    private string getRecordChange(hash<auto> record) {
+        return record.LastModifiedOn.val() ? string(record.LastModifiedOn) : getRecordDigest(record);
+    }
+
+    #! Returns a digest of the contents of a record
+    private string getRecordDigest(hash<auto> record) {
+        return SHA256(make_json(record));
+    }
 
     #! Get the event name - override in subclasses
     abstract string getEventName();
