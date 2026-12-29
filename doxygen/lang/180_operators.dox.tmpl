@@ -2611,7 +2611,11 @@ if (x || y)
     Threads that change one list or hash through weak references to it (each held by a variable or an object member
     of its own) are serialized with each other, so that such changes do not corrupt the container and none is lost.
     A read of the container that starts while a weak reference designates it, through any reference, is serialized with
-    these changes as well.  A change made through a strong reference to the container, and a read that starts before
+    these changes as well.  Code that such a change runs, as the initializer of a member of a hashdecl that an
+    element of the value stored is converted to, an iterator that the value is read from, or the destructor of a value
+    that is replaced, runs while no other thread waits for the change; it can read and change the container itself.  If
+    the container then takes values of another type, the value is converted again for that type.  A change made through
+    a strong reference to the container, and a read that starts before
     the container has its first weak reference, are not, so a program in which a thread does either while another
     thread changes the container must synchronize the threads itself (ex: with a @ref Qore::Thread::Mutex "Mutex"), as
     the process can crash otherwise.  The same applies to all changes, also those made only through weak references,

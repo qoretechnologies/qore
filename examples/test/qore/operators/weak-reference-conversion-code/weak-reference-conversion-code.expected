@@ -1,0 +1,54 @@
+assignment: {k: [{a: 1, n: 1}]} runs: 1 ["read 9"]
+assignment of a new key in a new list: [{a: 2, n: 1}, {a: 3, n: 2}] runs: 2 ["read 9", "read 9"]
++= to a list in the hash: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Info>', but got type 'hash<string, int>' instead (while converting types for list<hash<Info>> subtype) runs: 0 null result: [{a: 1, n: 1}]
++= of a hash: {m: [{a: 5, n: 1}], n: [{a: 6, n: 2}]} runs: 2 ["read 9", "read 9"]
++= to no value: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Info>', but got type 'hash<string, int>' instead (while converting types for list<hash<Info>> subtype) runs: 0 null result: []
+list assignment: {p: [{a: 8, n: 1}], q: [{a: 9, n: 2}]} runs: 2 ["read 9", "read 9"]
+push: [[{a: 10, n: 1}]] runs: 1 ["read 9"]
+unshift: [[{a: 11, n: 1}], [{a: 10, n: 1}]] runs: 1 ["read 9"]
+splice: [[{a: 11, n: 1}], [{a: 12, n: 1}], [{a: 13, n: 2}], [{a: 10, n: 1}]] runs: 2 ["read 9", "read 9"]
+extract: [[{a: 14, n: 1}], [{a: 10, n: 1}]] runs: 1 ["read 9"]
++= to a list: [[{a: 14, n: 1}], [{a: 10, n: 1}], [{a: 15, n: 1}], [{a: 16, n: 2}]] runs: 2 ["read 9", "read 9"]
+assignment of an element: [{a: 17, n: 1}] runs: 1 ["read 9"]
+a hashdecl in a hashdecl: {k: [{info: {n: 1}, infos: [{a: 18, n: 2}], n: 3}]} runs: 3 ["read 9", "read 9", "read 9"]
+100 elements: 100 100 runs: 100 first: {a: 0, n: 1} last: {a: 99, n: 100}
+operand: {a: 0} {a: 99}
++= with 200 elements: runs: 200
+target read and changed by the code: {by code 1: [], by code 2: [], k: [{a: 1, n: 1}, {a: 2, n: 2}]} seen: [[], ["by code 1"]]
+type changed once: [[{a: 1, n: 2, kind: "other"}]] other runs: 2
+type changed always: REFERENCE-BIND-ERROR: [] runs: 16
+a reference and an initializer: [{a: 1, n: 1, r: True}, {a: 2, n: 2, r: False}] runs: 2 ["read 9", "read 9"]
+through the reference: 6
+a designated list in the operand: {k: [[{a: 20, n: 1}]]} runs: 1 ["read 9"]
+the operand afterwards: [{a: 20}, {a: 23}] the target: [[{a: 20, n: 1}]]
+the operand changed by the code: [{a: 21}] the target: [[{a: 21, n: 1}, {a: 22, n: 2}]]
+iterator: {k: [7, 7]} nexts: 3 ["read 9", "read 9", "read 9"]
+iterator as an element: {k: [[8], [1]]} nexts: 2
+iterator and a changed type: [[7.0, 7.0]] nexts: 3
+iterator and a changed type: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'list<string>', but got type 'list<int>' instead (while converting types for list<list<string>> subtype) [] nexts: 3
+iterator with hashes: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Info>', but got type 'hash<string, int>' instead (while converting types for list<hash<Info>> subtype) (while materializing iterator element 0 into type 'list<hash<Info>>') nexts: 1
+a typed reference: {k: [{a: 21, n: 1}]} runs: 1 ["read 9"]
+a typed reference again: {k: [{a: 21, n: 1}]} runs: 0 null
+the referenced value changed by the code: 2 {k: [{a: 23, n: 2}, {a: 24, n: 3}]} runs: 3
+the referenced value changed in place by the code: 2 [{a: 26, n: 2}, {a: 27, n: 3}] runs: 3
+a hash of the referenced value changed by the code: 1 [{a: 29, n: 2}] runs: 2
+a weak reference in the referenced value changed by the code: 1 [{a: 41, x: ["second"], n: 2}] runs: 2
+a referenced value with many paths: 1 42 [2] in the target: [2] runs: 1
+the referenced value changed each time: REFERENCE-BIND-ERROR: the value of the referenced lvalue changed each time it was converted for the type of the reference {k: [{a: 117}]} runs: 17
+a typed reference to an iterator: 2 [7, 7] nexts: 3
+a list kept by an assignment: [9, 8] in the target: [9, 8]
+a list kept by push: [9, 8] in the target: [9, 8]
+a list kept by += of a list: [9, 8] in the target: [9, 8]
+a list kept by += of a hash: [9, 8] in the target: [9, 8]
+a list kept by a typed reference: [9, 8] in the target: [9, 8]
+a weak reference in the value: [9, 8] in the target: {list: [9, 8], weak: [9, 8]}
+a list changed by the code: [7, 0] in the target: [7, 8]
+failing initializer: INIT-ERROR: the initializer failed (while initializing hashdecl 'Failing') (while folding values into type 'list<hash<Failing>>'): {}
+type error: RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'string' instead (while initializing hashdecl 'Info') (while folding values into type 'list<hash<Info>>'): {} runs: 1
+  a store without a weak reference: RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'string' instead (while initializing hashdecl 'Info') (while folding values into type 'list<hash<Info>>')
+type error: RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'string' instead (while initializing hashdecl 'Info') (while folding values into type 'list<hash<Info>>'): {} runs: 2
+  a store without a weak reference: RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'string' instead (while initializing hashdecl 'Info') (while folding values into type 'list<hash<Info>>')
+type error: RUNTIME-TYPE-ERROR: key 'k' expects type 'hash<Info>', but got type 'integer' instead (while folding values into type 'list<hash<Info>>'): {} runs: 3
+  a store without a weak reference: RUNTIME-TYPE-ERROR: key 'k' expects type 'hash<Info>', but got type 'integer' instead (while folding values into type 'list<hash<Info>>')
+type error: HASHDECL-INIT-ERROR: hashdecl 'Info' hash initializer value contains unknown key 'x' (while folding values into type 'list<hash<Info>>'): {} runs: 5
+  a store without a weak reference: HASHDECL-INIT-ERROR: hashdecl 'Info' hash initializer value contains unknown key 'x' (while folding values into type 'list<hash<Info>>')

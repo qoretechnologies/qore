@@ -30829,8 +30829,14 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_plus_equals_on(LValueHelper& v, Qor
         }
         v.enableBindRetry();
         may_bind = true;
-        if (qore_container_store_probe(v, *right_holder, true, nullptr, probe)) {
+        QoreValue operand = *right_holder;
+        if (qore_container_store_probe(v, operand, true, nullptr, probe)) {
             return -1;
+        }
+        // the values converted with no lock held take the place of the operand (qore#9670)
+        if (operand.rawBits() != right_holder->rawBits()) {
+            v.saveTemp(right_holder.release());
+            right_holder = operand.refSelf();
         }
     } else if (right_holder->getType() == NT_OBJECT) [[unlikely]] {
         // the members of an object can have to be copied before they are added (qore#9641)
@@ -31279,13 +31285,16 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreV
     // an element type that can bind a reference: the value is checked with a probe before anything is changed,
     // also before an lvalue with no value is assigned the list that the operation makes for it
     std::optional<QoreReferenceBindProbe> probe;
+    // the value, or the one that it was converted to with no lock held (qore#9670)
+    QoreValue operand = right;
     {
         qore_type_t vt = val.getType();
         if ((vt == NT_LIST && qore_list_private::get(*val.getValue().get<const QoreListNode>())
                     ->elementStoreNeedsProbe(right, false))
-                || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(val, right))) [[unlikely]] {
+                || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(val, right))
+                || val.operandMayRunCode()) [[unlikely]] {
             val.enableBindRetry();
-            if (qore_container_store_probe(val, right, false, nullptr, probe)) {
+            if (qore_container_store_probe(val, operand, false, nullptr, probe)) {
                 return -1;
             }
         }
@@ -31316,9 +31325,9 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreV
 
     val.ensureUnique();
     QoreListNode* l = val.getValue().get<QoreListNode>();
-    val.changedScannedValue(right);
+    val.changedScannedValue(operand);
     // a value added to a registered graph holds no container that a weak reference designates (qore#8936)
-    QoreValue added = right.refSelf();
+    QoreValue added = operand.refSelf();
     if (val.needsRegisteredDetach() && val.detachRegisteredStore(added)) [[unlikely]] {
         // released after the locks: it can be the last reference of a container that holds an object
         val.saveTemp(added);

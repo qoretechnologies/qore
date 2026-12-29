@@ -449,10 +449,10 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
                 started.dec();
                 try {
                     for (int j = 0; j < 20; ++j) {
-                        ws.y = sprintf("weak %d", j);
-                        w{"w" + j} = sprintf("weak %d", j);
-                        remove w{"w" + (j - 3)};
-                        wl[j] = sprintf("weak %d", j);
+                        repeatWrite(sub () { ws.y = sprintf("weak %d", j); });
+                        repeatWrite(sub () { w{"w" + j} = sprintf("weak %d", j); });
+                        repeatWrite(sub () { remove w{"w" + (j - 3)}; });
+                        repeatWrite(sub () { wl[j] = sprintf("weak %d", j); });
                         ++weak_writes;
                     }
                 } catch (hash<ExceptionInfo> ex) {
@@ -465,10 +465,10 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
             background weak();
             started.waitForZero();
             for (int j = 0; j < 20; ++j) {
-                ownerWrite(sub () { r.hv.sub.x = sprintf("owner %d", j); });
-                ownerWrite(sub () { r.hv{"o" + j} = sprintf("owner %d", j); });
-                ownerWrite(sub () { remove r.hv{"o" + (j - 3)}; });
-                ownerWrite(sub () { r.lv[j] = sprintf("owner %d", j); });
+                repeatWrite(sub () { r.hv.sub.x = sprintf("owner %d", j); });
+                repeatWrite(sub () { r.hv{"o" + j} = sprintf("owner %d", j); });
+                repeatWrite(sub () { remove r.hv{"o" + (j - 3)}; });
+                repeatWrite(sub () { r.lv[j] = sprintf("owner %d", j); });
             }
             done.waitForZero();
         }
@@ -485,8 +485,8 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
         assertEq(r.hv, w);
     }
 
-    #! makes a write of the owner, again when it is refused as the contents were changed meanwhile
-    private ownerWrite(code write) {
+    #! makes a write, again when it is refused as the contents were changed meanwhile
+    private repeatWrite(code write) {
         while (True) {
             try {
                 write();

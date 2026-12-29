@@ -5177,7 +5177,13 @@ QoreValue qore_value_with_copy(const QoreValue& v, AbstractQoreNode* copy) {
         // depend on whether the change copied the container, and a change made by another Program's code would
         // otherwise give the copy to a Program whose teardown never reaches the cycle
         if (owner) {
-            qore_program_private::setOpaqueTargetProgram(copy, owner);
+            try {
+                qore_program_private::setOpaqueTargetProgram(copy, owner);
+            } catch (...) {
+                // not the last reference: the caller holds the copy
+                rv.discard(nullptr);
+                throw;
+            }
         }
         // the opaque value took a reference of its own; the copy is not shared, so this does not release it
         copy->deref(nullptr);
@@ -5216,7 +5222,9 @@ QoreValue qore_value_copy_on_write(QoreValue& v) {
         return QoreValue();
     }
     QoreValue old = v;
-    v = qore_value_with_copy(old, n->realCopy());
+    ReferenceHolder<AbstractQoreNode> copy(n->realCopy(), nullptr);
+    v = qore_value_with_copy(old, *copy);
+    copy.release();
     return old;
 }
 

@@ -45,8 +45,11 @@
 #include "qore/intern/QorePseudoMethods.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 static thread_local const typed_hash_decl_private* parse_hashdecl_type_param_context = nullptr;
@@ -1777,6 +1780,10 @@ int typed_hash_decl_private::enterSourceProgramForInitSlow(QoreDeclaringProgramH
     if (!needed) {
         return 0;
     }
+    // tested before the Program is entered: entering it can wait (qore#9670)
+    if (qore_conversion_code_refused()) [[unlikely]] {
+        return qore_refuse_conversion_code(xsink);
+    }
     if (enterSourceProgram(h, xsink)) {
         // the caller describes an exception raised in its sink (see initHash())
         if (!xsink) {
@@ -1861,6 +1868,10 @@ QORE_INTERN_ALWAYS_INLINE bool typed_hash_decl_private::codeInitNeeded(HasMember
 
 template <typename Init>
 QORE_INTERN_NOINLINE int typed_hash_decl_private::runInSourceProgram(ExceptionSink* xsink, Init init) const {
+    // tested before the Program is entered: entering it can wait (qore#9670)
+    if (qore_conversion_code_refused()) [[unlikely]] {
+        return qore_refuse_conversion_code(xsink);
+    }
     // the hash is created with no sink when Qore fills it itself (see initHashIntern()): an exception is then reported
     // as unhandled when the local sink is destroyed, after the Program has been left
     ExceptionSink local_xsink;
@@ -1934,6 +1945,17 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
         }
 
         if (i.second->exp) {
+            // no code runs with the lock of the changes through weak references held: a store converts its operand
+            // without it (qore#9670)
+            if (qore_conversion_code_refused() && i.second->initIsCode()) [[unlikely]] {
+                return qore_refuse_conversion_code(xsink);
+            }
+            // the probes of the store are suspended for the code of an initializer only: the value of a constant one is
+            // converted for the member's type as any other value of the store
+            std::optional<QoreConversionCodeScope> code_scope;
+            if (qore_conversion_probe && i.second->initIsCode()) [[unlikely]] {
+                code_scope.emplace();
+            }
             qore_hash_private* h_priv = qore_hash_private::get(*h);
             QoreValue& v = h_priv->getValueRef(i.first);
             assert(v.isNothing());
@@ -2020,6 +2042,17 @@ int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSin
 }
 
 int typed_hash_decl_private::initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const {
+    // tested once for the hash: the initializers leave both as they are.  A hash that is made outside of a store runs
+    // code without the scopes of one (qore#9670)
+    if (qore_weak_lock_depth || qore_conversion_probe) [[unlikely]] {
+        return initMembersInPlaceIntern<true>(h, xsink, values_prechecked);
+    }
+    return initMembersInPlaceIntern<false>(h, xsink, values_prechecked);
+}
+
+template <bool InStore>
+int typed_hash_decl_private::initMembersInPlaceIntern(QoreHashNode* h, ExceptionSink* xsink,
+        bool values_prechecked) const {
     qore_hash_private* hp = qore_hash_private::get(*h);
     // Match newHash()'s declaration-order iteration without reallocating members.
     auto move_member_to_back = [&](const char* key) {
@@ -2056,6 +2089,17 @@ int typed_hash_decl_private::initMembersInPlace(QoreHashNode* h, ExceptionSink* 
             continue;
         }
 
+        // as in initMembersImpl() (qore#9670)
+        [[maybe_unused]] std::conditional_t<InStore, std::optional<QoreConversionCodeScope>, std::monostate>
+            code_scope;
+        if constexpr (InStore) {
+            if (i.second->initIsCode()) {
+                if (qore_conversion_code_refused()) {
+                    return qore_refuse_conversion_code(xsink);
+                }
+                code_scope.emplace();
+            }
+        }
         // the initializer is evaluated as a statement of its own (see design/temporary-lifetime.md); in an
         // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
         HashDeclDefaultReceiverHelper receiver_helper(*i.second);

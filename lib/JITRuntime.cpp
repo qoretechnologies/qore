@@ -9147,7 +9147,9 @@ static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
                 return toBits(QoreValue());
             }
             // the copy of a list held through an opaque reference is held through one (see qore_value_with_copy())
-            return toBits(qore_value_with_copy(list_val, copy.release()));
+            const QoreValue rv = qore_value_with_copy(list_val, *copy);
+            copy.release();
+            return toBits(rv);
         }
         qore_list_private::pushCanonicalRaising(*l, push_val.refSelf(), xsink);
         if (xsink && *xsink) {
@@ -24702,7 +24704,8 @@ int qore_plus_equals_may_bind(LValueHelper& lvh, const QoreValue& right) {
     return ((vt == NT_LIST || vt == NT_HASH) && qore_container_store_needs_probe(lvh.getValue(), right))
         || ((vt == NT_NOTHING || vt == NT_NULL) && (lvh.selectsUnionContainer()
             || QoreTypeInfo::storeNeedsProbe(lvh.getTypeInfo(), get_or_nothing_base_type(lvh.getTypeInfo()), right,
-                true, true)));
+                true, true)))
+        || lvh.operandMayRunCode();
 }
 
 // documented in QoreIRInterpreter.h
@@ -24735,8 +24738,14 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lvalue_compound_with_bind_retry(LVCompoun
                 if (check < 0) {
                     return QoreValue();
                 }
-                if (qore_container_store_probe(lvh, *rhs_holder, true, nullptr, probe)) {
+                QoreValue operand = *rhs_holder;
+                if (qore_container_store_probe(lvh, operand, true, nullptr, probe)) {
                     continue;
+                }
+                // the values converted with no lock held take the place of the operand (qore#9670)
+                if (operand.rawBits() != rhs_holder->rawBits()) {
+                    lvh.saveTemp(rhs_holder.release());
+                    rhs_holder = operand.refSelf();
                 }
             }
         }
@@ -26173,7 +26182,7 @@ int qore_rt_list_replace_with_bind_probe(LValueHelper& lvh, QoreListNode& vl, si
     lvh.readInsertedList(ins);
     // an element type that can bind a reference: the values are checked with a probe before the list is changed
     std::optional<QoreReferenceBindProbe> probe;
-    if (qore_list_private::get(vl)->elementStoreNeedsProbe(ins, true)) [[unlikely]] {
+    if (qore_list_private::get(vl)->elementStoreNeedsProbe(ins, true) || lvh.operandMayRunCode()) [[unlikely]] {
         if (qore_container_store_probe(lvh, ins, true, nullptr, probe)) {
             return -1;
         }
@@ -26216,9 +26225,16 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lv_path_push_unshift(const IRLVPath& path
             qore_type_t vt = lvh.getType();
             if ((vt == NT_LIST && qore_list_private::get(*lvh.getValue().get<const QoreListNode>())
                         ->elementStoreNeedsProbe(*rhs_holder, false))
-                    || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(lvh, *rhs_holder))) [[unlikely]] {
-                if (qore_container_store_probe(lvh, *rhs_holder, false, nullptr, probe)) {
+                    || (vt == NT_NOTHING && qore_list_push_nothing_needs_probe(lvh, *rhs_holder))
+                    || lvh.operandMayRunCode()) [[unlikely]] {
+                QoreValue operand = *rhs_holder;
+                if (qore_container_store_probe(lvh, operand, false, nullptr, probe)) {
                     continue;
+                }
+                // the value converted with no lock held takes the place of the operand (qore#9670)
+                if (operand.rawBits() != rhs_holder->rawBits()) {
+                    lvh.saveTemp(rhs_holder.release());
+                    rhs_holder = operand.refSelf();
                 }
             }
         }

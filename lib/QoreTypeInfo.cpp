@@ -11951,6 +11951,20 @@ static bool qore_type_materialize_iterator_to_list(ExceptionSink* xsink, QoreVal
     }
 
     QoreObject* iterator_obj = n.get<QoreObject>();
+    // no code runs with the lock of the changes through weak references held, and no lock of an object is taken with
+    // it, as the helper below does: a store makes the conversion without it (qore#9670), also one that holds the lock of
+    // an lvalue (qore#9672)
+    if (qore_conversion_code_refused()) [[unlikely]] {
+        bool priv;
+        if (!iterator_obj->getClass()->getClass(*QC_ABSTRACTITERATOR, priv)) {
+            return false;
+        }
+        if (!policy.refuseIteratorList(n, xsink)) {
+            qore_refuse_conversion_code(xsink);
+        }
+        err = true;
+        return true;
+    }
     AbstractIteratorHelper iterator(xsink, "hard-list iterator materialization", iterator_obj);
     if (xsink && *xsink) {
         err = true;
@@ -11965,12 +11979,18 @@ static bool qore_type_materialize_iterator_to_list(ExceptionSink* xsink, QoreVal
         return true;
     }
 
+    if (qore_conversion_probe) [[unlikely]] {
+        qore_conversion_probe->noteIteratorRead();
+    }
+
     // the methods of the iterator are code of their own
     auto next = [&iterator, xsink] () -> bool {
+        QoreConversionCodeScope code_scope;
         QoreUncheckedConversionHelper checked(false);
         return iterator.next(xsink);
     };
     auto get_value = [&iterator, xsink] () -> QoreValue {
+        QoreConversionCodeScope code_scope;
         QoreUncheckedConversionHelper checked(false);
         return iterator.getValue(xsink);
     };
@@ -12269,8 +12289,38 @@ static void qore_reference_bind_unlocked(ReferenceNode* r, const QoreTypeInfo* t
     // at the comparison below and its address cannot have been reused
     // returns the result of the assignment: -1 if the value was not stored, because of an exception or because the
     // store is made again (see QoreBindRetry)
-    auto assign_back = [target_ti, policy](LValueHelper& lvh) -> int {
+    QoreBindRetry retry;
+    // the value read by the round whose value was converted with no lock held (qore#9670)
+    ValueHolder converted_from(xsink);
+    // true if the lvalue has another value than the one that was converted: the bind starts again with that value
+    bool changed = false;
+    auto assign_back = [target_ti, policy, xsink, &retry, &converted_from, &changed](LValueHelper& lvh) -> int {
         QoreValue val = lvh.getReferencedValue();
+        if (retry.hasConversion()) [[unlikely]] {
+            bool same = val.rawBits() == converted_from->rawBits();
+            if (same) {
+                // the same list or hash can have been changed in place through a weak reference meanwhile
+                same = qore_weak_read_value_unchanged(val, retry.getOperand(), xsink);
+                if (*xsink) {
+                    lvh.saveTemp(val);
+                    return -1;
+                }
+            }
+            if (!same) {
+                lvh.saveTemp(val);
+                changed = true;
+                return -1;
+            }
+            const AbstractQoreNode* orig = val.getInternalNode();
+            lvh.saveTemp(val);
+            lvh.setTypeInfo(target_ti);
+            const int rc = policy.assign(lvh, retry.hasValue() ? retry.takeValue()
+                : retry.getConverted().refSelf(), "<reference>");
+            if (!rc && lvh.getInternalNode() == orig) {
+                lvh.suppressObjectScan();
+            }
+            return rc;
+        }
         if (val.isNothing()) {
             return 0;
         }
@@ -12283,12 +12333,31 @@ static void qore_reference_bind_unlocked(ReferenceNode* r, const QoreTypeInfo* t
             // entire reachable object graph on every reference argument binding
             lvh.suppressObjectScan();
         }
+        if (rc && retry.isConversionPending()) [[unlikely]] {
+            // nothing was stored: the lvalue, whose lock is held, still has the value
+            converted_from = lvh.getReferencedValue();
+        }
         return rc;
+    };
+    unsigned restarts = 0;
+    // called with no lvalue lock held; returns true if the store is made again
+    auto again = [&]() -> bool {
+        if (!changed) [[likely]] {
+            return retry.again();
+        }
+        changed = false;
+        retry.restart();
+        converted_from = QoreValue();
+        if (++restarts > QoreBindRetry::MaxRounds) {
+            xsink->raiseException("REFERENCE-BIND-ERROR", "the value of the referenced lvalue changed each time it was "
+                "converted for the type of the reference");
+            return false;
+        }
+        return true;
     };
 
     // the write-back is a store: one whose check records references of the value of the referenced lvalue is made
     // again after they have been bound; the lvalue is resolved again for each round, as for any use of the reference
-    QoreBindRetry retry;
     do {
         // the variable is resolved for reading first: one that the reference cannot write, such as a
         // read-only import, is left as it is when its value already has the reference's type
@@ -12344,7 +12413,7 @@ static void qore_reference_bind_unlocked(ReferenceNode* r, const QoreTypeInfo* t
             }
         }
         break;
-    } while (retry.again());
+    } while (again());
 }
 
 //! Records the reference \a r found by the check of a store that holds an lvalue lock (qore#7391)
@@ -12378,7 +12447,15 @@ template <typename FilterPolicy>
 static QORE_INTERN_NOINLINE void qore_reference_bind_accepted(ReferenceNode* r, const QoreTypeInfo* target_ti,
         ExceptionSink* xsink, FilterPolicy policy) {
     if (QoreReferenceBindProbe* probe = qore_reference_bind_probe) [[unlikely]] {
+        const size_t recorded = probe->pairs.size();
         qore_reference_bind_record(*probe, r, target_ti, policy, xsink);
+        if (!probe->bindsNow() || probe->pairs.size() == recorded) {
+            return;
+        }
+        // the conversion of the operand of a store, made with no lock held (qore#9670): bound in the order of the
+        // elements, and recorded, so that the store does not bind it again
+        QoreReferenceBindProbeSuspend suspend;
+        qore_reference_bind_unlocked(r, target_ti, xsink, policy);
         return;
     }
     qore_reference_bind_unlocked(r, target_ti, xsink, policy);
@@ -12494,25 +12571,6 @@ signed char QoreTypeInfo::getStoreCheckIntern(const QoreTypeInfo* ti) {
     }
     ti->store_check_cache.store(c, std::memory_order_relaxed);
     return c;
-}
-
-QORE_INTERN_COLD void QoreTypeInfo::convertForStore(const QoreTypeInfo* ti, const char* text, QoreValue& n,
-        ExceptionSink* xsink, const LexicalSemanticPolicy* policy, bool native, bool weak, bool opaque,
-        q_lvalue_vts_e vts) {
-    assert(hasType(ti));
-    if (native) {
-        ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, qore_get_native_semantic_policy(), nullptr, vts);
-    } else if (weak || opaque) {
-        if (policy) {
-            ti->acceptInputInternWeak(xsink, text, n, weak, *policy, vts);
-        } else {
-            ti->acceptInputInternWeak(xsink, text, n, weak, vts);
-        }
-    } else if (policy) {
-        ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, *policy, nullptr, vts);
-    } else {
-        ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, nullptr, vts);
-    }
 }
 
 bool QoreTypeInfo::storeNeedsProbeIntern(const QoreTypeInfo* ti, const QoreTypeInfo* cti, const QoreValue& operand,
@@ -13077,6 +13135,68 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
         }
     }
     return false;
+}
+
+signed char QoreTypeInfo::convertMayRunCodeWalk(const QoreTypeInfo* ti, std::vector<const void*>& seen) {
+    if (!hasType(ti)) {
+        return 0;
+    }
+    const signed char c = ti->convert_runs_code_cache.load(std::memory_order_relaxed);
+    if (c >= 0) {
+        return c;
+    }
+    // as in storeCheckWalk()
+    if (std::find(seen.begin(), seen.end(), ti) != seen.end()) {
+        return 0;
+    }
+    seen.push_back(ti);
+    signed char rv = 0;
+    for (const auto& a : ti->getAcceptSpecs()) {
+        const QoreTypeSpec& spec = a.spec;
+        switch (spec.getTypeSpec()) {
+            case QTS_COMPLEXLIST:
+                rv |= ConvertReadsIterator;
+                [[fallthrough]];
+            case QTS_COMPLEXHASH:
+            case QTS_COMPLEXSOFTLIST:
+                rv |= convertMayRunCodeWalk(spec.getElementType(), seen);
+                break;
+
+            case QTS_HASHDECL:
+                // the members of a parent are initialized with those of the hashdecl
+                for (const TypedHashDecl* hd = spec.getHashDecl(); hd; hd = hd->getParentHashDecl()) {
+                    if (std::find(seen.begin(), seen.end(), hd) != seen.end()) {
+                        break;
+                    }
+                    seen.push_back(hd);
+                    const typed_hash_decl_private* hp = typed_hash_decl_private::get(*hd);
+                    if (hp->hasCodeInit()) {
+                        rv |= ConvertRunsInitializer;
+                    }
+                    for (const auto& m : hp->getMembers().member_list) {
+                        rv |= convertMayRunCodeWalk(m.second->getTypeInfo(), seen);
+                    }
+                }
+                break;
+
+            // not known here, as in storeCheckWalk()
+            case QTS_TYPEPARAM:
+            case QTS_WILDCARD:
+            case QTS_INITIALIZER_FILTER:
+                return ConvertRunsInitializer | ConvertReadsIterator;
+
+            default:
+                break;
+        }
+    }
+    return rv;
+}
+
+signed char QoreTypeInfo::convertMayRunCodeIntern(const QoreTypeInfo* ti) {
+    std::vector<const void*> seen;
+    const signed char rv = convertMayRunCodeWalk(ti, seen);
+    ti->convert_runs_code_cache.store(rv, std::memory_order_relaxed);
+    return rv;
 }
 
 template <typename FilterPolicy>

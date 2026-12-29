@@ -112,7 +112,9 @@ printf("%y\n", h.fullType()); # "hash<string, int>"
     target's path are evaluated once, also when the store has to be made again after the elements have been bound; a
     reference that names the target is then resolved again, as on any use of the reference.  Code that the conversion
     of the stored value runs while the target is locked, such as the initializer of a member of a hashdecl that a
-    hash is converted to, cannot bind a reference itself: such a bind raises a \c REFERENCE-BIND-ERROR exception.
+    hash is converted to, cannot bind a reference itself: such a bind raises a \c REFERENCE-BIND-ERROR exception.  A
+    store through a @ref weak_assignment_operator "weak reference" to a list or a hash runs such code with the target
+    unlocked.
 
     A local whose type names a type parameter keeps the concrete constraint of the invocation that created its
     storage.  Taking a reference to the local, or capturing it in a closure, preserves that constraint after the

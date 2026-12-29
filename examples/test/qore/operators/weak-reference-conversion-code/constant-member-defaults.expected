@@ -1,0 +1,2 @@
+a constant default value: {k: [{a: 26, infos: [{a: 20, n: 1}]}]} runs: 1 ["read 9"]
+a constant default value, +=: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<WithDefault>', but got type 'hash<string, int>' instead (while converting types for list<hash<WithDefault>> subtype) runs: 0 null result: {k: [{a: 26, infos: [{a: 20, n: 1}]}]}

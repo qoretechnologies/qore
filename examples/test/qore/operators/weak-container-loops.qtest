@@ -139,7 +139,6 @@ public class WeakContainerLoopsTest inherits QUnit::Test {
         }
     }
 
-    #! the list has no weak reference when the loop starts
     # a loop with an index reads the list as it is in each round
     indexTest() {
         {
@@ -212,6 +211,7 @@ public class WeakContainerLoopsTest inherits QUnit::Test {
         }
     }
 
+    #! the list has no weak reference when the loop starts
     designateTest() {
         list<int> all = map $1, xrange(1, Count + 1);
         int sum = foldl $1 + $2, all;

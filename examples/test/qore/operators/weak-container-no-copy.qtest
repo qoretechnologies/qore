@@ -26,6 +26,7 @@ class WeakContainerNoCopyTest inherits QUnit::Test {
         addTestCase("inner containers", \innerTest());
         addTestCase("new containers", \newContainerTest());
         addTestCase("values that builtin code keeps", \keptValueTest());
+        addTestCase("typed containers that builtin code keeps", \keptTypedValueTest());
         addTestCase("comparisons", \comparisonTest());
         set_return_value(main());
     }
@@ -124,6 +125,34 @@ class WeakContainerNoCopyTest inherits QUnit::Test {
         assertEq((1, 2, 3), q.get(), "list");
         assertEq({"k": (1, 2, 3)}, q.get(), "list in a new hash");
         assertEq({"k": {"l": (1, 2, 3)}}, q.get(), "list in a hash of a hash");
+    }
+
+    #! a typed list or hash that holds a weak reference to a container of the same value is given as a whole
+    keptTypedValueTest() {
+        hash<string, hash> h = {};
+        list<list> l = ((),);
+        hash target_h = {"a": 1};
+        list target_l = (1, 2);
+        hash<auto!> data = {"h": h, "l": l, "target_h": target_h, "target_l": target_l};
+        remove h;
+        remove l;
+        remove target_h;
+        remove target_l;
+        data.h.v := data.target_h;
+        data.l[0] := data.target_l;
+        Queue q();
+        q.push(data);
+        data.target_h.a = 9;
+        data.target_l[0] = 9;
+        hash<auto> kept = q.get();
+        assertEq(9, data.h.v.a);
+        assertEq(9, data.l[0][0]);
+        assertEq(1, kept.h.v.a, "the weak reference of the copy designates the hash of the copy");
+        assertEq(1, kept.l[0][0], "the weak reference of the copy designates the list of the copy");
+        foreach hash<auto> v in (data, kept) {
+            assertEq("hash<string, hash>", v.h.fullType());
+            assertEq("list<list>", v.l.fullType());
+        }
     }
 
     #! the results are the same with and without weak references to the containers that are compared

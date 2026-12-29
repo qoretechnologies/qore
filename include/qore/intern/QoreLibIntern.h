@@ -1207,11 +1207,14 @@ DLLLOCAL extern thread_local constinit unsigned qore_weak_lock_depth;
 class RObject;
 
 //! hands the release of a reference to an object or a captured variable over to the end of the lock of the changes
-//! through weak references, which the calling thread holds (qore_weak_lock_depth): the release can wait for the locks of
-//! other objects, scan and run a destructor, and every thread that reads a designated container waits for the lock
-/** Called on the paths of the release that have something to decide (qore_object_private::customDerefSlow(),
-    ClosureVarValue::derefSlow()).  The release goes on where it was, as if the thread had been interrupted there: a lvalue
-    helper makes it after its own locks, and the end of a QoreWeakReadGuard at once.
+//! through weak references, which the calling thread holds (qore_weak_lock_depth)
+/** The release can wait for the locks of other objects, scan and run a destructor, and every thread that reads a
+    designated container waits for the lock.
+
+    Called on the paths of the release that have something to decide (qore_object_private::customDerefSlow(),
+    ClosureVarValue::derefSlow()).  The release goes on where it was, as if the thread had been interrupted there: an
+    lvalue helper makes it after its own locks; the end of a QoreWeakReadGuard makes it at once, if no helper of the
+    thread does.
 
     @param obj the object or the variable, kept allocated until then
     @param closure_var true for a ClosureVarValue, false for a qore_object_private
@@ -1222,6 +1225,9 @@ class RObject;
 */
 DLLLOCAL __attribute__((cold)) bool qore_weak_defer_release(RObject* obj, bool closure_var, bool real,
         int fast) noexcept;
+
+//! the depth of containers that qore_weak_target_detach() copies recursively; a value nested deeper is refused
+#define QORE_WEAK_DETACH_MAX_DEPTH 256
 
 //! keeps the changes that other threads make through weak references out of a list or hash while a new value is made
 //! from it: the lock of these changes is held if a weak reference designates the container (qore#9670)
@@ -1425,9 +1431,56 @@ DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_weak_loop_hash_of_lists(Qo
 /** For code that reads the whole value while other code runs (qore#9670); without a designated container this is one
     test of the global count.
 
+    @param designated_copies if set, gets the copies made of the lists and hashes that weak references designate, for
+    QoreWeakCopyHolders; the new value of \a v holds them.  It has no meaning if an exception is raised
+
     @return 0 for OK, -1 with an exception raised, and \a v unchanged
 */
-DLLLOCAL int qore_weak_read_value(QoreValue& v, ExceptionSink* xsink);
+DLLLOCAL int qore_weak_read_value(QoreValue& v, ExceptionSink* xsink,
+        std::vector<AbstractQoreNode*>* designated_copies = nullptr);
+
+//! while it exists, the copies that qore_weak_read_value() gave count as designated by a weak reference
+/** The conversion of a copied value stores the lists and hashes that it does not change again, and each kind of store
+    decides whether the new holder gets a copy of its own of a designated one (qore_store_needs_scan(), qore#7342).
+    With a count of its own on each of these copies, the conversion makes the same copies as one of the value itself
+    (qore#9670).  A copy that counts so need not be pinned, unlike a container that a weak reference designates.
+
+    The copies must be held by another reference until this object is destroyed.
+*/
+class QoreWeakCopyHolders {
+public:
+    DLLLOCAL explicit QoreWeakCopyHolders(const std::vector<AbstractQoreNode*>& copies);
+    DLLLOCAL ~QoreWeakCopyHolders();
+
+    QoreWeakCopyHolders(const QoreWeakCopyHolders&) = delete;
+    QoreWeakCopyHolders& operator=(const QoreWeakCopyHolders&) = delete;
+
+private:
+    const std::vector<AbstractQoreNode*>& copies;
+};
+
+//! returns true if \a v still holds what \a copy, which qore_weak_read_value() made of it, was copied from (qore#9670)
+/** @return false also with an exception raised (the thread was cancelled, a limit has passed or memory is missing)
+*/
+DLLLOCAL bool qore_weak_read_value_unchanged(QoreValue v, QoreValue copy, ExceptionSink* xsink);
+
+//! lets \a converted, a conversion of \a copy that the caller owns, hold the lists and hashes of \a v itself
+/** \a copy is the copy of \a v made by qore_weak_read_value(); a list or a hash that the conversion left as it was
+    keeps its identity then, and so the weak references that designate it, as in a conversion made in place (qore#9670).
+    Where such a conversion gives the converted value a copy of its own, it has one already (QoreWeakCopyHolders), or it
+    gets one here if the weak reference was taken after \a v was copied.  Lists and hashes below one that is kept are
+    shared with \a v, as in a store made after the weak reference was taken.
+
+    Nothing is done if \a v was changed after it was copied: the converted value has the lists and hashes of the copy
+    then, and a weak reference in it to a list or a hash of the value itself designates the one of the copy, which can
+    be gone after the store.
+
+    @param designated_copies the copies of lists and hashes that qore_weak_read_value() gave with \a copy
+
+    @return 0 for OK, -1 with an exception raised
+*/
+DLLLOCAL int qore_weak_restore_containers(QoreValue& converted, QoreValue v, QoreValue copy,
+        const std::vector<AbstractQoreNode*>& designated_copies, ExceptionSink* xsink);
 
 //! Raises the publication generation if a check of a published value that may mark objects started at the current
 //! one (qore#8992); called after a weak reference to a list or a hash was taken (its weak holder count raised), as the
