@@ -26,6 +26,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../RestActionTestServer.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -130,6 +131,57 @@ class RecordingFreshBooksNewClientWatchDataProvider inherits FreshBooksDataProvi
     }
 }
 
+#! Keeps the records that a watch provider reports
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push records, data_;
+    }
+}
+
+#! Watches new clients one look at a time
+class LookFreshBooksNewClientWatchDataProvider inherits FreshBooksDataProvider::FreshBooksNewClientWatchDataProvider {
+    constructor(object rest, *hash<auto> options) : FreshBooksNewClientWatchDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches new payments one look at a time
+class LookFreshBooksNewPaymentWatchDataProvider inherits FreshBooksDataProvider::FreshBooksNewPaymentWatchDataProvider {
+    constructor(object rest, *hash<auto> options) : FreshBooksNewPaymentWatchDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches new expenses one look at a time
+class LookFreshBooksNewExpenseWatchDataProvider inherits FreshBooksDataProvider::FreshBooksNewExpenseWatchDataProvider {
+    constructor(object rest, *hash<auto> options) : FreshBooksNewExpenseWatchDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches new invoices one look at a time
+class LookFreshBooksNewInvoiceWatchDataProvider inherits FreshBooksDataProvider::FreshBooksNewInvoiceWatchDataProvider {
+    constructor(object rest, *hash<auto> options) : FreshBooksNewInvoiceWatchDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
 public class FreshBooksDataProviderTest inherits QUnit::Test {
     private {
         #! FreshBooks REST client for integration tests
@@ -189,6 +241,8 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("watch tests", \watchTests());
+        addTestCase("watch start date tests", \watchStartDateTests());
         addTestCase("example data rate limit", \exampleDataRateLimitTests());
         addTestCase("rate-limited retry", \rateLimitedRetryTests());
         addTestCase("client option tests", \clientOptionTests());
@@ -2046,5 +2100,138 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
         if (m_options.verbose) {
             printf("--- Cleanup completed ---\n");
         }
+    }
+
+    #! New records are found by created_at, or by their ID if they do not have it
+    watchTests() {
+        RestActionServer server();
+        FreshBooksRestClient::FreshBooksRestClientIo rest({"url": server.url, "token": "test-token"});
+        hash<auto> opts = {"account_id": "a1", "start_date": 2026-04-01T10:00:00Z};
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+
+        foreach hash<auto> kind in ((
+            {"key": "clients", "path": "/users/clients"},
+            {"key": "payments", "path": "/payments/payments"},
+            {"key": "expenses", "path": "/expenses/expenses"},
+        )) {
+            string request = "GET /accounting/account/a1" + kind.path;
+            code create = object sub () {
+                switch (kind.key) {
+                    case "clients": return new LookFreshBooksNewClientWatchDataProvider(rest, opts);
+                    case "payments": return new LookFreshBooksNewPaymentWatchDataProvider(rest, opts);
+                }
+                return new LookFreshBooksNewExpenseWatchDataProvider(rest, opts);
+            };
+            code answer = sub (list<auto> pages) {
+                foreach list<auto> page in (pages) {
+                    server.handler.setAnswer(sprintf("%s?page=%d", request, $# + 1), {"response": {"result": {
+                        kind.key: page,
+                        "page": $# + 1,
+                        "pages": pages.size(),
+                    }}});
+                }
+            };
+
+            # without created_at
+            hash<auto> record = {"id": 1, "date": "2026-04-02", "updated": "2026-04-02 10:00:00"};
+            object watch = create();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            saved = ();
+            answer(((record,), (record + {"id": 2},)));
+            server.handler.takeRequests();
+            watch.look();
+            assertEq((), obs.records);
+            # a payment can be entered long after its date, so only the date of the last change is a limit
+            hash<auto> query = server.handler.takeRequests()[0].query;
+            assertEq("1970-01-01", query."search[updated_min]");
+            assertEq((), (map $1, keys query, $1 =~ /date_from|updated_since/));
+            assertEq(("1", "2"), saved.last().undated_ids, "all pages are read");
+            server.handler.setAnswer(request + "?page=2", {"response": {"errors": ({"message": "bad"},)}}, 400);
+            assertThrows("REST-RESPONSE-ERROR", \watch.look());
+            answer(((record,), (record + {"id": 2}, record + {"id": 3})));
+            server.handler.takeRequests();
+            watch.look();
+            assertEq(format_date("YYYY-MM-DD", now_us() - 2D),
+                server.handler.takeRequests()[0].query."search[updated_min]", "two days are read again");
+            watch.look();
+            assertEq((3,), (map $1.id, obs.records), kind.key);
+            object restarted = create();
+            restarted.registerObserver(obs);
+            restarted.setCheckpointPersistence(saved.last(), saver);
+            answer(((record, record + {"id": 2}, record + {"id": 3}, record + {"id": 4}),));
+            restarted.look();
+            assertEq((3, 4), (map $1.id, obs.records), kind.key);
+
+            # with created_at
+            watch = create();
+            WatchObserver obs2();
+            watch.registerObserver(obs2);
+            answer(((
+                {"id": 1, "created_at": "2026-04-01 05:59:00"},
+                {"id": 2, "created_at": "2026-04-01 06:01:00"},
+            ),));
+            watch.look();
+            watch.look();
+            assertEq((2,), (map $1.id, obs2.records), kind.key);
+        }
+
+        # an invoice always has a date
+        server.handler.setAnswer("GET /accounting/account/a1/invoices/invoices", {"response": {"result": {
+            "invoices": (
+                {"id": 1, "created_at": "2026-04-01 05:59:00"},
+                {"id": 2, "created_at": "2026-04-01 06:01:00"},
+            ),
+        }}});
+        LookFreshBooksNewInvoiceWatchDataProvider invoices(rest, opts);
+        WatchObserver obs();
+        invoices.registerObserver(obs);
+        invoices.setCheckpointPersistence(NOTHING, saver);
+        invoices.look();
+        assertEq((2,), (map $1.id, obs.records));
+        assertNothing(saved.last().undated_ids);
+    }
+
+    #! FreshBooks gives the date of an invoice in New York time, without a time zone
+    watchStartDateTests() {
+        RestActionServer server();
+        FreshBooksRestClient::FreshBooksRestClientIo rest({"url": server.url, "token": "test-token"});
+        code look = list<auto> sub (*date start_date, list<string> dates, *hash<auto> checkpoint) {
+            list<hash<auto>> list_answer = ();
+            foreach string created_at in (dates) {
+                push list_answer, {"id": $# + 1, "created_at": created_at};
+            }
+            server.handler.setAnswer("GET /accounting/account/a1/invoices/invoices", {"response": {"result": {
+                "invoices": list_answer,
+            }}});
+            LookFreshBooksNewInvoiceWatchDataProvider invoices(rest, {"account_id": "a1", "start_date": start_date});
+            WatchObserver obs();
+            invoices.registerObserver(obs);
+            invoices.setCheckpointPersistence(checkpoint, sub (hash<auto> cp) {});
+            server.handler.takeRequests();
+            invoices.look();
+            return ((map $1.id, obs.records), server.handler.takeRequests()[0].query."search[updated_min]");
+        };
+
+        # New York is four hours behind UTC in summer, and five in winter
+        assertEq(((2,), "2026-07-15"), look(2026-07-15T12:00:00Z, ("2026-07-15 07:59:00", "2026-07-15 08:01:00")));
+        assertEq(((2,), "2026-01-15"), look(2026-01-15T12:00:00Z, ("2026-01-15 06:59:00", "2026-01-15 07:01:00")));
+        # the day is the one in New York, too
+        assertEq(((2,), "2026-07-15"), look(2026-07-16T02:00:00Z, ("2026-07-15 21:59:00", "2026-07-15 22:01:00")));
+
+        # without a start date: an invoice that is created right after the start is new
+        TimeZone new_york("America/New_York");
+        string fmt = "YYYY-MM-DD HH:mm:SS";
+        date now = now_us();
+        assertEq((2,), look(NOTHING, (new_york.date(now - 1m).format(fmt), new_york.date(now + 1m).format(fmt)))[0]);
+
+        # a stored position comes from an invoice, so it is not converted
+        hash<auto> checkpoint = {"version": 1, "last_check": date("2026-07-15 08:01:00"), "last_ids": ("2",)};
+        assertEq(((3,), "2026-07-15"), look(2026-07-15T12:00:00Z,
+            ("2026-07-15 07:59:00", "2026-07-15 08:01:00", "2026-07-15 08:02:00"), checkpoint));
     }
 }

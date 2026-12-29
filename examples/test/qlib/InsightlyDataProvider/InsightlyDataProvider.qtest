@@ -29,6 +29,7 @@
 %requires Util
 %requires QUnit
 %requires ../../ProviderExampleServer.qm
+%requires ../../RestActionTestServer.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -42,6 +43,27 @@
 %requires InsightlyDataProvider
 
 %exec-class InsightlyDataProviderTest
+
+#! Keeps the records that a watch provider reports
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push records, data_;
+    }
+}
+
+#! Watches new contacts one look at a time
+class LookInsightlyWatchNewContactsDataProvider inherits InsightlyDataProvider::InsightlyWatchNewContactsDataProvider {
+    constructor(object rest, *hash<auto> options) : InsightlyWatchNewContactsDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
 
 public class InsightlyDataProviderTest inherits QUnit::Test {
     private {
@@ -74,6 +96,8 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         addTestCase("metadata tests", \metadataTests());
         addTestCase("data type tests", \dataTypeTests());
         addTestCase("connection tests", \connectionTests());
+        addTestCase("watch tests", \watchTests());
+        addTestCase("dates are sent in UTC", \utcDateTests());
 
         # Integration tests (require Insightly credentials)
         addTestCase("connection ping test", \connectionPingTest());
@@ -727,5 +751,65 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         }
 
         assertTrue(True, "cleanup completed");
+    }
+
+    #! A date is converted before it is marked as UTC
+    utcDateTests() {
+        # the same time written in three time zones
+        foreach date d in ((2026-07-01T10:30:15Z, 2026-07-01T12:30:15+02:00, 2026-06-30T23:30:15-11:00)) {
+            assertEq("2026-07-01T10:30:15Z", InsightlyDataProvider::InsightlyDataProviderBase::formatUtcIso8601(d),
+                d.format("Z"));
+        }
+    }
+
+    #! New records are found by DATE_CREATED_UTC, which has no time zone
+    watchTests() {
+        # the date must be read as UTC wherever the program runs
+        TimeZone tz = TimeZone::get();
+        TimeZone::set(new TimeZone(3600));
+        on_exit TimeZone::set(tz);
+
+        RestActionServer server();
+        RestClientIo::RestClientIo rest = new InsightlyRestClient::InsightlyRestClientIo({
+            "url": server.url,
+            "apikey": "test-key",
+        });
+        foreach string cls in (("Contacts", "Organisations", "Leads", "Opportunities", "Tasks")) {
+            object watch = create_object("InsightlyDataProvider::InsightlyWatchNew" + cls + "DataProvider", rest);
+            foreach string value in (("2026-04-01 10:30:00", "2026-04-01T10:30:00Z", "2026-04-01T12:30:00+02:00")) {
+                assertEq(2026-04-01T10:30:00Z, watch.getWatchRecordTimestamp({"DATE_CREATED_UTC": value}), cls);
+            }
+            assertNothing(watch.getWatchRecordTimestamp({"DATE_CREATED_UTC": NOTHING}));
+        }
+
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        list<hash<auto>> contacts = (
+            {"CONTACT_ID": 1, "DATE_CREATED_UTC": "2026-04-01 09:59:00"},
+            {"CONTACT_ID": 3, "DATE_CREATED_UTC": "2026-04-01 10:45:00"},
+            {"CONTACT_ID": 2, "DATE_CREATED_UTC": "2026-04-01 10:30:00"},
+        );
+        server.handler.setAnswer("GET /v3.1/Contacts/Search", contacts);
+        LookInsightlyWatchNewContactsDataProvider watch(rest, {"start_date": 2026-04-01T10:00:00Z});
+        WatchObserver obs();
+        watch.registerObserver(obs);
+        watch.setCheckpointPersistence(NOTHING, saver);
+        watch.look();
+        assertEq((2, 3), (map $1.CONTACT_ID, obs.records), "the contacts since the start date, the oldest one first");
+        watch.look();
+        assertEq(2, obs.records.size());
+
+        # a restart
+        LookInsightlyWatchNewContactsDataProvider restarted(rest);
+        restarted.registerObserver(obs);
+        restarted.setCheckpointPersistence(saved.last(), saver);
+        restarted.look();
+        assertEq(2, obs.records.size());
+        server.handler.setAnswer("GET /v3.1/Contacts/Search",
+            contacts + {"CONTACT_ID": 4, "DATE_CREATED_UTC": "2026-04-01 11:00:00"});
+        restarted.look();
+        assertEq((2, 3, 4), (map $1.CONTACT_ID, obs.records));
     }
 }

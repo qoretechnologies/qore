@@ -87,18 +87,19 @@ public class KitWatchSubscriberUnsubscribeDataProvider inherits KitWatchDataProv
     *string getDesc() { return "Watch for subscriber unsubscribes in Kit"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = since.format("YYYY-MM-DDTHH:mm:SSZ");
+        # by the day, as the limit; the day can be applied in another time zone
         return fetchAllPages("subscribers", "subscribers", {
-            "updated_after": since_str,
-            "state": "cancelled",
-            "sort_field": "updated_at",
+            "updated_after": (since - UndatedOverlap).format("YYYY-MM-DD"),
+            "status": "cancelled",
+            "include": "canceled_at",
+            "sort_field": "canceled_at",
             "sort_order": "asc",
-        }, 1000);
+        });
     }
 
     private string getEventName() { return EVENT_SUBSCRIBER_UNSUBSCRIBE; }
 
-    private string getTimestampField() { return "updated_at"; }
+    private string getTimestampField() { return "canceled_at"; }
 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
@@ -133,18 +134,16 @@ public class KitWatchSubscriberBounceDataProvider inherits KitWatchDataProviderB
     *string getDesc() { return "Watch for subscriber bounces in Kit"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = since.format("YYYY-MM-DDTHH:mm:SSZ");
-        return fetchAllPages("subscribers", "subscribers", {
-            "updated_after": since_str,
-            "state": "bounced",
-            "sort_field": "updated_at",
-            "sort_order": "asc",
-        }, 1000);
+        return fetchChangedSubscribers("bounced", since);
     }
 
     private string getEventName() { return EVENT_SUBSCRIBER_BOUNCE; }
 
-    private string getTimestampField() { return "updated_at"; }
+    #! Kit does not return the date on which a subscriber bounced
+    private *date getWatchRecordTimestamp(hash<auto> record) { return NOTHING; }
+
+    #! The subscribers are known by their IDs
+    private string getUndatedRecords() { return WUR_CHANGED_LIST; }
 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
@@ -179,18 +178,16 @@ public class KitWatchSubscriberComplainDataProvider inherits KitWatchDataProvide
     *string getDesc() { return "Watch for subscriber complaints in Kit"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = since.format("YYYY-MM-DDTHH:mm:SSZ");
-        return fetchAllPages("subscribers", "subscribers", {
-            "updated_after": since_str,
-            "state": "complained",
-            "sort_field": "updated_at",
-            "sort_order": "asc",
-        }, 1000);
+        return fetchChangedSubscribers("complained", since);
     }
 
     private string getEventName() { return EVENT_SUBSCRIBER_COMPLAIN; }
 
-    private string getTimestampField() { return "updated_at"; }
+    #! Kit does not return the date on which a subscriber complained
+    private *date getWatchRecordTimestamp(hash<auto> record) { return NOTHING; }
+
+    #! The subscribers are known by their IDs
+    private string getUndatedRecords() { return WUR_CHANGED_LIST; }
 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 

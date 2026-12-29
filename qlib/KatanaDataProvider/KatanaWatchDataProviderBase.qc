@@ -108,6 +108,31 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
         }
     }
 
+    #! Returns the records changed since the given date that have a value in the given field
+    /** The service cannot select records by such a field, so all changed records are read, and the next look starts at
+        the newest of them, whether it has a value in the field or not
+
+        @param field the field that has a value if the event has happened
+        @param since the date and time from which changed records are listed
+        @param params more query parameters
+    */
+    private list<hash<auto>> fetchChangedRecordsWith(string field, date since, *hash<auto> params) {
+        list<hash<auto>> records = fetchAllPages(getEndpoint(), {
+            "updated_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
+        } + params);
+        *date newest;
+        foreach hash<auto> record in (records) {
+            date updated = date(record.updated_at);
+            if (!newest || updated > newest) {
+                newest = updated;
+            }
+        }
+        if (newest) {
+            setScanDate(newest);
+        }
+        return select records, $1{field}.val();
+    }
+
     #! Returns the timestamp field on records used to advance \c last_check.
     /** Defaults to \c updated_at. Subclasses watching for \c created may override.
     */

@@ -223,9 +223,25 @@ class MockTimestampWatchProvider inherits DataProvider::AbstractTimestampWatchDa
         list<hash<auto>> fetch_args = ();
         list<string> infos = ();
         *string fail_on;
+
+        list<string> errors = ();
+
+        #! what is done with records without a date
+        string undated;
+
+        #! the next fetch fails after a part of the records was read
+        bool fail_fetch;
+
+        #! new records have higher IDs
+        bool ascending_ids = False;
+
+        #! the values that select the records
+        hash<auto> choice = {};
     }
 
-    constructor(*date start_date) : AbstractTimestampWatchDataProvider(30, start_date) {
+    constructor(*date start_date, string undated = WUR_IGNORE)
+            : AbstractTimestampWatchDataProvider(30, start_date) {
+        self.undated = undated;
     }
 
     string getSourceOrdering() {
@@ -236,8 +252,34 @@ class MockTimestampWatchProvider inherits DataProvider::AbstractTimestampWatchDa
         return runWatchCycle(fetchWatchItems());
     }
 
+    #! Keeps the errors that a data provider writes to its logger
+    private logWatchError(string fmt, ...) {
+        push errors, vsprintf(fmt, argv);
+    }
+
+    #! Performs one look like the polling thread
+    look() {
+        pollOnce();
+    }
+
+    private string getUndatedRecords() {
+        return undated;
+    }
+
+    private bool hasAscendingIds() {
+        return ascending_ids;
+    }
+
+    private hash<auto> getWatchChoiceImpl() {
+        return choice;
+    }
+
     private list<hash<auto>> fetchRecords(date since) {
         push fetch_args, {"since": since};
+        if (fail_fetch) {
+            fail_fetch = False;
+            throw "MOCK-FETCH-ERROR", "page 2 failed";
+        }
         return records;
     }
 
@@ -277,6 +319,15 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         addTestCase("blocked-item handler validation and isolation", \blockedItemHandlerTest());
         addTestCase("timestamp cursor ordering and checkpoints", \timestampWatchTest());
         addTestCase("timestamp checkpoint validation", \timestampCheckpointValidationTest());
+        addTestCase("a feed of which no record can be reported logs one error", \unusableRecordsTest());
+        addTestCase("records without a date are reported once by their ID", \undatedRecordsTest());
+        addTestCase("a checkpoint without IDs of records without a date", \undatedOldCheckpointTest());
+        addTestCase("failed looks and records without a date", \undatedFailureTest());
+        addTestCase("a list of changed records", \undatedChangedListTest());
+        addTestCase("a record without a date that fails for days stays in the list", \undatedFailsForDaysTest());
+        addTestCase("the known IDs belong to the values that select the records", \undatedOtherChoiceTest());
+        addTestCase("the number of remembered IDs is limited", \undatedLimitTest());
+        addTestCase("the number of remembered IDs is limited, ascending IDs", \undatedAscendingLimitTest());
 
         set_return_value(main());
     }
@@ -626,6 +677,20 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
 
         assertEq(0, provider.runCycle().dispatched, "nothing is delivered twice");
 
+        # a record can be on two pages of the list, if another one came in while they were read; a change of a record
+        # that was listed before the change, too, is reported
+        MockTimestampWatchProvider paged(base);
+        RecordingObserver paged_obs();
+        paged.registerObserver(paged_obs);
+        paged.records = (
+            {"id": "r2", "created_at": base + 10s},
+            {"id": "r1", "created_at": base + 5s},
+            {"id": "r1", "created_at": base + 5s},
+            {"id": "r2", "created_at": base + 12s},
+        );
+        assertEq(3, paged.runCycle().dispatched, "a record that is listed twice is delivered once");
+        assertEq(("r1", "r2", "r2"), paged_obs.getIds());
+
         # a restart restores the cursor from the last checkpoint written
         MockTimestampWatchProvider restarted(base);
         RecordingObserver obs2();
@@ -688,6 +753,415 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         MockNoSupersededActionProvider plain();
         assertThrows("WATCH-CHECKPOINT-ERROR", "does not support checkpoints", sub () {
             plain.setCheckpointPersistence({"anything": 1}, noop);
+        });
+    }
+
+    #! A date under another name must not look like an empty feed
+    unusableRecordsTest() {
+        date base = 2026-07-29T10:00:00Z;
+        MockTimestampWatchProvider provider(base);
+        provider.look();
+        assertEq((), provider.errors, "an empty list is no error");
+
+        provider.records = ({"id": "1", "created": base + 5s}, {"id": "2", "created": base + 5s});
+        provider.look();
+        provider.look();
+        assertEq(1, provider.errors.size(), "the error is logged once");
+        assertRegex("MOCK-RECORD.*2 listed.*created_at", provider.errors[0]);
+
+        # one record without a date among others is no error
+        MockTimestampWatchProvider mixed(base);
+        mixed.records = ({"id": "1"}, {"id": "2", "created_at": base + 5s});
+        mixed.look();
+        assertEq((), mixed.errors);
+
+        # the same symptom, if the ID has another name
+        MockTimestampWatchProvider no_id(base);
+        no_id.records = ({"ContactID": "1", "created_at": base + 5s},);
+        no_id.look();
+        assertEq(1, no_id.errors.size());
+
+        # records without a date are expected here
+        MockTimestampWatchProvider undated(base, WUR_FULL_LIST);
+        undated.records = ({"id": "1"},);
+        undated.look();
+        assertEq((), undated.errors);
+    }
+
+    #! Records without a date have no position, so they are known by their IDs
+    undatedRecordsTest() {
+        date base = 2026-07-29T10:00:00Z;
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        MockTimestampWatchProvider provider(base, WUR_FULL_LIST);
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        provider.setCheckpointPersistence(NOTHING, saver);
+
+        provider.records = ({"id": "1"}, {"id": "2"});
+        provider.look();
+        assertEq((), obs.getIds(), "what is there at the first look is not reported");
+        assertEq(1, saved.size(), "the known IDs are stored");
+        assertEq({"version": 1, "last_check": base, "last_ids": (), "choice": {}, "undated_ids": ("1", "2")},
+            saved.last() - "scan_date");
+
+        provider.look();
+        assertEq(1, saved.size(), "nothing is stored if nothing has changed");
+
+        provider.records += ({"id": "3"}, {"id": "3"}, {"id": "4"}, {"id": "d", "created_at": base + 5s});
+        provider.look();
+        assertEq(("d", "3", "4"), obs.getIds(), "each new record is reported once, after the ones with a date");
+        assertEq(3, saved.size(), "stored for the record with a date, and once for the ones without");
+        assertEq(("1", "2", "3", "4"), saved.last().undated_ids);
+        assertEq(base + 5s, saved.last().last_check);
+        assertEq(("d",), saved.last().last_ids);
+        provider.look();
+        assertEq(3, obs.events.size(), "nothing is reported twice");
+
+        # a restart: what came in the meantime is reported, and nothing else
+        MockTimestampWatchProvider restarted(base, WUR_FULL_LIST);
+        RecordingObserver obs2();
+        restarted.registerObserver(obs2);
+        restarted.setCheckpointPersistence(saved.last(), saver);
+        restarted.records = provider.records + {"id": "5"};
+        restarted.look();
+        assertEq(("5",), obs2.getIds());
+
+        # an ID that has left the complete list is forgotten; when it comes back, it is new
+        restarted.records = ({"id": "1"},);
+        restarted.look();
+        assertEq(("1",), saved.last().undated_ids);
+        restarted.records += {"id": "2"};
+        restarted.look();
+        assertEq(("5", "2"), obs2.getIds());
+
+        # a list that was empty at the first look: all records are new later
+        MockTimestampWatchProvider empty(base, WUR_FULL_LIST);
+        RecordingObserver obs3();
+        empty.registerObserver(obs3);
+        empty.setCheckpointPersistence(NOTHING, saver);
+        empty.look();
+        assertEq((), saved.last().undated_ids);
+        MockTimestampWatchProvider empty2(base, WUR_FULL_LIST);
+        empty2.registerObserver(obs3);
+        empty2.setCheckpointPersistence(saved.last(), saver);
+        empty2.records = ({"id": "1"},);
+        empty2.look();
+        assertEq(("1",), obs3.getIds());
+    }
+
+    #! A checkpoint that was stored before records without a date were reported
+    undatedOldCheckpointTest() {
+        date base = 2026-07-29T10:00:00Z;
+        list<hash<auto>> saved = ();
+        MockTimestampWatchProvider provider(base, WUR_FULL_LIST);
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        provider.setCheckpointPersistence({"version": 1, "last_check": base + 10s, "last_ids": ("d",)},
+            sub (hash<auto> checkpoint) {
+                push saved, checkpoint;
+            });
+        provider.records = ({"id": "1"}, {"id": "d", "created_at": base + 10s}, {"id": "e", "created_at": base + 20s});
+        provider.look();
+        assertEq(("e",), obs.getIds(), "no old record without a date is reported");
+        provider.records += {"id": "2"};
+        provider.look();
+        assertEq(("e", "2"), obs.getIds());
+
+        # the other direction: a provider that leaves records without a date out accepts the new entries
+        MockTimestampWatchProvider plain(base);
+        plain.setCheckpointPersistence(saved.last(), sub (hash<auto> checkpoint) {});
+        assertEq(base + 20s, plain.getLastCheck());
+
+        code noop = sub (hash<auto> checkpoint) {};
+        hash<auto> cp = {"version": 1, "last_check": base, "last_ids": ()};
+        foreach hash<auto> entry in (({"undated_ids": "1"}, {"undated_ids": ("",)}, {"scan_date": 5s})) {
+            assertThrows("WATCH-CHECKPOINT-ERROR", sub () {
+                MockTimestampWatchProvider p(base, WUR_FULL_LIST);
+                p.setCheckpointPersistence(cp + entry, noop);
+            });
+        }
+    }
+
+    #! A look that fails must neither lose a record nor make an old one look new
+    undatedFailureTest() {
+        date base = 2026-07-29T10:00:00Z;
+        list<hash<auto>> saved = ();
+        bool refuse_save = False;
+        code saver = sub (hash<auto> checkpoint) {
+            if (refuse_save) {
+                throw "MOCK-SAVE-ERROR", "refused";
+            }
+            push saved, checkpoint;
+        };
+        MockTimestampWatchProvider provider(base, WUR_FULL_LIST);
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        provider.setCheckpointPersistence(NOTHING, saver);
+        provider.records = ({"id": "1"}, {"id": "2"});
+
+        # the list fails at the first look: nothing is learned, so nothing is new at the next one
+        provider.fail_fetch = True;
+        assertThrows("MOCK-FETCH-ERROR", \provider.look());
+        assertEq((), saved);
+        provider.look();
+        assertEq((), obs.getIds());
+        assertEq(("1", "2"), saved.last().undated_ids);
+
+        # the list fails later: no ID is forgotten
+        provider.fail_fetch = True;
+        assertThrows("MOCK-FETCH-ERROR", \provider.look());
+        provider.look();
+        assertEq((), obs.getIds());
+
+        # a report fails: what was reported before is known, the others are reported by the next look
+        provider.records += ({"id": "3"}, {"id": "4"}, {"id": "5"});
+        provider.fail_on = "4";
+        provider.look();
+        assertEq(("3",), obs.getIds());
+        assertEq(("1", "2", "3"), saved.last().undated_ids);
+        provider.fail_on = NOTHING;
+        provider.look();
+        assertEq(("3", "4", "5"), obs.getIds());
+
+        # storing fails: it is tried again by the next look, and nothing is reported twice
+        provider.records += {"id": "6"};
+        refuse_save = True;
+        assertThrows("MOCK-SAVE-ERROR", \provider.look());
+        refuse_save = False;
+        provider.look();
+        assertEq(("3", "4", "5", "6"), obs.getIds());
+        assertEq(("1", "2", "3", "4", "5", "6"), saved.last().undated_ids);
+    }
+
+    #! A list of changed records leaves out most IDs, and brings old ones back
+    undatedChangedListTest() {
+        date base = 2026-07-29T10:00:00Z;
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        MockTimestampWatchProvider provider(base, WUR_CHANGED_LIST);
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        provider.setCheckpointPersistence(NOTHING, saver);
+
+        provider.records = ({"id": "old"},);
+        date start = now_us();
+        provider.look();
+        assertEq(1970-01-01Z, provider.fetch_args[0].since, "the first look asks for all records");
+        assertEq((), obs.getIds());
+
+        provider.records = ({"id": "monday"},);
+        provider.look();
+        assertEq(("monday",), obs.getIds());
+        date since = provider.fetch_args[1].since;
+        assertTrue(since >= start - AbstractTimestampWatchDataProvider::UndatedOverlap && since < start,
+            "a later look goes back by the overlap");
+
+        # the records leave the list, and come back because of another change
+        provider.records = ();
+        provider.look();
+        provider.records = ({"id": "old"}, {"id": "monday"});
+        provider.look();
+        assertEq(("monday",), obs.getIds(), "a record that comes back is not reported again");
+
+        # the same after a restart
+        MockTimestampWatchProvider restarted(base, WUR_CHANGED_LIST);
+        restarted.registerObserver(obs);
+        restarted.setCheckpointPersistence(saved.last(), saver);
+        restarted.records = provider.records + {"id": "friday"};
+        restarted.look();
+        assertEq(("monday", "friday"), obs.getIds());
+        assertTrue(restarted.fetch_args[0].since >= start - AbstractTimestampWatchDataProvider::UndatedOverlap,
+            "the date is restored");
+
+        # a failed report: the next look must not ask from a later date
+        date before = restarted.getScanDate();
+        restarted.records += {"id": "saturday"};
+        restarted.fail_on = "saturday";
+        restarted.look();
+        assertEq(before, restarted.getScanDate());
+        restarted.fail_on = NOTHING;
+        restarted.look();
+        assertEq(("monday", "friday", "saturday"), obs.getIds());
+        assertTrue(restarted.getScanDate() > before);
+    }
+
+    #! Records with a date move the position on, while the report of one without a date fails again and again
+    undatedFailsForDaysTest() {
+        date start = now_us() - 9D;
+        code saver = sub (hash<auto> checkpoint) {};
+        MockTimestampWatchProvider provider(start, WUR_CHANGED_LIST);
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        provider.setCheckpointPersistence({"version": 1, "last_check": start, "last_ids": (), "undated_ids": (),
+            "scan_date": start}, saver);
+        date since = provider.getScanDate();
+        provider.records = ({"id": "undated"},);
+        provider.fail_on = "undated";
+        foreach int day in (xrange(1, 7)) {
+            push provider.records, {"id": "day" + day, "created_at": start + days(day)};
+            provider.look();
+            assertEq("day" + day, obs.getIds().last());
+            assertEq(since, provider.getScanDate(), "the next look still asks for the failed record");
+        }
+        provider.fail_on = NOTHING;
+        provider.look();
+        assertEq("undated", obs.getIds().last());
+        assertTrue(provider.getScanDate() > now_us() - 3D, "after a complete look, the next one starts there");
+
+        # the first look fails at a record with a date: it is still to be reported
+        MockTimestampWatchProvider first(start, WUR_CHANGED_LIST);
+        RecordingObserver obs2();
+        first.registerObserver(obs2);
+        first.setCheckpointPersistence(NOTHING, saver);
+        first.records = ({"id": "old"}, {"id": "day1", "created_at": start + 1D},
+            {"id": "day2", "created_at": start + 2D});
+        first.fail_on = "day2";
+        first.look();
+        assertEq(("day1",), obs2.getIds());
+        assertTrue(first.getScanDate() < start + 2D, "the next look asks for the failed record");
+        first.fail_on = NOTHING;
+        first.look();
+        assertEq(("day1", "day2"), obs2.getIds());
+
+        # a first look without any record: the next one does not start at the start date
+        MockTimestampWatchProvider empty(start, WUR_CHANGED_LIST);
+        empty.look();
+        assertTrue(empty.getScanDate() > now_us() - 3D);
+    }
+
+    #! Returns the given number of records without a date
+    private list<hash<auto>> getUndatedRecords(int count) {
+        list<hash<auto>> rv = ();
+        foreach int id in (xrange(1, count + 1)) {
+            push rv, {"id": string(id)};
+        }
+        return rv;
+    }
+
+    #! The oldest IDs are forgotten first, but none that is still in the list
+    undatedOtherChoiceTest() {
+        date base = 2026-07-29T10:00:00Z;
+        hash<auto> position = {
+            "version": 1, "last_check": base + 5s, "last_ids": ("d",), "choice": {"account": "a1"},
+            "undated_ids": ("11",), "scan_date": base + 10s, "forgotten_id": 5,
+        };
+        foreach hash<auto> c in ((
+            {"account": "a1", "first": ("12",), "later": ("12",)},
+            # the first look learns the IDs of the other account; none of the first one counts, also not the limit
+            {"account": "a2", "first": (), "later": ("3",)},
+        )) {
+            list<hash<auto>> saved = ();
+            MockTimestampWatchProvider provider(base, WUR_CHANGED_LIST);
+            provider.choice = {"account": c.account};
+            RecordingObserver obs();
+            provider.registerObserver(obs);
+            provider.setCheckpointPersistence(position, sub (hash<auto> checkpoint) { push saved, checkpoint; });
+            provider.records = ({"id": "11"}, {"id": "12"});
+            provider.look();
+            assertEq(c.first, obs.getIds(), c.account);
+            assertEq(c.account == "a1" ? base + 10s - 2D : 1970-01-01Z, provider.fetch_args[0].since, c.account);
+            provider.records += {"id": "3"};
+            provider.look();
+            assertEq(c.later, obs.getIds(), c.account);
+            assertEq({"account": c.account}, saved.last().choice, c.account);
+        }
+    }
+
+    undatedLimitTest() {
+        date base = 2026-07-29T10:00:00Z;
+        int max_ids = AbstractTimestampWatchDataProvider::MaxUndatedIds;
+        *hash<auto> saved;
+        MockTimestampWatchProvider provider(base, WUR_CHANGED_LIST);
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        provider.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {
+            saved = checkpoint;
+        });
+        provider.records = getUndatedRecords(max_ids);
+        provider.look();
+        assertEq(max_ids, saved.undated_ids.size());
+
+        provider.records = ({"id": "1"}, {"id": "a"}, {"id": "b"});
+        provider.look();
+        assertEq(("a", "b"), obs.getIds());
+        assertEq(max_ids, saved.undated_ids.size(), "the number is limited");
+        assertEq(("1", "4", "5"), saved.undated_ids[0..2], "the oldest ones that are not in the list are forgotten");
+        assertEq(("a", "b"), saved.undated_ids[max_ids - 2..]);
+        provider.records = ({"id": "c"},);
+        provider.look();
+        assertEq(1, provider.errors.size(), "it is logged once that IDs are forgotten");
+        assertRegex("MOCK-RECORD.*" + max_ids, provider.errors[0]);
+
+        # a complete list is not cut
+        MockTimestampWatchProvider full(base, WUR_FULL_LIST);
+        full.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {
+            saved = checkpoint;
+        });
+        full.records = getUndatedRecords(max_ids + 10);
+        full.look();
+        full.look();
+        assertEq(max_ids + 10, saved.undated_ids.size());
+        assertEq((), full.errors);
+    }
+
+    #! If new records have higher IDs, no old one is reported, however many there are
+    undatedAscendingLimitTest() {
+        date base = 2026-07-29T10:00:00Z;
+        int max_ids = AbstractTimestampWatchDataProvider::MaxUndatedIds;
+        *hash<auto> saved;
+        code saver = sub (hash<auto> checkpoint) {
+            saved = checkpoint;
+        };
+        MockTimestampWatchProvider provider(base, WUR_CHANGED_LIST);
+        provider.ascending_ids = True;
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        provider.setCheckpointPersistence(NOTHING, saver);
+        # the service lists the newest ones first
+        provider.records = reverse(getUndatedRecords(max_ids + 10));
+        provider.look();
+        assertEq(max_ids, saved.undated_ids.size(), "the number is limited from the first look on");
+        assertFalse(inlist("10", saved.undated_ids), "the lowest IDs are forgotten");
+        assertTrue(inlist("11", saved.undated_ids));
+        assertEq(10, saved.forgotten_id);
+
+        # old records change, and one is new
+        string id = string(max_ids + 11);
+        provider.records = ({"id": id}, {"id": "9"}, {"id": "10"}, {"id": "11"});
+        provider.look();
+        assertEq((id,), obs.getIds());
+        assertEq(max_ids, saved.undated_ids.size());
+        assertEq(11, saved.forgotten_id);
+
+        MockTimestampWatchProvider restarted(base, WUR_CHANGED_LIST);
+        restarted.ascending_ids = True;
+        restarted.registerObserver(obs);
+        restarted.setCheckpointPersistence(saved, saver);
+        restarted.records = provider.records;
+        restarted.look();
+        assertEq((id,), obs.getIds(), "nothing is reported again after a restart");
+        assertEq((), provider.errors + restarted.errors);
+
+        # an ID that is no number: the IDs cannot be compared
+        MockTimestampWatchProvider mixed(base, WUR_CHANGED_LIST);
+        mixed.ascending_ids = True;
+        mixed.setCheckpointPersistence(NOTHING, saver);
+        mixed.records = getUndatedRecords(max_ids) + {"id": "x1"};
+        mixed.look();
+        mixed.records = ({"id": "x2"},);
+        mixed.look();
+        assertEq(max_ids, saved.undated_ids.size());
+        assertNothing(saved.forgotten_id);
+        assertEq(1, mixed.errors.size());
+
+        assertThrows("WATCH-CHECKPOINT-ERROR", sub () {
+            MockTimestampWatchProvider p(base, WUR_CHANGED_LIST);
+            p.setCheckpointPersistence(saved + {"forgotten_id": "11"}, saver);
         });
     }
 }

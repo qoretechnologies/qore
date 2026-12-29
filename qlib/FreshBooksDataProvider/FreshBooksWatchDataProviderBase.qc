@@ -66,6 +66,8 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
         if (account_id.val()) {
             watch_account_id = account_id.toString();
         }
+        # only the start: a stored position comes from a record, so it is on FreshBooks' clock already
+        last_check = getFreshBooksTime(last_check);
     }
 
     #! Returns the account to watch, if one is chosen
@@ -96,10 +98,51 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
         return WSO_UNKNOWN;
     }
 
+    #! Returns the date that is read from a record that FreshBooks creates at the given time
+    /** FreshBooks gives the dates of its records as text in New York time, without a time zone, and the text is read
+        as a local time
+
+        @throw TZINFO-ERROR the host has no time zone data for New York
+    */
+    private static date getFreshBooksTime(date time) {
+        return date(new TimeZone("America/New_York").date(time).format("YYYY-MM-DD HH:mm:SS"));
+    }
+
     #! Fetches every record changed at or after the given timestamp
     private list<hash<auto>> fetchRecords(date since) {
-        hash<auto> response = doGet(getResourcePath(), getQueryParams());
-        return response{getResourceKey()} ?? ();
+        hash<auto> params = getQueryParams();
+        list<hash<auto>> rv = ();
+        int page = 1;
+        hash<string, bool> seen_pages = {};
+        while (True) {
+            AbstractDataProvider::checkPaginationProgress(\seen_pages, string(page), page);
+            params.page = page;
+            hash<auto> response = doGet(getResourcePath(), params);
+            if (response{getResourceKey()}) {
+                rv += response{getResourceKey()};
+            }
+            if (page >= (response.pages ?? 1)) {
+                break;
+            }
+            ++page;
+        }
+        return rv;
+    }
+
+    #! A record without a <tt>created_at</tt> date is reported by its ID
+    /** The dates that the other records have in its place (<tt>date</tt>, <tt>create_date</tt>) are days that the user
+        enters
+    */
+    private string getUndatedRecords() {
+        return WUR_CHANGED_LIST;
+    }
+
+    #! FreshBooks numbers its records
+    /** Its documentation does not say that the numbers ascend; so nothing depends on it up to
+        @ref AbstractTimestampWatchDataProvider::MaxUndatedIds "MaxUndatedIds" records
+    */
+    private bool hasAscendingIds() {
+        return True;
     }
 
     #! Returns the record's identity using the provider's own accessor
@@ -123,11 +166,8 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
     private hash<auto> getQueryParams() {
         hash<auto> params;
         params."per_page" = DefaultPageSize;
-        params."page" = 1;
-        # Add date filter if we have a last check time
-        if (last_check) {
-            params."search[date_from]" = format_date("YYYY-MM-DD", last_check);
-        }
+        # by the day of the last change; the date of a payment or an expense can be long before it was entered
+        params."search[updated_min]" = format_date("YYYY-MM-DD", getScanDate());
         return params;
     }
 

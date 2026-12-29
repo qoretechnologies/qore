@@ -133,6 +133,46 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
         };
     }
 
+    #! Fetches all customer addresses
+    /** The addresses have no date, and the API can neither filter nor sort them, so every look reads all of them
+
+        @throw WATCH-LIST-ERROR the list is not complete, or there are more than
+        @ref AbstractTimestampWatchDataProvider::MaxUndatedIds "MaxUndatedIds" addresses
+    */
+    private list<hash<auto>> fetchCustomerAddresses() {
+        list<hash<auto>> rv = ();
+        # an address can be on two pages, if the list changes while it is read
+        hash<string, bool> ids = {};
+        int total = 0;
+        int pages = 1;
+        for (int page = 1; page <= pages; ++page) {
+            hash<auto> response = doGetV3("customers/addresses", {"limit": MaxPageSize, "page": page});
+            *hash<auto> pagination = response.meta.pagination;
+            if (response.data.typeCode() != NT_LIST || !exists pagination.total) {
+                throw "WATCH-LIST-ERROR", sprintf("BigCommerce returned no list of customer addresses with their "
+                    "number on page %d", page);
+            }
+            if (pagination.total < total) {
+                # a deleted address moves another one to a page that was read already
+                throw "WATCH-LIST-ERROR", "the number of customer addresses changed while they were read; the next "
+                    "look reads them again";
+            }
+            total = pagination.total;
+            pages = pagination.total_pages;
+            if (total > MaxUndatedIds) {
+                throw "WATCH-LIST-ERROR", sprintf("the store has %d customer addresses; BigCommerce returns no date "
+                    "for them, so new ones can only be found among up to %d addresses", total, MaxUndatedIds);
+            }
+            rv += response.data;
+            map ids{$1.id} = True, response.data;
+        }
+        if (ids.size() != total) {
+            throw "WATCH-LIST-ERROR", sprintf("BigCommerce listed %d of %d customer addresses; the next look reads "
+                "them again", ids.size(), total);
+        }
+        return rv;
+    }
+
     #! Returns the record ID as a string
     private string getRecordId(hash<auto> record) {
         return string(record.id);

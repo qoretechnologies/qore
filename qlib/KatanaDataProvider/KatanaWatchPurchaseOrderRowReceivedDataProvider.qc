@@ -39,19 +39,8 @@ public class KatanaWatchPurchaseOrderRowReceivedDataProvider
 
     #! Overridden fetch: filter on rows that have \c received_date populated.
     list<hash<auto>> fetchRecords(date since) {
-        hash<auto> params = {
-            "updated_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
-            "limit": MaxPageSize,
-        };
         try {
-            list<hash<auto>> all_rows = doGetList(getEndpoint(), params);
-            list<hash<auto>> received = ();
-            foreach hash<auto> r in (all_rows) {
-                if (r.received_date) {
-                    push received, r;
-                }
-            }
-            return received;
+            return fetchChangedRecordsWith("received_date", since);
         } catch (hash<ExceptionInfo> ex) {
             LoggerWrapper::error("Error fetching received purchase-order rows: %s",
                 log_get_masked_exception_summary(ex));

@@ -364,7 +364,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         @return a string in the form \c "YYYY-MM-DDTHH:mm:SSZ"
     */
     static string formatUtcIso8601(date d) {
-        return d.format("YYYY-MM-DDTHH:mm:SS") + "Z";
+        return gmtime(d).format("YYYY-MM-DDTHH:mm:SS") + "Z";
     }
 
     #! Builds list/search query parameters from a SearchOptions hash
