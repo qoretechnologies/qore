@@ -555,6 +555,11 @@
     a <tt>hash&lt;string, *int&gt;</tt> parameter before one with a <tt>hash&lt;string, int&gt;</tt> parameter (see
     @ref hash_complex_types_literals "the types of hash literals").
 
+    @par An Iterator Stored as a List Is Read Before the Store
+    A store that makes a list of an iterator, such as an assignment to a <tt>list&lt;int&gt;</tt>, reads it with no lock
+    held and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or
+    to a list or hash that threads can share, reads it before it checks the other values (issue #9672).
+
     @section porting_3_0_strings Strings, Encodings and Formatting
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
@@ -2631,11 +2636,6 @@
     A value read with @ref QoreTypeSafeReferenceHelper "QoreTypeSafeReferenceHelper" is no longer valid after
     @ref QoreTypeSafeReferenceHelper::removeHashObjKey() "QoreTypeSafeReferenceHelper::removeHashObjKey()" removed a
     member of an object that the reference reaches through a lock; read it again (issue #9672).
-
-    @par An Iterator Stored as a List Is Read Before the Store
-    A store that makes a list of an iterator, such as an assignment to a <tt>list<int></tt>, reads it with no lock held
-    and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or to a
-    list or hash that threads can share, reads it before it checks the other values (issue #9672).
 
     @anchor porting_3_0_parse_option_constants
     @par Four Integer Parse Option Constants Are 0

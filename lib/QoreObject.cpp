@@ -1586,6 +1586,11 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         if (!vl && mergeConvertIterators<Lexical>(h, converted, class_ctx, xsink, policy)) {
             return;
         }
+        // the lists made of the iterators are prepared as the other values were: what is checked is what is stored
+        // (qore#9701)
+        if (*converted && prepared_state && prepareMergeOperand(h, sdh, xsink)) [[unlikely]] {
+            return;
+        }
 
         if (mergeBindReferences<Lexical>(h, class_ctx, vl, bound, xsink, policy)) {
             bound.release(xsink);

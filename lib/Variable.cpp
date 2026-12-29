@@ -4700,6 +4700,26 @@ QORE_INTERN_NOINLINE int LValueHelper::selectUnionContainer(const QoreValue* val
     return 0;
 }
 
+QORE_INTERN_NOINLINE const QoreTypeInfo* LValueHelper::getNewListTypeInfo() const {
+    if (!(cold_flags & ColdUnionChoice) || vivified.size() < 2) [[likely]] {
+        return typeInfo;
+    }
+    const auto& container = vivified[vivified.size() - 2];
+    const auto& slot = vivified.back();
+    if (!container.alternatives || (!slot.list && !slot.hash)) {
+        return typeInfo;
+    }
+    // as selectUnionContainer() selects it for the empty list that push and unshift assign to an "auto" lvalue
+    ValueHolder list(new QoreListNode(autoTypeInfo), nullptr);
+    UnionContainerChoice choice{slot.list ? NT_LIST : NT_HASH, slot.list && slot.list->length > 1, &*list,
+        NT_NOTHING};
+    choice.key = slot.key.c_str();
+    choice.visit(container.alternatives);
+    const QoreTypeInfo* member = choice.selected ? choice.selected : choice.converting;
+    const QoreTypeInfo* ti = member ? choice.element(member) : nullptr;
+    return ti ? ti : autoTypeInfo;
+}
+
 void LValueHelper::trackUnionContainer(const QoreUnionTypeInfo* alternatives) {
     assert(val || qv);
     std::unique_ptr<ValueHolder> previous;
@@ -8736,7 +8756,7 @@ static const QoreTypeInfo* qore_list_push_nothing_element(const QoreTypeInfo* vt
 
 QORE_INTERN_NOINLINE bool qore_list_push_nothing_needs_probe(const LValueHelper& lvh, const QoreValue& operand) {
     // see QorePushOperatorNode: an "auto" lvalue is given a list of "auto" elements, which binds nothing
-    const QoreTypeInfo* vti = lvh.getTypeInfo();
+    const QoreTypeInfo* vti = lvh.getNewListTypeInfo();
     if (vti == autoTypeInfo) {
         return false;
     }
@@ -8865,7 +8885,7 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
         case NT_NULL: {
             // the operation stores the default value of the lvalue's type first (+=), or an empty list (push,
             // unshift)
-            const QoreTypeInfo* ti = lvh.getTypeInfo();
+            const QoreTypeInfo* ti = merge ? lvh.getTypeInfo() : lvh.getNewListTypeInfo();
             if ((list_elem = merge ? QoreTypeInfo::getReturnComplexListOrNothing(ti)
                     : qore_list_push_nothing_element(ti))) {
                 is_list = true;

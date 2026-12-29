@@ -105,7 +105,11 @@ class Target {
         *union<list<list<int>>, int> ui;
         *union<list<list<int>>, string> us;
         *union<list<hash<string, list<int>>>, hash<string, list<int>>> uh;
-        hash<string, hash<string, hash<string, hash<string, hash<string, list<int>>>>>> h5 = {};
+        hash<string, hash<string, hash<string, hash<string, hash<string, hash<string, list<int>>>>>>> h6 = {};
+        # a container that a push makes gets the type of the first alternative that takes a list of its elements
+        *union<hash<string, list<list<int>>>, hash<string, int>> nuh;
+        *union<list<list<list<int>>>, list<int>> nul;
+        *union<list<list<int>>, list<hash<string, list<int>>>> ull;
         list<softlist<int>> sl = ();
         hash<string, hash<Decl>> dh = {};
         auto a = {};
@@ -298,8 +302,8 @@ sub s_of_weak_hash_object(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> 
 #! gives a hash with no type of its values: a literal that is assigned directly takes the type of the target, and reads
 #! the iterator before the store
 hash<auto> sub untyped(hash<auto> h) { return h; }
-sub s_deep(Target t, It i) { t.h5 = untyped({"a": {"b": {"c": {"d": {"e": i}}}}}); }
-sub s_deep_plus(Target t, It i) { t.h5 += {"a": {"b": {"c": {"d": {"e": i}}}}}; }
+sub s_deep(Target t, It i) { t.h6 = untyped({"a": {"b": {"c": {"d": {"e": {"f": i}}}}}}); }
+sub s_deep_plus(Target t, It i) { t.h6 += {"a": {"b": {"c": {"d": {"e": {"f": i}}}}}}; }
 hash<auto> sub many(It i) { return (map {"k" + $1: (4,)}, xrange(600)) + {"a": i}; }
 sub s_many(Target t, It i) { t.h = many(i); }
 sub s_many_plus(Target t, It i) { t.h += many(i); }
@@ -309,6 +313,11 @@ sub s_many_nested(Target t, It i) { t.hl = untyped({"a": (map (4,), xrange(600))
 sub s_many_nested_plus(Target t, It i) { t.hl += {"a": (map (4,), xrange(600)) + (i,)}; }
 sub s_many_nested_keys(Target t, It i) { t.hh = untyped({"a": many(i)}); }
 sub s_many_nested_keys_plus(Target t, It i) { t.hh += {"a": many(i)}; }
+sub s_many_union(Target t, It i) { t.ull = (map (4,), xrange(600)) + (i,); }
+sub s_new_push(Target t, It i) { push t.nuh.a, i; }
+sub s_new_unshift(Target t, It i) { unshift t.nuh.a, i; }
+sub s_new_plus(Target t, It i) { t.nuh.a += (i,); }
+sub s_new_push_list(Target t, It i) { push t.nul[0], i; }
 sub s_softlist(Target t, It i) { t.sl = (4, i); }
 sub s_softlist_push(Target t, It i) { push t.sl, i; }
 sub s_decl_in_hash(Target t, It i) { t.dh = {"a": {"l": i}}; }
@@ -403,8 +412,9 @@ const Forms = {
         auto sub (Target t) { return t.hw; }, {"a": {"b": L}}),
     "object += hash that holds a weak hash": (\s_of_weak_hash_object(), auto sub (Target t) { return t.hh; },
         {"a": {"b": L}}),
-    "five levels": (\s_deep(), auto sub (Target t) { return t.h5; }, {"a": {"b": {"c": {"d": {"e": L}}}}}),
-    "five levels +=": (\s_deep_plus(), auto sub (Target t) { return t.h5; }, {"a": {"b": {"c": {"d": {"e": L}}}}}),
+    "six levels": (\s_deep(), auto sub (Target t) { return t.h6; }, {"a": {"b": {"c": {"d": {"e": {"f": L}}}}}}),
+    "six levels +=": (\s_deep_plus(), auto sub (Target t) { return t.h6; },
+        {"a": {"b": {"c": {"d": {"e": {"f": L}}}}}}),
     "many keys": (\s_many(), auto sub (Target t) { return (t.h.a, t.h.size()); }, (L, 601)),
     "many keys +=": (\s_many_plus(), auto sub (Target t) { return (t.h.a, t.h.size()); }, (L, 601)),
     "many elements": (\s_many_elements(), auto sub (Target t) { return (t.ll.last(), t.ll.size()); }, (L, 601)),
@@ -416,6 +426,12 @@ const Forms = {
         auto sub (Target t) { return (t.hh.a.a, elements t.hh.a); }, (L, 601)),
     "many keys of a nested hash +=": (\s_many_nested_keys_plus(),
         auto sub (Target t) { return (t.hh.a.a, elements t.hh.a); }, (L, 601)),
+    "many elements, union of lists": (\s_many_union(),
+        auto sub (Target t) { return (t.ull[600], t.ull.lsize()); }, (L, 601)),
+    "push, new hash of a union": (\s_new_push(), auto sub (Target t) { return t.nuh; }, {"a": (L,)}),
+    "unshift, new hash of a union": (\s_new_unshift(), auto sub (Target t) { return t.nuh; }, {"a": (L,)}),
+    "+=, new hash of a union": (\s_new_plus(), auto sub (Target t) { return t.nuh; }, {"a": (L,)}),
+    "push, new list of a union": (\s_new_push_list(), auto sub (Target t) { return t.nul; }, ((L,),)),
     "hash of a hashdecl": (\s_decl_in_hash(), auto sub (Target t) { return t.dh.a.l; }, L),
     "splice of a hash": (\s_splice_nested(), auto sub (Target t) { return t.lh; }, ({"b": (4,)}, {"a": L})),
     "extract of a hash": (\s_extract_nested(), auto sub (Target t) { return t.lh; }, ({"b": (4,)}, {"a": L})),
@@ -589,6 +605,14 @@ sub locks() {
         check(f.key + ": unchanged", f.value[2], read(t));
         check(f.key + ": the iterator is not read", 0, i.calls);
         check(f.key + ": no lock is held", "ok", in_thread(sub () { t.l = (7,); }));
+    }
+
+    # an iterator that raises an exception leaves no container that the store would have made
+    foreach string k in (("push, new hash of a union", "unshift, new hash of a union", "+=, new hash of a union",
+        "push, new list of a union")) {
+        Target t();
+        check(k + ": exception", "HALF-WAY", call(Forms{k}[0], t, new It(sub () { throw "HALF-WAY"; })));
+        check(k + ": no container is left", NOTHING, t.nuh ?? t.nul);
     }
 
     # an iterator that deletes the object written

@@ -3409,6 +3409,22 @@ public:
         return typeInfo;
     }
 
+    //! Returns the type that the lvalue has once push or unshift has assigned it an empty list, and changes nothing
+    /** The type of the lvalue, or, if it is the first value of a new container of a union, the one of the alternative
+        that the assignment selects (selectUnionContainer()); "auto" if none takes a list: the assignment raises the
+        exception then.  Its elements are looked at before the list is made (qore#9672).
+    */
+    DLLLOCAL const QoreTypeInfo* getNewListTypeInfo() const;
+
+    //! Returns true if the assignment of the lvalue's first value selects the alternative of a union
+    /** The type of the lvalue is not known before (getTypeInfo() returns "auto"), so an operation that assigns the
+        value itself enables the retry of the store first: the assignment can have to read an iterator, for which the
+        locks are released (qore#9672).
+    */
+    DLLLOCAL bool selectsUnionContainer() const {
+        return cold_flags & ColdUnionChoice;
+    }
+
     DLLLOCAL qore_type_t getType() const {
         assert(!weak_object_view || (!val && qv == &weak_view));
         return val ? val->getType() : qv->getType();
