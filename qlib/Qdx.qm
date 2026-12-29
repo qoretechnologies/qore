@@ -69,6 +69,9 @@ module Qdx {
       the \c QORE_DOC_NO_CODE_HIGHLIGHT environment variable or the \c QORE_DOCS_NO_CODE_HIGHLIGHT cmake variable
       (<a href="https://github.com/qoretechnologies/qore/issues/5573">issue 5573</a>)
     - render MIME wildcards and URL paths literally in prose, code examples and verbatim blocks
+    - a documentation comment describes only the declaration after it, and not the other declarations on the same line
+      or the declaration on the line after a comment at the end of a line of code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
     - respect conditional parse directives during documentation builds using QORE_DOC_DEFINES
     - added formatted astparser diagnostics for tooling that consumes Qore source
     - added the @ref Qdx::QoreTokenizer "QoreTokenizer" class for the lexical analysis of %Qore code, which tells
@@ -2956,7 +2959,7 @@ string doxygen_output = proc.process();
                 return node.docComment;
             }
             int start_line = resolveDocStartLine(node);
-            if (start_line <= 0) {
+            if (start_line <= 0 || hasCodeBefore(node.loc)) {
                 return node.docComment;
             }
 
@@ -2965,6 +2968,14 @@ string doxygen_output = proc.process();
                 return node.docComment;
             }
             return docs.join("\n");
+        }
+
+        #! Returns True if there is other code before a declaration on its line
+        /** The comment on the lines above describes only the first declaration on the line.
+        */
+        private bool hasCodeBefore(hash<auto> loc) {
+            # the start column is a byte offset, which is the same as the character offset if there is only whitespace
+            return trim(lines[loc.start_line].substr(0, loc.start_column)).val();
         }
 
         #! Resolve the best line number to use for doc comment association
@@ -3046,8 +3057,14 @@ string doxygen_output = proc.process();
             return trimmed =~ /^(#!|\/\/!|\/\/\/)/;
         }
 
+        #! Returns True if a block comment without code after it can end on the line
         private bool isBlockCommentEnd(string line) {
-            return line =~ /\*\//;
+            string trimmed = trim(line);
+            # a line that starts with a comment must have nothing but comments
+            if (trimmed =~ /^\/\*/) {
+                return !trim(regex_subst(trimmed, "/\\*.*?\\*/", "", RE_Global));
+            }
+            return trimmed.length() > 1 && trimmed.find("*/") == trimmed.length() - 2;
         }
 
         private bool isBlockCommentStart(string line) {
@@ -3081,6 +3098,10 @@ string doxygen_output = proc.process();
             int code_depth = 0;
             while (line >= 0) {
                 string cur = lines[line];
+                # another comment ends here, so the comment on the last line started there, after code
+                if (line < end_line && cur.find("*/") >= 0) {
+                    return ();
+                }
                 result = (cur,) + result;
                 # Both command spellings are valid. Escaped command names in prose must not
                 # change nesting or make the collector discard the entire documentation block.

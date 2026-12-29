@@ -465,8 +465,9 @@ text:
   directives between them;
 - code or a plain block comment ends the search, so a comment describes one declaration, and a comment at the end of a
   line of code (`#!<`) is not used;
-- unlike `qdx`, only the first declaration on a line gets the comment above the line, and comments about another
-  subject (`@file`, `@mainpage`, `@name`, `@{` and similar) and `@cond` markers are not part of a description.
+- only the first declaration on a line gets the comment above the line;
+- unlike `qdx`, comments about another subject (`@file`, `@mainpage`, `@name`, `@{` and similar) and `@cond` markers
+  are not part of a description, and a block comment directly before a declaration on its line is.
 
 A comment above a namespace is the description of the namespace, never of the first declaration in it; put the comment
 of a class directly above the class. With several openings under one comment, the outermost namespace has it, and the

@@ -66,6 +66,7 @@ public class AstProcessorTests inherits QUnit::Test {
         addTestCase("Escaped literal commands preserve documentation", \testEscapedDocCommands());
         addTestCase("Unicode documentation retains literal boundaries", \testUnicodeDocLiterals());
         addTestCase("A real block comment still ends collection", \testNonDocBlockCommentStops());
+        addTestCase("One comment describes one declaration", \testOneDeclarationPerComment());
         set_return_value(main());
     }
 
@@ -519,6 +520,124 @@ public namespace TestModule {
     }
 
     #! The anchored test must still stop at a real block comment, or it would collect unrelated text
+    #! Returns the documentation comment before each of the given names in the output
+    private hash<string, auto> getDocs(string code, list<string> names) {
+        hash<string, auto> rv = {};
+        list<string> doc = ();
+        foreach string line in (processCode(code).split("\n")) {
+            string text = trim(line);
+            if (text =~ /^(\/\/!|\/\*\*)/ || (doc && doc.last() !~ /\*\/$|^\/\/!/)) {
+                doc += text;
+                continue;
+            }
+            foreach string name in (names) {
+                if (text =~ x/^(?:[a-z]+ )*(\w+)/[0] == name) {
+                    rv{name} = doc ? doc.join("|") : NOTHING;
+                }
+            }
+            if (text) {
+                doc = ();
+            }
+        }
+        return rv;
+    }
+
+    testOneDeclarationPerComment() {
+        # several declarations on one line
+        assertEq({"Side": "//! Sides", "Left": NOTHING, "Right": NOTHING},
+            getDocs("#! Sides\nenum Side { Left = 1, Right = 2 }\n", ("Side", "Left", "Right")));
+        assertEq({"Point": "//! A point", "x": NOTHING, "y": NOTHING},
+            getDocs("#! A point\nhashdecl Point { int x; int y; }\n", ("Point", "x", "y")));
+        assertEq({"A": "//! About A", "B": NOTHING},
+            getDocs("#! About A\nclass A {} class B {}\n", ("A", "B")));
+        assertEq({"N": "//! About N", "A": NOTHING, "B": NOTHING},
+            getDocs("#! About N\nnamespace N { class A {}\nclass B {}\n}\n", ("N", "A", "B")));
+        # the column is a byte offset
+        assertEq({"Point": NOTHING, "x": "//! About x", "y": NOTHING}, getDocs("hashdecl Point {
+    #! About x
+    string x = \"\u00e4\u00f6\u00fc\"; int y;
+}
+", ("Point", "x", "y")));
+        # modifiers are part of the declaration
+        assertEq({"A": "//! About A", "f": "//! About f"},
+            getDocs("#! About A\npublic class A {\n    #! About f\n    private static f() {}\n}\n", ("A", "f")));
+
+        foreach string mod in ("public", "private", "private:internal", "static", "public static",
+                "private:internal static", "public   static") {
+            foreach string decl in ("x() {}", "int x() { return 1; }") {
+                string code = "class A {\n    #! About x\n    " + mod + " " + decl + "\n}\n";
+                assertEq({"A": NOTHING, "x": "//! About x"}, getDocs(code, ("A", "x")), code);
+            }
+        }
+        foreach string decl in ("static int x;", "static string x = \"a\";", "const x = 1;") {
+            string code = "class A {\n    private:internal {\n        #! About x\n        " + decl + "\n    }\n}\n";
+            assertEq({"A": NOTHING, "x": "//! About x"}, getDocs(code, ("A", "x")), code);
+        }
+        foreach string mod in ("public", "private") {
+            foreach string decl in ("const x = 1;", "class x {}", "int sub x() { return 1; }", "sub x() {}",
+                    "hashdecl x {\n    int y;\n}", "enum x { Y = 1 }", "namespace x {}") {
+                string code = "namespace N {\n    #! About x\n    " + mod + " " + decl + "\n}\n";
+                assertEq({"N": NOTHING, "x": "//! About x"}, getDocs(code, ("N", "x")), code);
+            }
+        }
+
+        # comments at the end of a line of code
+        assertEq({
+            "a": "//! About a", "b": NOTHING, "c": "/** About c */", "d": NOTHING, "e": NOTHING, "f": NOTHING,
+            "g": NOTHING, "h": "/** About h|see /v1/<!-- -->* and x|*/", "i": "//! About i|/** more */", "j": NOTHING,
+        }, getDocs("hashdecl Info {
+    #! About a
+    int a; int b;
+    /** About c */
+    int c; /* remark */
+    int d;
+    int e; /** after e */
+    int f;
+    /** before f */ int f1; /** after f1 */
+    int g;
+    /** About h
+        see /v1/* and x
+    */
+    int h;
+    #! About i
+    /** more */
+    int i; /** after i
+    */
+    int j;
+}
+", ("a", "b", "c", "d", "e", "f", "g", "h", "i", "j")));
+
+        # a comment with code after its end and another comment on that line
+        assertEq({"k": NOTHING, "l": NOTHING}, getDocs("hashdecl Info {
+    /** before k
+    */ int k; /** after k */
+    int l;
+}
+", ("k", "l")));
+
+        # more than one comment on a line
+        assertEq({"m": "/** one */ /<!-- -->** two */"},
+            getDocs("hashdecl Info {\n    /** one */ /** two */\n    int m;\n}\n", ("m",)));
+
+        # no part of another comment and no code gets into the output
+        string output = processCode("hashdecl Info {
+    /** About c */
+    int c;
+    int d;
+    int e; /** after e */
+    int f;
+    int g; /** after g
+    */
+    int h;
+}
+");
+        assertEq(1, (output =~ x/(About c)/g).size());
+        assertFalse(output =~ /after [eg]/);
+        foreach string name in ("c", "d", "e", "f", "g", "h") {
+            assertEq(1, regex_extract(output, "(\\bint " + name + ";)", RE_Global).size(), name);
+        }
+    }
+
     testNonDocBlockCommentStops() {
         string code = '
 /** Documentation that belongs to nothing here
