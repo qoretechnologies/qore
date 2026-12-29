@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.42";
+    version = "1.43";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,11 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_43 Version 1.43
+    - asynchronous requests need fewer instructions: starting a request makes no further identity of the calling code if
+      no sandbox restricts any of the code that takes part, and no exception is raised internally for each request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10239">issue 10239</a>)
 
     @subsection httpclientio_v1_42 Version 1.42
     - sandboxed code whose request finds \c max_connections_per_host reached by a connection that is still being made

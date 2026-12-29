@@ -184,7 +184,7 @@ public class HttpClientConnectionManager
         inherits Qore::HttpClientConnectionManagerBase {  # <-- new C++ base
     private {
         # Qore-only state: retry orchestration, Alt-Svc cache,
-        # protocol cache, cookie jar, pending_alt_svc queue
+        # protocol cache, cookie jar
     }
 
     # The base constructor handles pool/proxy/options; Qore layer
@@ -197,12 +197,10 @@ public class HttpClientConnectionManager
     # acquireStream() stays in Qore — wraps acquireConnection() in
     # retry + protocol cache + Alt-Svc lookup.
     HttpClientStreamHandle acquireStream(string url, *timeout rto) {
-        # 1. Drain pending_alt_svc
-        drainPendingAltSvc();
-        # 2. Check protocol_cache, retries etc.
-        # 3. Delegate to the C++ base:
+        # 1. Check protocol_cache, retries etc.
+        # 2. Delegate to the C++ base:
         HttpClientConnectionBase conn = self.acquireConnection(scheme, host, port);
-        # 4. Wrap in a Qore HttpClientStreamHandle
+        # 3. Wrap in a Qore HttpClientStreamHandle
         return new HttpClientStreamHandle(conn, rto ?? request_timeout, logger);
     }
 }

@@ -1275,14 +1275,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         */
         hash<string, int> h1_probe_times;
 
-        #! Pending Alt-Svc discoveries from async callbacks
-        /** Thread-safe unlimited Queue: the I/O thread pushes {url, alt_svc}
-            entries here (non-blocking because the queue has no size limit);
-            user threads drain and process them in acquireStream() before pool
-            lookup.  This avoids acquiring pool_lock from the I/O thread.
-        */
-        Queue pending_alt_svc();
-
         #! Cookie jar for automatic Set-Cookie / Cookie header handling
         /** Created when enable_cookies is True (default).  Shared across all
             pooled connections — cookies set by one request are sent with
@@ -2175,7 +2167,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
         maybeCleanupIdle();
-        drainPendingAltSvc();
 
         hash<UrlInfo> url_info = parseRequestUrl(url);
 
@@ -2644,11 +2635,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # doesn't grow unboundedly under churn.  Throttled to at most once per
         # cleanup-interval window; see maybeCleanupIdle().
         maybeCleanupIdle();
-
-        # Process any Alt-Svc discoveries from async callbacks before
-        # resolving the protocol — ensures async-discovered H3 capability
-        # takes effect on the next connection
-        drainPendingAltSvc();
 
         # a target whose server is verified whatever the opt-out of this manager has connections of its own
         hash<auto> url_info = parseAcquisitionUrl(url, verify_tls);
@@ -8632,7 +8618,6 @@ printf("%d connection(s) migrated\n", migrated);
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
         maybeCleanupIdle();
-        drainPendingAltSvc();
 
         # a target whose server is verified whatever the opt-out of this manager has connections of its own
         hash<auto> url_info = parseAcquisitionUrl(url, verify_tls);
@@ -11014,30 +10999,6 @@ printf("%d connection(s) migrated\n", migrated);
             || err == "HTTPCLIENT-CONNECT-ERROR";
     }
 
-    #! Internal: drains pending Alt-Svc discoveries from async callbacks
-    /** Called on user threads (from acquireStream) to process Alt-Svc headers
-        that were captured by async response callbacks on the I/O thread.
-        The I/O thread cannot call checkAltSvc() directly because it acquires
-        pool_lock (write), which would block the I/O thread.
-    */
-    private drainPendingAltSvc() {
-        while (True) {
-            # Non-blocking get: negative timeout returns NOTHING immediately
-            # when the queue is empty (avoids TOCTOU race between size() and get())
-            *hash<auto> item;
-            try {
-                item = pending_alt_svc.get(-1);
-            } catch () {
-                # QUEUE-TIMEOUT — queue was empty
-                break;
-            }
-            if (!exists item) {
-                break;
-            }
-            checkAltSvc(item.url, {"headers": {"alt-svc": item.alt_svc}});
-        }
-    }
-
     #! Internal: checks the @c Alt-Svc response header for HTTP/3 advertisement
     /** When a server response includes an @c alt-svc header with an @c h3= entry,
         this method records the advertised UDP port for the next eligible
@@ -11048,8 +11009,7 @@ printf("%d connection(s) migrated\n", migrated);
         port is parsed from the header value (e.g. @c h3=\":443\").
 
         @note Acquires pool_lock (write).  Must be called on a user thread only.
-        Called from request() (sync path) and drainPendingAltSvc() (async path,
-        drains I/O-thread-captured headers on the next user-thread call).
+        Called from request(); the answers of asynchronous requests are not checked.
 
         @param url the origin URL (used for host/port defaults when Alt-Svc omits them)
         @param resp the response hash (checked for @c alt-svc header)
