@@ -586,15 +586,6 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
         return nullptr;
     }
 
-    // Release a persistent dedicated handler thread if the client abandoned a
-    // stream on this still-open connection (peer RST_STREAM) — see issue #5339.
-    deliverPersistentSessionClose(released, xsink);
-    if (*xsink) {
-        setClosed(released, "the end of a persistent request could not be delivered to its handler (see the error)");
-        poll_info = nullptr;
-        return nullptr;
-    }
-
     int flush_events = 0;
 
     // Flush pending outgoing data (responses queued by handler threads via
@@ -626,6 +617,18 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
                 return nullptr;
             }
         }
+    }
+
+    // Release a persistent dedicated handler thread or notify watched stream
+    // owners if a stream ended on this still-open connection — either from a
+    // peer RST_STREAM processed during the read step above or from a server
+    // send-bound reset submitted during flushHttp2PendingDataForAsyncPoll()
+    // (issues #5339, #9504).
+    deliverPersistentSessionClose(released, xsink);
+    if (*xsink) {
+        setClosed(released, "the end of a persistent request could not be delivered to its handler (see the error)");
+        poll_info = nullptr;
+        return nullptr;
     }
 
     if (poll_info) {
