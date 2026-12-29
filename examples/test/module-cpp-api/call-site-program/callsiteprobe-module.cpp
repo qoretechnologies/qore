@@ -36,6 +36,8 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -327,6 +329,64 @@ QoreValue f_sandbox_records(const void* ptr, const QoreListNode* args, RuntimeCo
     return rv.release();
 }
 
+//! the state of waitForCancel(): whether its cancel callback is registered, and how often one was called
+std::mutex cancel_lock;
+std::condition_variable cancel_cond;
+bool cancel_registered = false;
+int64 cancel_calls = 0;
+constexpr auto CancelWait = std::chrono::seconds(60);
+
+//! waits, as a blocking operation of a module does, until the cancel callback that it registers is called
+/** The callback is registered with the sandbox manager of the kept Program (keepProgram()), which the caller does not
+    change meanwhile.  Returns false if that Program has none, or if nothing cancels the wait
+*/
+QoreValue f_wait_for_cancel(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreProgram* pgm;
+    {
+        std::lock_guard<std::mutex> guard(kept_lock);
+        pgm = kept_pgm;
+    }
+    if (!pgm) {
+        return false;
+    }
+    QoreSandboxManagerHelper sm(pgm);
+    if (!sm) {
+        return false;
+    }
+    std::unique_lock<std::mutex> guard(cancel_lock);
+    const int64 before = cancel_calls;
+    sm->registerCancelCallback(&cancel_calls, []() {
+        std::lock_guard<std::mutex> cb_guard(cancel_lock);
+        ++cancel_calls;
+        cancel_cond.notify_all();
+        return true;
+    });
+    cancel_registered = true;
+    cancel_cond.notify_all();
+    const bool cancelled = cancel_cond.wait_for(guard, CancelWait, [before]() {
+        return cancel_calls != before;
+    });
+    cancel_registered = false;
+    guard.unlock();
+    sm->unregisterCancelCallback(&cancel_calls);
+    return cancelled;
+}
+
+//! waits until waitForCancel() waits in another thread; returns false if it does not
+QoreValue f_wait_cancel_registered(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::unique_lock<std::mutex> guard(cancel_lock);
+    return cancel_cond.wait_for(guard, CancelWait, []() {
+        return cancel_registered;
+    });
+}
+
+//! returns how often a cancel callback of waitForCancel() was called
+QoreValue f_cancel_calls(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> guard(cancel_lock);
+    return cancel_calls;
+}
+
 //! the private data of a CtorProbe object: what its constructor reported
 class CtorProbeData : public AbstractPrivateData {
 public:
@@ -407,6 +467,10 @@ void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
         1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
     ProbeNs.addBuiltinVariant(nullptr, "sandboxRecords", f_sandbox_records, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "waitForCancel", f_wait_for_cancel, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "waitCancelRegistered", f_wait_cancel_registered, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "cancelCalls", f_cancel_calls, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "teardownSeen", f_teardown_seen, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "lentStateSerialization", f_lent_state_serialization, QCF_CONSTANT,
         QDOM_DEFAULT, boolTypeInfo);

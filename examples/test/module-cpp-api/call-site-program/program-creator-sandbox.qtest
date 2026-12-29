@@ -12,8 +12,48 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires callsiteprobe
 %requires QUnit
+%requires FsUtil
 
 %exec-class ProgramCreatorSandboxTest
+
+#! records the sandboxes of the kept Program when it is destroyed
+class RecordOnDestroy {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    destructor() {
+        CallSiteProbe::recordSandbox(name);
+    }
+}
+
+#! works far longer than the test in its destructor
+class SlowWork {
+    destructor() {
+        date end = now_us() + 60s;
+        while (now_us() < end) {
+        }
+    }
+}
+
+#! waits in an operation of a module in its destructor
+class WaitInModule {
+    private {
+        Queue results;
+    }
+
+    constructor(Queue results) {
+        self.results = results;
+    }
+
+    destructor() {
+        results.push(CallSiteProbe::waitForCancel());
+    }
+}
 
 #! qore_program_get_creator_sandbox(): the sandbox of the code that created a Program or added code to it (qore#7028)
 class ProgramCreatorSandboxTest inherits QUnit::Test {
@@ -27,7 +67,57 @@ Program sub make_child() {
 nothing sub add_code(Program p) {
     p.parse(\"int sub g() { return 2; }\", \"added\");
 }
+Program sub make_holder(object obj) {
+    Program p(PO_MODERN);
+    p.define(\"Holder\", obj);
+    p.parse(\"int sub f() { return 1; }\", \"child\");
+    return p;
+}
 ";
+
+        #! a module whose initialization fails with an object as the argument of the exception
+        const FailingModule = "%%modern
+%%requires callsiteprobe
+module %s {
+    version = \"1.0\";
+    desc = \"fails\";
+    author = \"test\";
+    url = \"http://localhost\";
+    license = \"MIT\";
+    init = sub () {
+        throw \"TEST-ERROR\", \"desc\", new FailureArg();
+    };
+}
+public class FailureArg {
+    destructor() {
+        CallSiteProbe::recordSandbox(\"module error\");
+    }
+}
+";
+
+        #! the values of a Program that hold the last reference to an object
+        const HolderCode = "our string load_error;
+%%try-module (ex) %s
+    load_error = ex.err;
+%%endtry
+our RecordOnDestroy global(\"global variable\");
+const Constant = new RecordOnDestroy(\"constant\");
+class Static {
+    public {
+        static RecordOnDestroy member = new RecordOnDestroy(\"static member\");
+    }
+}
+string sub get_load_error() { return load_error; }
+";
+        #! creates an object of a host class in the code of the Program
+        const MakerCode = "%modern
+object sub make_works() {
+    return new SlowWork();
+}
+";
+
+        #! every place of the values above and the define
+        const Places = ("global variable", "constant", "static member", "module error", "define");
     }
 
     constructor() : Test("qore_program_get_creator_sandbox()", "1.0", \ARGV) {
@@ -36,6 +126,8 @@ nothing sub add_code(Program p) {
         addTestCase("a Program that sandboxed code added code to", \addedTest());
         addTestCase("a Program with a sandbox of its own", \ownTest());
         addTestCase("the teardown of a Program", \teardownTest());
+        addTestCase("destructors that the teardown runs", \destructorTest());
+        addTestCase("the limits of destructors that the teardown runs", \destructorLimitTest());
         addTestCase("a Program that lost its sandbox", \lostTest());
         set_return_value(main());
     }
@@ -114,6 +206,85 @@ nothing sub add_code(Program p) {
             CallSiteProbe::watchTeardown(p);
             delete p;
             assertEq(0, CallSiteProbe::teardownSeen(), "trusted");
+        }
+    }
+
+    #! every destructor that the deletion of a Program runs finds the sandboxes of the Program
+    destructorTest() {
+        on_exit CallSiteProbe::keepProgram();
+        TmpDir dir();
+        foreach bool sandboxed in (False, True) {
+            # a module that failed is not initialized again in the same process
+            string name = "FailsWithObject" + $#;
+            string path = dir.path + DirSep + name + ".qm";
+            {
+                File f();
+                f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+                f.write(sprintf(FailingModule, name));
+            }
+            Program p(PO_MODERN);
+            p.importClass("RecordOnDestroy");
+            p.define("Holder", new RecordOnDestroy("define"));
+            p.parse(sprintf(HolderCode, path), "holder");
+            # the statement that assigns the exception of the module holds it, and so does the code compiled from it
+            p.run();
+            assertEq("TEST-ERROR", p.callFunction("get_load_error"));
+            if (sandboxed) {
+                # after the values were made
+                p.setSandboxManager(getFsSandbox());
+            }
+            CallSiteProbe::keepProgram(p);
+            assertEq({}, CallSiteProbe::sandboxRecords());
+            delete p;
+            int expected = sandboxed ? 1 : 0;
+            assertEq((map {$1: expected}, Places), CallSiteProbe::sandboxRecords(),
+                sprintf("sandboxed: %y", sandboxed));
+        }
+
+        # the sandbox of the creator
+        Program child = getTenant(getFsSandbox()).callFunction("make_holder", new RecordOnDestroy("define"));
+        CallSiteProbe::keepProgram(child);
+        delete child;
+        assertEq({"define": 2 | 4}, CallSiteProbe::sandboxRecords());
+    }
+
+    #! the time limit of the sandbox ends a destructor that the deletion of the Program runs last, and an interrupt
+    #! ends the operation of a module in one
+    destructorLimitTest() {
+        {
+            Program p(PO_MODERN);
+            p.importClass("SlowWork");
+            p.parse(MakerCode, "maker");
+            SandboxManager sm();
+            sm.setWallTimeLimit(200);
+            p.setSandboxManager(sm);
+            # nothing else holds the object
+            p.define("Holder", p.callFunction("make_works"));
+            assertThrows("SANDBOX-TIMEOUT", sub () { delete p; });
+        }
+        {
+            on_exit CallSiteProbe::keepProgram();
+            Program p(PO_MODERN);
+            SandboxManager sm();
+            p.setSandboxManager(sm);
+            CallSiteProbe::keepProgram(p);
+            Queue results();
+            p.define("Holder", new WaitInModule(results));
+            Queue registered();
+            background sub () {
+                registered.push(CallSiteProbe::waitCancelRegistered());
+                sm.requestInterrupt();
+            }();
+            int calls = CallSiteProbe::cancelCalls();
+            delete p;
+            # the module found the sandbox and registered its callback, and the interrupt ended the wait
+            assertTrue(registered.get(60s));
+            assertTrue(results.get(60s));
+            assertEq(calls + 1, CallSiteProbe::cancelCalls());
+            # the callback is gone from the manager, which outlives the Program here
+            sm.clearInterrupt();
+            sm.requestInterrupt();
+            assertEq(calls + 1, CallSiteProbe::cancelCalls());
         }
     }
 

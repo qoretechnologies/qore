@@ -1521,12 +1521,14 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
             thread_hub->deref();
             thread_hub = nullptr;
         }
+        releaseFailedConstructionData();
+        // last, as in the teardown of a Program: the release of the data can run destructors
         try {
             releaseSandboxManagers(&failed_construction_xsink);
         } catch (...) {
             // the managers are taken from their slots before they are released
         }
-        releaseFailedConstructionData();
+        failed_construction_xsink.clear();
         throw;
     }
 }
@@ -4102,14 +4104,8 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         // clear any exec-class return value
         replaceExecClassValue(exec_class_rv, QoreValue(), xsink);
 
-        // clear the sandbox managers if set; the references to the managers of the creator's sandbox are kept for
-        // qore_program_get_creator_sandbox() until the data that modules keep in the Program is released (del()), so
-        // that a module that asks while its data is released finds them (qore#7028); they govern no code meanwhile
-        {
-            releaseSandboxManagers(xsink, true);
-        }
-
-        // delete code
+        // delete code; the Program keeps its sandbox managers until everything that can hold the last reference to an
+        // object is gone: a destructor that runs here can ask for the sandboxes of the Program
         // method call can be repeated
         forgetPendingModuleErrors(xsink);
         sb.del();
@@ -4128,8 +4124,10 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 
         del(xsink);
 
-        // the managers of the creator's sandbox that were kept above (qore#7028)
-        releaseRetiredCreatorSandbox(xsink);
+        // the sandbox managers go last: the destructors run above find the sandboxes of the Program, and so does a
+        // module that asks while the data that it keeps in the Program is released (qore#7028); stack walks find them
+        // also from now on (qore#9396)
+        releaseSandboxManagers(xsink, true);
 
         // release parse caches now that the program is cleared; their structure is changed under the stripe lock
         // (see recordLock())

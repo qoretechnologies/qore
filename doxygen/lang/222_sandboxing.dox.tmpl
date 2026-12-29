@@ -4797,9 +4797,10 @@ c();               # the host's user name: a closure that the host's code handed
     The sandbox that a %Program keeps of the code that created it or added code to it, which governs the %Program's
     code together with its own sandbox manager, is returned by <tt>qore_program_get_creator_sandbox()</tt> (feature
     macro <tt>_QORE_HAS_PROGRAM_CREATOR_SANDBOX</tt>); a module that decides whether the code of a %Program is
-    sandboxed checks both.  <tt>qore_program_lost_sandbox()</tt> (feature macro
-    <tt>_QORE_HAS_PROGRAM_LOST_SANDBOX</tt>) tells if a %Program lost its own sandbox or its creator's;
-    such a %Program counts as sandboxed, also a living one whose host removed its sandbox, until it gets another one.
+    sandboxed checks both.  A %Program that is being deleted keeps its sandboxes until its last destructor has run.
+    <tt>qore_program_lost_sandbox()</tt> (feature macro <tt>_QORE_HAS_PROGRAM_LOST_SANDBOX</tt>) tells if a %Program
+    lost its own sandbox or its creator's; such a %Program counts as sandboxed, also a living one whose host removed its
+    sandbox, until it gets another one.
 
     @subsection sandbox_static_modules Statically Linked Modules
 

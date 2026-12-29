@@ -2028,11 +2028,12 @@ DLLEXPORT QoreProgram* qore_get_builtin_call_site_program();
     calls the Program, and would govern that Program's code alone.
 
     In the teardown of the Program (when it is deleted, or cleared at the end of the process), the managers are
-    returned until the data that modules keep in the Program (QoreProgram::setExternalData()) has been released, so a
-    module that asks while its data is released, or on another thread meanwhile, gets them; they govern no code of the
-    Program from the start of its teardown.  After that, and for a Program that has been destroyed, nothing is
-    returned: the caller must hold a reference to \a pgm (a strong or a dependency reference) for the call, which also
-    keeps it from being destroyed.
+    returned until everything that can run code has been released: the code and the values of the Program, whose
+    release can run destructors, and the data that modules keep in it (QoreProgram::setExternalData()), so a module
+    that asks in a destructor, while its data is released, or on another thread meanwhile, gets them, and they govern
+    the code of the Program until then.  After that, and for a Program that has been destroyed, nothing is returned,
+    and qore_program_lost_sandbox() returns true: the caller must hold a reference to \a pgm (a strong or a dependency
+    reference) for the call, which also keeps it from being destroyed.
 
     @param pgm the Program, which the caller holds a reference to; nullptr returns nullptr (and sets \a policy to
     nullptr): a null Program gives no manager, which does not mean that the code concerned is unrestricted, so a

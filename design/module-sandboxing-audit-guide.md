@@ -618,9 +618,11 @@ A Program also keeps the sandbox of the code that created it or added code to it
 with its own manager; `QoreSandboxManagerHelper(QoreProgram*)` returns only its own manager, and
 `qore_program_get_creator_sandbox()` (`_QORE_HAS_PROGRAM_CREATOR_SANDBOX`) returns both managers of the creating code
 (the governing one and the policy one, each referenced or `nullptr`).  A module that decides whether a Program's code
-is sandboxed checks all three.  The teardown of a Program keeps the creator's managers for this function until the
-modules' external data of the Program has been released (they govern no code meanwhile), so a module that asks while
-its data is released gets them; the caller holds a reference to the Program.
+is sandboxed checks all three.  The teardown of a Program releases all of its managers as its last step
+(`releaseSandboxManagers()` after `del()`): the statements, expressions, defines, constants and variables of the
+Program and the errors of the modules that it failed to load can hold the last reference to an object, whose destructor
+then runs in the teardown and must find the sandboxes of the Program, and so must a module that asks while its data in
+the Program is released.  The caller holds a reference to the Program.
 A module that finds no manager that restricts the Program then asks `qore_program_lost_sandbox()`
 (`_QORE_HAS_PROGRAM_LOST_SANDBOX`): it returns true for a Program that lost its own manager, also while it has one of
 its creator, or the managers of its creator. Such a Program must not be taken for one that no sandbox restricts; a
