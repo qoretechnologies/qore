@@ -19532,6 +19532,8 @@ QoreValue UserMethodVariant::evalCheckedMethod(QoreObject* self, CodeEvaluationH
 QoreValue UserMethodVariant::evalSynchronizedMethod(QoreObject* self, CodeEvaluationHelper& ceh,
         ExceptionSink* xsink) const {
     assert(synchronized);
+    // the object is kept until its gate has been left
+    QoreObjectWeakRefHolder self_hold(self);
     VRMutexOptionalLockHelper vrmolh(self
         ? qore_object_private::get(*self)->getGate()
         : ceh.getClass()->getGate(), xsink);
