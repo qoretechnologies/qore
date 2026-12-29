@@ -44,6 +44,7 @@ class SqlUtilExpressionArgumentsTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("SqlUtilExpressionArguments", "1.0", \ARGV) {
         addTestCase("the order of the arguments of each expression", \order());
+        addTestCase("literal text patterns", \literalPatterns());
         addTestCase("prepend and append", \prepend());
         addTestCase("SQLite", \sqlite());
         addTestCase("PostgreSQL", \pgsql());
@@ -105,6 +106,12 @@ class SqlUtilExpressionArgumentsTest inherits QUnit::Test {
                         if (op == DP_FUNC_SUBSTR && type == "int" && n >= 2) {
                             values[1] += 1;
                         }
+                        # LIKE-based drivers bind the complete escaped pattern, including the operator's wildcards.
+                        if (i.key != "sqlite3" && type == "string" && n >= 2
+                                && inlist(op, (DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS))) {
+                            values[1] = (op == DP_OP_STARTS_WITH ? "" : "%") + values[1]
+                                + (op == DP_OP_ENDS_WITH ? "" : "%");
+                        }
                         assertEq((map values[positions{$1}], sort(keys positions)), bound.args, label);
                         ++count;
                     }
@@ -114,6 +121,35 @@ class SqlUtilExpressionArgumentsTest inherits QUnit::Test {
         }
         # the common operators and functions are among the expressions checked
         map assertGt(100, $1.value, $1.key + ": number of expressions checked"), checked.pairIterator();
+    }
+
+    literalPatterns() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            AbstractTable t = i.value.table;
+            string text = "A!_%\\[z]'x";
+            string escaped = i.key == "mssql" ? "A!!!_!%\\![z]'x" : "A!!!_!%\\[z]'x";
+            foreach string op in ((DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS)) {
+                foreach bool ic in ((False, True)) {
+                    string label = sprintf("%s %s %y", i.key, op, ic);
+                    hash<auto> q = selectSql(t, ex(op, (f("s"), text, ic)));
+                    string pattern = (op == DP_OP_STARTS_WITH ? "" : "%") + escaped
+                        + (op == DP_OP_ENDS_WITH ? "" : "%");
+                    assertEq(((i.key == "sqlite3" ? text : pattern),), q.args, label);
+                    assertEq(-1, q.sql.find(text), label);
+                    if (i.key != "sqlite3") {
+                        assertTrue(q.sql.find("escape '!'") >= 0, label);
+                    }
+                    q = selectSql(t, ex(op, (f("s"), ex(DP_FUNC_TRIM, (text,)), ic)));
+                    assertEq((text,), q.args, label);
+                    assertEq(1, placeholders(q.sql), label);
+                    if (i.key == "mssql") {
+                        assertTrue(q.sql.find("'[', '!['") >= 0, label);
+                        assertEq(!ic, q.sql.find("Latin1_General_CS_AS") >= 0, label);
+                    }
+                }
+            }
+            assertEq((text,), selectSql(t, ex(DP_OP_LIKE, (f("s"), text))).args, i.key);
+        }
     }
 
     prepend() {
