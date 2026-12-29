@@ -1,0 +1,522 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires yaml
+%requires DataProvider
+%requires ConnectionProvider
+%requires MapperUtil
+%requires Mime
+%requires ProviderIndex
+%requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
+%requires ./ProviderIndexSensitiveFixture.qm
+
+%exec-class ProviderIndexSensitiveEntriesTest
+
+#! Exposes ProviderIndexUtil::restoreIndexedAction() for direct deserialization tests
+class ProviderIndexSensitiveHarness inherits ProviderIndexUtil {
+    static hash<auto> restoreAction(hash<auto> action) {
+        return restoreIndexedAction(action);
+    }
+}
+
+public class ProviderIndexSensitiveEntriesTest inherits QUnit::Test {
+    constructor() : Test("ProviderIndexSensitiveEntriesTest", "1.0", \ARGV) {
+        addTestCase("round-trip sensitive_entries on actions, connection options, fields, and nested dp info",
+            \roundTripSensitiveEntriesTest());
+        addTestCase("every typed member of indexed option and action hashdecls is restored",
+            \typedMemberScanTest());
+        addTestCase("broken sensitive_entries declarations fail closed and never return as not sensitive",
+            \brokenDeclarationsFailClosedTest());
+        set_return_value(main());
+    }
+
+    #! Returns a value stripped of typed hashdecls via YAML round-trip, matching an indexed plain hash
+    private static hash<auto> toPlainData(hash<auto> h) {
+        return parse_yaml(make_yaml(h));
+    }
+
+    #! Row 1: actions with both rules and custom names, written to the index and read back, equal the registered ones
+    roundTripSensitiveEntriesTest() {
+        string app = ProviderIndexSensitiveFixture::App;
+
+        TmpDir dir("provider-index-sensitive-");
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir.path, True);
+        on_exit restore_index_dir();
+
+        ProviderIndex::createDataProviderIndex(NOTHING, dir.path, <ProviderIndexCreateOptions>{
+            "load_known_factories": False,
+            "load_environment": False,
+            "load_typescript_actions": False,
+            "workers": 0,
+            "apps": (app,),
+        });
+        ProviderIndexUtil::reloadIndex();
+
+        # 1. Connection options on app info
+        *hash<auto> indexed_app = ProviderIndexUtil::tryGetAppInfo(app);
+        assertEq(app, indexed_app.name, "app must be present in index");
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries,
+            indexed_app.connection_options.conn_headers.sensitive_entries,
+            "connection option http-headers sensitive_entries round-trips");
+        assertEq("hash<SensitiveEntriesInfo>",
+            indexed_app.connection_options.conn_headers.sensitive_entries.fullType(),
+            "connection option sensitive_entries retains SensitiveEntriesInfo type");
+        assertEq(ProviderIndexSensitiveFixture::OptMessages, indexed_app.connection_options.conn_headers.messages,
+            "connection option messages round-trip");
+        assertEq(ProviderIndexSensitiveFixture::PresSources,
+            indexed_app.connection_options.conn_headers.presentation_sources,
+            "connection option presentation_sources round-trip");
+        assertEq(SensitiveOptionEntries::ClientOptionEntries,
+            indexed_app.connection_options.conn_client_opts.sensitive_entries,
+            "connection option client-options sensitive_entries round-trips");
+
+        # 2. Action options (must NOT be dropped from the index!)
+        *list<hash<auto>> indexed_actions = ProviderIndexUtil::tryGetActionMetadataForApp(app);
+        assertEq(1, indexed_actions.size(), "action with sensitive_entries must not be omitted from index");
+        hash<auto> act = indexed_actions[0];
+        assertEq(ProviderIndexSensitiveFixture::Action, act.action);
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries, act.options.http_headers.sensitive_entries,
+            "action option http-headers sensitive_entries equals registered");
+        assertEq("hash<SensitiveEntriesInfo>", act.options.http_headers.sensitive_entries.fullType());
+        assertEq(ProviderIndexSensitiveFixture::OptMessages, act.options.http_headers.messages,
+            "action option messages round-trip");
+        assertEq(SensitiveOptionEntries::ClientOptionEntries, act.options.client_options.sensitive_entries,
+            "action option client-options sensitive_entries equals registered");
+        assertEq(ProviderIndexSensitiveFixture::CustomEntries, act.options.custom_headers.sensitive_entries,
+            "action option custom sensitive_entries equals registered");
+        assertEq(ProviderIndexSensitiveFixture::ReadOnlyOpts, act.read_only_options,
+            "action read_only_options round-trip");
+
+        # 3. Action summaries also restore read_only_options
+        *list<hash<auto>> summaries = ProviderIndexUtil::tryGetActionSummariesForApp(app);
+        assertEq(1, summaries.size(), "action summary must be present");
+        assertEq(ProviderIndexSensitiveFixture::ReadOnlyOpts, summaries[0].read_only_options,
+            "action summary read_only_options round-trip");
+
+        # 4. Nested data_provider_info options
+        assertEq(ProviderIndexSensitiveFixture::CustomEntries,
+            act.data_provider_info.constructor_options.dp_headers.sensitive_entries,
+            "nested data_provider_info option sensitive_entries equals registered");
+        assertEq("hash<SensitiveEntriesInfo>",
+            act.data_provider_info.constructor_options.dp_headers.sensitive_entries.fullType());
+        assertEq(ProviderIndexSensitiveFixture::OptMessages,
+            act.data_provider_info.constructor_options.dp_headers.messages,
+            "nested data_provider_info option messages round-trip");
+
+        # 5. Structured option field attr.sensitive_entries (via restored type graph)
+        AbstractDataProviderType restored_struct =
+            AbstractDataProviderType::get(cast<hash<DataTypeInfo>>(act.options.structured_opt.type_info));
+        *hash<auto> field_attr = restored_struct.getField("nested_headers").getAttributes();
+        assertEq(ProviderIndexSensitiveFixture::FieldEntries, field_attr.sensitive_entries,
+            "field attr.sensitive_entries equals registered");
+        assertEq("hash<SensitiveEntriesInfo>", field_attr.sensitive_entries.fullType());
+
+        # 6. Live SensitiveOptionEntries::get() works on the restored indexed action options
+        *hash<string, hash<SensitiveValueInfo>> found = SensitiveOptionEntries::get(act.options, {
+            "http_headers": {"Authorization": "Bearer secret", "Accept": "application/json"},
+            "client_options": {"token": "tok-1", "ping_body": "secret-body", "timeout": 5000},
+            "custom_headers": {"X-Custom-Secret": "s1", "X-Dynamic": "s2", "Content-Type": "text/plain"},
+            "extra_sensitive_headers": ("X-Dynamic",),
+            "structured_opt": {
+                "nested_headers": {"X-Field-Secret": "s3", "Accept": "text/plain"},
+            },
+        }, True);
+        assertEq(("Authorization",), found.http_headers.names, "restored http-headers rule masks Authorization");
+        assertEq(("token", "ping_body"), found.client_options.names,
+            "restored client-options rule masks token and ping_body");
+        assertEq(("X-Custom-Secret", "X-Dynamic"), found.custom_headers.names,
+            "restored custom sensitive_entries masks custom and names_option headers");
+        assertEq(("X-Field-Secret",), found.structured_opt.nested.nested_headers,
+            "restored structured field attr.sensitive_entries masks X-Field-Secret");
+    }
+
+    #! Returns every direct and inherited member whose type contains a named hashdecl or enum
+    private static hash<string, string> collectTypedMembers(string hashdecl_name) {
+        hash<string, string> rv = {};
+        *TypedHash cur = TypedHash::forName(hashdecl_name);
+        while (cur) {
+            foreach TypedHashMember m in (cur.getMembers()) {
+                string tn = m.getType().getName();
+                if (tn =~ /hash<[^a]/ || tn =~ /enum</ || tn =~ /list<hash</) {
+                    if (tn !~ /^\*?hash<string, (bool|string|int|auto)>$/) {
+                        rv{m.getName()} = tn;
+                    }
+                }
+            }
+            cur = cur.getParentTypedHash();
+        }
+        return rv;
+    }
+
+    #! Row 2: scan every typed member of option, action, app, arg, type, and field hashdecls
+    typedMemberScanTest() {
+        # Known typed members covered by our plain-data restoration round-trip below.
+        # Adding a new typed hashdecl or enum member to any of these hashdecls fails this test
+        # until ProviderIndexUtil restores it and this test exercises it.
+        hash<string, hash<string, bool>> covered = {
+            "DataProvider::IndexedActionOptionInfo": {
+                "sensitive_entries": True,
+                "allowed_values": True,
+                "element_allowed_values": True,
+                "messages": True,
+                "default_view": True,
+                "type_info": True,
+            },
+            "DataProvider::IndexedDataProviderOptionInfo": {
+                "sensitive_entries": True,
+                "allowed_values": True,
+                "element_allowed_values": True,
+                "messages": True,
+                "type_info": True,
+            },
+            "ConnectionProvider::ConnectionOptionInfo": {
+                "sensitive_entries": True,
+                "allowed_values": True,
+                "element_allowed_values": True,
+                "messages": True,
+                "presentation_sources": True,
+            },
+            "DataProvider::DataProviderArgInfo": {
+                "allowed_values": True,
+                "element_allowed_values": True,
+            },
+            "DataProvider::DataProviderIndexedActionInfo": {
+                "options": True,
+                "data_provider_info": True,
+                "path_vars": True,
+                "read_only_options": True,
+                "processing": True,
+                "billing": True,
+            },
+            "DataProvider::DataProviderIndexedActionSummaryInfo": {
+                "path_vars": True,
+                "read_only_options": True,
+                "processing": True,
+                "billing": True,
+            },
+            "DataProvider::DataProviderAppInfo": {
+                "processing": True,
+                "billing": True,
+                "connection_options": True,
+            },
+            "DataProvider::DataTypeInfo": {
+                "supported_options": True,
+                "fields": True,
+                "element_type": True,
+                "union_types": True,
+                "allowed_values": True,
+                "element_allowed_values": True,
+                "default_field_type_info": True,
+                "constraints": True,
+                "type_graph": True,
+            },
+            "DataProvider::DataFieldInfo": {
+                "allowed_values": True,
+                "element_allowed_values": True,
+                "type": True,
+            },
+            "DataProvider::DataProviderPathVarInfo": {},
+        };
+
+        foreach hash<auto> entry in (covered.pairIterator()) {
+            hash<string, string> actual = collectTypedMembers(entry.key);
+            list<string> uncovered = select keys actual, !entry.value{$1};
+            assertEq((), uncovered,
+                sprintf("%s has typed member(s) not covered by ProviderIndexUtil restoration scan: %y",
+                    entry.key, actual{uncovered}));
+        }
+
+        # Now actually populate EVERY typed member above with plain untyped YAML data and restore!
+        hash<auto> plain_allowed = {"value": "v1", "desc": "value 1"};
+        hash<auto> plain_msg = {"title": "T", "intent": "info", "content": "C"};
+        hash<auto> plain_se = {"rule": "http-headers", "names": ("x-k",), "names_option": "extra"};
+        hash<auto> plain_type = toPlainData(AbstractDataProviderTypeMap."string".getInfo());
+        hash<auto> plain_action = toPlainData({
+            "app": "ScanApp",
+            "action": "scan-act",
+            "path": "/scan/{p}",
+            "display_name": "Scan Action",
+            "short_desc": "Scan",
+            "desc": "Scan",
+            "action_code": DPAT_API,
+            "path_vars": {
+                "p": {"display_name": "P", "short_desc": "P", "desc": "P", "example_value": "1"},
+            },
+            "read_only_options": (
+                {"path": ("readonly_mode",), "values": (True,), "allow_missing": True, "allow_missing_parent": False},
+            ),
+            "processing": {"locality": "local"},
+            "billing": {"model": "free"},
+            "options": {
+                "opt": {
+                    "display_name": "Opt",
+                    "short_desc": "Opt",
+                    "desc": "Opt",
+                    "sensitive_entries": plain_se,
+                    "allowed_values": (plain_allowed,),
+                    "element_allowed_values": (plain_allowed,),
+                    "messages": (plain_msg,),
+                    "default_view": "normal",
+                    "type_info": plain_type + {
+                        "allowed_values": (plain_allowed,),
+                        "element_allowed_values": (plain_allowed,),
+                        "fields": {
+                            "f": {
+                                "name": "f",
+                                "desc": "F",
+                                "type": plain_type,
+                                "allowed_values": (plain_allowed,),
+                                "element_allowed_values": (plain_allowed,),
+                                "attr": {"sensitive_entries": plain_se},
+                            },
+                        },
+                    },
+                },
+            },
+            "data_provider_info": {
+                "name": "scan-dp",
+                "type": "ScanDP",
+                "constructor_options": {
+                    "dp_opt": {
+                        "display_name": "DPOpt",
+                        "short_desc": "DPOpt",
+                        "desc": "DPOpt",
+                        "sensitive_entries": plain_se,
+                        "allowed_values": (plain_allowed,),
+                        "element_allowed_values": (plain_allowed,),
+                        "messages": (plain_msg,),
+                        "type": ("string",),
+                    },
+                },
+                "expressions": {
+                    "eq": {
+                        "type": DET_Operator,
+                        "name": "eq",
+                        "display_name": "Eq",
+                        "short_desc": "Eq",
+                        "desc": "Eq",
+                        "symbol": "==",
+                        "groups": ("Comparison",),
+                        "args": ({"type": "string"},),
+                        "arg_info": ({
+                            "display_name": "Arg",
+                            "short_desc": "Arg",
+                            "desc": "Arg",
+                            "allowed_values": (plain_allowed,),
+                            "element_allowed_values": (plain_allowed,),
+                        },),
+                        "return_type": "bool",
+                    },
+                },
+            },
+        });
+
+        hash<auto> restored = ProviderIndexSensitiveHarness::restoreAction(plain_action);
+        assertEq("hash<SensitiveEntriesInfo>", restored.options.opt.sensitive_entries.fullType());
+        assertEq("hash<AllowedValueInfo>", restored.options.opt.allowed_values[0].fullType());
+        assertEq("hash<AllowedValueInfo>", restored.options.opt.element_allowed_values[0].fullType());
+        assertEq("hash<UiMessageInfo>", restored.options.opt.messages[0].fullType());
+        assertEq("hash<DataTypeInfo>", restored.options.opt.type_info.fullType());
+        assertEq("hash<DataFieldInfo>", restored.options.opt.type_info.fields.f.fullType());
+        assertEq("hash<SensitiveEntriesInfo>",
+            restored.options.opt.type_info.fields.f.attr.sensitive_entries.fullType());
+        assertEq("hash<DataProviderReadOnlyOption>", restored.read_only_options[0].fullType());
+        assertEq("hash<DataProviderPathVarInfo>", restored.path_vars.p.fullType());
+        assertEq("hash<DataProviderProcessingInfo>", restored.processing.fullType());
+        assertEq("hash<DataProviderBillingInfo>", restored.billing.fullType());
+        assertEq("hash<SensitiveEntriesInfo>",
+            restored.data_provider_info.constructor_options.dp_opt.sensitive_entries.fullType());
+        assertEq("hash<UiMessageInfo>",
+            restored.data_provider_info.constructor_options.dp_opt.messages[0].fullType());
+        assertEq("hash<AllowedValueInfo>",
+            restored.data_provider_info.expressions.eq.arg_info[0].allowed_values[0].fullType());
+        assertEq("hash<AllowedValueInfo>",
+            restored.data_provider_info.expressions.eq.arg_info[0].element_allowed_values[0].fullType());
+    }
+
+    #! Row 3: broken sensitive_entries declarations must fail closed (refused or treated as wholly sensitive)
+    brokenDeclarationsFailClosedTest() {
+        hash<auto> plain_type = toPlainData(AbstractDataProviderTypeMap."hash".getInfo());
+        code<hash<auto>(auto)> makeActionWithOptionSE = hash<auto> sub (auto se_val) {
+            return {
+                "app": "BrokenSEApp",
+                "action": "broken-act",
+                "path": "/broken",
+                "display_name": "Broken",
+                "short_desc": "Broken",
+                "desc": "Broken",
+                "action_code": DPAT_API,
+                "options": {
+                    "headers": {
+                        "display_name": "Headers",
+                        "short_desc": "Headers",
+                        "desc": "Headers",
+                        "type_info": plain_type,
+                        "sensitive_entries": se_val,
+                    },
+                },
+            };
+        };
+
+        # Every malformed/broken declaration must throw (never silently return NOTHING / "not sensitive")
+        list<hash<auto>> broken_cases = (
+            {"label": "empty hash (missing rule)", "val": {}},
+            {"label": "empty string", "val": ""},
+            {"label": "integer zero", "val": 0},
+            {"label": "boolean False", "val": False},
+            {"label": "SQL NULL", "val": NULL},
+            {"label": "plain string instead of hash", "val": "http-headers"},
+            {"label": "list instead of hash", "val": ("http-headers",)},
+            {"label": "empty rule string", "val": {"rule": ""}},
+            {"label": "non-string rule", "val": {"rule": 123}},
+            {"label": "NOTHING rule", "val": {"rule": NOTHING}},
+            {"label": "non-list names", "val": {"rule": "http-headers", "names": 123}},
+            {"label": "falsy int names (0)", "val": {"rule": "http-headers", "names": 0}},
+            {"label": "falsy empty string names", "val": {"rule": "http-headers", "names": ""}},
+            {"label": "non-string element in names", "val": {"rule": "http-headers", "names": ("ok", 42)}},
+            {"label": "non-string names_option", "val": {"rule": "http-headers", "names_option": 123}},
+            {"label": "falsy bool names_option", "val": {"rule": "http-headers", "names_option": False}},
+            {"label": "unknown/misspelled key (name instead of names)",
+                "val": {"rule": "http-headers", "name": ("x-secret",)}},
+        );
+
+        foreach hash<auto> bc in (broken_cases) {
+            bool threw = False;
+            try {
+                hash<auto> rv = ProviderIndexSensitiveHarness::restoreAction(makeActionWithOptionSE(bc.val));
+                # must never reach here with sensitive_entries missing/unprotected
+                fail(sprintf("broken option sensitive_entries (%s) was accepted as %y",
+                    bc.label, rv.options.headers.sensitive_entries));
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+            }
+            assertTrue(threw, sprintf("broken option sensitive_entries (%s) must be refused", bc.label));
+
+            # Also verify broken attr.sensitive_entries inside a DataFieldInfo is refused
+            hash<auto> field_action = {
+                "app": "BrokenSEApp",
+                "action": "broken-field-act",
+                "path": "/broken-field",
+                "display_name": "Broken Field",
+                "short_desc": "Broken Field",
+                "desc": "Broken Field",
+                "action_code": DPAT_API,
+                "options": {
+                    "body": {
+                        "display_name": "Body",
+                        "short_desc": "Body",
+                        "desc": "Body",
+                        "type_info": plain_type + {
+                            "fields": {
+                                "hdrs": {
+                                    "name": "hdrs",
+                                    "desc": "Headers",
+                                    "type": plain_type,
+                                    "attr": {"sensitive_entries": bc.val},
+                                },
+                            },
+                        },
+                    },
+                },
+            };
+            bool field_threw = False;
+            try {
+                ProviderIndexSensitiveHarness::restoreAction(field_action);
+            } catch (hash<ExceptionInfo> ex) {
+                field_threw = True;
+            }
+            assertTrue(field_threw, sprintf("broken field attr.sensitive_entries (%s) must be refused", bc.label));
+        }
+
+        # Unknown string rule from a newer module is restored and fails closed (whole value sensitive)
+        hash<auto> future_act = ProviderIndexSensitiveHarness::restoreAction(
+            makeActionWithOptionSE({"rule": "future-rule-v2"}));
+        assertEq("future-rule-v2", future_act.options.headers.sensitive_entries.rule);
+        assertEq("hash<SensitiveEntriesInfo>", future_act.options.headers.sensitive_entries.fullType());
+        *hash<string, hash<SensitiveValueInfo>> judged = SensitiveOptionEntries::get(
+            future_act.options, {"headers": {"Accept": "application/json"}}, True);
+        assertTrue(judged.headers.whole, "unknown rule from newer module must treat whole value as sensitive");
+
+        # End-to-end index read: broken action & broken app connection_options are omitted (never returned
+        # as raw untyped hashes with "not sensitive"), while valid siblings remain readable
+        TmpDir dir("provider-index-broken-se-");
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir.path, True);
+        on_exit restore_index_dir();
+
+        hash<auto> ok_app = {
+            "name": "GoodSEApp",
+            "display_name": "Good App",
+            "short_desc": "Good",
+            "desc": "Good",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "good.svg",
+            "connection_options": {
+                "hdr": {
+                    "display_name": "H",
+                    "short_desc": "H",
+                    "desc": "H",
+                    "type": "hash",
+                    "sensitive_entries": {"rule": "http-headers"},
+                },
+            },
+        };
+        hash<auto> bad_app = ok_app + {
+            "name": "BadSEApp",
+            "connection_options": {
+                "hdr": {
+                    "display_name": "H",
+                    "short_desc": "H",
+                    "desc": "H",
+                    "type": "hash",
+                    "sensitive_entries": {},
+                },
+            },
+        };
+        hash<auto> ok_act = makeActionWithOptionSE({"rule": "http-headers"}) + {
+            "app": "GoodSEApp",
+            "action": "good-act",
+        };
+        hash<auto> bad_act = makeActionWithOptionSE({}) + {
+            "app": "GoodSEApp",
+            "action": "bad-act",
+        };
+        ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
+            "factorymap": {},
+            "appmap": {"GoodSEApp": {"/mod/good.qm": True}, "BadSEApp": {"/mod/bad.qm": True}},
+            "schememap": {},
+            "appinfomap": {"GoodSEApp": ok_app, "BadSEApp": bad_app},
+            "actioninfomap": {"GoodSEApp": {"good-act": ok_act, "bad-act": bad_act}},
+            "top_actioninfomap": {},
+        }, 0s, {});
+        ProviderIndexUtil::reloadIndex();
+
+        # Inspect reading the bad app and the app with one good and one bad action
+        hash<ProviderIndexInspectionInfo> insp = ProviderIndexUtil::inspect(sub () {
+            assertNothing(ProviderIndexUtil::tryGetAppInfo("BadSEApp"),
+                "app with broken connection_options sensitive_entries must be omitted, never returned raw");
+            *hash<auto> ga = ProviderIndexUtil::tryGetAppInfo("GoodSEApp");
+            assertEq("GoodSEApp", ga.name, "valid sibling app remains readable");
+            assertEq("hash<SensitiveEntriesInfo>", ga.connection_options.hdr.sensitive_entries.fullType());
+
+            *list<hash<auto>> acts = ProviderIndexUtil::tryGetActionMetadataForApp("GoodSEApp");
+            assertEq(("good-act",), (map $1.action, acts),
+                "broken action is omitted while valid sibling action remains readable");
+            assertEq("hash<SensitiveEntriesInfo>", acts[0].options.headers.sensitive_entries.fullType());
+        });
+        list<string> reasons = map $1.reason, insp.diagnostics.records;
+        assertTrue(inlist(ProviderIndexDiagnosticReason::AppMetadataUnreadable, reasons),
+            "broken app reports AppMetadataUnreadable diagnostic");
+        assertTrue(inlist(ProviderIndexDiagnosticReason::ActionUnreadable, reasons),
+            "broken action reports ActionUnreadable diagnostic");
+    }
+}
