@@ -402,7 +402,7 @@ class WebhookDeliveryTest inherits QUnit::Test {
         string body = trigger.getBody();
         int deliveries = 0;
         created = sub () {
-            # nobody has a secret yet: a signature with an empty one is not right either
+            # the service does not have the secret yet: a signature with an empty one is not right either
             deliver(body, trigger.sign(body, ""));
             deliver(body, {});
             deliveries += 2;

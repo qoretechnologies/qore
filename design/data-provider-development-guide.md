@@ -1146,7 +1146,9 @@ public class MyEventProvider inherits MyDataProviderBase, DelayedObservable {
     private stopEventsIntern(bool last = False) {
         DataProvider::WebhookTriggerState stopping = state;
         auto client = rest;
-        stopping.stopWebhook(sub (string id) { MyEventProvider::deleteWebhook(client, id); }, last);
+        # read before getLogger(): the trigger can be deleted meanwhile
+        string name = self.className();
+        stopping.stopWebhook(sub (string id) { MyEventProvider::deleteWebhook(client, id); }, last, getLogger(), name);
     }
 
     private static deleteWebhook(auto client, string id) {

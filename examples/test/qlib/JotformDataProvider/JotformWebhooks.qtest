@@ -242,6 +242,8 @@ class JotformWebhooksTest inherits QUnit::Test {
         string address = Address;
         #! called once with the next webhook that is made in the infrastructure
         *code on_create;
+        #! called once with the next webhook that is deleted in the infrastructure
+        *code on_delete;
         #! the addresses of the webhooks that the infrastructure deleted
         list<string> deleted = ();
         HTTPClient sender;
@@ -263,6 +265,9 @@ class JotformWebhooksTest inherits QUnit::Test {
             webhook.config = asked;
             return {"url": address};
         }, sub (hash<auto> info) {
+            if (*code call = remove on_delete) {
+                call();
+            }
             deleted += info.url;
             remove webhook.config;
         });
@@ -286,6 +291,7 @@ class JotformWebhooksTest inherits QUnit::Test {
         addTestCase("a trigger that is stopped and started again during its start", \restartTest());
         addTestCase("a trigger that is deleted during its start", \deletedTest());
         addTestCase("a trigger that is deleted during its stop", \deletedDuringStopTest());
+        addTestCase("a webhook that the infrastructure cannot delete at first", \keptWebhookTest());
         addTestCase("a deletion and a stop at any time", \deletionAndStopTest());
         addTestCase("a service that repeats the API key", \loginTest());
         addTestCase("a start while the trigger is deleted", \startInDestructorTest());
@@ -872,10 +878,39 @@ class JotformWebhooksTest inherits QUnit::Test {
 
         # what fails at the service does not keep the webhook of the infrastructure
         trigger = startGated();
+        log = new MemoryAppender();
+        Logger logger("jotform", LoggerLevel::getLevelAll());
+        logger.addAppender(log);
+        cast<AbstractDataProvider>(trigger).setLogger(logger);
         trigger.deleteClient();
-        assertThrows("RUNTIME-OVERLOAD-ERROR", \trigger.stopEvents());
+        trigger.stopEvents();
         assertEq((Address,), deleted);
         assertNothing(webhook.config);
+        # the log says that the webhook is left, without its address, which lets anybody send events
+        assertRegex("the webhook https://hooks\\.example\\.invalid/<masked> may be left at the service: ", log.text);
+        assertEq(-1, log.text.find("7f3a9c"), log.text);
+    }
+
+    #! A webhook that the infrastructure cannot delete at first is deleted later, also after a refused registration
+    keptWebhookTest() {
+        code refuse = sub () { throw "TEST-ERROR", "invented"; };
+        GatedJotformTrigger trigger = startGated();
+        on_delete = refuse;
+        assertThrows("TEST-ERROR", "invented", \trigger.stopEvents());
+        assertEq((OtherAddress,), api.hooks);
+        assertEq((), deleted);
+        trigger.stopEvents();
+        assertEq((Address,), deleted);
+
+        # the API has no form with this number
+        DelayedObservable other = getProvider(EVENT_NEW_SUBMISSION, "1");
+        deleted = ();
+        on_delete = refuse;
+        assertThrows("REST-RESPONSE-ERROR", "the webhook could not be deleted: TEST-ERROR: invented",
+            \other.observersReady());
+        assertEq((), deleted);
+        delete other;
+        assertEq((Address,), deleted);
     }
 
     #! Deletes the object in another thread and returns when this is done

@@ -37,8 +37,8 @@ public namespace GitHubDataProvider {
     So this provider creates every hook with a <b>shared secret</b>, generated per subscription from
     @ref Qore::get_random_bytes() "get_random_bytes()", and drops any delivery whose
     \c X-Hub-Signature-256 header does not verify against it.  A delivery arriving before the hook has been
-    created is dropped too, because there is nothing to verify it against, and there is no option that turns
-    the check off.
+    created is dropped too, because GitHub does not have the secret yet and cannot have signed it, and there is no
+    option that turns the check off.
 
     <b>This is the part of the port that is not parity.</b> The application this module replaces registered its
     hooks with no \c config.secret at all, so GitHub sent no signature and none could be checked: every one
@@ -268,10 +268,11 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         auto client = rest;
         *string hook_owner = owner;
         *string hook_repo = repo;
+        string trigger_name = self.className();
         *LoggerInterface webhook_logger = getLogger();
         stopping.stopWebhook(sub (string id) {
             new GitHubWebhooks(client, hook_owner, hook_repo, webhook_logger).deleteWebhook(id);
-        }, last);
+        }, last, webhook_logger, trigger_name);
     }
 
     #! Handles an incoming webhook delivery

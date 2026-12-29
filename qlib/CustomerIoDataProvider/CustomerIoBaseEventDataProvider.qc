@@ -199,10 +199,11 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
         # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
         DataProvider::WebhookTriggerState stopping = state;
         auto client = rest;
+        string trigger_name = self.className();
         *LoggerInterface webhook_logger = getLogger();
         stopping.stopWebhook(sub (string id) {
             new CustomerIoWebhooks(client, webhook_logger).deleteWebhook(id);
-        }, last);
+        }, last, webhook_logger, trigger_name);
     }
 
     #! Handle incoming webhook events from Customer.io

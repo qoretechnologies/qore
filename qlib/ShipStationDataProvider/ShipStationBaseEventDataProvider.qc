@@ -130,7 +130,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             startWebhook(started, start);
         } catch (hash<ExceptionInfo> ex) {
             if (*hash<auto> webhook_info = started.fail(start)) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
+                started.deleteWebhook(webhook_info);
             }
             rethrow;
         }
@@ -162,7 +162,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         });
         # a delivery can come before the answer to the registration
         if (!started.setWebhook(start, webhook_info)) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
+            started.deleteWebhook(webhook_info);
             return;
         }
 
@@ -182,7 +182,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
             webhook_id = webhooks.registerWebhook(body);
         } catch (hash<ExceptionInfo> ex) {
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden + webhook_info.url, started.fail(start));
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden + webhook_info.url, started.fail(start),
+                True, started);
         }
 
         if (!started.setRegistration(start, webhook_id)) {
@@ -225,27 +226,15 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     /** @param last if @ref True, the trigger cannot be started again
     */
     private stopEventsIntern(bool last = False) {
-        # another thread can delete the trigger at any time: nothing is read from it once the state is empty, as only
-        # this call can delete the webhooks then
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
         DataProvider::WebhookTriggerState stopping = state;
         auto client = rest;
+        string trigger_name = self.className();
         *LoggerInterface webhook_logger = getLogger();
-
-        hash<auto> stopped = {};
-        # Delete local webhook endpoint last, and whatever happens at ShipStation
-        on_exit {
-            if (stopped.webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(stopped.webhook_info);
-            }
-        }
-
-        # before the deletion, as deliveries can come until the webhook is deleted
-        stopped = stopping.stop(last);
-
-        # Delete webhook from ShipStation first
-        if (exists stopped.registration) {
-            new ShipStationWebhooks(client, webhook_logger).deleteWebhook(stopped.registration);
-        }
+        stopping.stopWebhook(sub (string id) {
+            new ShipStationWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last, webhook_logger, trigger_name);
     }
 
     #! Handle incoming webhook events from ShipStation
@@ -832,8 +821,8 @@ class ShipStationWebhooks inherits Logger::LoggerWrapper {
             checkResponse(rest.restDel("/webhooks/" + encode_url(id, True), NOTHING));
             log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %s", id);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook: %s",
-                http_get_masked_exception_string(ex));
+            log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook %s: %s",
+                id, http_get_masked_exception_string(ex));
         }
     }
 

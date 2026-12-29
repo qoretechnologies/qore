@@ -2568,11 +2568,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()", which do all the
       steps of the start and of the stop of a trigger, so that a trigger that is stopped or deleted during its start
       leaves no webhook
-    - the error of a registration has the reason of the service also if its answer is a plain text
-    - @ref DataProvider::WebhookDelivery::isTemporaryError() "WebhookDelivery::isTemporaryError()" returns @ref False if
-      the certificate of the service was refused
-    - @ref DataProvider::WebhookDelivery::getClientCredentials() "WebhookDelivery::getClientCredentials()" gives
-      credentials of six bytes and more, and also the secret of an OAuth2 client and its refresh token
     - added @ref DataProvider::WebhookDelivery::getJsonWithSecret() "WebhookDelivery::getJsonWithSecret()" and
       @ref DataProvider::WebhookDelivery::isSecret() "WebhookDelivery::isSecret()" for services that do not sign their
       webhook deliveries but send a shared secret with them, and

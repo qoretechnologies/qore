@@ -106,6 +106,9 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         if (hdr.path =~ /graphql/) {
             hash<auto> request = parse_json(body.toString());
             if (request.query =~ /DeleteWebhook/) {
+                if (*code call = remove on_delete) {
+                    call();
+                }
                 deleted += request.variables.id;
                 return makeReply({"data": {"webhookDelete": {"success": True}}});
             }
@@ -215,6 +218,8 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         string login = "invented";
         #! called once with the next webhook that is made in the infrastructure
         *code on_create;
+        #! called once with the next webhook that is deleted in the infrastructure
+        *code on_delete;
     }
 
     constructor() : Test("WebhookRegistrationId test", "1.0") {
@@ -230,6 +235,9 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             callback = asked.callback;
             return {"url": Address, "number": last};
         }, sub (hash<auto> info) {
+            if (*code call = remove on_delete) {
+                call();
+            }
             # one that is deleted twice makes the count wrong
             --webhooks;
             numbers = select numbers, $1 != info.number;
@@ -246,6 +254,13 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             addTestCase(service + ": a stop before there is a webhook", \earlyStopTest(), (service,));
             addTestCase(service + ": a trigger that is deleted during its start", \deletedTest(), (service,));
             addTestCase(service + ": the end of a trigger whose client is deleted", \deletedClientTest(), (service,));
+            addTestCase(service + ": a webhook that cannot be deleted at first", \failedDeletionTest(), (service,));
+            addTestCase(service + ": a refused registration whose webhook cannot be deleted at first",
+                \refusedAndKeptTest(), (service,));
+            addTestCase(service + ": a start whose thread is cancelled", \cancelledStartTest(), (service,));
+            addTestCase(service + ": a stop in a cancelled thread", \cancelledStopTest(), (service,));
+            addTestCase(service + ": a trigger that is deleted while it is stopped", \deletedDuringEndTest(),
+                (service,));
         }
         addTestCase("ShipStation: a stop and another start during the start", \restartTest());
         addTestCase("ShipStation: the infrastructure makes no webhook", \noWebhookTest());
@@ -508,6 +523,7 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             try {
                 WebhookDelivery::rethrowRegistrationError(ex, WebhookDelivery::getClientCredentials(client));
+                fail("no exception");
             } catch (hash<ExceptionInfo> ex0) {
                 assertRegex("^HTTP 401: no access for <masked>:<masked>; not with .*<masked>; nor with <masked>$",
                     ex0.desc);
@@ -653,7 +669,151 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         trigger.observersReady();
         assertEq(1, webhooks);
         trigger.deleteClient();
-        assertThrows("RUNTIME-OVERLOAD-ERROR", \trigger.stopEvents());
+        trigger.stopEvents();
+        assertEq(0, webhooks);
+    }
+
+    #! What the infrastructure cannot delete is deleted by the next stop or with the trigger
+    failedDeletionTest(string service) {
+        foreach bool destroy in ((False, True)) {
+            api.id = 75;
+            api.deleted = ();
+            object trigger = makeTrigger(service);
+            trigger.observersReady();
+            on_delete = sub () { throw "TEST-ERROR", "invented"; };
+            assertThrows("TEST-ERROR", "invented", \trigger.stopEvents());
+            assertNothing(on_delete);
+            assertEq(1, webhooks);
+            assertEq(("75",), api.deleted);
+            if (destroy) {
+                delete trigger;
+                assertEq(0, webhooks);
+            } else {
+                # the trigger can be started again before that
+                trigger.observersReady();
+                assertEq(2, webhooks);
+                trigger.stopEvents();
+                assertEq(0, webhooks);
+                assertEq(("75", "75"), api.deleted);
+                delete trigger;
+                assertEq(0, webhooks);
+            }
+        }
+    }
+
+    #! The webhooks of registrations that failed are kept, too, if the infrastructure cannot delete them
+    refusedAndKeptTest(string service) {
+        foreach bool destroy in ((False, True)) {
+            api.id = 78;
+            object trigger = makeTrigger(service);
+            api.refuse = True;
+            on_exit api.refuse = False;
+            # the second start does not touch the webhook of the first one: an error of it could have its address
+            for (int i = 1; i <= 2; ++i) {
+                on_delete = sub () { throw "TEST-ERROR", "invented"; };
+                try {
+                    trigger.observersReady();
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertRegex("the service says no", ex.desc);
+                    assertRegex("the webhook could not be deleted: TEST-ERROR: invented", ex.desc);
+                }
+                assertNothing(on_delete);
+                assertEq(i, webhooks);
+            }
+            if (destroy) {
+                delete trigger;
+            } else {
+                trigger.stopEvents();
+            }
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! A start whose thread is cancelled while it registers the webhook keeps what it cannot delete
+    cancelledStartTest(string service) {
+        api.id = 79;
+        object trigger = makeTrigger(service);
+        Queue go();
+        Counter done(1);
+        string result;
+        string desc;
+        int tid = background sub () {
+            on_exit done.dec();
+            go.get(60s);
+            try {
+                trigger.observersReady();
+                result = "started";
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err + (thread_cancelled() ? "" : ": the cancellation is lost");
+                clear_thread_cancel();
+                desc = ex.desc;
+            }
+        }();
+        # the answer comes only after the start has ended
+        api.on_register = sub () {
+            # a cancelled thread cannot wait
+            on_delete = sub () { usleep(1); };
+            cancel_thread(tid, "test");
+            done.waitForZero(60s);
+        };
+        go.push(True);
+        assertEq(0, done.waitForZero(60s));
+        assertEq("THREAD-CANCELLED", result);
+        assertRegex("the webhook could not be deleted: THREAD-CANCELLED", desc);
+        assertRegex("a webhook may be left at the service", desc);
+        assertNothing(on_delete);
+        assertEq(1, webhooks);
+        delete trigger;
+        assertEq(0, webhooks);
+    }
+
+    #! The infrastructure can refuse the deletion in a cancelled thread; the webhook goes with the trigger then
+    cancelledStopTest(string service) {
+        api.id = 77;
+        object trigger = makeTrigger(service);
+        trigger.observersReady();
+        # a cancelled thread cannot wait
+        on_delete = sub () { usleep(1); };
+        Queue result();
+        int tid = background sub () {
+            string rv = "not cancelled";
+            try {
+                (new Queue()).get(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    trigger.stopEvents();
+                    rv = "stopped";
+                } catch (hash<ExceptionInfo> ex1) {
+                    clear_thread_cancel();
+                    rv = ex1.err;
+                }
+            }
+            clear_thread_cancel();
+            result.push(rv);
+        }();
+        cancel_thread(tid, "test");
+        assertEq("THREAD-CANCELLED", result.get(60s));
+        assertNothing(on_delete);
+        assertEq(1, webhooks);
+        delete trigger;
+        assertEq(0, webhooks);
+    }
+
+    #! Another thread deletes the trigger while the service deletes its webhook: each webhook is deleted once
+    deletedDuringEndTest(string service) {
+        api.id = 76;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        trigger.observersReady();
+        bool called;
+        api.on_delete = sub () {
+            called = True;
+            delete trigger;
+        };
+        trigger.stopEvents();
+        assertTrue(called);
+        assertEq(("76",), api.deleted);
         assertEq(0, webhooks);
     }
 
@@ -664,16 +824,20 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             api.deleted = ();
             object client = makeClient(service);
             object trigger = makeTrigger(service, client);
+            LogAppender appender();
+            Logger logger("test", LoggerLevel::getLevelAll());
+            logger.addAppender(appender);
+            cast<AbstractDataProvider>(trigger).setLogger(logger);
             trigger.observersReady();
             assertEq(1, webhooks);
             delete client;
-            assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
-                if (destroy) {
-                    delete trigger;
-                } else {
-                    trigger.stopEvents();
-                }
-            });
+            if (destroy) {
+                delete trigger;
+            } else {
+                trigger.stopEvents();
+            }
+            # the user learns which webhook is left
+            assertRegex("the webhook 74 may be left at the service: ", appender.text);
             assertEq(0, webhooks, destroy ? "deletion" : "stop");
             assertEq((), api.deleted);
             if (!destroy) {
@@ -826,12 +990,13 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         }
         assertEq(0, webhooks);
         api.refuse = False;
+        api.id = 62;
         trigger.observersReady();
         # a deletion that is refused is an error in the log
         api.refuse = True;
         trigger.stopEvents();
         assertEq(0, webhooks);
-        assertRegex("error deleting ShipStation webhook", appender.text);
+        assertRegex("error deleting ShipStation webhook 62: ", appender.text);
         assertEq(-1, appender.text.find("deleted ShipStation webhook"), appender.text);
     }
 

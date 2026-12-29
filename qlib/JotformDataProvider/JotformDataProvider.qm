@@ -439,7 +439,6 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @subsection jotformdataproviderv1_7 JotformDataProvider v1.7
     - the description of the trigger for a new payment says that it fires for each submission with a payment: the
       payment does not have to be completed
-    - a delivery is not asked for again if the certificate of JotForm is refused
     - fixed the triggers: the webhook of a form is registered as the JotForm API expects it, and it is looked up
       by its address when it is deleted, as its ID changes when another webhook of the form is deleted; the triggers
       of a process delete their webhooks one after the other, and log an error if the form lost any other webhook

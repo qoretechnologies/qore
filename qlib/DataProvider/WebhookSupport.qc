@@ -47,7 +47,10 @@ public namespace DataProvider {
     - \c ctx (auto): context object for webhook deletion
 
     @par Webhook Deletion Callback
-    The deletion callback takes a hash with \c url and \c ctx keys (as returned by the create callback)
+    The deletion callback takes a hash with \c url and \c ctx keys (as returned by the create callback).  If it
+    raises an exception, it can be called again with the same webhook later (see
+    @ref DataProvider::WebhookTriggerState::deleteWebhook()), so it should raise none for a webhook that is deleted
+    already.
 */
 public class DataProviderWebhook {
     # these are process-wide and are used by the code of every interface that creates a webhook, so they must not
@@ -407,14 +410,14 @@ observersReady() {
     }
     if (!state.setWebhook(start, info)) {
         # stopped meanwhile
-        DataProviderWebhook::deleteWebhook(info);
+        state.deleteWebhook(info);
         return;
     }
     string id;
     try {
         id = register(info.url);
     } catch (hash<ExceptionInfo> ex) {
-        WebhookDelivery::rethrowRegistrationError(ex, credentials + info.url, state.fail(start));
+        WebhookDelivery::rethrowRegistrationError(ex, credentials + info.url, state.fail(start), True, state);
     }
     if (!state.setRegistration(start, id)) {
         # stopped meanwhile: the stop could not know the ID
@@ -429,12 +432,8 @@ private stopTrigger(bool last = False) {
     WebhookTriggerState stopping = state;
     auto client = rest;
     hash<auto> stopped = {};
-    # done last, and whatever the service does
-    on_exit {
-        if (stopped.webhook_info) {
-            DataProviderWebhook::deleteWebhook(stopped.webhook_info);
-        }
-    }
+    # done last, and whatever the service does; if it fails, the next stop tries it again
+    on_exit stopping.deleteWebhook(stopped.webhook_info);
     stopped = stopping.stop(last);
     if (exists stopped.registration) {
         OrderWebhooks::unregister(client, stopped.registration);
@@ -460,6 +459,9 @@ public class WebhookTriggerState {
 
         #! What finds the webhook at the service, such as its ID
         *string registration;
+
+        #! The webhooks of the infrastructure that a stop could not delete
+        list<hash<auto>> left = ();
     }
 
     #! Starts the trigger
@@ -550,6 +552,70 @@ public class WebhookTriggerState {
         return started && number == start;
     }
 
+    #! Deletes a webhook of the infrastructure that nothing else has any more
+    /** If the webhook cannot be deleted, for example as the thread was cancelled, this object keeps it, and the next
+        call, normally by the next stop or by the destructor of the trigger, tries it again.  Nothing tries it again
+        after the end of the trigger: the exception is the only sign of the webhook then.
+
+        @param info the webhook, if there is one; those that are left from earlier calls are deleted in any case
+
+        @throw ex.err the first error; the other webhooks are deleted all the same
+
+        @since %DataProvider 3.71
+    */
+    deleteWebhook(*hash<auto> info) {
+        int count = countLeft();
+        # a loop raises the cancellation of the thread before its first round: this one comes before the loop, and in
+        # the loop a webhook is taken only when it is deleted
+        *hash<ExceptionInfo> error = info ? deleteOrKeepWebhook(info) : NOTHING;
+        while (count-- > 0) {
+            *hash<auto> webhook = takeLeft();
+            if (!webhook) {
+                break;
+            }
+            *hash<ExceptionInfo> ex = deleteOrKeepWebhook(webhook);
+            error = error ?? ex;
+        }
+        if (error) {
+            throw error.err, error.desc, error.arg;
+        }
+    }
+
+    #! Deletes one webhook of the infrastructure that nothing else has any more
+    /** This is for the end of a start that failed: unlike deleteWebhook(), it does not touch the webhooks that are left
+        from earlier calls, as the error of one of them could have its address.
+
+        @param info the webhook
+
+        @return @ref nothing if the webhook was deleted, otherwise the exception; this object keeps the webhook then as
+        deleteWebhook() does
+
+        @since %DataProvider 3.71
+    */
+    *hash<ExceptionInfo> deleteOrKeepWebhook(hash<auto> info) {
+        try {
+            DataProviderWebhook::deleteWebhook(info);
+        } catch (hash<ExceptionInfo> ex) {
+            keepLeft(info);
+            return ex;
+        }
+    }
+
+    #! Returns the number of the webhooks that are left to delete
+    private:internal synchronized int countLeft() {
+        return left.size();
+    }
+
+    #! Returns the first webhook that is left, which no other thread deletes then
+    private:internal synchronized *hash<auto> takeLeft() {
+        return shift left;
+    }
+
+    #! Keeps a webhook that could not be deleted
+    private:internal synchronized keepLeft(hash<auto> info) {
+        push left, info;
+    }
+
     #! Starts a trigger: makes its webhook in the infrastructure and registers it with the service
     /** This does all the steps of the example above in their order, so that nothing is left behind if the trigger is
         stopped or deleted meanwhile, or if a step fails.  It does nothing if the trigger is started already.
@@ -620,14 +686,14 @@ observersReady() {
         }
         # a delivery can come before the answer to the registration
         if (!setWebhook(start_number, info)) {
-            DataProviderWebhook::deleteWebhook(info);
+            deleteWebhook(info);
             return;
         }
         string id;
         try {
             id = register(info.url);
         } catch (hash<ExceptionInfo> ex) {
-            WebhookDelivery::rethrowRegistrationError(ex, hidden + info.url, fail(start_number));
+            WebhookDelivery::rethrowRegistrationError(ex, hidden + info.url, fail(start_number), True, self);
         }
         if (!setRegistration(start_number, id)) {
             # the stop did not know of it
@@ -641,33 +707,48 @@ observersReady() {
     /** The caller must have this object and all that \a unregister needs in local variables before this call, as
         another thread can delete the trigger at any time.  Nothing that can fail may come before this call, or the
         webhook of the infrastructure is not deleted: an object that needs the REST client, for example, which can be
-        deleted already, is made in \a unregister.
+        deleted already, is made in \a unregister.  If the webhook of the infrastructure cannot be deleted, the next
+        stop tries it again; see deleteWebhook().
 
         @par Example:
         @code{.py}
 private stopEventsIntern(bool last = False) {
     WebhookTriggerState stopping = state;
     auto client = rest;
-    stopping.stopWebhook(sub (string id) { new OrderWebhooks(client).unregister(id); }, last);
+    string name = self.className();
+    stopping.stopWebhook(sub (string id) { new OrderWebhooks(client).unregister(id); }, last, getLogger(), name);
 }
         @endcode
 
         @param unregister called with what \a register returned to delete the webhook at the service, if there is one;
-        whatever it does, the webhook of the infrastructure is deleted; an exception that it raises is not caught
+        whatever it does, the webhook of the infrastructure is deleted; an exception that it raises is only logged, as
+        the stop of a trigger must not fail because of the service; in a cancelled thread, which cannot wait for the
+        service or write to a log, the cancellation is raised, and the webhook can be left at the service
         @param last @ref True in a destructor: the trigger cannot be started again
+        @param logger gets a line if \a unregister raises an exception; without it, nothing tells of the webhook that
+        may be left at the service; what \a register returned is in the line, and of a URL only its origin
+        @param name the name of the trigger for this line
+
+        @throw ex.err the error of the infrastructure, if it cannot delete the webhook
 
         @since %DataProvider 3.71
     */
-    stopWebhook(code unregister, bool last = False) {
+    stopWebhook(code unregister, bool last = False, *LoggerInterface logger, *string name) {
         hash<auto> stopped = {};
-        on_exit {
-            if (stopped.webhook_info) {
-                DataProviderWebhook::deleteWebhook(stopped.webhook_info);
-            }
-        }
+        on_exit deleteWebhook(stopped.webhook_info);
         stopped = stop(last);
         if (exists stopped.registration) {
-            unregister(stopped.registration);
+            try {
+                unregister(stopped.registration);
+            } catch (hash<ExceptionInfo> ex) {
+                if (logger) {
+                    # the address of a webhook lets anybody send events
+                    string id = stopped.registration;
+                    logger.error("%s: the webhook %s may be left at the service: %s", name ?? "webhook",
+                        id =~ /:\/\// ? DataProviderWebhook::getMaskedUrl(id) : id,
+                        log_get_masked_exception_string(ex));
+                }
+            }
         }
     }
 }
@@ -811,6 +892,8 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
         description says so
         @param requested @ref False if the error was raised before the service was asked to make the webhook, so that
         none can be left there
+        @param state the state of the trigger, if it has one: it keeps a webhook that cannot be deleted, and the next
+        stop or the end of the trigger tries it again; see @ref WebhookTriggerState::deleteOrKeepWebhook()
 
         @throw ex.err the exception with the description and with the keys \c status and \c status_code of the
         \c arg value, if they are integers there, and \c status_message, if it is a string
@@ -820,16 +903,29 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
         @since %DataProvider 3.71
     */
     static rethrowRegistrationError(hash<ExceptionInfo> ex, list<auto> values, *hash<auto> webhook_info,
-            bool requested = True) {
+            bool requested = True, *WebhookTriggerState state) {
         # first of all, as nothing in the texts of the service can prevent it then
         *hash<ExceptionInfo> ex0;
         if (webhook_info) {
-            try {
-                DataProviderWebhook::deleteWebhook(webhook_info);
-            } catch (hash<ExceptionInfo> ex1) {
-                ex0 = ex1;
+            if (state) {
+                ex0 = state.deleteOrKeepWebhook(webhook_info);
+            } else {
+                try {
+                    DataProviderWebhook::deleteWebhook(webhook_info);
+                } catch (hash<ExceptionInfo> ex1) {
+                    ex0 = ex1;
+                }
             }
         }
+        hash<auto> error;
+        # a cancelled thread could not make the text, which says what may be left at the service; the texts are short
+        defer_thread_cancel(sub () { error = WebhookDelivery::getRegistrationError(ex, values, ex0, requested); });
+        throw error.err, error.desc, error.arg;
+    }
+
+    #! Returns the code, the description and the argument of the exception of rethrowRegistrationError()
+    private static hash<auto> getRegistrationError(hash<ExceptionInfo> ex, list<auto> values,
+            *hash<ExceptionInfo> ex0, bool requested) {
         string desc = WebhookDelivery::maskValues(ex.desc, values);
         *string reason = WebhookDelivery::getErrorReason(ex.arg, ex.desc, values);
         if (reason.val()) {
@@ -859,7 +955,11 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
         }
         # the service can also have made the code
         string err = WebhookDelivery::maskValues(ex.err, values);
-        throw err == ex.err ? err : "WEBHOOK-REGISTRATION-ERROR", desc, arg ? arg : NOTHING;
+        return {
+            "err": err == ex.err ? err : "WEBHOOK-REGISTRATION-ERROR",
+            "desc": desc,
+            "arg": arg ? arg : NOTHING,
+        };
     }
 
     #! Returns True if a registration that raised an error can have made a webhook at the service all the same
@@ -959,8 +1059,8 @@ try {
 }
         @endcode
 
-        @note A REST client that raises an exception for an error answer takes the error from the body, if it has the
-        key \c err there, and such an exception does not have the status.  A callback should therefore ask for the
+        @note A REST client that raises an exception for an error answer can take the error from the body, if it has
+        the key \c err there, and such an exception does not have the status.  A callback should therefore ask for the
         answer as it is and look at the status itself, as in the example.
 
         @param ex the exception of the request

@@ -375,7 +375,7 @@ class SignedWebhooksTest inherits QUnit::Test {
         assertRegex("raw body is not available", trigger.log.text);
     }
 
-    #! Before the service has the address, no delivery is an event, also not one with a right signature
+    #! Before the service has the address and the secret, no delivery is an event
     earlyTest(string app) {
         SignedTrigger trigger(app);
         int deliveries = 0;

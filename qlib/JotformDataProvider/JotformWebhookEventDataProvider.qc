@@ -76,7 +76,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             startWebhook(started, start);
         } catch (hash<ExceptionInfo> ex) {
             if (*hash<auto> webhook_info = started.fail(start)) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
+                started.deleteWebhook(webhook_info);
             }
             rethrow;
         }
@@ -111,7 +111,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         });
         # a delivery can come before the answer to the registration
         if (!started.setWebhook(start, webhook_info)) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
+            started.deleteWebhook(webhook_info);
             return;
         }
 
@@ -131,7 +131,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             webhooks.registerWebhook(url);
         } catch (hash<ExceptionInfo> ex) {
             DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden + url, started.fail(start),
-                requested);
+                requested, started);
         }
 
         if (!started.setRegistration(start, url)) {
@@ -274,31 +274,17 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
     /** @param last if @ref True, the trigger cannot be started again
     */
     private stopEventsIntern(bool last = False) {
-        # another thread can delete the trigger at any time: nothing is read from it once the state is empty, as only
-        # this call can delete the webhooks then
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
         DataProvider::WebhookTriggerState stopping = state;
         auto client = rest;
         auto form = formID;
         string owner = self.className();
         *LoggerInterface webhook_logger = getLogger();
-
-        hash<auto> stopped = {};
-        # Delete local webhook endpoint last, and whatever happens at JotForm
-        on_exit {
-            if (stopped.webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(stopped.webhook_info);
-            }
-        }
-
-        # before the deletion, as deliveries can come until the webhook is deleted
-        stopped = stopping.stop(last);
-
-        # Delete webhook from JotForm first
-        if (exists stopped.registration) {
-            new JotformFormWebhooks(client, form, owner, webhook_logger).deleteWebhook(stopped.registration);
-        }
+        stopping.stopWebhook(sub (string id) {
+            new JotformFormWebhooks(client, form, owner, webhook_logger).deleteWebhook(id);
+        }, last, webhook_logger, owner);
     }
-
 }
 
 #! Registers and deletes the webhook of a trigger at JotForm
