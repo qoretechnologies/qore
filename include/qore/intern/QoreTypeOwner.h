@@ -382,7 +382,9 @@ public:
         retired, not freed, while it exists (their type_owner_kept_by counts it), so that a base class that only a
         retired subclass held is retired with it instead of being kept by it, and a derived type that the base class
         names (a list of the subclass in a signature) does not keep the subclass retired and both alive.  The
-        references are taken again before it is destroyed (qore_type_owner_destroying())
+        references are taken again under the same hold of the type lock that ends the keeping, before
+        type_owner_kept_by is lowered, when the declaration is freed after its retirement
+        (type_owner_release_keeps()); its destructor releases them
     */
     std::vector<QoreTypeOwner*> type_owner_retired_held;
     //! true once type_owner_group_held or type_owner_retired_held got an entry; set under the type lock first
@@ -419,6 +421,15 @@ public:
     //! true if a derived type could not be orphaned from the declaration: it is kept until library cleanup
     bool type_owner_unfreeable = false;
     //! true once the declaration is being freed after its retirement (qore_type_owner_release_last())
+    /** Set under the type lock, when the retirement holds the only reference.  qore_type_owner_release_last() reads it
+        without the lock, and must not read an old value: the declaration would then be kept, and never freed.  Two
+        things order the flag before that read in another thread:
+        - a reference taken under the type lock after the flag was set (qore_pending_class_collect_named_locked()):
+          the lock;
+        - any other reference: the count.  The thread that frees the declaration releases the retirement's reference
+          after it set the flag, and QoreTypeOwnerReferenceCounter::derefShared() reads the count with acquire
+          ordering before it leaves the release to qore_type_owner_release_last()
+    */
     bool type_owner_freeing = false;
     //! true once its retirement has taken the retired derived types recorded as naming it; guarded by the type lock
     /** A retired derived type found to name it afterwards is orphaned from it at once by the thread that finds it
@@ -621,11 +632,14 @@ public:
     /** @return true if it was released; false if it can be the last one: nothing was done then
     */
     DLLLOCAL bool derefShared() const {
-        int r = references.load(std::memory_order_relaxed);
+        // acquire, also when the exchange fails, as either can read the 1 that ends the loop: if another thread
+        // released its reference before, the caller then reads what that thread wrote before its release without a
+        // lock (QoreTypeOwner::type_owner_freeing)
+        int r = references.load(std::memory_order_acquire);
         assert(r > 0);
         while (r > 1) {
             // ordered as QoreReferenceCounter::ROdereference()
-            if (references.compare_exchange_weak(r, r - 1, std::memory_order_seq_cst, std::memory_order_relaxed)) {
+            if (references.compare_exchange_weak(r, r - 1, std::memory_order_seq_cst, std::memory_order_acquire)) {
                 return true;
             }
         }
