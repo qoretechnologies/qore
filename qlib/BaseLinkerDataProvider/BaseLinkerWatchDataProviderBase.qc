@@ -44,9 +44,9 @@ public const WatchConstructorOptions = BaseLinkerDataProviderBase::BaseConstruct
         "display_name": "Since",
         "short_desc": "Only return journal entries after this date/time",
         "type": AbstractDataProviderType::get(DateOrNothingType),
-        "desc": "Journal cursor start as a date/time value. If not provided, polling starts "
-            "from now (no historical backfill). The date is converted to Unix seconds before "
-            "being passed to the BaseLinker `getJournalList` API.",
+        "desc": "Report only journal entries from this date/time on. If not provided, the trigger starts "
+            "from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; "
+            "with an earlier date, the trigger starts with the oldest entry that is still there.",
     },
 };
 
@@ -62,9 +62,14 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         DataProvider::AbstractOrderedWatchDataProvider {
     private {
         #! Last journal <tt>log_id</tt> seen; BaseLinker returns entries strictly after this value
+        /** 0 if the journal has had no entry yet
+        */
         softint last_log_id = 0;
 
-        #! Optional date/time lower bound (inclusive) for the first poll
+        #! True if @ref last_log_id is a position in the journal: restored, or set by an earlier poll
+        bool has_position;
+
+        #! Optional date/time lower bound (inclusive) of the entries
         *date since;
     }
 
@@ -102,7 +107,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         return WSO_ASCENDING;
     }
 
-    #! Returns the highest journal <tt>log_id</tt> delivered so far
+    #! Returns the highest journal <tt>log_id</tt> delivered so far or skipped by the first poll
     /** @since BaseLinkerDataProvider 1.0
     */
     softint getLastLogId() {
@@ -130,6 +135,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
                 "non-negative last_log_id";
         }
         last_log_id = checkpoint.last_log_id;
+        has_position = True;
     }
 
     #! Durably advances the journal cursor
@@ -142,21 +148,46 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
             "last_log_id": int(log_id),
         });
         last_log_id = log_id;
+        has_position = True;
+    }
+
+    #! Returns the journal entries after the given <tt>log_id</tt>, or all of them with 0
+    private list<auto> getJournal(softint log_id) {
+        hash<auto> params = cast<hash>({
+            "logs_types": (getLogType(),),
+        });
+        if (log_id > 0) {
+            params.last_log_id = log_id;
+        }
+        return callMethod("getJournalList", params).logs ?? ();
+    }
+
+    #! Sets the cursor to the newest journal entry, so that only later ones are reported
+    /** An empty journal gives the position 0: every entry that comes later is reported
+    */
+    private skipJournal() {
+        softint newest = 0;
+        # the documentation does not say that one answer has all entries
+        while (*softint log_id = max(map int($1.log_id), getJournal(newest), $1.log_id > newest)) {
+            newest = log_id;
+        }
+        commitCheckpoint(newest);
     }
 
     #! Fetches the journal entries after the current cursor
     private list<hash<WatchItemInfo>> fetchWatchItems() {
-        hash<auto> params = cast<hash>({
-            "logs_types": (getLogType(),),
-        });
-        if (last_log_id > 0) {
-            params.last_log_id = last_log_id;
-        } else if (exists since) {
-            params.date_from = int(get_epoch_seconds(since));
+        if (!has_position && !exists since) {
+            skipJournal();
+            return ();
         }
-        hash<auto> response = callMethod("getJournalList", params);
+        list<auto> entries = getJournal(last_log_id);
+        if (exists since) {
+            # the service has no parameter for a start date
+            int start = get_epoch_seconds(since);
+            entries = select entries, !exists $1.date || int($1.date) >= start;
+        }
         list<hash<WatchItemInfo>> items = ();
-        foreach hash<auto> entry in (response.logs ?? ()) {
+        foreach hash<auto> entry in (entries) {
             push items, <WatchItemInfo>{
                 "id": string(entry.log_id),
                 "order_key": int(entry.log_id),
