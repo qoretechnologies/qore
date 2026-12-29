@@ -38099,6 +38099,20 @@ static QoreValue f_dbg_socket_wait_controller_op(const QoreListNode* params, Run
         static_cast<int>(get_param_value(params, 1).getAsBigInt()));
 }
 
+//! Debug-only: makes the TLS settings of a Socket with the C++ methods that modules call, which report no error
+static QoreValue f_dbg_socket_cpp_tls_settings(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    SimpleRefHolder<QoreSocketObject> s(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
+        xsink)));
+    if (s) {
+        s->setSslVerifyMode(static_cast<int>(get_param_value(params, 1).getAsBigInt()));
+        s->acceptAllCertificates(get_param_value(params, 2).getAsBool());
+        s->captureRemoteCertificates(true);
+    }
+    return QoreValue();
+}
+
 //! Debug-only: returns the number of onComplete() calls that the global async I/O controller has dispatched
 /** A test sees with it whether the completion of an operation has been dispatched at a given point, such as while
     the operation's abort() runs, which no Qore code can see otherwise
@@ -69468,6 +69482,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK, boolTypeInfo, 2,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_socket_cpp_tls_settings", f_dbg_socket_cpp_tls_settings,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK, nothingTypeInfo, 3,
+        QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "accept_all");
     qns.addBuiltinVariant("dbg_async_io_on_complete_dispatched", f_dbg_async_io_on_complete_dispatched,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntOrNothingTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_mark_owner_shutting_down", f_dbg_async_io_mark_owner_shutting_down,
