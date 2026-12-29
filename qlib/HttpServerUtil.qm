@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.26";
+    version = "1.27";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -10012,7 +10012,7 @@ public class AbstractHttpRequestHandler {
         @throw any exception means that it cannot be decided whose code serves the request: it is then not run on the
         thread of the session, and persistence that it sets is not granted (see setPersistent())
 
-        @since HttpServerUtil 1.22
+        @since HttpServerUtil 1.27
     */
     bool isSessionCode(hash<auto> cx, string key) {
         return True;
@@ -10036,7 +10036,7 @@ public class AbstractHttpRequestHandler {
         @return a hash with \c response: the return value of the handler's handleRequest() method, and \c key: the
         key of the owners of the code that served the request, if it could be decided; no value for a request of a session
 
-        @since HttpServerUtil 1.22
+        @since HttpServerUtil 1.27
     */
     static hash<auto> runRecorded(AbstractHttpRequestHandler handler, *string key, HttpListenerInterface listener,
             Socket s, hash<auto> cx, hash<auto> hdr, *data body) {
@@ -10068,7 +10068,7 @@ public class AbstractHttpRequestHandler {
         @return @ref False if the request must be refused; @ref True also if there is no record of a request of the
         handler on this thread
 
-        @since HttpServerUtil 1.22
+        @since HttpServerUtil 1.27
     */
     static bool allowSessionCode(object handler, list<auto> objects, bool method = False) {
         return http_session_code_record ? http_session_code_record.allow(handler, objects, method) : True;
