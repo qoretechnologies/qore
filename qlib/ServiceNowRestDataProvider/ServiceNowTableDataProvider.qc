@@ -83,13 +83,6 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
                     "type": AbstractDataProviderTypeMap."int",
                     "desc": "The offset in the record list for records to return",
                 },
-                "groupby": <DataProviderOptionInfo>{
-                    "display_name": "Group by",
-                    "short_desc": "Field(s) to group results by",
-                    "type": new QoreListDataType(new Type("softlist<auto>")),
-                    "desc": "Field(s) to group results by in case there are aggregate expressions in the query; the "
-                        "`GROUPBY` argument for the query expression",
-                },
                 "orderby": <DataProviderOptionInfo>{
                     "display_name": "Order by",
                     "short_desc": "Fields to order the query result by",
@@ -517,13 +510,13 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         if (search_options.orderby) {
             list<string> cols = validateMutationColumns(search_options.orderby);
             if (cols) {
-                push query_parts, "ORDERBY" + cols.join(",");
+                query_parts += map "ORDERBY" + $1, cols;
             }
         }
         if (search_options.orderbydesc) {
             list<string> cols = validateMutationColumns(search_options.orderbydesc);
             if (cols) {
-                push query_parts, "ORDERBYDESC" + cols.join(",");
+                query_parts += map "ORDERBYDESC" + $1, cols;
             }
         }
         if (exists search_options.limit && !search_options.limit) {
