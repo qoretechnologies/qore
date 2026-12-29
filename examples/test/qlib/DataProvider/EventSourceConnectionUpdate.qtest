@@ -272,13 +272,22 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         });
         handler.armHoldFirst();
         hash<auto> s = startServer(handler);
-        on_exit s.srv.stop();
+        on_exit {
+            handler.release_q.push(True);
+            s.srv.stop();
+        }
 
         Counter c1_dead(1);
         Counter c2_dead(1);
         Counter c3_dead(1);
 
         FastApolloWatch prov;
+        on_exit {
+            if (prov) {
+                prov.stopEvents();
+                delete prov;
+            }
+        }
         RecordingObserver obs();
         {
             TrackedApolloRestClientIo c1({"url": s.url, "headers": {"Authorization": "Bearer login-1"}, "apikey": "k1"},
@@ -311,10 +320,6 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
 
             # Release look 1
             handler.release_q.push(True);
-        }
-        on_exit {
-            prov.stopEvents();
-            delete prov;
         }
 
         # Look 1 completes on c1 and releases c1
@@ -669,13 +674,22 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         assertEq("xr2-new", xr2.getToken());
 
         # 4. Polling continues on the OLD client after a refusal!
+        int od_delta_n = 0;
         PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            if (hdr.path !~ /delta/) {
+                return {
+                    "code": 200,
+                    "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"id": "drive-live-1"}),
+                };
+            }
+            int dn = ++od_delta_n;
             return {
                 "code": 200,
                 "hdr": {"Content-Type": "application/json"},
                 "body": make_json({
-                    "value": n == 1 ? () : ({"id": "item-" + n, "name": "f.txt"},),
-                    "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=t" + n,
+                    "value": dn == 1 ? () : ({"id": "item-" + dn, "name": "f.txt"},),
+                    "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=t" + dn,
                 }),
             };
         });
@@ -725,6 +739,13 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
             if (hdr.authorization == "Bearer od-tok-3") {
                 saw_tok3.push(hdr.authorization);
+            }
+            if (hdr.path !~ /delta/) {
+                return {
+                    "code": 200,
+                    "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"id": "drive-tok-1"}),
+                };
             }
             return {
                 "code": 200,

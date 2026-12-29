@@ -121,6 +121,41 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         return UCUR_POSITION;
     }
 
+    #! Identifies the BaseLinker login by API token (hashed immediately with SHA-256; never stored or logged)
+    private *string getWatchAccountIdentityImpl() {
+        hash<auto> hdrs = rest.getDefaultHeaders();
+        *string tok = hdrs."X-BLToken" ?? hdrs."x-bltoken" ?? rest.getToken();
+        return tok.val() ? "baselinker:" + tok : NOTHING;
+    }
+
+    #! Resets the in-memory journal cursor so the next poll begins afresh
+    private resetWatchPositionImpl() {
+        last_log_id = 0;
+    }
+
+    #! Returns True if the service refused the stored last_log_id as invalid or expired
+    private static bool isPositionRefusedError(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status = arg.status_code ?? arg."response-code";
+        if (status == 410) {
+            return True;
+        }
+        if (status == 401 || status == 403 || status == 429 || (status && status >= 500)) {
+            return False;
+        }
+        if (ex.err == "BASELINKER-API-ERROR") {
+            *string ec = arg.error_code.typeCode() == NT_STRING ? arg.error_code : NOTHING;
+            *string msg = arg.error_message.typeCode() == NT_STRING ? arg.error_message : NOTHING;
+            if (ec.val() && ec =~ /^ERROR_(BAD|INVALID|EXPIRED)_.*LOG_ID/i) {
+                return True;
+            }
+            if (msg.val() && msg =~ /last_log_id/i && msg =~ /invalid|expired|not found|too old/i) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     private *hash<auto> getWatchStreamIdentityImpl() {
         return {
             "since": since,
@@ -153,12 +188,28 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         hash<auto> params = cast<hash>({
             "logs_types": (getLogType(),),
         });
-        if (last_log_id > 0) {
+        bool had_cursor = last_log_id > 0;
+        if (had_cursor) {
             params.last_log_id = last_log_id;
         } else if (exists since) {
             params.date_from = int(get_epoch_seconds(since));
         }
-        hash<auto> response = callMethod("getJournalList", params);
+        hash<auto> response;
+        try {
+            response = callMethod("getJournalList", params);
+            noteWatchPositionSucceeded();
+        } catch (hash<ExceptionInfo> ex) {
+            if (had_cursor && BaseLinkerWatchDataProviderBase::isPositionRefusedError(ex)
+                    && handleRefusedWatchPosition("BaseLinker journal cursor refused")) {
+                hash<auto> fresh = cast<hash>({"logs_types": (getLogType(),)});
+                if (exists since) {
+                    fresh.date_from = int(get_epoch_seconds(since));
+                }
+                response = callMethod("getJournalList", fresh);
+            } else {
+                rethrow;
+            }
+        }
         list<hash<WatchItemInfo>> items = ();
         foreach hash<auto> entry in (response.logs ?? ()) {
             push items, <WatchItemInfo>{

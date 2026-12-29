@@ -168,6 +168,43 @@ public class DropboxWatchDataProviderBase inherits DropboxDataProviderBase,
         return UCUR_POSITION;
     }
 
+    #! Identifies the Dropbox account via /2/users/get_current_account (account_id)
+    private *string getWatchAccountIdentityImpl() {
+        hash<auto> acct = doRpc("/2/users/get_current_account", NOTHING);
+        if (acct.account_id.typeCode() != NT_STRING || !acct.account_id.val()) {
+            throw "DROPBOX-ERROR", "Dropbox /2/users/get_current_account did not return an account_id";
+        }
+        return "dropbox:" + acct.account_id;
+    }
+
+    #! Resets the in-memory Dropbox cursor and seen index so the next poll re-seeds afresh
+    private resetWatchPositionImpl() {
+        remove cursor;
+        seen = {};
+    }
+
+    #! Returns True if Dropbox refused the stored cursor with a reset error (HTTP 409)
+    private static bool isPositionRefusedError(hash<ExceptionInfo> ex) {
+        *hash<auto> arg = DropboxDataProviderBase::getErrorArg(ex.arg);
+        if (!arg) {
+            return False;
+        }
+        *int status = arg.status_code ?? arg."response-code";
+        if (status != 409) {
+            return False;
+        }
+        auto body = arg."response-body" ?? arg.body;
+        if (body.typeCode() == NT_HASH) {
+            if (body.error.typeCode() == NT_HASH && body.error.".tag" == "reset") {
+                return True;
+            }
+            if (body.error_summary.typeCode() == NT_STRING && body.error_summary =~ /(^|\/)reset(\/|$)/) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Restores the cursor and the index of identities already seen
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
@@ -227,6 +264,7 @@ public class DropboxWatchDataProviderBase inherits DropboxDataProviderBase,
         try {
             if (!cursor.val()) {
                 seedCursor();
+                noteWatchPositionSucceeded();
                 return;
             }
 
@@ -279,13 +317,71 @@ public class DropboxWatchDataProviderBase inherits DropboxDataProviderBase,
 
             # the batch has been delivered, so the replacement cursor can be made durable
             commitCheckpoint(next_cursor);
+            noteWatchPositionSucceeded();
         } catch (hash<ExceptionInfo> ex) {
+            if (cursor.val() && DropboxWatchDataProviderBase::isPositionRefusedError(ex)) {
+                hash<string, bool> prev_seen = seen;
+                if (handleRefusedWatchPosition("Dropbox cursor reset")) {
+                    try {
+                        reseedAfterCursorReset(prev_seen);
+                        return;
+                    } catch (hash<ExceptionInfo> seed_ex) {
+                        LoggerWrapper::error("Error re-seeding %s watch after cursor reset: %s", getEventName(),
+                            log_get_masked_exception_summary(seed_ex));
+                        return;
+                    }
+                }
+            }
             # NOTE: "LoggerWrapper::error()", not a bare "error()"; AbstractDataProvider declares
             # "error(string err, string fmt, ...)", which throws rather than logging and wins overload
             # resolution, so a bare call would raise an exception from the handler that reports the error
             LoggerWrapper::error("Error polling for %s events: %s", getEventName(),
                 log_get_masked_exception_summary(ex));
         }
+    }
+
+    #! Walks the watched folder after a 409 cursor reset, comparing against the previous seen index so new
+    #! entries created during the gap are not lost while previously known entries are not reported again
+    private reseedAfterCursorReset(hash<string, bool> prev_seen) {
+        hash<auto> body = doRpc("/2/files/list_folder", {
+            "path": watch_path,
+            "recursive": watch_recursive,
+            "limit": MaxPageSize,
+        });
+        list<hash<auto>> live_entries = ();
+        while (True) {
+            foreach hash<auto> e in (body.entries) {
+                if (e.id.val() && e.".tag" != "deleted") {
+                    push live_entries, e;
+                }
+            }
+            if (!body.has_more || !body.cursor.val()) {
+                break;
+            }
+            if (isStopping()) {
+                return;
+            }
+            body = doRpc("/2/files/list_folder/continue", {"cursor": body.cursor});
+        }
+        if (!body.cursor.val()) {
+            throw "DROPBOX-ERROR", sprintf("listing %y returned no cursor to watch from",
+                watch_path.val() ? watch_path : "the account root");
+        }
+        foreach hash<auto> e in (live_entries) {
+            if (isStopping()) {
+                return;
+            }
+            string id = e.id;
+            bool already = prev_seen{id} ?? False;
+            addSeen(id);
+            # Report only entries genuinely absent from the previous index (new files / new folders);
+            # previously known entries are not re-reported on a full folder walk
+            if (!already && matches(e.".tag" ?? "", False)) {
+                notifyObservers(getEventName(), DropboxDataProviderBase::getFileInfo(e));
+            }
+        }
+        debug("Dropbox watch on %y re-seeded after cursor reset with %d entries", watch_path, seen.size());
+        commitCheckpoint(body.cursor);
     }
 
     #! Establishes the cursor and the index of what is already there, reporting nothing

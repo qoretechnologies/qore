@@ -103,6 +103,39 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
         return UCUR_POSITION;
     }
 
+    #! Identifies the OneDrive account by the drive's immutable ID
+    private *string getWatchAccountIdentityImpl() {
+        hash<auto> body = doRestCommand("GET", getDriveBasePath()).body;
+        if (body.id.typeCode() != NT_STRING || !body.id.val()) {
+            throw "ONEDRIVE-ERROR", "OneDrive drive endpoint did not return a drive id";
+        }
+        return "onedrive:" + body.id;
+    }
+
+    #! Resets the in-memory delta link so the next poll seeds a fresh baseline
+    private resetWatchPositionImpl() {
+        remove delta_link;
+        first_poll = True;
+    }
+
+    #! Returns True if Microsoft Graph refused the stored delta link (HTTP 410 / resyncRequired)
+    private static bool isPositionRefusedError(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status = arg.status_code ?? arg."response-code";
+        if (status == 410) {
+            return True;
+        }
+        if (!status || status == 401 || status == 403 || status == 429 || status >= 500) {
+            return False;
+        }
+        auto body = arg.body ?? arg."response-body";
+        *string code = body.typeCode() == NT_HASH && body.error.typeCode() == NT_HASH
+                && body.error.code.typeCode() == NT_STRING
+            ? body.error.code
+            : NOTHING;
+        return code.val() && (code =~ /^resync/i || code == "syncStateNotFound" || code == "invalidDeltaToken");
+    }
+
     private *hash<auto> getWatchStreamIdentityImpl() {
         return {
             "drive": getDriveBasePath() + "/root",
@@ -177,6 +210,7 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
                 if (next_delta_link.val()) {
                     commitCheckpoint(next_delta_link);
                 }
+                noteWatchPositionSucceeded();
                 return;
             }
 
@@ -193,7 +227,23 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
             if (next_delta_link.val()) {
                 commitCheckpoint(next_delta_link);
             }
+            noteWatchPositionSucceeded();
         } catch (hash<ExceptionInfo> ex) {
+            if (delta_link.val() && OneDriveWatchChangesDataProvider::isPositionRefusedError(ex)
+                    && handleRefusedWatchPosition("OneDrive delta token expired or resync required")) {
+                try {
+                    hash<auto> resp = doRestCommand("GET", getDriveBasePath() + "/root/delta?token=latest");
+                    first_poll = False;
+                    if (resp.body."@odata.deltaLink".val()) {
+                        commitCheckpoint(resp.body."@odata.deltaLink");
+                    }
+                    return;
+                } catch (hash<ExceptionInfo> seed_ex) {
+                    LoggerWrapper::error("Error re-seeding %s watch after delta reset: %s", EVENT_FILE_CHANGE,
+                        log_get_masked_exception_summary(seed_ex));
+                    return;
+                }
+            }
             # NOTE: "LoggerWrapper::error()", not a bare "error()"; AbstractDataProvider declares
             # "error(string err, string fmt, ...)", which throws rather than logging and wins overload
             # resolution, so a bare call would raise an exception from the handler that reports the error

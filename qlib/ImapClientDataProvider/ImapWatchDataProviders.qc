@@ -231,6 +231,17 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
         return UCUR_POSITION;
     }
 
+    #! Identifies the IMAP account by server target, username, and mailbox (never password or token)
+    private *string getWatchAccountIdentityImpl() {
+        return sprintf("imap:%s:%s:%s", imap.getConnectTarget().lwr(), imap.getUsername(), mailbox);
+    }
+
+    #! Resets the in-memory IMAP baseline so the next poll establishes a fresh baseline
+    private resetWatchPositionImpl() {
+        remove uidvalidity;
+        last_uid = -1;
+    }
+
     #! Restores the mailbox UID checkpoint
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
@@ -313,9 +324,14 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
                 mailbox, uidvalidity, status.uidvalidity);
         }
         if (last_uid < 0 || uidvalidity_changed) {
+            *date prev_pos_time = getRestoredWatchPositionTime();
             # establish the baseline without reporting the mail that was already there
             list<int> existing = imap.uidSearch("ALL");
             commitCheckpoint(status.uidvalidity, existing ? existing.last() : 0);
+            if (uidvalidity_changed) {
+                notifyWatchPositionReset(WRR_REFUSED, sprintf("mailbox %y UIDVALIDITY changed", mailbox),
+                    prev_pos_time);
+            }
             logInfo("watching mailbox %y from UID %d with criteria %y", mailbox, last_uid, criteria);
         } else {
             uidvalidity = status.uidvalidity;

@@ -132,6 +132,43 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
         return UCUR_POSITION;
     }
 
+    #! Returns the Graph resource path whose resolved ID identifies the watched SharePoint drive or list
+    private abstract string getWatchAccountResourcePath();
+
+    #! Identifies the SharePoint target by resolved site ID and drive/list ID
+    private *string getWatchAccountIdentityImpl() {
+        hash<auto> body = doRestCommand("GET", getWatchAccountResourcePath()).body;
+        if (body.id.typeCode() != NT_STRING || !body.id.val()) {
+            throw "SHAREPOINT-ERROR", "SharePoint account identity query did not return a resource id";
+        }
+        *string site_id = body.parentReference.siteId ?? default_site_id;
+        return sprintf("sharepoint:%s:%s", site_id ?? "", body.id);
+    }
+
+    #! Resets the in-memory delta link so the next poll seeds a fresh baseline
+    private resetWatchPositionImpl() {
+        remove delta_link;
+        first_poll = True;
+    }
+
+    #! Returns True if Microsoft Graph refused the stored delta link (HTTP 410 / resyncRequired)
+    private static bool isPositionRefusedError(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status = arg.status_code ?? arg."response-code";
+        if (status == 410) {
+            return True;
+        }
+        if (!status || status == 401 || status == 403 || status == 429 || status >= 500) {
+            return False;
+        }
+        auto body = arg.body ?? arg."response-body";
+        *string code = body.typeCode() == NT_HASH && body.error.typeCode() == NT_HASH
+                && body.error.code.typeCode() == NT_STRING
+            ? body.error.code
+            : NOTHING;
+        return code.val() && (code =~ /^resync/i || code == "syncStateNotFound" || code == "invalidDeltaToken");
+    }
+
     #! Restores the delta link
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
@@ -207,6 +244,7 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
                 if (next_delta_link.val()) {
                     commitCheckpoint(next_delta_link);
                 }
+                noteWatchPositionSucceeded();
                 return;
             }
 
@@ -238,7 +276,48 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
             if (next_delta_link.val()) {
                 commitCheckpoint(next_delta_link);
             }
+            noteWatchPositionSucceeded();
         } catch (hash<ExceptionInfo> ex) {
+            if (delta_link.val() && SharePointWatchDataProviderBase::isPositionRefusedError(ex)
+                    && handleRefusedWatchPosition("SharePoint delta token expired or resync required")) {
+                try {
+                    string seed_path = getDeltaPath() + "/delta";
+                    *string fresh_delta;
+                    int page_count = 0;
+                    hash<string, bool> seen_seed = {seed_path: True};
+                    while (True) {
+                        if (isStopping()) {
+                            return;
+                        }
+                        hash<auto> resp = doRestCommand("GET", seed_path);
+                        ++page_count;
+                        if (*string nl = resp.body."@odata.nextLink") {
+                            if (page_count >= max_pagination_pages) {
+                                throw "SHAREPOINT-PAGINATION-ERROR", sprintf("delta pagination exceeded maximum "
+                                    "of %d pages for %y", max_pagination_pages, seed_path);
+                            }
+                            seed_path = SharePointDataProviderBase::stripGraphBaseUrl(nl);
+                            if (seen_seed{seed_path}) {
+                                throw "SHAREPOINT-ERROR", sprintf("pagination loop detected: repeated "
+                                    "@odata.nextLink %y", mask_diagnostic_url(nl));
+                            }
+                            seen_seed{seed_path} = True;
+                        } else {
+                            fresh_delta = resp.body."@odata.deltaLink";
+                            break;
+                        }
+                    }
+                    first_poll = False;
+                    if (fresh_delta.val()) {
+                        commitCheckpoint(fresh_delta);
+                    }
+                    return;
+                } catch (hash<ExceptionInfo> seed_ex) {
+                    LoggerWrapper::error("Error re-seeding %s watch after delta reset: %s", getEventName(),
+                        log_get_masked_exception_summary(seed_ex));
+                    return;
+                }
+            }
             # NOTE: "LoggerWrapper::error()", not a bare "error()"; AbstractDataProvider declares
             # "error(string err, string fmt, ...)", which throws rather than logging and wins overload
             # resolution, so a bare call would raise an exception from the handler reporting the error
@@ -411,6 +490,15 @@ public class SharePointDriveWatchDataProviderBase inherits SharePointWatchDataPr
     #! Looks up the watched folder and stores its ID
     /** @throw SHAREPOINT-FOLDER-ERROR the folder does not exist or is not a folder
     */
+    private string getWatchAccountResourcePath() {
+        return getDriveBasePath(NOTHING);
+    }
+
+    private resetWatchPositionImpl() {
+        SharePointWatchDataProviderBase::resetWatchPositionImpl();
+        folder_parents = {};
+    }
+
     private resolveWatchedFolder() {
         hash<auto> item;
         try {
@@ -714,6 +802,10 @@ public class SharePointNewRowDataProvider inherits SharePointWatchDataProviderBa
     string getName() { return ProviderInfo.name; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
     private string getEventName() { return EVENT_NEW_ROW; }
+
+    private string getWatchAccountResourcePath() {
+        return getListBasePath({"list_id": watch_list_id});
+    }
 
     private string getDeltaPath() {
         return getListBasePath({"list_id": watch_list_id}) + "/items";

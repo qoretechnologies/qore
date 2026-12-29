@@ -449,6 +449,16 @@ ImapClient imap("imaps://imap.example.com", {
         return token;
     }
 
+    #! Returns the server target (host:port) without credentials
+    string getConnectTarget() {
+        return connect;
+    }
+
+    #! Returns the configured username (never the password or token)
+    string getUsername() {
+        return user;
+    }
+
     #! Returns the configured SASL mechanism
     string getAuthMechanism() {
         return auth_mechanism;
