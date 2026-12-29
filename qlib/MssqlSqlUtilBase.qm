@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.25
+%requires SqlUtil >= 3.35
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,11 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev17 MssqlSqlUtilBase v1.7
+    - inserts and upserts with \c MERGE bind values as the table of the driver gives them
+      (@ref SqlUtil::AbstractTable::getRowBindArgs() "AbstractTable::getRowBindArgs()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>)
 
     @subsection MssqlSqlUtilBasev16 MssqlSqlUtilBase v1.6
     - DPQL \c length() counts trailing spaces, including for negative \c substr() offsets, and omitting
@@ -3036,7 +3041,7 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
 
         if (upsert_strategy == UpsertInsertOnly) {
             return int sub (hash crow) {
-                list<auto> args = crow.values();
+                list<auto> args = getRowBindArgs(crow);
                 #on_error printf("SQL: %s args: %y\n", sql, args);
                 return ds.vexec(sql, args) ? UR_Inserted : UR_Unchanged;
             };
@@ -3044,14 +3049,14 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
 
         if (upsert_strategy == UpsertUpdateOnly) {
             return int sub (hash crow) {
-                list<auto> args = crow.values();
+                list<auto> args = getRowBindArgs(crow);
                 #on_error printf("SQL: %s args: %y\n", sql, args);
                 return ds.vexec(sql, args) ? UR_Verified : UR_Unchanged;
             };
         }
 
         return int sub (hash crow) {
-            list<auto> args = crow.values();
+            list<auto> args = getRowBindArgs(crow);
             #on_error printf("SQL: %s args: %y\n", sql, args);
             ds.vexec(sql, args);
             return UR_Verified;
@@ -4051,7 +4056,7 @@ tc.constraint_name, c1.ordinal_position", schema, name);
 
     private bool tryInsertImpl(string sql, hash<auto> row) {
         try {
-            ds.vexec(sql, row.values());
+            ds.vexec(sql, getRowBindArgs(row));
         } catch (hash<ExceptionInfo> ex) {
             if (isDuplicateRowError(ex)) {
                 return False;
@@ -4882,8 +4887,11 @@ tc.constraint_name, c1.ordinal_position", schema, name);
         return -1;
     }
 
-    private softbool tryUpdate(string sql, hash<auto> row, Columns cols, list updc) {
-        list<auto> args = row{updc}.values() + row{cols.keys()}.values();
+    private softbool tryUpdate(string sql, hash<auto> row, Columns cols, list updc, bool typed = hasTypedBinds()) {
+        # no column is in both lists
+        list<auto> args = typed
+            ? getRowBindArgs(row{updc} + row{cols.keys()})
+            : row{updc}.values() + row{cols.keys()}.values();
         auto x = ds.vexec(sql, args);
         return x.typeCode() == NT_HASH ? x.firstValue() : x;
     }

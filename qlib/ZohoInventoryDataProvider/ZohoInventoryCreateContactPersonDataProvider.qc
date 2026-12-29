@@ -57,7 +57,7 @@ public class ZohoInventoryCreateContactPersonDataProvider inherits ZohoInventory
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryContactPersonCreateDataType();
+        return new ZohoInventoryCreateContactPersonRequestDataType();
     }
 
     #! Returns the response type

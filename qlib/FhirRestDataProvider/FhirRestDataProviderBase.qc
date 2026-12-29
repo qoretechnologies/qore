@@ -65,6 +65,7 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
                 "type": AbstractDataProviderType::get(AutoHashOrNothingType),
                 "desc": "Additional HTTP request headers to apply when creating a client from `url`.\n\n"
                     "**Example**: `{\"X-Request-ID\": \"qore-fhir-test\"}`",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "client_options": <DataProviderOptionInfo>{
                 "display_name": "Client options",
@@ -72,6 +73,7 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
                 "type": AbstractDataProviderType::get(AutoHashOrNothingType),
                 "desc": "Additional `FhirRestClientIo` constructor options when creating a client from `url`.\n\n"
                     "**Example**: `{\"no_charset\": True}`",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }
@@ -118,6 +120,15 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
     /** @return the FHIR REST client used for API calls
     */
     FhirRestClient::FhirRestClientIo getFhirClient() {
+        return fhir;
+    }
+
+    #! Returns the REST client for the generic API call of the data provider
+    /** The client has the name \c fhir here, so that it is not found by its member name
+
+        @return the FHIR REST client used for API calls
+    */
+    private *object getRestClientForGenericCallImpl() {
         return fhir;
     }
 
@@ -203,6 +214,19 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
             rv.setConnectionPath(path);
         }
         return rv;
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (fhir,));
     }
 
     #! Normalizes a REST response for DataProvider action output

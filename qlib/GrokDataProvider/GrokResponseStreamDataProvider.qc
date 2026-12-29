@@ -178,7 +178,7 @@ public class GrokResponseStreamDataProvider inherits GrokDataProviderCommon, Dat
                 # the example data is requested once, without retries
                 hash<auto> result = DataProviderRetryUtil::runWithoutRetries(hash<auto> sub () {
                     return doRestCommand("POST", "responses", {
-                        "model": model.id ?? "grok-3",
+                        "model": model.id ?? "grok-4.3",
                         "input": "Reply with exactly one word: hello",
                         "max_output_tokens": 50,
                     }).body;

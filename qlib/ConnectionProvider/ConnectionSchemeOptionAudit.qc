@@ -119,8 +119,20 @@ public class ConnectionSchemeOptionAudit {
         }
         # an option that the registered scheme declares sensitive is masked only if the connection declares it too
         foreach string name in (sort(keys info.options)) {
-            if (info.options{name}.sensitive && !own.options{name}.sensitive
-                    && !(select rv, $1.option == name)) {
+            if (own.options{name}.sensitive || (select rv, $1.option == name)) {
+                continue;
+            }
+            if (!info.options{name}.sensitive && info.options{name}.sensitive_entries
+                    && own.options{name}.sensitive_entries != info.options{name}.sensitive_entries) {
+                rv += <DataProvider::SensitiveOptionFinding>{
+                    "owner": scheme,
+                    "source": "connection",
+                    "option": name,
+                    "reason": "the registered scheme declares which of its entries are sensitive, but the connection "
+                        "does not declare the same, and its entries may not be masked",
+                };
+            }
+            if (info.options{name}.sensitive) {
                 rv += <DataProvider::SensitiveOptionFinding>{
                     "owner": scheme,
                     "source": "connection",

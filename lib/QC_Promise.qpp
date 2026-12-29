@@ -48,7 +48,7 @@ namespace {
 // state, and a value stored through the Promise is handed out by a registered Future as a value of that Future, so it
 // is checked and marked as a store in the private data of each before the store; if either was registered meanwhile,
 // it is checked again (see qore_future_private::setGuarded())
-void promise_store(QoreObject* self, QorePromise* p, QoreValue val, const char* err, const char* desc,
+void promise_store(QoreObject* self, QorePromise* p, QoreValue val, const QoreFutureRejection* rej,
         const char* what, ExceptionSink* xsink) {
     qore_future_private* fp = qore_future_private::getFromPromise(p);
     QoreObject* future_obj = fp->getFutureObject();
@@ -58,11 +58,12 @@ void promise_store(QoreObject* self, QorePromise* p, QoreValue val, const char* 
         }
     });
     const QoreObject* objs[2] = {self, future_obj};
+    const QoreFutureStoreValues vals(val, rej);
     while (true) {
         bool was[2];
         for (unsigned i = 0; i < 2; ++i) {
             was[i] = objs[i] && qore_object_is_registered(objs[i]);
-            if (objs[i] && qore_registered_object_store(objs[i], QRCK_DATA, &val, val.hasNode() ? 1 : 0, what,
+            if (objs[i] && qore_registered_object_store(objs[i], QRCK_DATA, vals.v, vals.n, what,
                     xsink)) {
                 return;
             }
@@ -80,7 +81,7 @@ void promise_store(QoreObject* self, QorePromise* p, QoreValue val, const char* 
 #endif
         // the text of a rejection is that of the running code, whose paths of the host restricted code gets by file
         // name if trusted code gives it (qore#9181)
-        if (!fp->setGuarded(val.refSelf(), err, desc, err ? qore_running_code_is_trusted() : false, objs, was, 2,
+        if (!fp->setGuarded(val.refSelf(), rej, rej ? qore_running_code_is_trusted() : false, objs, was, 2,
                 xsink)) {
             return;
         }
@@ -207,12 +208,15 @@ p.set(value: 42);
  */
 nothing Promise::set(T value) [flags=NAMED_ARGS] {
     // checked and marked for the Promise and its Future, which a registration can have accepted (qore#6948)
-    promise_store(self, p, value, nullptr, nullptr, "resolve", xsink);
+    promise_store(self, p, value, nullptr, "resolve", xsink);
 }
 
 //! Rejects the Future with an error
-/** @param error the error code string
-    @param description the error description string
+/** @ref Future::get() raises the error with the values given here, whatever their types are, as a
+    @ref throw "throw statement" does.
+
+    @param error the error code, normally a string
+    @param description the error description, normally a string; it must be given, also if it is @ref nothing
     @param argument an optional error argument
 
     @par Example:
@@ -220,11 +224,30 @@ nothing Promise::set(T value) [flags=NAMED_ARGS] {
 p.setError(error: "MY-ERROR", description: "something went wrong");
     @endcode
 
+    @note In a call with named arguments, an error code or a description that is left out before a later argument is
+    @ref nothing.
+
     @throw PROMISE-ERROR Promise has already been resolved or rejected
+    @throw RUNTIME-OVERLOAD-ERROR the call does not give both an error code and a description
  */
-nothing Promise::setError(string error, string description, auto argument) [flags=NAMED_ARGS] {
+nothing Promise::setError(auto error, auto description, auto argument) [flags=NAMED_ARGS] {
+    // parameters that take any value can be left out of a call: an error without a code or a description is refused
+    if (num_args(args) < 2) {
+        xsink->raiseException("RUNTIME-OVERLOAD-ERROR", "Promise::setError() takes an error code and a description, "
+            "but the call gives %d argument(s)", (int)num_args(args));
+        return QoreValue();
+    }
     // checked and marked for the Promise and its Future, which a registration can have accepted (qore#6948)
-    promise_store(self, p, argument, error->c_str(), description->c_str(), "reject", xsink);
+    if (error.getType() == NT_STRING && description.getType() == NT_STRING) {
+        QoreStringDataHelper err(error);
+        QoreStringDataHelper desc(description);
+        QoreFutureRejection rej(err.c_str(), desc.c_str());
+        promise_store(self, p, argument, &rej, "reject", xsink);
+        return QoreValue();
+    }
+    // values of other types are kept as they are (qore#9945)
+    QoreFutureRejection rej(error, description);
+    promise_store(self, p, argument, &rej, "reject", xsink);
 }
 
 //! Returns the Future associated with this Promise

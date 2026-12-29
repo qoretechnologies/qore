@@ -92,6 +92,18 @@ class ConnectionOptionValuesTest inherits QUnit::Test {
         });
         checkNoValue(ex, "CONNECTION-OPTION-ERROR", "secret_list", Secret);
 
+        # the same for options that declare which of their entries are sensitive
+        foreach string name in (("secret_mode", "secret_list")) {
+            hash<ConnectionSchemeInfo> entries_scheme = scheme;
+            entries_scheme.options{name}.sensitive = False;
+            entries_scheme.options{name}.sensitive_entries = SensitiveOptionEntries::HttpHeaderEntries;
+            ex = getException(sub () {
+                ConnectionSchemeCache::validateConnectionOptions("conn", entries_scheme, {"user": "u", "token": "t",
+                    name: name == "secret_list" ? (Secret,) : Secret});
+            });
+            checkNoValue(ex, "CONNECTION-OPTION-ERROR", name, Secret);
+        }
+
         # a sensitive date option with a string that is not a date
         ex = getException(sub () {
             ConnectionSchemeCache::validateConnectionOptions("conn", scheme, {"user": "u", "token": "t",
@@ -154,6 +166,16 @@ class ConnectionOptionValuesTest inherits QUnit::Test {
         # a sensitive option with a value that is not allowed
         hash<ExceptionInfo> ex = getException(sub () { dp.check(desc, {"token": Secret}); });
         checkNoValue(ex, "OPTION-VALUE-ERROR", "token", Secret);
+
+        # an option that declares which of its entries are sensitive
+        hash<DataProviderOptionInfo> entries = desc.mode;
+        entries.sensitive_entries = SensitiveOptionEntries::HttpHeaderEntries;
+        ex = getException(sub () { dp.check({"mode": entries}, {"mode": Secret}); });
+        checkNoValue(ex, "OPTION-VALUE-ERROR", "mode", Secret);
+        entries.element_allowed_values = remove entries.allowed_values;
+        entries.type = AbstractDataProviderTypeMap."list";
+        ex = getException(sub () { dp.check({"mode": entries}, {"mode": (Secret,)}); });
+        checkNoValue(ex, "OPTION-VALUE-ERROR", "mode", Secret);
 
         # a sensitive option with a value that its type does not accept
         ex = getException(sub () { dp.check(desc, {"count": Secret}); });

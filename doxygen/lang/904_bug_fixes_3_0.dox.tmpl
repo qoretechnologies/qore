@@ -935,6 +935,9 @@
       \c "aes-256-ccm" (see @ref authenticated_encryption)
     - an encryption transform or a bzip2 compression transform (see @ref Qore::Transform "Transform") that is used for a
       second stream raises an exception
+    - a stream reader, a transform stream or an encoding conversion stream raises \c STREAM-IN-USE-ERROR if another
+      thread, or a method of the stream that it uses, calls it in the middle of a call
+    - the line iterators give their current line only in the thread that created them, as documented
     - the @ref yamlintro "yaml" module's @ref Qore::YAML::parse_yaml() "parse_yaml()" parsed a string in another
       encoding than UTF-8 as UTF-8, which raised a parse error; it is converted to UTF-8
       (<a href="https://github.com/qoretechnologies/qore/issues/872">issue 872</a>)
@@ -1150,6 +1153,9 @@
     - fixed heap corruption when threads used the process environment at the same time: %Qore serializes all its
       access to the environment, which binary modules can join with \c QoreEnvironmentReadLock and
       \c QoreEnvironmentValue
+    - a @ref Qore::Thread::ThreadPool "ThreadPool" that the parent process created raises \c THREADPOOL-ERROR in a child
+      process of @ref Qore::fork() "fork()", and its destructor returns at once; both could hang (see
+      @ref threadpool_fork "Child Processes")
     - fixed child processes of @ref Qore::fork() "fork()" hanging when other threads ran in the parent; binary modules
       register fork handlers for their own locks with \c qore_register_fork_handler(), and can make a child end with
       \c _exit() with \c qore_fork_child_exit_quickly()
@@ -1390,9 +1396,9 @@
       @ref remove "remove" and @ref delete "delete" operators on a member of an object reached through a member of the
       object itself, as in <tt>t.o = t; t.o += {"a": 2};</tt>
       (<a href="https://github.com/qoretechnologies/qore/issues/7107">issue 7107</a>)
-    - the destructor of an object released at the stack limit runs on a slice of the stack reserved below the limit, and
-      that of a builtin class at any limit, with one exception; it raised \c STACK-LIMIT-EXCEEDED and did not run, so
-      that a file, lock or connection stayed open (see @ref destructors_at_stack_limit "destructors at the stack limit";
+    - the destructor of an object released at the stack limit, also at that of a sandbox, runs on a slice of the stack
+      reserved below the limit, and that of a builtin class at any limit, with one exception; it did not run, so that a
+      file, lock or connection stayed open (see @ref destructors_at_stack_limit "destructors at the stack limit";
       <a href="https://github.com/qoretechnologies/qore/issues/6861">issue 6861</a>)
     - the text that the library appends to the description of an exception (such as the command of a failed
       @ref Qore::Program::issueModuleCmd() "module command", cut at its first end of line or 200 characters) is
@@ -1647,6 +1653,13 @@
     - The release of the values of a reported exception ends after a fixed number of exceptions that its own
       destructors raise, one after the other; the rest is reported together in one line (see
       @ref exception_handling).
+    - a @ref Qore::Thread::ThreadPool "ThreadPool" worker keeps the @ref Qore::Program "Program" of a task in use until
+      the result of the task and all that the task left are released; the Program could be deleted before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9890">issue 9890</a>)
+    - a parse directive such as @ref requires "%requires" that runs out of memory while it loads a module raises
+      \c MEMORY-ALLOCATION-ERROR and releases the parse state; @ref try-module "%try-module" no longer takes the module
+      for one that is not available
+      (<a href="https://github.com/qoretechnologies/qore/issues/9202">issue 9202</a>)
 
     @section bug_fixes_3_0_http HTTP, Sockets and Network Clients
 
@@ -2417,6 +2430,13 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)
     - @ref Qore::Logger::LoggerAppender::close() "LoggerAppender::close()" no longer blocks the threads that log to the
       appender: a close that waited for such a thread did not end, or ended only with its time limit
+    - the code of a @ref Qore::Logger::LoggerFilter "LoggerFilter", and code that runs when an appender is opened, can
+      use the appender, or wait for a thread that does; such a call did not end
+      (<a href="https://github.com/qoretechnologies/qore/issues/9880">issue 9880</a>)
+    - the option \c verify_columns of the @ref csvutilintro "CsvUtil" readers counts an empty field after a separator at
+      the end of a line, so that such a line is no longer refused; a line with a separator too many, or without the last
+      separator of its header line, is refused now (see @ref csvutil_v1_18 "CsvUtil 1.18";
+      <a href="https://github.com/qoretechnologies/qore/issues/10409">issue 10409</a>)
     - a @ref csvutilintro "CsvUtil" numeric field with no value raises \c FIELD-VALUE-ERROR, which names the field and
       the line, instead of \c RUNTIME-OVERLOAD-ERROR (see @ref csvutil_v1_13 "CsvUtil 1.13")
       (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)

@@ -69,6 +69,7 @@ public class EmpathicBuildingDataProvider inherits EmpathicBuildingDataProviderB
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the REST client constructor; only used if a REST client object is created for a "
                     "call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "Authorization token",

@@ -276,11 +276,19 @@ void QoreSignalManager::del() {
 // must only be called inside the lock
 void QoreSignalManager::reload() {
     cmd = C_Reload;
-    if (thread_running && tid != ::q_gettid()) {
-        wake_signal_thread_unlocked();
-        // unlock lock and wait for condition
-        while (cmd == C_Reload && thread_running) {
-            cond.wait(mutex);
+    if (thread_running) {
+        if (tid != ::q_gettid()) {
+            wake_signal_thread_unlocked();
+            // unlock lock and wait for condition
+            while (cmd == C_Reload && thread_running) {
+                cond.wait(mutex);
+            }
+        } else {
+            // called from a signal handler running on the signal thread: update this thread's signal mask right away
+            // so a newly handled signal sent before the handler returns stays pending for sigwait() instead of running
+            // its default action, and a removed signal is unblocked at once; C_Reload still refreshes c_mask and
+            // wait_mask when the handler returns to the signal loop (qore#10233)
+            qore_sigmask(SIG_SETMASK, &mask, nullptr);
         }
     }
 }

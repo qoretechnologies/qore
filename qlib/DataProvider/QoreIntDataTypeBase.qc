@@ -65,6 +65,15 @@ public class QoreIntDataTypeBase inherits QoreDataType {
         }
     }
 
+    #! sets the given option without any validation of the option
+    private setOptionIntern(string opt, auto value) {
+        QoreDataType::setOptionIntern(opt, value);
+        # integers outside the limits are converted
+        if (opt == "number.min" || opt == "number.max") {
+            setBaseTypeDirect(!exists options."number.min" && !exists options."number.max");
+        }
+    }
+
     #! returns the value if the value can be assigned to the type
     /** @param value the value to assign to the type
 

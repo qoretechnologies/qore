@@ -2560,8 +2560,8 @@
           "message": "在收到新表單提交時觸發"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.desc": {
-          "source": "Fires when a new form submission is received for the specified form",
-          "message": "當收到指定表單的新表單提交時觸發"
+          "source": "Fires when a new form submission is received for the specified form. Submissions from before the first start of the trigger are not reported; submissions that arrive while it is stopped are reported when it is started again. A partial submission is reported when it is completed.",
+          "message": "當收到指定表單的新表單提交時觸發。不會回報觸發器首次啟動之前的提交；觸發器停止期間收到的提交會在再次啟動時回報。部分提交會在完成時回報。"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.display_name": {
           "source": "Form ID",
@@ -2574,6 +2574,18 @@
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.desc": {
           "source": "The ID of the form to watch for new submissions",
           "message": "要監視新提交的表單 ID"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.display_name": {
+          "source": "Include partial submissions",
+          "message": "包含部分提交"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.short_desc": {
+          "source": "Also fire for submissions that are not completed",
+          "message": "未完成的提交也會觸發"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.desc": {
+          "source": "If `True`, the trigger also fires when a partial submission is first seen, and again when it is completed. Tally saves partial submissions only for forms where this is turned on.",
+          "message": "若為 `True`，首次發現部分提交時也會觸發，並在其完成時再次觸發。Tally 只會為已開啟此功能的表單儲存部分提交。"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

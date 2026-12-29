@@ -65,7 +65,7 @@ QoreRegex::QoreRegex(const QoreString& s, int64 opts, ExceptionSink* xsink, JitP
         xsink->raiseException("REGEX-OPTION-ERROR", QLLD " contains invalid option bits", opts);
         options = 0;
     }
-    setPatternCache(s.c_str());  // preserve pattern for AOT serialization
+    setPatternCache(s.c_str(), s.size());  // preserve pattern (including embedded NULs) for serialization
     parseRT(&s, xsink, jit_policy);
 }
 
@@ -79,6 +79,25 @@ QoreRegex::QoreRegex(const char* s, int64 opts, ExceptionSink* xsink) : QoreRege
         setPatternCache(s);  // preserve pattern for AOT serialization
     }
     parseRT(s, xsink);
+}
+
+QoreRegex::QoreRegex(CachedTag, const QoreString& s, int64 opts, size_t subject_len, ExceptionSink* xsink)
+        : QoreRegexBase(PCRE2_UTF | (int)opts),
+          global(opts & QRE_GLOBAL ? true : false) {
+    if (check_re_options(options)) {
+        xsink->raiseException("REGEX-OPTION-ERROR", QLLD " contains invalid option bits", opts);
+        options = 0;
+        return;
+    }
+    TempEncodingHelper t(&s, QCS_UTF8, xsink);
+    if (*xsink) {
+        return;
+    }
+    cached_entry = getCachedRegex(t->c_str(), t->size(), options, subject_len, xsink);
+    if (cached_entry) {
+        p = cached_entry->p;
+        jit_deferred = cached_entry->jit_deferred;
+    }
 }
 
 QoreRegex::~QoreRegex() {
@@ -95,10 +114,14 @@ void QoreRegex::parseRT(const QoreString* pattern, ExceptionSink* xsink, JitPoli
         return;
     }
 
-    parseRT(t->c_str(), xsink, jit_policy);
+    parseRT(t->c_str(), t->size(), xsink, jit_policy);
 }
 
 void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit_policy) {
+    parseRT(pattern, pattern ? std::strlen(pattern) : 0, xsink, jit_policy);
+}
+
+void QoreRegex::parseRT(const char* pattern, size_t pat_len, ExceptionSink* xsink, JitPolicy jit_policy) {
     int errorcode;
     PCRE2_SIZE eo;
 
@@ -106,7 +129,6 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit
 
     // \C matches one byte, which can be part of a character, and so gives a string that is not valid UTF-8: it is
     // refused when the pattern is compiled (qore#6554)
-    size_t pat_len = pattern ? std::strlen(pattern) : 0;
     bool can_jit = jit_policy != JitPolicy::Disabled && canJitCompile(pattern, pat_len);
     uint32_t compile_opts = options | PCRE2_NEVER_BACKSLASH_C | qore_pcre2_compile_options();
     if (!can_jit) {
@@ -115,7 +137,7 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit
         // (qore#8508, qore#9660).
         compile_opts |= PCRE2_USE_OFFSET_LIMIT;
     }
-    p = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), PCRE2_ZERO_TERMINATED,
+    p = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), pat_len,
         compile_opts, &errorcode, &eo, nullptr);
     if (!p) {
         PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];
@@ -125,7 +147,7 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit
             eo, pattern, buffer);
         return;
     }
-    saveSource(pattern, pat_len, compile_opts, can_jit);
+    limited.set(pattern, pat_len, compile_opts, can_jit);
     if (!can_jit) {
         return;
     }
@@ -181,6 +203,17 @@ bool QoreRegex::exec(const char* str, size_t len, ExceptionSink* xsink) const {
     assert(rc);
     //printd(5, "QoreRegex::exec(%s) this: %p pre_exec() rc=%d\n", str, this, rc);
     if (rc < 1) {
+        if (jit_deferred && (rc == PCRE2_ERROR_MATCHLIMIT || rc == PCRE2_ERROR_DEPTHLIMIT
+                || rc == PCRE2_ERROR_HEAPLIMIT || rc == PCRE2_ERROR_RECURSELOOP)) {
+            if (const_cast<QoreRegex*>(this)->jitCompileDeferred()) {
+                rc = qore_regex_match(*this, reinterpret_cast<PCRE2_SPTR8>(str), len, 0, PCRE2_NO_UTF_CHECK, md,
+                    nullptr, xsink);
+                assert(rc);
+                if (rc >= 1) {
+                    return true;
+                }
+            }
+        }
         qore_pcre2_check_match_error(rc, xsink, str, len);
         return false;
     }
@@ -210,7 +243,8 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     // the matches as PCRE2's global match loop finds them, also at the end of the subject (qore#8957)
-    QoreRegexGlobalMatch matches(*this, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(*this, subject, subject_len, md,
+        jit_deferred ? const_cast<QoreRegex*>(this) : nullptr);
     matches.setOneCall();
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
@@ -319,7 +353,8 @@ int64 QoreRegex::countMatches(const QoreString* target, ExceptionSink* xsink) co
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     // the matches as PCRE2's global match loop finds them (qore#8957)
-    QoreRegexGlobalMatch matches(*this, t->c_str(), t->size(), md);
+    QoreRegexGlobalMatch matches(*this, t->c_str(), t->size(), md,
+        jit_deferred ? const_cast<QoreRegex*>(this) : nullptr);
     matches.setOneCall();
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
@@ -373,7 +408,8 @@ QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink*
     ReferenceHolder<QoreListNode> result_list(xsink);  // for global mode
 
     // the matches as PCRE2's global match loop finds them (qore#8957)
-    QoreRegexGlobalMatch matches(*this, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(*this, subject, subject_len, md,
+        jit_deferred ? const_cast<QoreRegex*>(this) : nullptr);
     matches.setOneCall();
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
@@ -456,7 +492,8 @@ QoreListNode* QoreRegex::extractDetailed(const QoreString* target, ExceptionSink
     ReferenceHolder<QoreListNode> result_list(xsink);
 
     // the matches as PCRE2's global match loop finds them (qore#8957)
-    QoreRegexGlobalMatch matches(*this, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(*this, subject, subject_len, md,
+        jit_deferred ? const_cast<QoreRegex*>(this) : nullptr);
     matches.setOneCall();
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable

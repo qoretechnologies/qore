@@ -3335,6 +3335,7 @@ public class TogetherDedicatedManifest {
                     "token": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Token",
                         "short_desc": "Optional source credential used to access a private remote location",
+                        "sensitive": True,
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Project ID",

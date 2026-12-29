@@ -41,6 +41,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
                 "short_desc": "Options for creating a JotformRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `JotformRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "apikey": <DataProviderOptionInfo>{
                 "display_name": "API key",

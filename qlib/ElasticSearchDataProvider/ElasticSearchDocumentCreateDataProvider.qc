@@ -229,8 +229,8 @@ public class ElasticSearchDocumentCreateRequestDataType inherits DataProvider::H
     constructor() {
         addQoreFields(Fields);
 
-        # body field values must be JSON strings
-        setDefaultOtherFieldType(AbstractDataProviderTypeMap."string");
+        # the fields of a document can have any JSON type
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

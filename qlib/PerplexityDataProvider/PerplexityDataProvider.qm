@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) PerplexityRestClient
 
 %requires json
@@ -40,7 +40,7 @@ module PerplexityDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Perplexity AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -226,6 +226,10 @@ printf("Citations: %y\n", result.citations);
     @endcode
 
     @section perplexitydataprovider_relnotes Release Notes
+
+    @subsection perplexitydataproviderv1_3 PerplexityDataProvider v1.3
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection perplexitydataproviderv1_2 PerplexityDataProvider v1.2
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

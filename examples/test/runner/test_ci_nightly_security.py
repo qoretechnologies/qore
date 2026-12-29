@@ -63,9 +63,10 @@ def eval_if(expr, variables):
     result = True
     for term in expr.split("&&"):
         term = term.strip()
-        regex = re.fullmatch(r'\$(\w+)\s*=~\s*/(.+)/', term)
+        regex = re.fullmatch(r'\$(\w+)\s*(=~|!~)\s*/(.+)/', term)
         if regex:
-            result = result and re.search(regex[2], variables.get(regex[1], "")) is not None
+            matched = re.search(regex[3], variables.get(regex[1], "")) is not None
+            result = result and (matched if regex[2] == "=~" else not matched)
             continue
         match = re.fullmatch(r'\$(\w+)(?:\s*(==|!=)\s*"([^"]*)")?', term)
         if not match:
@@ -162,8 +163,15 @@ class NightlyPipelineConfigTest(unittest.TestCase):
         self.assertEqual(NIGHTLY_JOBS | SHARED_JOBS, self.pipeline(NIGHTLY))
         # tree-already-tested runs only for a push to develop
         ordinary = self.jobs - ALL_NIGHTLY_JOBS - MACOS_TRIAL
-        self.assertEqual(self.jobs - ALL_NIGHTLY_JOBS - {"tree-already-tested"},
-                         self.pipeline(dict(BRANCH_PUSH, CI_COMMIT_BRANCH="batch/pr-ic-20261228")))
+        for branch in ("batch/pr-ie-20261229", "batch/pr-if-20261229", "batch/pr-ig-20270102"):
+            with self.subTest(branch=branch):
+                self.assertEqual(self.jobs - ALL_NIGHTLY_JOBS - {"tree-already-tested"},
+                                 self.pipeline(dict(BRANCH_PUSH, CI_COMMIT_BRANCH=branch)))
+        for branch in ("batch/pr-id-20261228", "batch/pr-ih-20261229", "batch/pr-ie-", "batch/pr-ie-20261229-fix",
+                       "batch/other/batch/pr-ie-20261229"):
+            with self.subTest(branch=branch):
+                self.assertEqual(ordinary - {"tree-already-tested"},
+                                 self.pipeline(dict(BRANCH_PUSH, CI_COMMIT_BRANCH=branch)))
         self.assertEqual(ordinary, self.pipeline(PUSH))
         self.assertEqual(ordinary - {"tree-already-tested"}, self.pipeline(BRANCH_PUSH))
         self.assertEqual(ordinary - {"tree-already-tested"}, self.pipeline(SCHEDULE))

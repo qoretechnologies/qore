@@ -32,10 +32,14 @@
 
 #include <qore/InputStream.h>
 #include <qore/OutputStream.h>
+#include "qore/intern/QoreInUseMark.h"
 #include <qore/QoreFile.h>
 #include <qore/QoreIteratorBase.h>
 
+#include <cassert>
+#include <cstring>
 #include <memory>
+#include <utility>
 #include <vector>
 
 //! the default number of bytes a writer buffers before emitting a block
@@ -46,6 +50,58 @@
     file could otherwise ask the reader to allocate an arbitrary amount up front.
 */
 #define AVRO_MAX_BLOCK_SIZE (256 * 1024 * 1024)
+
+//! the most bytes read from the source at once, so that a size that a file only claims is not allocated up front
+#define AVRO_MAX_READ_CHUNK (1024 * 1024)
+
+//! a byte buffer that counts against the memory limit of the sandbox that the calling code runs in
+/** A file can expand to many times its size, so each growth is checked before the memory is allocated
+*/
+class AvroBuffer {
+public:
+    DLLLOCAL AvroBuffer() = default;
+
+    DLLLOCAL ~AvroBuffer() {
+        q_sb_free(ptr);
+    }
+
+    AvroBuffer(const AvroBuffer&) = delete;
+    AvroBuffer& operator=(const AvroBuffer&) = delete;
+
+    DLLLOCAL unsigned char* data() {
+        return ptr;
+    }
+
+    DLLLOCAL size_t size() const {
+        return len;
+    }
+
+    //! sets the size; new bytes are not initialized; returns 0 for OK, -1 if an exception was raised
+    DLLLOCAL int resize(size_t n, ExceptionSink* xsink);
+
+    //! releases the unused part of the buffer
+    DLLLOCAL void shrink();
+
+    //! removes \a n bytes from the start
+    DLLLOCAL void erase(size_t n) {
+        assert(n <= len);
+        len -= n;
+        if (len) {
+            memmove(ptr, ptr + n, len);
+        }
+    }
+
+    DLLLOCAL void swap(AvroBuffer& other) {
+        std::swap(ptr, other.ptr);
+        std::swap(len, other.len);
+        std::swap(cap, other.cap);
+    }
+
+private:
+    unsigned char* ptr = nullptr;
+    size_t len = 0;
+    size_t cap = 0;
+};
 
 //! a byte source for the container-file reader
 class AvroSource {
@@ -68,6 +124,11 @@ public:
 
     //! releases the underlying resource; returns 0 for OK, -1 on error
     DLLLOCAL virtual int close(ExceptionSink* xsink) = 0;
+
+    //! returns true if write() can run Qore code
+    DLLLOCAL virtual bool callsCode() const {
+        return false;
+    }
 };
 
 DLLLOCAL AvroSource* avro_source_from_binary(const BinaryNode* b);
@@ -86,6 +147,11 @@ public:
     //! reads exactly \a n bytes; returns 0 for OK, -1 if the input ended early or on error
     DLLLOCAL int readExact(void* dest, size_t n, ExceptionSink* xsink);
 
+    //! reads ahead until \a n bytes are buffered; returns 0 for OK, -1 if the input ended early or on error
+    /** Called before \a n bytes are allocated for data whose size the file only claims
+    */
+    DLLLOCAL int require(size_t n, ExceptionSink* xsink);
+
     //! reads a zigzag varint-encoded integer; returns 0 for OK, -1 on error
     DLLLOCAL int readLong(int64& v, ExceptionSink* xsink);
 
@@ -94,7 +160,7 @@ public:
 
 private:
     std::unique_ptr<AvroSource> src;
-    std::vector<unsigned char> buf;
+    AvroBuffer buf;
     size_t pos = 0;
     bool src_at_end = false;
 
@@ -140,6 +206,8 @@ public:
     DLLLOCAL BinaryNode* getSyncMarker() const;
 
     //! advances to the next object; returns true if a value is available
+    /** the read() method of a stream can call the reader again: such a call is refused
+    */
     DLLLOCAL bool next(ExceptionSink* xsink);
 
     DLLLOCAL QoreValue getValue(ExceptionSink* xsink) const;
@@ -160,12 +228,14 @@ private:
     unsigned char sync[AVRO_SYNC_SIZE] = {};
 
     //! the decoded bytes of the current block
-    std::vector<unsigned char> block;
+    AvroBuffer block;
     std::unique_ptr<AvroDecoder> decoder;
     int64 block_remaining = 0;
     bool has_value = false;
     bool finished = false;
     QoreValue value;
+    //! held while the reader or its value changes
+    mutable QoreInUseMark mark;
 
     //! reads the next block frame; returns 1 if a block was read, 0 at end of file, -1 on error
     DLLLOCAL int readBlock(ExceptionSink* xsink);
@@ -188,8 +258,32 @@ protected:
     DLLLOCAL virtual ~QoreAvroFileWriter();
 
 private:
-    mutable QoreThreadLock m;
+    //! holds the lock of a writer for a call
+    /** The calls of other threads wait for a writer of a file.  The write() method of a stream can call the writer
+        again, and it can wait for another thread that does so: the second call of a writer to a stream is refused with
+        an exception
+    */
+    class CallHelper {
+    public:
+        DLLLOCAL CallHelper(QoreAvroFileWriter& writer, ExceptionSink* xsink);
+        DLLLOCAL ~CallHelper();
+
+        CallHelper(const CallHelper&) = delete;
+        CallHelper& operator=(const CallHelper&) = delete;
+
+        //! returns true if the call can be made
+        DLLLOCAL explicit operator bool() const {
+            return writer;
+        }
+
+    private:
+        QoreAvroFileWriter* writer = nullptr;
+    };
+
+    QoreThreadLock m;
     std::unique_ptr<AvroSink> sink;
+    //! the sink's value of callsCode(), as the sink is deleted when the writer is closed
+    const bool calls_code;
     AvroSchemaData* data = nullptr;
     const AvroNode* root = nullptr;
     bool deflate_codec = false;

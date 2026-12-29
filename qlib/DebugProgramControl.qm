@@ -34,7 +34,7 @@
 %no-child-restrictions
 
 module DebugProgramControl {
-    version = "0.3.0";
+    version = "0.3.1";
     desc = "user module providing common debug server stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -90,6 +90,10 @@ module DebugProgramControl {
     \c hits, each with its \c id, \c description, and \c old and \c new values, each with its \c type, its \c text
     and, for a small value, its serialized \c value (see
     @ref DebugProgramControl::DebugProgramControl::describeDataBreakpointValue() "describeDataBreakpointValue()").
+
+    @subsection dc_v0_3_1 v0.3.1
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection dc_v0_3_0 v0.3.0
     - \c ENV of a program created with @ref DebugProgramControl::DebugProgramControl::createProgram() "createProgram()"
@@ -764,11 +768,13 @@ public namespace DebugProgramControl {
             @param pgm_id the ID of the program
         */
         private:internal programEntered(softstring pgm_id) {
-            DebugProgramControl::withLock(startedLock, sub () {
-                *Counter c = remove launchingPrograms{pgm_id};
-                if (c) {
-                    c.dec();
-                }
+            defer_thread_cancel(sub () {
+                DebugProgramControl::withLock(startedLock, sub () {
+                    *Counter c = remove launchingPrograms{pgm_id};
+                    if (c) {
+                        c.dec();
+                    }
+                });
             });
         }
 
@@ -2590,7 +2596,9 @@ public namespace DebugProgramControl {
             int id = addDataBreakpoint(pgm, target);
             on_error {
                 removeDataBreakpoint(pgm, id);
-                DebugProgramControl::withLock(dataBkptLock, sub () { remove dataBkpts{id}; });
+                defer_thread_cancel(sub () {
+                    DebugProgramControl::withLock(dataBkptLock, sub () { remove dataBkpts{id}; });
+                });
             }
             if (broadcast) {
                 string description = DebugProgramControl::formatDataBreakpointTarget(var, path);

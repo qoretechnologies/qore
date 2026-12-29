@@ -46,6 +46,7 @@ MODULES=(
     "qlib/Mime.qm Mime"
     "qlib/QUnit.qm QUnit"
     "qlib/TextWrap.qm TextWrap"
+    "qlib/CommandLineValues.qm CommandLineValues"
     "qlib/EdifactUtil EdifactUtil"
     # base 3
     "qlib/DataProvider DataProvider"

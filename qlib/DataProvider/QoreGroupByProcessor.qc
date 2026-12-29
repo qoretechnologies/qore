@@ -484,6 +484,11 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         return;
     }
 
+    #! Drop both accumulated groups and any deferred native input
+    private discardPendingImpl() {
+        clearAccumulatedState();
+    }
+
     #! Emits one record per group with computed aggregates for direct row-record callers
     private *list<auto> flushRecordsImpl() {
         *auto native_result = buildPendingNativeResult();

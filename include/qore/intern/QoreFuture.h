@@ -38,6 +38,46 @@
 
 #include <string>
 
+//! The code and the description of the error that rejects a future (qore#9945)
+/** Text is given as C strings; if either is not a string, both are given as values, which are stored and raised as they
+    are, as the values of a throw statement can have any type.  Everything here belongs to the caller
+*/
+struct QoreFutureRejection {
+    const char* err = "";
+    const char* desc = "";
+    QoreValue err_val;
+    QoreValue desc_val;
+    //! true if the values are used, false if the text is
+    bool values = false;
+
+    DLLLOCAL QoreFutureRejection(const char* err, const char* desc) : err(err), desc(desc) {
+    }
+
+    DLLLOCAL QoreFutureRejection(QoreValue err, QoreValue desc) : err_val(err), desc_val(desc), values(true) {
+    }
+};
+
+//! The values of a store in a future that a registered object checks: those that are nodes (qore#6948, qore#9945)
+struct QoreFutureStoreValues {
+    QoreValue v[3];
+    unsigned n = 0;
+
+    //! \a rej can be nullptr
+    DLLLOCAL QoreFutureStoreValues(const QoreValue& val, const QoreFutureRejection* rej) {
+        add(val);
+        if (rej && rej->values) {
+            add(rej->err_val);
+            add(rej->desc_val);
+        }
+    }
+
+    DLLLOCAL void add(const QoreValue& val) {
+        if (val.hasNode()) {
+            v[n++] = val;
+        }
+    }
+};
+
 //! Shared implementation for Future and Promise (internal only)
 class qore_future_private : public QoreReferenceCounter {
 public:
@@ -55,6 +95,8 @@ public:
         ExceptionSink xsink;
         result.discard(&xsink);
         err_arg.discard(&xsink);
+        err_code_val.discard(&xsink);
+        err_desc_val.discard(&xsink);
         if (future_obj) {
             future_obj->tDeref();
         }
@@ -76,7 +118,7 @@ public:
         @throw PROMISE-ERROR the state is no longer pending
     */
     DLLLOCAL void set(QoreValue val, ExceptionSink* xsink) {
-        storeChecked(val, nullptr, nullptr, false, xsink);
+        storeChecked(val, nullptr, false, xsink);
     }
 
     //! Rejects the future with an error; the argument is checked as the value of set() is
@@ -84,10 +126,11 @@ public:
         code restricted from external information gets by their file names (qore#9181)
     */
     DLLLOCAL void setError(const char* err, const char* desc, QoreValue arg, bool host_origin, ExceptionSink* xsink) {
-        storeChecked(arg, err, desc, host_origin, xsink);
+        QoreFutureRejection rej(err, desc);
+        storeChecked(arg, &rej, host_origin, xsink);
     }
 
-    //! Resolves (\a err nullptr) or rejects the future with a value checked and marked for the Promise and the
+    //! Resolves (\a rej nullptr) or rejects the future with a value checked and marked for the Promise and the
     //! Future objects that hand the state out, either of which a process-wide registration can have accepted
     //! (qore#6948)
     /** Every writer of the state stores through here, setException() or setGuarded(), so that a value that reaches
@@ -98,15 +141,13 @@ public:
         raised in \a xsink), so that it never stays pending.
 
         @param val the result, or the error argument; stored or released
-        @param err the error code for a rejection, nullptr to resolve
-        @param desc the error description for a rejection
+        @param rej the error for a rejection, nullptr to resolve
         @param host_origin true if trusted code gives the text of a rejection (qore#9181)
         @param xsink for the exception if the state is no longer pending
     */
-    DLLLOCAL void storeChecked(QoreValue val, const char* err, const char* desc, bool host_origin,
-            ExceptionSink* xsink);
+    DLLLOCAL void storeChecked(QoreValue val, const QoreFutureRejection* rej, bool host_origin, ExceptionSink* xsink);
 
-    //! Resolves (\a err nullptr) or rejects the future, unless an object of \a objs was registered after the caller
+    //! Resolves (\a rej nullptr) or rejects the future, unless an object of \a objs was registered after the caller
     //! checked the value against it (qore#6948)
     /** The value-aware registration check marks an object before it reads its private data, with the values visitor
         of the class, which waits for the lock of this state: so if an object of \a objs that was not registered
@@ -114,8 +155,7 @@ public:
         not stored, and the caller checks it again (the contract of qore_registered_object_mark_store()).
 
         @param val the result, or the error argument; released if not stored
-        @param err the error code for a rejection, nullptr to resolve
-        @param desc the error description for a rejection
+        @param rej the error for a rejection, nullptr to resolve; its values are referenced if they are stored
         @param host_origin true if trusted code gives the text of a rejection (qore#9181)
         @param objs the objects that hand the state out (the Promise and its Future), nullptr entries are skipped
         @param was whether each object was registered when the caller checked the value
@@ -124,7 +164,7 @@ public:
 
         @return 1 if the caller must check the value again (not stored), 0 otherwise (stored, or an exception raised)
     */
-    DLLLOCAL int setGuarded(QoreValue val, const char* err, const char* desc, bool host_origin,
+    DLLLOCAL int setGuarded(QoreValue val, const QoreFutureRejection* rej, bool host_origin,
             const QoreObject* const* objs, const bool* was, size_t n, ExceptionSink* xsink);
 
     //! Records the Future object that hands this state out (a transient reference), for the checks of the stores of
@@ -262,7 +302,7 @@ public:
     //! Get the internal private data from a QoreFuture object
     DLLLOCAL static qore_future_private* getFromFuture(QoreFuture* f);
 
-    //! Returns held Qore values (result and err_arg) for sandbox registration checks, or nullptr if rejected by
+    //! Returns held Qore values (the result, or the values of the error) for sandbox registration checks, or nullptr if rejected by
     //! sandboxed code or allocation fails (qore#6948)
     DLLLOCAL QoreListNode* getValuesForCheck() const;
 
@@ -279,6 +319,11 @@ private:
     //! true if trusted code chose the text of the error: get() raises it with that origin (qore#9181)
     bool err_host_origin = false;
     std::string err_desc;
+    //! the code and the description of the error if one of them is not text (err_values; qore#9945)
+    QoreValue err_code_val;
+    QoreValue err_desc_val;
+    //! true if get() raises err_code_val and err_desc_val instead of the text
+    bool err_values = false;
     QoreValue err_arg;
     State state;
     int waiting;

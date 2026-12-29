@@ -2707,6 +2707,9 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             "fields": "x",
             "window_size": 5,
         });
+        assertEq(NOTHING, proc.processRecord({"x": 99.0}));
+        proc.discardPending();
+        assertEq(NOTHING, proc.flushAndCollect());
 
         # Test model: y = 2*x + 1
         list<hash<auto>> records = (
@@ -3174,6 +3177,10 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             "single-window compact tensor path should run through reusable I/O binding once");
         assertEq(("Y",), diagnostics.io_binding.bound_outputs,
             "reusable I/O binding should bind model outputs for compact tensor path");
+        proc.discardPending();
+        assertEq((), proc.getDiagnostics().io_binding.bound_outputs);
+        auto rebound = proc.processRecordsShape(df, DataProviderShape::DataFrameBlock);
+        assertEq(outputs, rebound.getColumn("Y"));
     }
 
     onnxModelDataFramePartialColumnOutput() {
@@ -4387,6 +4394,9 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             "window_size": 3,
             "include_diagnostics": True,
         });
+        assertEq(NOTHING, proc.processRecord({"x": 99.0}));
+        proc.discardPending();
+        assertEq(NOTHING, proc.flushAndCollect());
 
         list<auto> results;
         foreach hash<auto> rec in (({"x": 1.0}, {"x": 2.0}, {"x": 3.0})) {
@@ -5605,6 +5615,9 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             "onnx_session_config": <ML::OnnxSessionConfig>{"providers": ()},
             "max_tokens": 8,
         });
+        assertEq(NOTHING, proc.processRecord({"body": "discard me"}));
+        proc.discardPending();
+        assertEq(NOTHING, proc.flushAndCollect());
 
         DataFrame::DataFrame df({
             "id": (1, 2),
@@ -5818,6 +5831,9 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             "onnx_session_config": <ML::OnnxSessionConfig>{"providers": ()},
             "max_length": 24,
         });
+        assertEq(NOTHING, proc.processRecord({"query": "old", "passage": "discard me"}));
+        proc.discardPending();
+        assertEq(NOTHING, proc.flushAndCollect());
 
         DataFrame::DataFrame df({
             "id": (1, 2, 3),

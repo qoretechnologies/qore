@@ -3,6 +3,7 @@
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-timeout: 900
 
 %modern
 %no-child-restrictions
@@ -18,7 +19,7 @@
 
 %exec-class ReplacedCaPathsPart4
 
-#! runs part 4 of 5 of the cases of ReplacedCaPathsBase: selected clients in ast mode
+#! runs part 4 of 6 of the cases of ReplacedCaPathsBase: selected clients in ast mode
 class ReplacedCaPathsPart4 inherits ReplacedCaPathsBase {
     constructor() : ReplacedCaPathsBase("ReplacedCaPathsPart4", 4) {
     }

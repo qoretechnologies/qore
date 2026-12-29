@@ -1,0 +1,263 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Mapper
+%requires SqlUtil
+
+%exec-class TypeOptionOutputTimeZoneTest
+
+#! qore#10352: the output time zone of a date type applies to every date that is written to the type
+class TypeOptionOutputTimeZoneTest inherits QUnit::Test {
+    private {
+        const Noon = 2026-07-01T12:00:00Z;
+
+        #! durations have no time zone
+        const Durations = (5h, P1M2D, -90s, P0D);
+
+        #! the names of date types in a description of an output field
+        const DateTypeNames = ("date", "*date", "softdate", "*softdate");
+
+        TimeZone tokyo(9 * 3600);
+    }
+
+    constructor() : QUnit::Test("TypeOptionOutputTimeZone", "1.0") {
+        addTestCase("dates that are taken as they are", \directTest());
+        addTestCase("dates through a mapper", \mapperTest());
+        addTestCase("date columns", \columnTest());
+        addTestCase("the type of the values", \valueTypesTest());
+        addTestCase("durations", \durationTest());
+        addTestCase("the time zone options of a mapper", \mapperOptionTest());
+        addTestCase("the input time zone option of a mapper", \mapperInputOptionTest());
+        addTestCase("wrong time zone options of a mapper", \mapperWrongOptionTest());
+        addTestCase("empty text in a mapper", \mapperEmptyTextTest());
+        addTestCase("numbers with a fraction", \fractionTest());
+        set_return_value(main());
+    }
+
+    private static bool isDirect(AbstractDataProviderType type) {
+        return type.getDirectTypeHash(){NT_DATE}.val();
+    }
+
+    private static list<AbstractDataProviderType> getTypes(*hash<auto> opts) {
+        list<AbstractDataProviderType> rv = ();
+        push rv, new QoreDateDataType(opts);
+        push rv, new QoreDateOrNothingDataType(opts);
+        push rv, new QoreSoftDateDataType(opts);
+        push rv, new QoreSoftDateOrNothingDataType(opts);
+        return rv;
+    }
+
+    private checkTokyo(date d, string msg) {
+        assertEq(Noon, d, msg);
+        assertEq("2026-07-01 21:00", d.format("YYYY-MM-DD HH:mm"), msg);
+    }
+
+    directTest() {
+        foreach AbstractDataProviderType t in (getTypes({"date.output_timezone": tokyo})) {
+            assertFalse(isDirect(t), t.className());
+            checkTokyo(t.acceptsValue(Noon), t.className());
+            assertFalse(isDirect(t.getSoftType()), t.className());
+            assertFalse(isDirect(t.getOrNothingType()), t.className());
+            assertFalse(isDirect(t.getMandatoryType()), t.className());
+        }
+        foreach AbstractDataProviderType t in (getTypes()) {
+            assertTrue(isDirect(t), t.className());
+            t.setOption("date.output_timezone", tokyo);
+            assertFalse(isDirect(t), t.className() + ": set later");
+        }
+        # options for text do not concern dates
+        assertTrue(isDirect(new QoreSoftDateDataType({"date.format": "YYYY", "date.input_timezone": tokyo})));
+    }
+
+    mapperTest() {
+        foreach AbstractDataProviderType t in (getTypes({"date.output_timezone": tokyo})) {
+            Mapper m({"d": {"name": "d"}, "x": {"name": "d"}}, {
+                "output": {"d": new QoreDataField("d", "d", t), "x": new QoreDataField("x", "x", t)},
+            });
+            foreach hash<auto> r in ((m.mapData({"d": Noon}), m.mapAll(({"d": Noon},))[0])) {
+                checkTokyo(r.d, t.className());
+                checkTokyo(r.x, t.className() + ": a field with another name");
+            }
+        }
+        # a type without the option leaves the zone of the date
+        Mapper m({"d": {"name": "d"}}, {"output": {"d": new QoreDataField("d", "d", new QoreDateDataType())}});
+        assertEq("12:00", m.mapData({"d": Noon}).d.format("HH:mm"));
+    }
+
+    columnTest() {
+        foreach bool nullable in (True, False) {
+            # "db_timezone": the time zone to use when sending date/time values to the DB
+            SqlUtilDateType t("timestamp", nullable, {"date.output_timezone": tokyo});
+            checkTokyo(t.acceptsValue(Noon), "timestamp");
+            assertFalse(isDirect(t));
+            t = new SqlUtilDateType("timestamp", nullable);
+            assertTrue(isDirect(t));
+            assertEq("12:00", t.acceptsValue(Noon).format("HH:mm"));
+            if (nullable) {
+                assertEq(NULL, t.acceptsValue(NULL));
+            }
+        }
+    }
+
+    private checkDuration(date expected, auto actual, string msg) {
+        assertEq(NT_DATE, actual.typeCode(), msg);
+        assertTrue(actual.relative(), msg + ": still a duration");
+        assertEq(expected.format("IF"), actual.format("IF"), msg);
+    }
+
+    #! a duration stays a duration: TimeZone::date() makes a date in 1970 of it
+    durationTest() {
+        foreach date d in (Durations) {
+            foreach AbstractDataProviderType t in (getTypes({"date.output_timezone": tokyo})) {
+                string msg = sprintf("%s: %y", t.className(), d);
+                checkDuration(d, t.acceptsValue(d), msg);
+                Mapper m({"d": {"name": "d"}, "x": {"name": "d"}}, {
+                    "output": {"d": new QoreDataField("d", "d", t), "x": new QoreDataField("x", "x", t)},
+                });
+                foreach hash<auto> r in ((m.mapData({"d": d}), m.mapAll(({"d": d},))[0])) {
+                    checkDuration(d, r.d, msg + ": mapper");
+                    checkDuration(d, r.x, msg + ": mapper, a field with another name");
+                }
+            }
+            foreach bool nullable in (True, False) {
+                SqlUtilDateType t("interval", nullable, {"date.output_timezone": tokyo});
+                checkDuration(d, t.acceptsValue(d), sprintf("interval column: %y", d));
+            }
+        }
+    }
+
+    #! the option can be a time zone, text or seconds, and applies to every name of a date type
+    mapperOptionTest() {
+        foreach auto tz in ((tokyo, "Asia/Tokyo", 9 * 3600)) {
+            foreach hash<auto> opts in (({"timezone": tz}, {"global_type_options": {"date.output_timezone": tz}})) {
+                foreach string name in (DateTypeNames) {
+                    foreach bool mand in (True, False) {
+                        string msg = sprintf("%y: %s %y %y", keys opts, name, mand, tz.type());
+                        Mapper m({"d": {"name": "d"}}, opts + {"output": {"d": {"type": name, "mand": mand}}});
+                        checkTokyo(m.mapData({"d": Noon}).d, msg);
+                        checkTokyo(m.mapAll(({"d": Noon},))[0].d, msg);
+                        checkDuration(5h, m.mapData({"d": 5h}).d, msg);
+                        if (mand) {
+                            assertThrows("TYPE-VALUE-ERROR", \m.mapData(), {}, msg);
+                        } else {
+                            assertNothing(m.mapData({}).d, msg);
+                        }
+                    }
+                }
+            }
+        }
+        # without the option, the zone of the date stays
+        foreach string name in (DateTypeNames) {
+            Mapper m({"d": {"name": "d"}}, {"output": {"d": {"type": name}}});
+            assertEq("12:00", m.mapData({"d": Noon}).d.format("HH:mm"), name);
+        }
+    }
+
+    #! a number gives the seconds since 1970-01-01 UTC, with the fraction of a second
+    fractionTest() {
+        list<auto> values = (
+            (86400, 1970-01-02T00:00:00Z),
+            (86400.5, 1970-01-02T00:00:00.5Z),
+            (86400.5n, 1970-01-02T00:00:00.5Z),
+            (-0.25, 1969-12-31T23:59:59.75Z),
+            (-1.5n, 1969-12-31T23:59:58.5Z),
+            (1782907200.123456, 2026-07-01T12:00:00.123456Z),
+            (1782907200.123456n, 2026-07-01T12:00:00.123456Z),
+            # more digits are rounded to microseconds
+            (0.9999999, 1970-01-01T00:00:01Z),
+            (0.0000014n, 1970-01-01T00:00:00.000001Z),
+        );
+        foreach string name in (DateTypeNames) {
+            foreach hash<auto> opts in (({}, {"timezone": "Asia/Tokyo"}, {"date_format": "DD.MM.YYYY"})) {
+                Mapper m({"d": {"name": "d"}}, {"output": {"d": {"type": name}}} + opts);
+                foreach list<auto> v in (values) {
+                    string msg = sprintf("%s %y %y", name, opts, v[0]);
+                    date d = m.mapData({"d": v[0]}).d;
+                    assertEq(v[1], d, msg);
+                    assertTrue(d.absolute(), msg);
+                    if (opts.timezone) {
+                        assertEq(32400, d.info().utc_secs_east, msg);
+                    }
+                }
+            }
+        }
+        # the type alone
+        assertEq(1970-01-02T00:00:00.5Z, (new QoreSoftDateDataType()).acceptsValue(86400.5));
+        # text is not affected: a duration is not a date, nor is a date in another format
+        foreach string name in (DateTypeNames) {
+            hash<auto> output = {"output": {"d": {"type": name}}};
+            Mapper m({"d": {"name": "d"}}, output);
+            assertThrows("TYPE-VALUE-ERROR", \m.mapData(), {"d": "P1D"}, name);
+            m = new Mapper({"d": {"name": "d"}}, output + {"date_format": "DD.MM.YYYY"});
+            assertThrows("TYPE-VALUE-ERROR", \m.mapData(), {"d": "2026-07-01T12:00:00Z"}, name);
+        }
+    }
+
+    #! empty text is no date; with "empty_strings_to_nothing" it is no value for a field that is not mandatory
+    mapperEmptyTextTest() {
+        foreach string name in (DateTypeNames) {
+            foreach bool mand in (True, False) {
+                hash<auto> opts = {"output": {"d": {"type": name, "mand": mand}}};
+                Mapper m({"d": {"name": "d"}}, opts);
+                assertThrows("TYPE-VALUE-ERROR", \m.mapData(), {"d": ""}, name);
+                m = new Mapper({"d": {"name": "d"}}, opts + {"empty_strings_to_nothing": True});
+                if (mand) {
+                    assertThrows("TYPE-VALUE-ERROR", \m.mapData(), {"d": ""}, name);
+                } else {
+                    assertEq({"d": NOTHING}, m.mapData({"d": ""}), name);
+                    assertEq({"d": NOTHING}, m.mapAll(({"d": ""},))[0], name);
+                }
+            }
+        }
+    }
+
+    mapperInputOptionTest() {
+        foreach auto tz in ((tokyo, "Asia/Tokyo", 9 * 3600)) {
+            foreach string name in (DateTypeNames) {
+                Mapper m({"d": {"name": "d"}}, {
+                    "input_timezone": tz,
+                    "timezone": "UTC",
+                    "date_format": "DD.MM.YYYY HH:mm",
+                    "output": {"d": {"type": name}},
+                });
+                date d = m.mapData({"d": "01.07.2026 21:00"}).d;
+                assertEq(Noon, d, sprintf("%s %y", name, tz.type()));
+                assertEq("12:00", d.format("HH:mm"), name);
+                assertThrows("TYPE-VALUE-ERROR", \m.mapData(), {"d": "no date"}, name);
+            }
+        }
+    }
+
+    mapperWrongOptionTest() {
+        foreach string opt in (("timezone", "input_timezone")) {
+            string type_opt = opt == "timezone" ? "date.output_timezone" : "date.input_timezone";
+            hash<auto> output = {"output": {"d": {"type": "date"}}};
+            assertThrows("MAP-ERROR", type_opt, sub () {
+                new Mapper({"d": {"name": "d"}}, output + {opt: (True,)});
+            });
+            assertThrows("MAP-ERROR", type_opt, sub () {
+                new Mapper({"d": {"name": "d"}}, output + {"global_type_options": {type_opt: 1.5}});
+            });
+            assertThrows("TZINFO-ERROR", sub () {
+                new Mapper({"d": {"name": "d"}}, output + {opt: 86400});
+            });
+        }
+    }
+
+    valueTypesTest() {
+        QoreDateDataType t({"date.output_timezone": tokyo});
+        assertEq((NT_DATE.toString(),), keys t.getValueTypeCodes());
+        *DataProviderCondition c = DataProviderCondition::prepare({"d": Noon}, {"d": new QoreDataField("d", "d", t)});
+        assertTrue(c.fits({"d": Noon}));
+        assertFalse(c.fits({"d": Noon + 1s}));
+        assertThrows("WHERE-ERROR", "of type \"bool\"", sub () {
+            DataProviderCondition::prepare({"d": True}, {"d": new QoreDataField("d", "d", t)});
+        });
+    }
+}

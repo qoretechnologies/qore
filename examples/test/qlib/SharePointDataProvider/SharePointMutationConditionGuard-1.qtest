@@ -1,0 +1,33 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires OneDriveRestClient
+%requires OneDriveDataProvider
+%requires SharePointDataProvider
+%requires ../DataProvider/ConditionRows.qm
+
+%try-module json
+%define NoJson
+%endtry
+
+%include SharePointMutationConditionGuard.qc
+
+%exec-class SharePointMutationConditionGuardTest
+
+#! runs the cases without the common table
+class SharePointMutationConditionGuardTest inherits SharePointMutationConditionGuardBase {
+    constructor() : SharePointMutationConditionGuardBase("SharePointMutationConditionGuardTest-1") {
+    }
+}

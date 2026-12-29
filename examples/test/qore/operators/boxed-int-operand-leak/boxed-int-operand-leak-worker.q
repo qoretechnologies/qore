@@ -118,6 +118,73 @@ auto sub op_list_index(int b) {
     return exists x ? 1 : 0;
 }
 
+# the maps to a hash over a list of large integers whose values are native integers (qore#10095)
+int sub one() {
+    return "1".toInt();
+}
+
+list<int> sub big_list(int b) {
+    return (b * one(), b + 1, b + 2);
+}
+
+int sub odd_raises(int i) {
+    if (i & 1) {
+        throw "TEST";
+    }
+    return i;
+}
+
+auto sub op_hash_map_list(int b) {
+    list<int> l = big_list(b);
+    int z = 0;
+    return (map {string($1): $1 + z}, l).size();
+}
+
+auto sub op_hash_map_const_key(int b) {
+    list<int> l = big_list(b);
+    int z = 0;
+    return (map {"a": $1 + z}, l).size();
+}
+
+auto sub op_hash_map_condition(int b) {
+    list<int> l = big_list(b);
+    int z = 0;
+    return (map {string($1): $1 + z}, l, $1 > 5).size();
+}
+
+auto sub op_hash_map_big_key(int b) {
+    list<int> l = big_list(b);
+    int z = 0;
+    return (map {($1 + z): $1 + z}, l).size();
+}
+
+auto sub op_hash_map_typed(int b) {
+    list<int> l = big_list(b);
+    int z = 0;
+    hash<string, int> h = map {string($1): $1 + z}, l;
+    return h.size();
+}
+
+auto sub op_hash_map_key_exception(int b) {
+    list<int> l = big_list(b);
+    int z = 0;
+    try {
+        return (map {string(odd_raises($1)): $1 + z}, l).size();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+auto sub op_hash_map_value_exception(int b) {
+    list<int> l = big_list(b);
+    int z = 0;
+    try {
+        return (map {($1 + z): odd_raises($1) + z}, l).size();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # makes the calls in a function of its own, whose last arguments are released when it returns
 sub make_calls(code c) {
     for (int i = 0; i < Calls; ++i) {
@@ -152,3 +219,10 @@ check("foreach_reference", \op_foreach_reference());
 check("assign_global", \op_assign_global());
 check("exception", \op_exception());
 check("list_index", \op_list_index());
+check("hash_map_list", \op_hash_map_list());
+check("hash_map_const_key", \op_hash_map_const_key());
+check("hash_map_condition", \op_hash_map_condition());
+check("hash_map_big_key", \op_hash_map_big_key());
+check("hash_map_typed", \op_hash_map_typed());
+check("hash_map_key_exception", \op_hash_map_key_exception());
+check("hash_map_value_exception", \op_hash_map_value_exception());

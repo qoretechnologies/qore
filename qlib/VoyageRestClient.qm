@@ -36,7 +36,7 @@
 %requires QoreRagTypes >= 1.4
 
 module VoyageRestClient {
-    version = "1.3.1";
+    version = "1.3.2";
     desc = "user module for calling Voyage AI REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -628,8 +628,15 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
         then reported as rate limited rather than unreachable, and the next scheduled ping tries again.
 
         @throw VOYAGE-RATE-LIMITED the account's limits are exhausted or blocked after an HTTP 429
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         if (*hash<auto> ping = getRateLimitedPing()) {
             try {
                 ping.limiter.settle(ping.limiter.admit(ping.tokens, ping.limiter.getClockUs()));

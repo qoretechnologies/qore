@@ -46,7 +46,7 @@ module ProviderIndex {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the index worker threads of ProviderIndex::createDataProviderIndex(), which declares PROCESS
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -63,6 +63,10 @@ module ProviderIndex {
     on-demand initialization.
 
     @section providerindex_relnotes Release Notes
+
+    @subsection providerindex_v1_8 ProviderIndex v1.8
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection providerindex_v1_7 ProviderIndex v1.7
     - the types of an app are described once by the engine's identity of the type

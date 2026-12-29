@@ -60,7 +60,7 @@ int ParseNewComplexTypeNode::parseInitImpl(QoreValue& val, QoreParseContext& par
     {
         const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(parse_context.typeInfo);
         if (qc) {
-            ReferenceHolder<> holder(this, nullptr);
+            ParseNodeReplaceHolder holder(this, val);
             const QoreTypeInfo* object_type_info = parse_context.typeInfo;
             val = qore_make_function_call<ScopedObjectCallNode>(getSemanticPolicy(), loc, qc, takeArgs(),
                 object_type_info);
@@ -77,7 +77,7 @@ int ParseNewComplexTypeNode::parseInitImpl(QoreValue& val, QoreParseContext& par
         // Check complex hash BEFORE hashdecl, since hash<HashdeclType> has both
         const QoreTypeInfo* ti = QoreTypeInfo::getUniqueReturnComplexHash(parse_context.typeInfo);
         if (ti) {
-            ReferenceHolder<> holder(this, nullptr);
+            ParseNodeReplaceHolder holder(this, val);
             const QoreTypeInfo* returnTypeInfo = parse_context.typeInfo;
             parse_context.typeInfo = ti;
             if (qore_hash_private::parseInitComplexHashInitialization(loc, parse_context, args) && !err) {
@@ -91,7 +91,7 @@ int ParseNewComplexTypeNode::parseInitImpl(QoreValue& val, QoreParseContext& par
     {
         const TypedHashDecl* hd = QoreTypeInfo::getUniqueReturnHashDecl(parse_context.typeInfo);
         if (hd) {
-            ReferenceHolder<> holder(this, nullptr);
+            ParseNodeReplaceHolder holder(this, val);
             bool runtime_check;
             const QoreTypeInfo* returnTypeInfo = parse_context.typeInfo;
             if (typed_hash_decl_private::get(*hd)->parseInitHashDeclInitialization(loc, parse_context, args,
@@ -108,7 +108,7 @@ int ParseNewComplexTypeNode::parseInitImpl(QoreValue& val, QoreParseContext& par
         if (qore_aot_source_parse_active()
                 && !(hashdecl_path = qore_new_complex_aot_deferred_hashdecl_type_path(
                     parse_context.typeInfo)).empty()) {
-            ReferenceHolder<> holder(this, nullptr);
+            ParseNodeReplaceHolder holder(this, val);
             const QoreTypeInfo* returnTypeInfo = parse_context.typeInfo;
             // the initializer is checked as for a hashdecl bound at parse time, except for its keys, which are
             // checked when the hash is constructed (the NewHashDeclNode sets runtime_check for this form)
@@ -123,7 +123,7 @@ int ParseNewComplexTypeNode::parseInitImpl(QoreValue& val, QoreParseContext& par
     {
         const QoreTypeInfo* ti = QoreTypeInfo::getUniqueReturnComplexList(parse_context.typeInfo);
         if (ti) {
-            ReferenceHolder<> holder(this, nullptr);
+            ParseNodeReplaceHolder holder(this, val);
             QoreValue new_args{};
             const QoreTypeInfo* returnTypeInfo = parse_context.typeInfo;
             parse_context.typeInfo = ti;
@@ -139,17 +139,22 @@ int ParseNewComplexTypeNode::parseInitImpl(QoreValue& val, QoreParseContext& par
     {
         const QoreTypeInfo* ti = QoreTypeInfo::getUniqueReturnComplexBuffer(parse_context.typeInfo);
         if (ti) {
-            ReferenceHolder<> holder(this, nullptr);
+            ParseNodeReplaceHolder holder(this, val);
             QoreValue new_args{};
             type_vec_t arg_types;
             const QoreTypeInfo* returnTypeInfo = parse_context.typeInfo;
             parse_context.typeInfo = nullptr;
             int init_err = 0;
-            QoreParseListNode* parse_args = takeArgs();
-            if (parse_args) {
+            SimpleRefHolder<QoreParseListNode> parse_args(takeArgs());
+            if (parse_args && parse_args->hasNamedArgs()) {
+                parseException(*loc, "PARSE-TYPE-ERROR", "named arguments are not supported for '%s' initialization",
+                    QoreTypeInfo::getName(returnTypeInfo));
+                init_err = -1;
+            } else if (parse_args) {
                 QoreListNode* arg_list = nullptr;
                 init_err = parse_args->initArgs(parse_context, arg_types, arg_list);
-                parse_args = nullptr;
+                // released by initArgs()
+                parse_args.release();
                 if (!init_err) {
                     new_args = arg_list;
                 } else if (arg_list) {

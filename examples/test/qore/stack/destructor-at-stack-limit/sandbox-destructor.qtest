@@ -1,0 +1,221 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the stack size limit of a sandbox and JIT code
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class SandboxDestructorTest
+
+#! checks the destructors that run where the stack size limit of a sandbox is exceeded
+/** The destructor of a builtin class runs at any limit, and one written in Qore can use a slice of the stack beyond the
+    limit, so that a lock that it releases is not kept.  The slice is given once: destructors that make objects whose
+    destructors do the same end at a fixed depth, also if this is done again and again.
+*/
+class SandboxDestructorTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string script = get_script_dir() + "sandbox-destructor-script.q";
+        string timeout_cmd;
+
+        #! the objects whose destructors release a lock
+        const Guards = ("AutoLock", "guard", "guard, function", "guard, exit block", "guard in a member", "host guard",
+            "host guard, function");
+        #! the stack size limits of the sandbox: with the larger one, deletions are deferred
+        const Limits = (131072, 300000);
+        #! QORE_DESTRUCTOR_STACK_SLICE in lib/thread.cpp
+        const Slice = 32768;
+        #! QORE_EXIT_BLOCK_STACK_STEP in include/qore/intern/qore_thread_intern.h
+        const Step = 20480;
+    }
+
+    constructor() : QUnit::Test("SandboxDestructorTest", "1.0", \ARGV) {
+        timeout_cmd = trim(ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true"));
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int limit in (Limits) {
+                addTestCase(sprintf("%s mode, limit of %d bytes", mode, limit), \limitTest(), (mode, limit));
+            }
+            # the call of a builtin destructor is set up in two ways: here by the one for all calls
+            addTestCase(sprintf("%s mode, general calls of builtin destructors", mode), \limitTest(),
+                (mode, Limits[1], "env QORE_DISABLE_DIRECT_OBJECT_CALLS=1 "));
+        }
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+        # see destructor-at-stack-limit.qtest
+        if (PlatformCPU != "x86_64" && PlatformCPU != "aarch64" && PlatformCPU != "arm64") {
+            testSkip(sprintf("no slice of the stack guard for destructors on %s", PlatformCPU));
+        }
+    }
+
+    private limitTest(string mode, int limit, string env = "") {
+        string out = ExecModeHarness::run(sprintf("%s%s%s --enable-debug --exec-mode=%s %s %d 3; echo EXIT=$?", env,
+            timeout_cmd ? sprintf("%s -s KILL %s ", timeout_cmd, ENV.QORE_STACK_TEST_TIMEOUT ?? "240") : "", qore_bin,
+            mode, script, limit), ExecModeHarness::NativeCheck::Jit);
+        assertRegex("\nDONE\nEXIT=0\n", out, "the script ran to its end");
+        foreach string name in (Guards) {
+            list<auto> m = checkLine(out, name, "tried=([0-9]+) lost=([0-9]+)");
+            assertGt(0, m[0].toInt(), name + ": calls at the limit");
+            assertEq("0", m[1], name + ": locks that were kept");
+        }
+        # the sandbox of the Program and that of the code that created it govern the same call
+        foreach string sandboxes in (("created", "created, limit of the creator", "created, same limit")) {
+            foreach string what in (("guard", "guard, exit block", "host guard")) {
+                string name = sandboxes + ", " + what;
+                list<auto> m = checkLine(out, name, "tried=([0-9]+) lost=([0-9]+)");
+                assertGt(0, m[0].toInt(), name + ": calls at the limit");
+                assertEq("0", m[1], name + ": locks that were kept");
+            }
+        }
+        # the host drops the objects of the sandbox, or its own ones of the sandbox's classes, where the limit of the
+        # thread is exceeded
+        foreach string name in (("dropped by the host, guard", "dropped by the host, guard, exit block",
+            "created by the host, guard", "created by the host, guard, exit block")) {
+            list<auto> m = checkLine(out, name, "tried=([0-9]+) lost=([0-9]+)");
+            assertGt(0, m[0].toInt(), name + ": objects dropped at the limit");
+            assertEq("0", m[1], name + ": locks that were kept");
+        }
+        # a builtin destructor runs where there is no slice too: at the end of that of the destructor that it runs in,
+        # and at the limit of another sandbox
+        foreach string name in (("builtin", "builtin in a destructor", "builtin in another sandbox")) {
+            list<auto> m = checkLine(out, name, "tried=([0-9]+) lost=([0-9]+)");
+            assertGt(0, m[0].toInt(), name + ": calls at the limit");
+            assertEq("0", m[1], name + ": locks that were kept");
+        }
+        list<auto> m = checkLine(out, "nested", "whole=([0-9]+) whole_calls=[0-9]+ at_limit=([0-9]+) calls=[0-9]+");
+        int whole = m[0].toInt();
+        assertGt(0, m[1].toInt(), "a destructor runs at the limit");
+        assertGe(m[1].toInt(), whole, "destructors at the limit do not nest deeper than those with the whole stack");
+        # the slice is the same each time
+        m = checkLine(out, "repeated", "min=([0-9]+) max=([0-9]+)");
+        assertGt(0, m[0].toInt(), "a destructor runs at the limit each time");
+        assertEq(m[0], m[1], "the depth is the same each time");
+        # deletions that are postponed run where the limit is moved: their destructors have the slice too
+        m = checkLine(out, "chain", "all=([0-9]+) partial=([0-9]+) lost=([0-9]+)");
+        assertGt(0, m[0].toInt(), "the list is dropped at the last levels");
+        assertEq("0", m[1], "all destructors of the list run at each level");
+        assertEq("0", m[2], "destructors run at each level, and the exit block of each one that started");
+        # a sandbox called in another one, whose limit is nearer than the end of the slice
+        m = checkLine(out, "in another sandbox", "plain=([0-9]+) destructor=([0-9]+) outer=([0-9]+) alone=([0-9]+)");
+        # a level of the calls can be more than the destructor's call leaves of the slice
+        assertGe(m[0].toInt(), m[1].toInt(), "a destructor can go beyond the limit of its sandbox");
+        assertGe(m[1].toInt(), m[2].toInt(), "it does not go beyond the limit of the other sandbox");
+        assertGt(m[0].toInt(), m[3].toInt(), "without the other sandbox, it goes beyond the limit");
+        # the calls can end one level apart, as they start at other positions; the slice has several levels
+        m = checkLine(out, "called by a destructor", "levels=([0-9]+) direct=([0-9]+)");
+        assertGt(0, m[1].toInt(), "the code of the sandbox calls itself");
+        assertGe(m[0].toInt(), m[1].toInt() + 2, "code of a sandbox that a destructor calls has no slice");
+        m = checkLine(out, "endless", "err=([A-Z-]+) slice=([0-9]+)");
+        assertEq("SANDBOX-TIMEOUT", m[0], "the time limit of the sandbox ends a destructor that uses the slice");
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        assertEq(Slice, m[1].toInt(), "the endless destructor had the slice");
+        # the limits themselves, in bytes
+        m = checkLine(out, "limits, 20480", "inner=([0-9]+) destructor=([0-9]+) outer=([0-9]+)");
+        assertGt(m[0].toInt(), m[1].toInt(), "the destructor has a part of the slice");
+        assertEq(m[2], m[1], "the slice ends at the limit of the other sandbox");
+        m = checkLine(out, "limits, 65536", "inner=([0-9]+) destructor=([0-9]+) outer=([0-9]+)");
+        assertEq(m[0].toInt() + Slice, m[1].toInt(), "the slice ends at its size");
+        assertGt(m[1].toInt(), m[2].toInt(), "the limit of the other sandbox is beyond it");
+        # in a thread, all limits are counted from the same place
+        m = checkLine(out, "limits, thread, 20480", "inner=([0-9]+) destructor=([0-9]+)");
+        assertEq(m[0].toInt() + 20480, m[1].toInt(), "in a thread, the slice ends at the limit of the other sandbox");
+        foreach string name in (("limits, thread, 65536", "limits, thread, created", "limits, nested")) {
+            m = checkLine(out, name, "inner=([0-9]+) destructor=([0-9]+)");
+            assertEq(m[0].toInt() + Slice, m[1].toInt(), name + ": the slice ends at its size");
+        }
+        # the limit of a sandbox is the same before and after its code drops an object of another one
+        m = checkLine(out, "limits, dropped in another sandbox, 20480",
+            "destructor=([0-9]+) after=([0-9]+) outer=([0-9]+)");
+        assertEq(m[2], m[0], "the slice ends at the limit of the other sandbox");
+        assertEq(m[2], m[1], "that limit is in force afterwards");
+        m = checkLine(out, "limits, dropped in another sandbox, 65536",
+            "destructor=([0-9]+) after=([0-9]+) outer=([0-9]+)");
+        assertGt(m[0].toInt(), m[2].toInt(), "the limit of the other sandbox is beyond the slice");
+        assertEq(m[2], m[1], "that limit is in force afterwards");
+        m = checkLine(out, "limits, called by an object of the creator",
+            "inner=([0-9]+) destructor=([0-9]+) outer=([0-9]+)");
+        assertGt(m[0].toInt(), m[1].toInt(), "the destructor has a part of the slice");
+        assertEq(m[2], m[1], "it ends at the limit of the call of the object's method");
+        m = checkLine(out, "limits, parts",
+            "inner=([0-9]+) destructor=([0-9]+) host_inner=([0-9]+) host_destructor=([0-9]+)");
+        assertEq(m[0].toInt() + Slice, m[1].toInt(), "the destructor of the sandbox's class has the slice");
+        # the object is released in the call of the sandbox: the limit stays moved until all its destructors have run
+        assertEq(m[1], m[3], "that of the host's class has the same limit afterwards");
+        m = checkLine(out, "limits, of the thread, two calls",
+            "before=([0-9]+) start=([0-9]+) first=([0-9]+) second=([0-9]+) again=([0-9]+) after=([0-9]+)");
+        assertEq(m[0], m[1], "the destructor starts with the limit of the thread");
+        assertEq(m[0].toInt() + Slice, m[2].toInt(), "it has the slice in the first call");
+        assertEq((m[2], m[2]), (m[3], m[4]), "and no other one after the second call");
+        assertEq(m[0], m[5], "the limit of the thread is in force afterwards");
+        m = checkLine(out, "limits, of the thread, two destructors", "calls=([0-9]+) same=([0-9]+)");
+        assertEq(("3", "3"), (m[0], m[1]), "the limit of the thread is in force afterwards");
+        m = checkLine(out, "limits, guard", "inner=([0-9]+) destructor=([0-9]+) tried=([0-9]+) lost=([0-9]+)");
+        assertEq(m[0].toInt() + Slice, m[1].toInt(), "a destructor that releases the lock needs the slice");
+        assertEq("0", m[3], "it releases the lock");
+        m = checkLine(out, "limits, near that of the thread",
+            "thread=([0-9]+) inner=([0-9]+) destructor=([0-9]+)");
+        assertEq(m[0], m[1], "the limit of the thread is in force");
+        assertEq(m[0].toInt() + Slice, m[2].toInt(), "the slice is not cut by the limit of the innermost call");
+        m = checkLine(out, "limits, called by the creator", "inner=([0-9]+) destructor=([0-9]+) outer=([0-9]+)");
+        assertEq(m[2], m[0], "the limit of the creator's call is in force");
+        assertEq(m[2], m[1], "a destructor in the Program has no slice beyond it");
+        m = checkLine(out, "limits, function of another created Program",
+            "inner=([0-9]+) destructor=([0-9]+) outer=([0-9]+)");
+        assertGt(m[0].toInt(), m[2].toInt(), "the limit of the function's own sandbox is in force");
+        assertEq(m[2], m[1], "the slice ends at the limit of the creator's sandbox");
+        m = checkLine(out, "limits, exit block", "inner=([0-9]+) block=([0-9]+) destructor=([0-9]+) calls=([0-9]+)");
+        assertGt(m[0].toInt(), m[1].toInt(), "the exit block runs beyond the limit");
+        # the step is counted from the place where the block starts, which can be a few calls of the library further
+        assertGe(m[1].toInt(), m[0].toInt() + Step + 4096, "by its step at most");
+        assertEq(m[1].toInt() + Slice, m[2].toInt(), "a destructor that it runs has one slice more");
+        # an exit block that runs after many failures has a nearer limit, which holds only in the block
+        m = checkLine(out, "limits, after an exit block",
+            "outer=([0-9]+) start=([0-9]+) block=([0-9]+) destructor=([0-9]+)");
+        assertGt(m[1].toInt(), m[0].toInt(), "the block has a nearer limit than the call");
+        assertEq(m[1].toInt() + Slice, m[2].toInt(), "in the block, the slice is counted from the block's limit");
+        assertEq(m[0].toInt() + Slice, m[3].toInt(), "after it, the slice is counted from the call's limit");
+    }
+
+    #! Returns the groups of the regular expression in the line with the name
+    private list<auto> checkLine(string out, string name, string rx) {
+        list<string> found = select out.split("\n"), $1.equalPartial(name + ": ");
+        assertEq(1, found.size(), sprintf("one line for %y: %s", name, out));
+        *list<auto> m = regex_extract(found[0] ?? "", sprintf("^%s: %s$", name, rx));
+        assertTrue(exists m, sprintf("%y does not match %y", found[0], rx));
+        return m ?? ("0", "1", "1", "0");
+    }
+}

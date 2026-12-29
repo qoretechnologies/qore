@@ -347,6 +347,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "short_desc": "Sets HTTP headers to include in each request",
                     "type": "hash",
                     "desc": "Sets HTTP headers to include in each outgoing request",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "ping_method": <ConnectionOptionInfo>{
                     "display_name": "Ping method",
@@ -371,6 +372,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "type": "hash",
                     "desc": "Any HTTP headers to send when performing an advanced ping operation; ignored if either "
                         "one of `ping_method` and `ping_path` are not set",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "ping_body": <ConnectionOptionInfo>{
                     "display_name": "Ping body",
@@ -735,12 +737,19 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         @throw HTTP-NEGOTIATE-AUTH-ERROR the \c negotiate_auth option is set
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
 
         @see supportsPollingApi()
 
         @since ConnectionProvider 1.7
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the module's code starts the poll operation only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
         checkRawHttpNegotiateUnsupported();
@@ -812,11 +821,18 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
 
         @since ConnectionProvider 3.0
     */
     Qore::AbstractPollOperation startPollRequest(string method, string path, auto body,
             *hash<auto> headers, *Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the module's code starts the request only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
         checkRawHttpNegotiateUnsupported();

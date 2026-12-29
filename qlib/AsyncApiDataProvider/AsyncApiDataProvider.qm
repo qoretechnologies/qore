@@ -32,7 +32,7 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.31
+%requires(reexport) DataProvider >= 3.67
 %requires Logger >= 1.7
 %requires RestSchemaValidator >= 2.14
 %requires(reexport) AsyncApi
@@ -44,7 +44,7 @@
 module AsyncApiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for AsyncAPI schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";

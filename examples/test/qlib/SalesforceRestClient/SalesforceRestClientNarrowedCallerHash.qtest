@@ -123,6 +123,9 @@ public class SalesforceRestClientNarrowedCallerHashTest inherits QUnit::Test {
     }
 
     salesforceBulkJobAddBatchTest() {
+%ifdef NoXml
+        testSkip("no xml module: Bulk API requests use \"rawxml\" serialization");
+%endif
         TestSalesforceRestClient rest();
         rest.bulkJobAddBatch("j1", "a,b\n1,2\n", "CSV", NOTHING, {"If-Modified-Since": 2026-01-01T00:00:00Z});
         hash<auto> hdr = rest.calls[0].hdr;

@@ -898,6 +898,9 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             try {
                 records += (parse_json(line, json_peer_parse_options()),);
             } catch (hash<ExceptionInfo> ex) {
+                if (is_reader_failure(ex.err)) {
+                    rethrow;
+                }
                 throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y received a newline-delimited JSON response "
                     "whose line %d is not valid JSON: %s: %s", action, line_no, ex.err, ex.desc);
             }
@@ -1283,6 +1286,14 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                 }
                 if (field.getAttributes().sensitive) {
                     cfg.attr.sensitive = True;
+                }
+                if (field.getAttributes().sensitive_entries) {
+                    if (!cfg.attr.sensitive_entries) {
+                        cfg.attr.sensitive_entries = field.getAttributes().sensitive_entries;
+                    } else if (cfg.attr.sensitive_entries != field.getAttributes().sensitive_entries) {
+                        # the entries of the field are declared in different ways
+                        cfg.attr.sensitive = True;
+                    }
                 }
             }
             @assert(types.size() > 0);
@@ -1855,8 +1866,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         if (ov.preselected) {
             attr.preselected = True;
         }
-        map attr{$1.key} = $1.value, ov{"sensitive", "required_groups", "exclusive_with", "ref_data",
-            "element_ref_data", "depends_on", "has_dependents", "on_change", "validation_regex",
+        map attr{$1.key} = $1.value, ov{"sensitive", "sensitive_entries", "required_groups", "exclusive_with",
+            "ref_data", "element_ref_data", "depends_on", "has_dependents", "on_change", "validation_regex",
             "validation_regex_desc", "ui_type", "supports_custom_values"}.pairIterator(), exists $1.value;
         if (ov.attr) {
             attr += ov.attr;
@@ -1930,6 +1941,10 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             try {
                 type.acceptsValue(value);
             } catch (hash<ExceptionInfo> ex) {
+                # the check did not end: a schema error would be kept for the next readers
+                if (is_reader_failure(ex.err)) {
+                    rethrow;
+                }
                 throw "REST-SCHEMA-ACTION-ERROR", sprintf("%s offers %y, which the schema does not accept (%s: "
                     "%s); an action may offer a narrower choice than the API, never a wider one", key, value,
                     ex.err, ex.desc);

@@ -300,6 +300,9 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
                 addTestCase(sprintf("%s: a notification of the module cleanup's work that a WebSocket stream's "
                     "admission gate leaves to the thread in its loop (HTTP/%s) is waited for", mode, http_version),
                     sub () { runGateCase(m, v); });
+                addTestCase(sprintf("%s: frames of a WebSocket (HTTP/%s) that wait for the next turn of a thread are "
+                    "processed before the module cleanup goes on", mode, http_version),
+                    sub () { runGateTurnsCase(m, v); });
             }
         }
         foreach string mode in (ExecModes) {
@@ -493,6 +496,27 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
         # the end of the connection that the cleanup canceled is handed over to the thread that runs it (qore#7339)
         assertRegex("(?s)(^|\n)server connection closed: end handed over: True\n.*later module data deleted\n", out,
             "the end of the connection runs in work that the cleanup waits for: " + out);
+        assertNRegex("unhandled [^\n]*exception", out, "nothing is reported: " + out);
+    }
+
+    #! as runGateCase() with frames that each take longer than the turn of a thread: the cleanup waits for all of them
+    /** The server is started by the cleanup, so its first task is work of the cleanup already, and so are the tasks
+        that this one submits
+    */
+    private runGateTurnsCase(string mode, string http_version) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hand-over is held with a test hook of a debug build");
+        }
+        int status;
+        string out = backquote(sprintf(ZeroDeadline + " QORE_MODULE_DIR=%s %s --exec-mode=%s %s %s turns 2>&1",
+            shellQuote(module_dir), shellQuote(qore_bin), mode, shellQuote(get_script_dir() + DirSep
+            + "ModuleCleanupCancel" + DirSep + "gate-client.qr"), http_version), \status);
+        assertEq(0, status, out);
+        assertNRegex("QORE_MODULE_CLEANUP_HANDOVER_GRACE", out, "the work handed over ends: " + out);
+        assertNRegex("did not block|was not held", out, "the frames are blocked and held as the test expects: " + out);
+        assertRegex("(?s)server got: slow1: nested hand-over: True\n.*server got: slow2: nested hand-over: True\n"
+            ".*server got: slow3: nested hand-over: True\n.*later module data deleted\n", out,
+            "each frame is processed as work that the cleanup waits for: " + out);
         assertNRegex("unhandled [^\n]*exception", out, "nothing is reported: " + out);
     }
 

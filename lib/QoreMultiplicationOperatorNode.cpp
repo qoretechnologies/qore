@@ -145,7 +145,7 @@ int QoreMultiplicationOperatorNode::parseInitImpl(QoreValue& val, QoreParseConte
 
     // see if both arguments are constants, then eval immediately and substitute this node with the result
     if (!err && right.isValue() && left.isValue()) {
-        SimpleRefHolder<QoreMultiplicationOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder rv(this, *xsink);
         QoreValue result = rv.takeReferencedValue();
@@ -210,6 +210,7 @@ int QoreMultiplicationOperatorNode::parseInitImpl(QoreValue& val, QoreParseConte
         }
     }
 
+    may_give_nothing = qore_arith_may_give_nothing(left, leftTypeInfo, right, rightTypeInfo);
     parse_context.typeInfo = returnTypeInfo;
     set_binary_analysis_mul(parse_context, left_analysis, right_analysis);
     return err;

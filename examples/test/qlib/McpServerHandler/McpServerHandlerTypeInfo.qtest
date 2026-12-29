@@ -94,6 +94,7 @@ public class McpServerHandlerTypeInfoTest inherits QUnit::Test {
         addTestCase("a subclass names its lookup for element reference data", \elementReferenceDataLookupTest());
         addTestCase("a list's fixed element values are the enum of its items", \elementFixedValueTest());
         addTestCase("suggested values are described, not an enum", \suggestedValueTest());
+        addTestCase("a shortened description is refused", \shortenedTest());
         set_return_value(main());
     }
 
@@ -369,6 +370,29 @@ public class McpServerHandlerTypeInfoTest inherits QUnit::Test {
             assertFalse(props.languages.hasKey("enum"), tool);
             assertEq("The languages Suggested values for each element: \"en\", \"de\"; other values are accepted "
                 "too.", props.languages.description, tool);
+        }
+    }
+
+    shortenedTest() {
+        HashDataType inner("inner");
+        inner.addField(new QoreDataField("name", "a name", StringType));
+        HashDataType outer("outer");
+        outer.addField(new QoreDataField("in", "a field", inner));
+        hash<DataTypeInfo> root = inner.getInfo();
+        root.shortened = True;
+        remove root.fields;
+        hash<DataTypeInfo> below = outer.getInfo();
+        below.fields."in".type = root;
+        TestMcpServerHandler handler();
+        foreach hash<DataTypeInfo> info in ((root, below)) {
+            try {
+                handler.registerToolWithTypeInfo("shortened", "a tool", info, sub (auto v) {});
+                fail(info.name + ": not refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TOOL-ARG-ERROR", ex.err, info.name);
+                assertRegex("\"inner\" is shortened", ex.desc, info.name + ": the error names the type");
+            }
+            assertFalse(handler.hasTools("shortened"), info.name + ": no tool is registered");
         }
     }
 

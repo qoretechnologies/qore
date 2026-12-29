@@ -224,6 +224,26 @@ public:
     */
     DLLLOCAL bool pushCloseSentinel(bool after_data = false);
 
+    //! Records, for the tests, that the peer ended the stream while decoding waits for the handler to take a message
+    /** For a transport that keeps the frame state registered without pushCloseSentinel() then, and ends the stream
+        once decoding goes on (HTTP/2); counted once per stream, as by pushCloseSentinel() with \a after_data
+    */
+    DLLLOCAL void noteEndWhileWaiting() {
+#ifdef DEBUG
+        countEndNoted();
+#endif
+    }
+
+    //! Records, for the tests, that the transport pushed the end of the stream to the queue itself
+    /** For a transport that ends the stream without pushCloseSentinel() (HTTP/2); counted once per stream, as by
+        pushCloseSentinel()
+    */
+    DLLLOCAL void noteEndPushed() {
+#ifdef DEBUG
+        countEnded();
+#endif
+    }
+
     //! Makes the hash of a message as it is pushed to the queue
     /** @param payload its reference is taken, also on an error
 
@@ -276,8 +296,8 @@ public:
         Once decoding has stopped, it goes on when fewer than half of @p max_waiting messages wait, so that the I/O
         thread is not woken for each message taken.
 
-        @param max_waiting the window of the stream divided by WaitingMessageCost, the cost that a waiting message counts
-        with
+        @param max_waiting the window of the stream divided by WaitingMessageCost, the cost that a waiting message
+        counts with
         @param resume_listener told when the queue has room again; registered with the queue until the frame state
         is destroyed
     */
@@ -320,8 +340,20 @@ private:
     size_t max_waiting = 0;
     //! set while decoding waits for the handler to take a message
     bool paused = false;
+#ifdef DEBUG
+    //! counts the end noted while decoding waits, once per stream (dbg_ws_frame_state_stats())
+    DLLLOCAL void countEndNoted();
+    //! counts the end of the stream reported to the handler, once per stream (dbg_ws_frame_state_stats())
+    DLLLOCAL void countEnded();
+#endif
     //! set when the peer has ended the stream while decoding waited: the end is pushed after the frames that wait
     bool end_pending = false;
+#ifdef DEBUG
+    //! true once an end noted while decoding waits was counted for the tests
+    bool end_noted = false;
+    //! true once the end of the stream was counted for the tests
+    bool end_counted = false;
+#endif
     //! set when the NOTHING sentinel was pushed
     bool ended = false;
     //! the bytes of the frame being handled, as it was in the decoder (for pushMessage())

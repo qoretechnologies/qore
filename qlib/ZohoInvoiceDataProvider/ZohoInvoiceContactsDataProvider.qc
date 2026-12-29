@@ -49,7 +49,8 @@ public class ZohoInvoiceContactsDataProvider inherits ZohoInvoiceDataProviderBas
                 "display_name": "Organization",
                 "short_desc": "Zoho Invoice organization",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "The Zoho Invoice organization ID (handled automatically by REST client)",
+                "desc": "The ID of the Zoho Invoice organization whose records are returned; if there is none, that of "
+                    "the REST client is used. A search for one record requires one of them",
             },
             "contact_id": <DataProviderOptionInfo>{
                 "display_name": "Contact ID",
@@ -124,9 +125,12 @@ public class ZohoInvoiceContactsDataProvider inherits ZohoInvoiceDataProviderBas
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        # If contact_id is provided, fetch single contact (for DPAT_FIND_SINGLE)
-        if (search_options.contact_id) {
-            hash<auto> response = doGet(sprintf("/contacts/%s", search_options.contact_id));
+        # a search with the key of the ID is for one record (DPAT_FIND_SINGLE): an ID without a value is refused, so
+        # that no other record is returned; without the key, it is a search for all records
+        if (search_options.hasKey("contact_id")) {
+            string id = getPathId("contact_id", search_options.contact_id, "get");
+            hash<auto> response = doGet(sprintf("/contacts/%s", id), NOTHING,
+                getRequiredOrganizationId(search_options.organization_id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((response.contact,)), where_cond, search_options);
         }
 
@@ -151,7 +155,7 @@ public class ZohoInvoiceContactsDataProvider inherits ZohoInvoiceDataProviderBas
             params.per_page = search_options.per_page;
         }
 
-        hash<auto> response = doGet("/contacts", params);
+        hash<auto> response = doGet("/contacts", params, getSearchOrganizationId(search_options));
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.contacts ?? ()), where_cond, search_options);
     }
 

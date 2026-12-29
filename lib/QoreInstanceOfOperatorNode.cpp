@@ -320,7 +320,7 @@ int QoreInstanceOfOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
     // see the argument is a constant value, then eval immediately and substitute this node with the result; not
     // with a type parameter or AOT import whose actual type is only known at run time
     if (exp.isValue() && !unresolved) {
-        SimpleRefHolder<QoreInstanceOfOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
         assert(!**xsink);

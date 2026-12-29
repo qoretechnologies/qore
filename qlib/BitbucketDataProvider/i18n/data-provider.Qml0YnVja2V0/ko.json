@@ -3927,6 +3927,54 @@
           "source": "Fires for each new commit in the watched repository, across every branch.\n\nThe event carries the commit record Bitbucket returns, including its hash, message, author and date.",
           "message": "모니터링 중인 리포지토리의 모든 브랜치에서 새 커밋이 발생할 때마다 실행됩니다.\n\n이 이벤트는 해시, 메시지, 작성자 및 날짜를 포함하여 Bitbucket이 반환하는 커밋 레코드를 전달합니다."
         },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "워크스페이스"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "감시할 리포지토리가 있는 워크스페이스"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "감시할 리포지토리가 있는 워크스페이스로, 슬러그 또는 중괄호로 묶은 UUID로 지정합니다"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "감시할 리포지토리"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "감시할 리포지토리로, 슬러그 또는 중괄호로 묶은 UUID로 지정합니다"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "Bitbucket을 폴링하는 간격(초, 최소 15)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함).\n\n지정하지 않으면 커서는 구독이 시작되는 시점부터 시작하므로 리포지토리에 이미 있는 항목은 전달되지 않습니다"
+        },
         "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.display_name": {
           "source": "New deployment",
           "message": "새 배포"
@@ -3939,6 +3987,54 @@
           "source": "Fires for each new deployment in the watched repository.\n\nThe event carries the deployment record Bitbucket returns, including the environment it went to, the state it reached and the release it deployed.",
           "message": "감시 중인 저장소에 새 배포가 있을 때마다 트리거됩니다.\n\n이 이벤트는 배포된 환경, 도달한 상태 및 배포된 릴리스를 포함하여 Bitbucket이 반환하는 배포 레코드를 전달합니다."
         },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "워크스페이스"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "감시할 리포지토리가 있는 워크스페이스"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "감시할 리포지토리가 있는 워크스페이스로, 슬러그 또는 중괄호로 묶은 UUID로 지정합니다"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "감시할 리포지토리"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "감시할 리포지토리로, 슬러그 또는 중괄호로 묶은 UUID로 지정합니다"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "Bitbucket을 폴링하는 간격(초, 최소 15)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함).\n\n지정하지 않으면 커서는 구독이 시작되는 시점부터 시작하므로 리포지토리에 이미 있는 항목은 전달되지 않습니다"
+        },
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
           "source": "New pull request",
           "message": "새 풀 요청"
@@ -3950,6 +4046,82 @@
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
           "source": "Fires for each new pull request in the watched repository.\n\n`state` restricts which pull requests are watched, and defaults to `OPEN`. The event carries the pull request record Bitbucket returns, including its source and destination branches, author and reviewers.",
           "message": "감시 중인 저장소에 새 풀 요청이 있을 때마다 트리거됩니다.\n\n`state`은(는) 감시할 풀 요청을 제한하며 기본값은 `OPEN`입니다. 이 이벤트는 소스 및 대상 브랜치, 작성자, 검토자를 포함하여 Bitbucket이 반환하는 풀 요청 레코드를 전달합니다."
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "워크스페이스"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "감시할 리포지토리가 있는 워크스페이스"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "감시할 리포지토리가 있는 워크스페이스로, 슬러그 또는 중괄호로 묶은 UUID로 지정합니다"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "감시할 리포지토리"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "감시할 리포지토리로, 슬러그 또는 중괄호로 묶은 UUID로 지정합니다"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "Bitbucket을 폴링하는 간격(초, 최소 15)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함).\n\n지정하지 않으면 커서는 구독이 시작되는 시점부터 시작하므로 리포지토리에 이미 있는 항목은 전달되지 않습니다"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "상태"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.short_desc": {
+          "source": "Only report pull requests in this state",
+          "message": "이 상태의 풀 리퀘스트만 보고합니다"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.desc": {
+          "source": "Only report pull requests in this state: `OPEN`, `MERGED`, `DECLINED` or `SUPERSEDED`; `OPEN` when unset",
+          "message": "이 상태의 풀 리퀘스트만 보고합니다: `OPEN`, `MERGED`, `DECLINED` 또는 `SUPERSEDED`. 설정하지 않으면 `OPEN`입니다"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOk9QRU4.desc": {
+          "source": "open pull requests",
+          "message": "열린 풀 리퀘스트"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOk1FUkdFRA.desc": {
+          "source": "merged pull requests",
+          "message": "병합된 풀 리퀘스트"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOkRFQ0xJTkVE.desc": {
+          "source": "declined pull requests",
+          "message": "거절된 풀 리퀘스트"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOlNVUEVSU0VERUQ.desc": {
+          "source": "superseded pull requests",
+          "message": "대체된 풀 리퀘스트"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
           "source": "Enforced signed commits",

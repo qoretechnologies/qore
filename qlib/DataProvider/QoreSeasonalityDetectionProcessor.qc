@@ -145,7 +145,7 @@ public class QoreSeasonalityDetectionProcessor inherits AbstractAnalyticsProcess
         }
 
         # compute autocorrelation function
-        list<float> acf;
+        list<float> acf = ();
         for (int lag = 1; lag <= mp; ++lag) {
             float cov = 0.0;
             for (int t = 0; t < n - lag; ++t) {

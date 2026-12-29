@@ -34,9 +34,9 @@
 
 %allow-weak-references
 
-%requires Util >= 3.13
+%requires Util >= 3.15
 %requires Mime >= 1.7
-%requires DataProvider >= 3.14
+%requires DataProvider >= 3.67
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil >= 1.3
 %requires(reexport) ConnectionProvider >= 3.26
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.47";
+    version = "2.50";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -393,6 +393,32 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_50 RestClient v2.50
+    - the \c headers option of a @ref RestClient::RestConnection "RestConnection" given as a string holds plain values
+      only (see @ref Util::parse_to_qore_value() "parse_to_qore_value()"), and the error for a string that cannot be
+      read names the option and shows nothing of its value
+    - @ref RestClient::RestClient::doRequestWithResponseLimit() "RestClient::doRequestWithResponseLimit()" makes the
+      request as @ref RestClient::RestClient::doRequest() "RestClient::doRequest()" does, also with the methods that a
+      subclass overrides: a request of @ref awsrestclientintro "AwsRestClient" with a response size limit was sent
+      without a signature
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
+    - added @ref RestClient::RestClient::getActiveResponseLimit() "RestClient::getActiveResponseLimit()" for subclasses
+      that send requests themselves; it replaces the \a max_response_bytes argument of \c sendAndDecodeResponse(): an
+      override of that method that sends the request itself no longer gets the limit as an argument and must call
+      \c getActiveResponseLimit()
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
+
+    @section restclientv2_49 RestClient v2.49
+    - the \c headers and \c ping_headers options declare which of their entries are sensitive, so that a program that
+      shows or stores the options of a connection finds them (see @ref dataprovider_sensitive_entries)
+
+    @section restclientv2_48 RestClient v2.48
+    - the values that are masked in the error of a failed request are found faster in a large binary body: the decision
+      if a JSON-escaped form of them can be in the body is made only for the parts of the body that can hold one; the
+      search that follows if one can be there is as before; this takes about a sixth of the instructions for 8 MB of
+      random bytes, and about 13% fewer for 96 KB
+      (<a href="https://github.com/qoretechnologies/qore/issues/10291">issue 10291</a>)
 
     @section restclientv2_47 RestClient v2.47
     - a value that is filled in to the token URL for an alternate token server can have such parts itself, and white
@@ -1277,6 +1303,21 @@ thread_local *hash<auto> rest_other_origin_copy;
 # Per-thread stack of active explicit targets normalized for pre-encoded dispatch without mutating client state (#10013)
 thread_local *list<hash<auto>> rest_client_pre_encoded_target_stack;
 
+# Per-thread stack of the limits of response bodies given with RestClient::doRequestWithResponseLimit(): "obj": the
+# client, "limit": the maximum size, or no value while the client makes other requests than the limited one
+# (qoretechnologies/qore#10003).  Only the last entry of a client counts for it: an entry of a client that was deleted
+# during a token request stays until the request around it ends
+thread_local *list<hash<auto>> rest_client_response_limit_stack;
+
+#! Removes the entries of rest_client_response_limit_stack that were added after it had \a size entries
+/** Not a method, as the client can be deleted by then
+*/
+sub rest_client_restore_response_limits(int size) {
+    if (rest_client_response_limit_stack.size() > size) {
+        splice rest_client_response_limit_stack, size;
+    }
+}
+
 #! Returns True when HTTPClient's default encoding would alter a target already normalized by encode_http_request_target()
 bool sub rest_target_needs_pre_encoded_send(RestClient::RestClient rc, string path) {
     return !rc.getPreEncodedUrls() && (path.find("%") >= 0 || path.find("~") >= 0);
@@ -1502,6 +1543,18 @@ public class RestDiagnostics {
         const EscapeChunkSize = 16384;
         const EscapeChunkOverlap = 4096;
 
+        # the largest minimum length of the runs of getEscapeRuns(): that of the escape of a code unit in UTF-8
+        # (qore#10291)
+        const MaxEscapeRunMinimum = 6;
+
+        # the most short stretches that one match of the regex of getEscapeRunPlan() holds: the regex engine limits the
+        # steps of a match, so they must not grow with the value (qore#10291)
+        const MaxEscapeGapStretches = 32;
+
+        # the number of bytes from 0x80 for each 100 bytes from which the runs of getEscapeRuns() are looked for: with
+        # fewer, as in text, it can take longer than it saves (qore#10291)
+        const MinRunHighBytePercent = 40;
+
         # the printable ASCII characters and the ASCII white space: an encoding that holds them as the same bytes is
         # ASCII-compatible, and a secret is found in its bytes (qore#9564)
         const AsciiProbe = "\t\n\r !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -1526,6 +1579,11 @@ public class RestDiagnostics {
         # measure of the cost of redact(), which they read with the reflection module (qore#9564)
         static int escapeDecodeCalls = 0;
         static int escapeDecodeBytes = 0;
+
+        # the number of values whose decoded text was approximated, and the number of bytes of them, or of their parts
+        # that can hold a form of a secret, for which it was (see getEscapeRuns()); as above (qore#10291)
+        static int escapeApproximationCalls = 0;
+        static int escapeApproximationBytes = 0;
     }
 
     #! Returns True if a header is sensitive
@@ -2294,8 +2352,9 @@ throw body.err, body.desc, body.arg;
     # if a native approximation of the decoded text holds a form of the secrets (see escapedMatchPossible())
     # - plans, plan_key: the plans made in this call of redact(), and the key of the plan of these forms, if it is
     #   cached
+    # - many_high: if work has many bytes from 0x80 (see hasManyHighBytes()); it only changes the time (qore#10291)
     private static string scrubEscaped(string work, list<string> views, list<string> hex_views, string marker,
-            string enc, *RestEscapePlanCache plans, *string plan_key) {
+            string enc, *RestEscapePlanCache plans, *string plan_key, bool many_high) {
         int width = EscapeUnitWidth{enc};
         bool le = enc =~ /LE$/;
         *hash<auto> plan;
@@ -2307,7 +2366,11 @@ throw body.err, body.desc, body.arg;
                 plans.set(plan_key, plan);
             }
         }
-        if (!RestDiagnostics::escapedMatchPossible(work, plan, views, hex_views, enc, width, le)) {
+        # only a large value or a chunk of one is searched in its runs
+        if (plan && work.size() > EscapeChunkSize) {
+            plan += RestDiagnostics::getEscapeRunPlan(views + hex_views, plan.nb, width, le);
+        }
+        if (!RestDiagnostics::escapedMatchPossible(work, plan, views, hex_views, enc, width, le, many_high)) {
             return work;
         }
         list<binary> needles = ();
@@ -2330,8 +2393,9 @@ throw body.err, body.desc, body.arg;
             while (True) {
                 int end = min(size, start + EscapeChunkSize + EscapeChunkOverlap);
                 binary chunk = src.substr(start, end - start);
-                if (RestDiagnostics::escapedMatchPossible(RestDiagnostics::byteView(chunk), plan, views, hex_views,
-                        enc, width, le)) {
+                string view = RestDiagnostics::byteView(chunk);
+                if (RestDiagnostics::escapedMatchPossible(view, plan, views, hex_views, enc, width, le,
+                        RestDiagnostics::hasManyHighBytes(view.size(), chunk.size()))) {
                     RestDiagnostics::countEscapeDecode(chunk.size());
                     foreach list<int> r in (RestDiagnostics::findEscapedRanges(chunk, needles, hex_needles, width,
                             le, enc, \cache, 0)) {
@@ -2350,7 +2414,7 @@ throw body.err, body.desc, body.arg;
             if (ranges) {
                 src = RestDiagnostics::replaceRanges(src, ranges, mark);
                 work = RestDiagnostics::byteView(src);
-                if (!RestDiagnostics::escapedMatchPossible(work, plan, views, hex_views, enc, width, le)) {
+                if (!RestDiagnostics::escapedMatchPossible(work, plan, views, hex_views, enc, width, le, many_high)) {
                     return work;
                 }
             }
@@ -2562,12 +2626,21 @@ throw body.err, body.desc, body.arg;
     # cannot be made: the approximation finds every match that the decoding of the escapes one by one finds
     # (qore#9564)
     private static bool escapedMatchPossible(string work, *hash<auto> plan, list<string> views,
-            list<string> hex_views, string enc, int width, bool le) {
+            list<string> hex_views, string enc, int width, bool le, bool many_high) {
         if (!plan) {
             return True;
         }
         try {
             string text = work;
+            # the runs are only looked for where this saves time: in a large value with many bytes from 0x80
+            if (many_high && work.size() > EscapeChunkSize) {
+                # a value without an escape has no text to search
+                if (!regex(work, plan.escape_pat)) {
+                    return False;
+                }
+                text = RestDiagnostics::getEscapeRuns(work, plan);
+            }
+            RestDiagnostics::countEscapeApproximation(text.size());
             for (int depth = 0; depth < MaxEscapeDepth; ++depth) {
                 if (text.find(plan.bs) < 0) {
                     return False;
@@ -2601,6 +2674,40 @@ throw body.err, body.desc, body.arg;
         }
     }
 
+    # returns True if a value has so many bytes from 0x80 that the runs of getEscapeRuns() are looked for: each is a
+    # character of two bytes in the byte view (qore#10291)
+    # - view_size: the size of the byte view
+    # - size: the number of bytes of the value, which is the number of characters of the byte view
+    private static bool hasManyHighBytes(int view_size, int size) {
+        return (view_size - size) * 100 >= size * MinRunHighBytePercent;
+    }
+
+    # returns the parts of a value with an escape that can hold a form of a secret in the text with its JSON escapes
+    # decoded, each followed by a byte that ends such a part, and an escape (qore#10291)
+    # If escapedMatchPossible() returns True for the value, it does so for the result:
+    # - an escape has only bytes of the tokens of the plan, which are the forms of the secrets and the nested escapes,
+    #   and so has a form that is not escaped: a form in the text of any level is held whole by a run of these bytes,
+    #   and no escape crosses the end of a run, so that the text of a run is decoded as it is in the value
+    # - no escape decodes to more bytes than it has, so that a run shorter than the shortest form holds none
+    # - the escape of a character that is left in the text is in a run, as the minimum length is not more than its
+    #   length
+    # - the text is only searched if it has an escape: the one at the end stands for any that is not in a run, and runs
+    #   without a backslash are kept
+    # What is between the runs is replaced at once, as a string for each run would take much memory for many short runs
+    private static string getEscapeRuns(string work, hash<auto> plan) {
+        if (!exists plan.run_gap_pat) {
+            return work;
+        }
+        return regex_subst(work, plan.run_gap_pat, RestDiagnostics::literalReplacement(plan.run_sep), RE_Global)
+            + plan.run_sep + plan.run_escape;
+    }
+
+    # counts a value or the parts of it whose decoded text is approximated (see escapeApproximationBytes; qore#10291)
+    private static countEscapeApproximation(int size) {
+        ++escapeApproximationCalls;
+        escapeApproximationBytes += size;
+    }
+
     # returns how the decoded text of a value is approximated (see escapedMatchPossible()), or nothing if it cannot be
     # (qore#9564):
     # - cps: the code points whose escapes are decoded exactly: those of the forms of the secrets and those that
@@ -2614,6 +2721,11 @@ throw body.err, body.desc, body.arg;
     # - delim, stuffed, open, close: the byte views of the delimiter byte, which no character that the approximation
     #   writes holds, and of that byte followed by EscapeStuffByte, EscapeOpenByte and EscapeCloseByte (see
     #   approximateDecoding()); open_re and close_re: the regexes of open and close
+    # - nb: the bytes of the tokens, as strings
+    # and with getEscapeRunPlan():
+    # - run_gap_pat, run_sep: the regex of what is between two runs of the bytes of the tokens that are not shorter than
+    #   the shortest form of a secret, and the byte view of a byte of no token (see getEscapeRuns()), if there is one;
+    #   run_escape: the byte view of an escape (qore#10291)
     private static *hash<auto> getEscapePlan(list<string> views, list<string> hex_views, string enc, int width,
             bool le) {
         try {
@@ -2786,6 +2898,7 @@ throw body.err, body.desc, body.arg;
             string short = RestDiagnostics::unitRegex("[\\x22\\x2f\\x5c\\x62\\x66\\x6e\\x72\\x74]", width, le);
             return {
                 "cps": keys cps,
+                "nb": nb,
                 "filler_body": alts ? "(?:" + alts.join("|") + ")" : NOTHING,
                 "escape_pat": "(" + RestDiagnostics::unitRegex("\\x5c", width, le) + "(?:" + short + "|"
                     + RestDiagnostics::unitRegex("\\x75", width, le) + "(?:" + pair + "|" + bmp + hex4 + ")))",
@@ -2800,6 +2913,43 @@ throw body.err, body.desc, body.arg;
             };
         } catch () {
             # the escapes are decoded one by one
+        }
+    }
+
+    # returns the run_* keys of a plan (see getEscapePlan()) for the forms of the secrets and the bytes of
+    # the tokens, or an empty hash if there is no byte that ends a run or they cannot be made: the value is then read
+    # whole (qore#10291)
+    private static hash<auto> getEscapeRunPlan(list<string> forms, hash<string, bool> nb, int width,
+            bool le) {
+        try {
+            *int sep;
+            string cls = "";
+            for (int b = 0; b < 256; ++b) {
+                if (nb{string(b)}) {
+                    cls += sprintf("\\x{%x}", b);
+                } else if (b && !exists sep) {
+                    sep = b;
+                }
+            }
+            # the length of a form in bytes, as the byte view has one character for each byte
+            *int shortest = min(map $1.length(), forms, $1.val());
+            if (!exists sep || !shortest) {
+                return {};
+            }
+            # the largest length of a stretch of the bytes of the tokens that is no run
+            int shorter = min(shortest, MaxEscapeRunMinimum) - 1;
+            return {
+                # bytes of no token, with the shorter stretches of the bytes of the tokens between them: a match starts
+                # and ends with bytes of no token, so that no byte of a run is in it; where it ends as it has the most
+                # stretches, the next stretch is kept
+                "run_gap_pat": shorter > 0 ? sprintf("[^%s]++(?:[%s]{1,%d}[^%s]++){0,%d}+", cls, cls, shorter, cls,
+                        MaxEscapeGapStretches)
+                    : "[^" + cls + "]++",
+                "run_sep": RestDiagnostics::byteView(parse_hex_string(sprintf("%02x", sep))),
+                "run_escape": RestDiagnostics::unitView(0x5c, width, le) + RestDiagnostics::unitView(0x6e, width, le),
+            };
+        } catch () {
+            return {};
         }
     }
 
@@ -3421,7 +3571,8 @@ throw body.err, body.desc, body.arg;
     private static data scrubData(data value, hash<auto> ctx, bool in_body) {
         if (value.typeCode() == NT_BINARY) {
             string orig = RestDiagnostics::byteView(value);
-            string work = RestDiagnostics::scrubBytes(orig, ctx, RestDiagnostics::getNarrowViews(ctx, "ISO-8859-1"));
+            string work = RestDiagnostics::scrubBytes(orig, value.size(), ctx,
+                RestDiagnostics::getNarrowViews(ctx, "ISO-8859-1"));
             # outside of message bodies, the user information of a URL anywhere in a value (qore#9392)
             if (!in_body) {
                 work = http_mask_text_url_user_info(work);
@@ -3445,7 +3596,8 @@ throw body.err, body.desc, body.arg;
             # UTF-16 charset, whose bytes are valid UTF-16: they are searched as those of binary data, and a string
             # that a marker makes invalid in its encoding is replaced whole (qore#9564)
             string orig = RestDiagnostics::byteView(str);
-            string work = RestDiagnostics::scrubBytes(orig, ctx, RestDiagnostics::getNarrowViews(ctx, "ISO-8859-1"));
+            string work = RestDiagnostics::scrubBytes(orig, str.size(), ctx,
+                RestDiagnostics::getNarrowViews(ctx, "ISO-8859-1"));
             if (work == orig) {
                 return str;
             }
@@ -3481,7 +3633,8 @@ throw body.err, body.desc, body.arg;
         # the text of a string can be in another encoding than its own, as JSON is always read as UTF-8 (RFC 8259)
         # and a server can send UTF-16 under any charset: its bytes are also searched for the UTF-16 and UTF-32 forms
         # of the secrets, as those of binary data (qore#9564)
-        string work = RestDiagnostics::scrubBytes(orig, ctx, RestDiagnostics::getNarrowViews(ctx, enc));
+        string work = RestDiagnostics::scrubBytes(orig, str.size(), ctx,
+            RestDiagnostics::getNarrowViews(ctx, enc));
         string result = str;
         if (work != orig) {
             result = binary_to_string(binary(convert_encoding(work, "ISO-8859-1")), enc);
@@ -3515,7 +3668,10 @@ throw body.err, body.desc, body.arg;
     }
 
     # replaces the secrets in the bytes of a value read one character per byte (qore#9536, qore#9564)
-    private static string scrubBytes(string work, hash<auto> ctx, list<string> views) {
+    # - size: the number of these bytes
+    private static string scrubBytes(string work, int size, hash<auto> ctx, list<string> views) {
+        # a marker that is written into the value changes this only a little, and it only changes the time (qore#10291)
+        bool many_high = RestDiagnostics::hasManyHighBytes(work.size(), size);
         # the forms of the secrets in UTF-16 and UTF-32 at any offset, with the marker in the same encoding (qore#9564)
         foreach hash<auto> w in (ctx.wide) {
             foreach string view in (w.views) {
@@ -3527,15 +3683,16 @@ throw body.err, body.desc, body.arg;
             # the forms in the text with its JSON escapes decoded, in which every character can be escaped
             if (work.find(w.backslash) >= 0) {
                 work = RestDiagnostics::scrubEscaped(work, w.views, w.hex_views, w.marker, w.encoding,
-                    ctx.escape_plans, w.encoding);
+                    ctx.escape_plans, w.encoding, many_high);
             }
         }
-        return RestDiagnostics::scrubView(work, ctx, views);
+        return RestDiagnostics::scrubView(work, ctx, views, many_high);
     }
 
     # replaces the given forms of the secrets, their hex forms and their JSON-escaped forms in the bytes of a value
     # read one character per byte (qore#9536, qore#9564)
-    private static string scrubView(string work, hash<auto> ctx, list<string> views) {
+    # - many_high: see scrubEscaped()
+    private static string scrubView(string work, hash<auto> ctx, list<string> views, bool many_high) {
         foreach string view in (views) {
             # replace() copies the value even when the form is not found (qore#9564)
             if (work.find(view) >= 0) {
@@ -3549,7 +3706,7 @@ throw body.err, body.desc, body.arg;
         if (work.find("\\") >= 0) {
             # the plan is cached for the forms of the secrets of the context, which most values are searched for
             work = RestDiagnostics::scrubEscaped(work, views, ctx.hex_views, "<redacted>", "UTF-8", ctx.escape_plans,
-                views == ctx.views ? "UTF-8" : NOTHING);
+                views == ctx.views ? "UTF-8" : NOTHING, many_high);
         }
         return work;
     }
@@ -9465,7 +9622,13 @@ hash<auto> ans = rest.doRequest("DELETE", "/orders/1");
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        checkLogin(\info);
+        {
+            # the limit of doRequestWithResponseLimit() does not apply to a login
+            int limits = rest_client_response_limit_stack.size();
+            on_exit rest_client_restore_response_limits(limits);
+            suspendResponseLimit();
+            checkLogin(\info);
+        }
         return doRequestIntern(m, path, body, \info, decode_errors, hdr);
     }
 
@@ -9477,10 +9640,14 @@ hash<auto> response = rest.doRequestWithResponseLimit("POST", "/v1/traces", trac
     8 * 1024 * 1024);
         @endcode
 
-        This method follows the same request preparation, authentication, redirect, validation, error decoding, and
-        response deserialization path as @ref RestClient::RestClient::doRequest() "doRequest()", but receives the
-        response incrementally into a bounded buffer. The limit is enforced after supported HTTP
-        \c Content-Encoding decoding and before REST response deserialization.
+        This method calls @ref RestClient::RestClient::doRequest() "doRequest()", so the request is prepared,
+        authenticated and signed, redirects are followed, and errors and the response are handled as there, also by
+        subclasses that override it or @ref sendAndDecodeResponse(), but the response is received incrementally into a
+        bounded buffer. The limit is enforced after supported HTTP \c Content-Encoding decoding and before REST
+        response deserialization. It does not apply to the responses of token and login requests that the client makes
+        for the request, nor to requests made by methods that prepare the request, such as @ref signRequest(). It
+        applies to each request that an override of @ref RestClient::RestClient::doRequest() "doRequest()" or
+        @ref sendAndDecodeResponse() makes with this client.
 
         @param m the HTTP method to be used; case is ignored
         @param path the URI path to add
@@ -9497,32 +9664,28 @@ hash<auto> response = rest.doRequestWithResponseLimit("POST", "/v1/traces", trac
         argument contains only the configured limit and, when available, the HTTP response code, and never contains
         response body data
 
-        @note Subclasses that override @ref RestClient::RestClient::doRequest() "doRequest()" must also override this
-        method when the bounded request must include behavior implemented only in that override. Normal RestClient
-        request hooks, including request preprocessing and signing, are still applied.
+        @note A subclass with an override of @ref sendAndDecodeResponse() that sends the request itself instead of
+        calling the method of this class must honor the limit given by @ref getActiveResponseLimit().
 
         @since %RestClient 2.6
+        @since %RestClient 2.50 the request is made with @ref RestClient::RestClient::doRequest() "doRequest()", also
+        where a subclass overrides it, and overrides of @ref sendAndDecodeResponse() are called
     */
     hash<auto> doRequestWithResponseLimit(string m, string path, auto body, int max_response_bytes,
             *reference<hash<auto>> info, softbool decode_errors = True, *hash<auto> hdr) {
-        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
-        on_error {
-            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
-                return maskDiagnosticException(ex);
-            });
-            if (exists mex) {
-                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
-                set_masked_chain(mex.next);
-                rethrow mex.err, mex.desc, mex.arg;
-            }
-        }
         if (max_response_bytes <= 0) {
             throw "RESTCLIENT-ERROR", sprintf("max_response_bytes must be greater than zero; got %d",
                 max_response_bytes);
         }
-        checkLogin(\info);
-        return doRequestIntern(m, path, body, \info, decode_errors, hdr, NOTHING, NOTHING, NOTHING, NOTHING,
-            max_response_bytes);
+        # the limit is not an argument of the methods that make the request: an override without that argument would be
+        # another variant, which the call would pass by (qoretechnologies/qore#10003)
+        int limits = rest_client_response_limit_stack.size();
+        on_exit rest_client_restore_response_limits(limits);
+        push rest_client_response_limit_stack, {
+            "obj": get_object_unique_hash(self),
+            "limit": max_response_bytes,
+        };
+        return doRequest(m, path, body, \info, decode_errors, hdr);
     }
 
     #! sends a signed HTTP request to the REST server and returns the response
@@ -9848,6 +10011,19 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private hash<auto> doRequestIntern(string m, string path, auto body, *reference<hash<auto>> info,
             softbool decode_errors = True, *hash<auto> hdr, *string assume_content_type, *string shdr, *code signer,
             *bool no_auth_retry, *int max_response_bytes) {
+        int limits = rest_client_response_limit_stack.size();
+        on_exit rest_client_restore_response_limits(limits);
+        # the argument has the limit if a subclass calls this method itself
+        if (max_response_bytes) {
+            push rest_client_response_limit_stack, {
+                "obj": get_object_unique_hash(self),
+                "limit": max_response_bytes,
+            };
+        }
+        # the limit of doRequestWithResponseLimit() does not apply to requests made by the methods that prepare this
+        # one
+        int prepared = rest_client_response_limit_stack.size();
+        suspendResponseLimit();
         prepareMsg(m, path, \body, \hdr);
         on_exit if (exists body) {
             info += {
@@ -9868,8 +10044,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             rethrow mex.err, mex.desc, mex.arg;
         }
 
+        rest_client_restore_response_limits(prepared);
         return sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors, assume_content_type, shdr, signer,
-            no_auth_retry, max_response_bytes);
+            no_auth_retry);
     }
 
     #! Prepares and processes message parameters for sending without sending the message
@@ -9946,6 +10123,41 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             return top.encoded_path;
         }
         return NOTHING;
+    }
+
+    #! Returns the maximum size of the response body of the request being made, if it has one
+    /** The limit is that of a call to @ref doRequestWithResponseLimit() on this client in the current thread.
+
+        @ref sendAndDecodeResponse() of this class enforces it.  A subclass whose override of that method sends the
+        request itself calls this method and rejects a response body that is larger, after its content encoding is
+        decoded, with a \c REST-RESPONSE-BODY-TOO-LARGE exception.
+
+        @return the maximum size of the response body in bytes, or @ref NOTHING if the request has no limit of its own
+
+        @since %RestClient 2.50
+    */
+    final private *int getActiveResponseLimit() {
+        if (!rest_client_response_limit_stack) {
+            return NOTHING;
+        }
+        string id = get_object_unique_hash(self);
+        for (int i = rest_client_response_limit_stack.size() - 1; i >= 0; --i) {
+            if (rest_client_response_limit_stack[i].obj == id) {
+                return rest_client_response_limit_stack[i].limit;
+            }
+        }
+    }
+
+    #! Suspends the limit of the response body of the request being made, if it has one
+    /** The other requests that the client makes in the thread have no limit until the caller calls
+        \c rest_client_restore_response_limits()
+    */
+    private:internal suspendResponseLimit() {
+        if (exists getActiveResponseLimit()) {
+            push rest_client_response_limit_stack, {
+                "obj": get_object_unique_hash(self),
+            };
+        }
     }
 
     #! Returns True when sending \a path via a default @ref Qore::HTTPClient "HTTPClient" send overload would alter it
@@ -10760,6 +10972,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         token_request_gate.enter();
         int max_redirects = getMaxRedirects();
         setMaxRedirects(0);
+        suspendResponseLimitForToken();
         return max_redirects;
     }
 
@@ -10783,7 +10996,20 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         int max_redirects = getMaxRedirects();
         setMaxRedirects(0);
+        suspendResponseLimitForToken();
         return max_redirects;
+    }
+
+    #! The limit of doRequestWithResponseLimit() does not apply to the token requests of a thread
+    /** @ref exitTokenRequest() takes the entry away
+    */
+    private:internal suspendResponseLimitForToken() {
+        if (rest_client_response_limit_stack) {
+            push rest_client_response_limit_stack, {
+                "obj": get_object_unique_hash(self),
+                "token": True,
+            };
+        }
     }
 
     #! Leaves a token or credential request of the client: restores its redirect limit and releases the lock
@@ -10792,8 +11018,21 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.7
     */
     private exitTokenRequest(int max_redirects) {
-        setMaxRedirects(max_redirects);
-        token_request_gate.exit();
+        # the loop ends with an exception in a cancelled thread; the entry then goes with the request around it
+        on_exit {
+            setMaxRedirects(max_redirects);
+            token_request_gate.exit();
+        }
+        if (rest_client_response_limit_stack) {
+            string id = get_object_unique_hash(self);
+            for (int i = rest_client_response_limit_stack.size() - 1; i >= 0; --i) {
+                hash<auto> entry = rest_client_response_limit_stack[i];
+                if (entry.token && entry.obj == id) {
+                    rest_client_restore_response_limits(i);
+                    break;
+                }
+            }
+        }
     }
 
     #! Starts a non-blocking I/O operation to authenticate with an OAuth2 server and acquire an auth token
@@ -12517,7 +12756,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! sends the outgoing HTTP message and recodes the response to data
     private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
             *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
-            *code signer, *bool no_auth_retry, *int max_response_bytes) {
+            *code signer, *bool no_auth_retry) {
+        # the limit applies to this request, not to the token requests and those of the methods called for it
+        *int max_response_bytes = getActiveResponseLimit();
+        int limits = rest_client_response_limit_stack.size();
+        on_exit rest_client_restore_response_limits(limits);
+        suspendResponseLimit();
         # the header of a signature authenticates the request that it signs: its value is redacted in the diagnostics
         # of this request (qore#8748)
         hash<string, bool> sens = sensitive_headers;
@@ -13228,6 +13472,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "type": "hash",
                     "desc": "Sets an optional hash of headers to send with every request, these can also be "
                         "overridden in request method calls",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "oauth2_alt_token_url": <ConnectionOptionInfo>{
                     "display_name": "OAuth2 alternate token URL",
@@ -13475,6 +13720,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "type": "hash",
                     "desc": "Any HTTP headers to send when performing an advanced ping operation; ignored if either "
                         "one of `ping_method` and `ping_path` are not set",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "ping_body": <ConnectionOptionInfo>{
                     "display_name": "Ping body",
@@ -13945,9 +14191,17 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     #! Returns an unconnected object for a non-blocking poll operation
     /** @return an unconnected object for a non-blocking poll operation
 
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+
         @since %RestClient 1.9.1
     */
     object getPollImpl() {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the synchronous client is not given to code restricted from NETWORK (qore#7262; see
         # HttpBasedConnection::checkLentClientTarget())
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
@@ -14160,10 +14414,17 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @throw PERMISSION-DENIED without \c ping_method, the calling code is restricted from the \c NETWORK domain and
         the connection is not a lent connection whose target the client's is (see
         @ref ConnectionProvider::AbstractConnection::checkLentNetworkTarget() "checkLentNetworkTarget()")
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
 
         @see supportsPollingApi()
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # issue #7236: as for a synchronous ping, a connection whose configuration cannot work fails the ping with the
         # configuration's error (a monitor handles it as a ping that could not be started, which marks it down)
         checkConfiguration(getConnectionOptions());
@@ -14261,7 +14522,21 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             case NT_HASH:
                 break;
             case NT_STRING: {
-                auto v = parse_to_qore_value(opts.headers);
+                auto v;
+                try {
+                    v = parse_to_qore_value(opts.headers);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a cancellation of the thread or an interruption of the program is no error of the option
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    # no part of the value: headers can carry credentials; the text of this error is fixed
+                    throw ex.err, ex.err == "LITERAL-VALUE-ERROR"
+                        ? sprintf("the \"headers\" option string cannot be read: %s; write the value of each header as "
+                            "plain text", ex.desc)
+                        : "the \"headers\" option string cannot be parsed; write the headers as a hash, or as a string "
+                            "with the value of each header as plain text";
+                }
                 if (v.typeCode() != NT_HASH) {
                     # only the type of the value: headers can carry credentials
                     throw "REST-CONNECTION-ERROR", sprintf("\"headers\" option string parsed to "

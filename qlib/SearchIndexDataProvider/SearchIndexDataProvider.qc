@@ -51,6 +51,7 @@ public hash<auto> sub getRestConstructorOptions(string backend_name) {
             "type": AbstractDataProviderTypeMap."*hash",
             "desc": "Options to the `RestClientIo` constructor; only used if a `RestClientIo` object is created "
                 "for the request",
+            "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
         },
     };
 }
@@ -76,8 +77,7 @@ public class SearchIndexDataProviderBase inherits DataProvider::AbstractDataProv
     #! Accepts a LoggerInterface object for logging or clears it
     /** @param logger logger to use, or @ref NOTHING to clear the logger */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 

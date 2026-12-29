@@ -89,12 +89,16 @@ class LateShipmentAgentExampleTest inherits QUnit::Test {
     }
 
     #! Runs the example with the given tool calls of the model
-    /** @return
+    /** @param calls the tool calls: names and arguments
+        @param args more arguments of the program
+        @param shipments more lines of the CSV data with the shipments
+
+        @return
         - \c results: the decoded result of each tool call, as the model gets it
         - \c output: the lines that the program prints
         - \c first: the first request of the program
     */
-    private hash<auto> run(list<auto> calls, *softlist<string> args) {
+    private hash<auto> run(list<auto> calls, *softlist<string> args, *list<string> shipments) {
 %ifndef NoJson
 %ifndef NoSqlite
         string root = realpath(get_script_dir() + "/../../../..");
@@ -110,11 +114,22 @@ class LateShipmentAgentExampleTest inherits QUnit::Test {
             module_dir += ":" + ENV.QORE_MODULE_DIR;
         }
         code quote = string sub (string s) { return "'" + replace(s, "'", "'\\''") + "'"; };
+        TmpDir tmp();
+        string program = root + "/examples/late-shipment-agent.qr";
+        if (shipments) {
+            string src = File::readTextFile(program);
+            string first = "            \"S-203,";
+            assertEq(2, src.split(first).size());
+            program = tmp.path + "/late-shipment-agent.qr";
+            File f();
+            f.open2(program, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(replace(src, first, (map sprintf("            \"%s\\n\"\n", $1), shipments).join("") + first));
+            f.close();
+        }
         list<string> cmd = (
-            realpath(TestInterpreter::qore_interpreter()), root + "/examples/late-shipment-agent.qr",
+            realpath(TestInterpreter::qore_interpreter()), program,
             "--url", sprintf("http://127.0.0.1:%d", port), "--model", "scripted",
         ) + (args ?? ());
-        TmpDir tmp();
         int rc = system(sprintf("QORE_MODULE_DIR=%s %s > %s 2> %s", quote(module_dir),
             (foldl $1 + " " + $2, (map quote($1), cmd)), quote(tmp.path + "/out"), quote(tmp.path + "/err")));
         string err = File::readTextFile(tmp.path + "/err");
@@ -133,7 +148,11 @@ class LateShipmentAgentExampleTest inherits QUnit::Test {
         }
         assertEq(calls.size(), rv.results.size());
         return rv;
+%else
+        return {};
 %endif
+%else
+        return {};
 %endif
     }
 
@@ -219,6 +238,17 @@ class LateShipmentAgentExampleTest inherits QUnit::Test {
         assertEq(((1043,), (1041, 1045)), (map (map $1.id, $1.records), h.results[0..1]));
         assertEq((), h.results[2].records);
         assertEq((("S-204",), ("S-203", "S-205")), (map (map $1.id, $1.records), h.results[3..4]));
+        assertEq((), (select h.results, exists $1.note));
+
+        # the model gets at most 100 records, and is told if there are more
+        list<string> more = map sprintf("X-%d,2026-12-10,2026-12-10", $1), xrange(101);
+        h = run((
+            ("search_shipments", {"filter": '@id =~ /^X-/'}),
+            ("search_shipments", {"filter": '@id =~ /^X-/ && @id != "X-7"'}),
+        ), NOTHING, more);
+        assertEq((100, 100), (map $1.records.size(), h.results));
+        assertRegex("more records", h.results[0].note);
+        assertFalse(exists h.results[1].note);
     }
 
     testRefusedSearches() {

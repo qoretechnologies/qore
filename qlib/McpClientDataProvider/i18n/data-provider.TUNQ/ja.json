@@ -27,6 +27,30 @@
           "source": "Execute an MCP tool with the provided arguments and return the result",
           "message": "指定された引数で MCP ツールを実行し、結果を返します"
         },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.display_name": {
+          "source": "Tool name",
+          "message": "ツール名"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.short_desc": {
+          "source": "Name of the tool to call",
+          "message": "呼び出すツールの名前"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.desc": {
+          "source": "The name of the MCP tool to execute",
+          "message": "実行する MCP ツールの名前"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.display_name": {
+          "source": "Arguments",
+          "message": "引数"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.short_desc": {
+          "source": "Tool arguments",
+          "message": "ツールの引数"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.desc": {
+          "source": "Arguments to pass to the tool (structure depends on the tool's `inputSchema`)",
+          "message": "ツールに渡す引数 (構造はツールの `inputSchema` によって異なります)"
+        },
         "app.TUNQ.action.bGlzdC10b29scw.display_name": {
           "source": "List tools",
           "message": "ツールの一覧表示"
@@ -50,6 +74,18 @@
         "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.desc": {
           "source": "Read content from an MCP resource by URI",
           "message": "URI によって MCP リソースからコンテンツを読み取る"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.display_name": {
+          "source": "URI",
+          "message": "URI"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.short_desc": {
+          "source": "Resource URI",
+          "message": "リソース URI"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.desc": {
+          "source": "The URI of the resource to read",
+          "message": "読み取るリソースの URI"
         },
         "app.TUNQ.action.bGlzdC1yZXNvdXJjZXM.display_name": {
           "source": "List resources",
@@ -75,6 +111,30 @@
           "source": "Get a prompt template from the MCP server with arguments",
           "message": "引数を指定して MCP サーバーからプロンプトテンプレートを取得"
         },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.display_name": {
+          "source": "Prompt name",
+          "message": "プロンプト名"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.short_desc": {
+          "source": "Name of the prompt",
+          "message": "プロンプトの名前"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.desc": {
+          "source": "The name of the prompt to retrieve",
+          "message": "取得するプロンプトの名前"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.display_name": {
+          "source": "Arguments",
+          "message": "引数"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.short_desc": {
+          "source": "Prompt arguments",
+          "message": "プロンプトの引数"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.desc": {
+          "source": "Arguments to pass to the prompt template",
+          "message": "プロンプトテンプレートに渡す引数"
+        },
         "app.TUNQ.action.bGlzdC1wcm9tcHRz.display_name": {
           "source": "List prompts",
           "message": "プロンプトの一覧表示"
@@ -99,6 +159,78 @@
           "source": "Get autocompletion suggestions for prompts or resources",
           "message": "プロンプトまたはリソースの自動補完候補を取得"
         },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.display_name": {
+          "source": "Reference type",
+          "message": "参照タイプ"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.short_desc": {
+          "source": "Type of completion reference",
+          "message": "補完の参照タイプ"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.desc": {
+          "source": "The type of completion reference: `ref/prompt` or `ref/resource`",
+          "message": "補完の参照タイプ: `ref/prompt` または `ref/resource`"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.display_name": {
+          "source": "Prompt",
+          "message": "プロンプト"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.short_desc": {
+          "source": "Prompt reference",
+          "message": "プロンプトの参照"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.desc": {
+          "source": "Use a prompt name as the reference",
+          "message": "プロンプト名を参照として使用"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.display_name": {
+          "source": "Resource",
+          "message": "リソース"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.short_desc": {
+          "source": "Resource reference",
+          "message": "リソースの参照"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.desc": {
+          "source": "Use a resource URI as the reference",
+          "message": "リソース URI を参照として使用"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.display_name": {
+          "source": "Reference name",
+          "message": "参照名"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.short_desc": {
+          "source": "Name or URI of the reference",
+          "message": "参照の名前または URI"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.desc": {
+          "source": "The name (for prompts) or URI (for resources) to complete",
+          "message": "補完する名前 (プロンプトの場合) または URI (リソースの場合)"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.display_name": {
+          "source": "Argument name",
+          "message": "引数名"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.short_desc": {
+          "source": "Argument to complete",
+          "message": "補完する引数"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.desc": {
+          "source": "The name of the argument to get completions for",
+          "message": "補完候補を取得する引数の名前"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.display_name": {
+          "source": "Argument value",
+          "message": "引数の値"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.short_desc": {
+          "source": "Partial value",
+          "message": "部分的な値"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.desc": {
+          "source": "The partial value to complete",
+          "message": "補完する部分的な値"
+        },
         "app.TUNQ.action.cGluZw.display_name": {
           "source": "Ping server",
           "message": "サーバーへの Ping"
@@ -108,8 +240,8 @@
           "message": "サーバーの接続を確認"
         },
         "app.TUNQ.action.cGluZw.desc": {
-          "source": "Ping the MCP server to verify connectivity",
-          "message": "MCP サーバーに Ping を送信して接続を確認"
+          "source": "Ping the MCP server to verify connectivity.\n\nThis works only with servers that use a protocol version before `2026-07-28`; newer versions have no ping",
+          "message": "MCP サーバーに Ping を送信して接続を確認します。\n\nこれは `2026-07-28` より前のプロトコルバージョンを使用するサーバーでのみ機能します。新しいバージョンには Ping がありません"
         }
       }
     }

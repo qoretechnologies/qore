@@ -15991,6 +15991,90 @@
           "source": "Fires for each new commit in the watched project.\n\nRestrict it to one branch or tag with `ref_name`, to commits touching one file or directory with `path`, or to one author with `author`. The event carries the commit record GitLab returns, including its message, author and web URL.",
           "message": "Спрацьовує для кожного нового коміту у відстежуваному проєкті.\n\nОбмежте його однією гілкою чи тегом за допомогою `ref_name`, комітами, що зачіпають один файл чи каталог, за допомогою `path`, або одним автором за допомогою `author`. Подія містить запис коміту, повернутий GitLab, включно з його повідомленням, автором та вебурлом."
         },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Проєкт"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "Проєкт, за яким слід стежити"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "Проєкт, за яким слід стежити, заданий числовим ідентифікатором або шляхом у кодуванні URL (`group%2Fproject`)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "Як часто опитувати GitLab, у секундах (мінімум 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Доставляти записи, створені в цей час або пізніше"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "Доставляти записи, створені в цей час або пізніше.\n\nБез цього значення курсор починається з моменту запуску підписки, тож нічого з того, що вже є в репозиторії, не доставляється; задайте його, щоб отримати попередні записи"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cmVmX25hbWU.display_name": {
+          "source": "Branch or tag",
+          "message": "Гілка або тег"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cmVmX25hbWU.short_desc": {
+          "source": "Watch this branch or tag instead of the default branch",
+          "message": "Стежити за цією гілкою або тегом замість типової гілки"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cmVmX25hbWU.desc": {
+          "source": "The branch or tag to watch; the project's default branch when unset",
+          "message": "Гілка або тег, за якими слід стежити; якщо не задано, типова гілка проєкту"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cGF0aA.display_name": {
+          "source": "Path",
+          "message": "Шлях"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cGF0aA.short_desc": {
+          "source": "Only report commits touching this file or directory",
+          "message": "Повідомляти лише про коміти, що стосуються цього файлу або каталогу"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cGF0aA.desc": {
+          "source": "Only report commits that touch this file or directory",
+          "message": "Повідомляти лише про коміти, що стосуються цього файлу або каталогу"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.YXV0aG9y.display_name": {
+          "source": "Author",
+          "message": "Автор"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.YXV0aG9y.short_desc": {
+          "source": "Only report commits by this author",
+          "message": "Повідомляти лише про коміти цього автора"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.YXV0aG9y.desc": {
+          "source": "Only report commits whose author name matches this value",
+          "message": "Повідомляти лише про коміти, ім'я автора яких відповідає цьому значенню"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.d2l0aFN0YXRz.display_name": {
+          "source": "With stats",
+          "message": "Зі статистикою"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.d2l0aFN0YXRz.short_desc": {
+          "source": "Include the lines added and removed by each commit",
+          "message": "Включати кількість рядків, доданих і видалених кожним комітом"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.d2l0aFN0YXRz.desc": {
+          "source": "Include the lines added and removed by each commit in the event",
+          "message": "Включати до події кількість рядків, доданих і видалених кожним комітом"
+        },
         "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
           "source": "New commit comment",
           "message": "Новий коментар до коміту"
@@ -16002,6 +16086,54 @@
         "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
           "source": "Fires for each new comment on one commit.\n\nThe commit is a required option, so this watches the comments on that commit rather than every comment in the project. The event carries the note, its position in the diff when it has one, and its author.",
           "message": "Спрацьовує для кожного нового коментаря до одного коміту.\n\nКоміт є обов’язковим параметром, тому відстежуються коментарі до цього коміту, а не всі коментарі в проєкті. Подія містить примітку, її позицію в diff (якщо є) та її автора."
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Проєкт"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "Проєкт, за яким слід стежити"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "Проєкт, за яким слід стежити, заданий числовим ідентифікатором або шляхом у кодуванні URL (`group%2Fproject`)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "Як часто опитувати GitLab, у секундах (мінімум 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Доставляти записи, створені в цей час або пізніше"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "Доставляти записи, створені в цей час або пізніше.\n\nБез цього значення курсор починається з моменту запуску підписки, тож нічого з того, що вже є в репозиторії, не доставляється; задайте його, щоб отримати попередні записи"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.Y29tbWl0.display_name": {
+          "source": "Commit",
+          "message": "Коміт"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.Y29tbWl0.short_desc": {
+          "source": "The commit whose comments are watched",
+          "message": "Коміт, за коментарями якого ведеться стеження"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.Y29tbWl0.desc": {
+          "source": "The commit whose comments are watched, given as a SHA, a branch name or a tag name",
+          "message": "Коміт, за коментарями якого ведеться стеження, заданий як SHA, назва гілки або назва тегу"
         },
         "app.R2l0bGFi.action.bmV3X2lzc3Vl.display_name": {
           "source": "New issue",
@@ -16015,6 +16147,42 @@
           "source": "Fires for each new issue in the watched project.\n\nThe event carries the issue record GitLab returns, including its IID, title, labels, assignees and web URL. An issue that is edited later does not fire this event again; it reports creation only.",
           "message": "Спрацьовує для кожної нової проблеми у відстежуваному проєкті.\n\nПодія містить запис проблеми, повернутий GitLab, включно з її IID, заголовком, мітками, виконавцями та вебурлом. Редагування проблеми пізніше не викликає цю подію повторно; вона повідомляє лише про створення."
         },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Проєкт"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "Проєкт, за яким слід стежити"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "Проєкт, за яким слід стежити, заданий числовим ідентифікатором або шляхом у кодуванні URL (`group%2Fproject`)"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "Як часто опитувати GitLab, у секундах (мінімум 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Доставляти записи, створені в цей час або пізніше"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "Доставляти записи, створені в цей час або пізніше.\n\nБез цього значення курсор починається з моменту запуску підписки, тож нічого з того, що вже є в репозиторії, не доставляється; задайте його, щоб отримати попередні записи"
+        },
         "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.display_name": {
           "source": "New merge request",
           "message": "Новий запит на злиття"
@@ -16026,6 +16194,54 @@
         "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.desc": {
           "source": "Fires for each new merge request in the watched project.\n\nRestrict it to one target branch with `target_branch`, which is how a release branch is watched without hearing about every other proposal. The event carries the merge request record GitLab returns, including its IID, source and target branches and web URL.",
           "message": "Спрацьовує для кожного нового запиту на злиття у відстежуваному проєкті.\n\nОбмежте його однією цільовою гілкою за допомогою `target_branch`, що дозволяє відстежувати гілку релізу, не отримуючи сповіщень про всі інші пропозиції. Подія містить запис запиту на злиття, повернутий GitLab, включно з його IID, вихідною та цільовою гілками та вебурлом."
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Проєкт"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "Проєкт, за яким слід стежити"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "Проєкт, за яким слід стежити, заданий числовим ідентифікатором або шляхом у кодуванні URL (`group%2Fproject`)"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "Як часто опитувати GitLab, у секундах (мінімум 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Доставляти записи, створені в цей час або пізніше"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "Доставляти записи, створені в цей час або пізніше.\n\nБез цього значення курсор починається з моменту запуску підписки, тож нічого з того, що вже є в репозиторії, не доставляється; задайте його, щоб отримати попередні записи"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.dGFyZ2V0X2JyYW5jaA.display_name": {
+          "source": "Target branch",
+          "message": "Цільова гілка"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
+          "source": "Only report merge requests targeting this branch",
+          "message": "Повідомляти лише про запити на злиття, спрямовані в цю гілку"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.dGFyZ2V0X2JyYW5jaA.desc": {
+          "source": "Only report merge requests whose target branch is this one",
+          "message": "Повідомляти лише про запити на злиття, цільовою гілкою яких є ця"
         },
         "app.R2l0bGFi.action.c2VhcmNo.display_name": {
           "source": "Search records",

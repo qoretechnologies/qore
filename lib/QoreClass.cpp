@@ -3402,6 +3402,15 @@ void qore_class_private::forEachTypeOwnerType(F&& f) const {
                 for (unsigned p = 0; p < sig->numParams(); ++p) {
                     f(sig->getParamTypeInfo(p));
                 }
+                // the type of a type parameter of a generic method does not lead to its default type and its bound,
+                // which the inference of type arguments reads; only user code declares type parameters
+                if (const UserVariantBase* uvb = fi.getVariant()->getUserVariantBase()) {
+                    const UserSignature* usig = uvb->getUserSignature();
+                    for (size_t p = 0, e = usig->getTypeParameterCount(); p < e; ++p) {
+                        f(usig->getTypeParameterDefaultTypeInfo(p));
+                        f(usig->getTypeParameterBoundTypeInfo(p));
+                    }
+                }
             }
         }
     }
@@ -14811,15 +14820,7 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
         if (w) {
             return qore_method_private::evalGivenArgs(*w, xsink, rc, self, args, class_ctx, pgm_ctx);
         }
-        // a member that holds a closure or a call reference is called with the argument list's values, which its
-        // parameters take over (issue #5958); a call through a call reference of another Program (pgm_ctx) is made
-        // as evalMethod() makes it
-        if (!pgm_ctx) {
-            QoreValue rv;
-            if (qore_class_eval_member_code_given_args(*this, self, nme, args, class_ctx, xsink, rv)) {
-                return rv;
-            }
-        }
+        return evalMissingMethod(self, nme, args, class_ctx, rc, xsink, !pgm_ctx);
     }
     // anything else is called as evalMethod() calls it
     return evalMethodFallback(self, nme, args, class_ctx, rc, xsink, pgm_ctx, fallback_ctx);
@@ -15078,6 +15079,18 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
     }
 
     return qore_eval_missing_method<Lexical>(*this, policy, self, nme, args, class_ctx, rc, xsink);
+}
+
+QoreValue qore_class_private::evalMissingMethod(QoreObject* self, const char* nme, QoreListNode* args,
+        const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, bool given) const {
+    // A callable member can take over the argument values (qore#5958).
+    if (given) {
+        QoreValue rv;
+        if (qore_class_eval_member_code_given_args(*this, self, nme, args, class_ctx, xsink, rv)) {
+            return rv;
+        }
+    }
+    return qore_eval_missing_method<false>(*this, {}, self, nme, args, class_ctx, rc, xsink);
 }
 
 QoreValue qore_class_private::evalResolvedMethod(QoreObject* self, const char* nme, const QoreMethod& w,
@@ -20854,6 +20867,7 @@ void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreOb
         qore_class_private::get(thisclass), ct, false, nullptr, pgm_ctx, nullptr, nullptr,
         ct == CT_BUILTIN ? QCEF_BUILTIN_DESTRUCTOR : 0, true);
     if (*xsink) return;
+    ceh.noteDestructorEntry();
 
     DESMV_const(variant)->evalDestructor(thisclass, self, rc, xsink);
 }

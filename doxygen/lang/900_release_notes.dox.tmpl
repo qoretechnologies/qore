@@ -124,6 +124,11 @@
     @ref openaidataproviderintro "OpenAiDataProvider" has no providers and actions for the retired Assistants API; use
     Responses and Conversations. See @ref openaidataprovidermigration "Migrating to the Responses API".
 
+    @par Buffered Writes After a Pipeline Error
+    After an error or abort, a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" no longer flushes
+    buffered records and cannot take back blocks already sent by a writer, which remain written unless their
+    transaction is rolled back.
+
     @subsection qore_3_0_0_new_features New Features in Qore
 
     These are the most important new features. See @ref new_features_3_0 for all of them.
@@ -219,6 +224,12 @@
     @par Module Paths and Child Modules
     A program can set @ref prepend-module-path "its own module path", and a module can declare optional
     @ref user_module_children "child modules" that extend it. See @ref new_features_3_0_language "Language and Types".
+
+    @par Runtime Regular Expression Cache
+    The runtime regular expression functions and string methods (such as @ref Qore::regex() "regex()",
+    @ref Qore::regex_subst() "regex_subst()", @ref Qore::regex_extract() "regex_extract()" and
+    @ref Qore::<string>::splitRegex() "<string>::splitRegex()") now reuse compiled PCRE2 patterns from a bounded
+    per-thread cache and defer JIT compilation on short one-shot subjects. See @ref qore_regex.
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of

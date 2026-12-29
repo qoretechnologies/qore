@@ -27,7 +27,9 @@ YamlStreamReadHandler::YamlStreamReadHandler(QoreObject* s, const QoreEncoding* 
         const QoreClass* o_cls)
     : stream(s), encoding(enc ? enc : QCS_UTF8), owner(o), owner_cls(o_cls), has_error(false) {
     assert(!owner == !owner_cls);
-    if (!owner) {
+    if (owner) {
+        stream->tRef();
+    } else {
         stream->ref();
     }
 }
@@ -37,6 +39,10 @@ YamlStreamReadHandler::~YamlStreamReadHandler() {
     stream_xsink.clear();
     // an owner releases the stream and the reader with its internal members
     if (owner) {
+        if (reader) {
+            reader->tDeref();
+        }
+        stream->tDeref();
         return;
     }
     ExceptionSink xsink;
@@ -68,6 +74,12 @@ int YamlStreamReadHandler::readText(size_t size, std::string& utf8) {
     utf8.clear();
     ExceptionSink xsink;
     if (!reader) {
+        // an exception is raised if the stream was deleted
+        PrivateDataRefHolder<InputStream> is(stream, CID_INPUTSTREAM, &xsink);
+        if (!is) {
+            setError(xsink, "stream read error");
+            return -1;
+        }
         QoreProgram* pgm = stream->getProgram();
         const QoreClass* cls = pgm ? pgm->findClass("Qore::StreamReader", &xsink) : nullptr;
         if (!cls) {
@@ -90,11 +102,13 @@ int YamlStreamReadHandler::readText(size_t size, std::string& utf8) {
             return -1;
         }
         // the reader references the stream: the owner references it in an internal member, where the garbage
-        // collector can follow it, and the handler only points to it
-        if (owner && owner->setMemberValue("reader", owner_cls, reader, &xsink)) {
-            reader = nullptr;
-            setError(xsink, "cannot create a StreamReader");
-            return -1;
+        // collector can follow it, and the handler has a weak reference to it
+        if (owner) {
+            reader->tRef();
+            if (owner->setMemberValue("reader", owner_cls, reader, &xsink)) {
+                setError(xsink, "cannot create a StreamReader");
+                return -1;
+            }
         }
     }
     // whole characters, at most four UTF-8 bytes each, so that the text fits the buffer

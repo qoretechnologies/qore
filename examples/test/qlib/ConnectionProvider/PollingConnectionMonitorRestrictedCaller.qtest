@@ -119,6 +119,63 @@ sub stop(object monitor) {
 }
 ";
 
+#! A monitor with a lock of a class of the Program; not for a sandboxed one, which cannot declare such a monitor
+/** The class with the check of lock() is CancelCheck or RightsCheck */
+const OwnLockCode = "
+#! A lock whose lock() reports what the first thread of a ping that calls it may do
+class OwnLock inherits Qore::Thread::Mutex, LockCheck {
+    private {
+        Queue events;
+        int creator = gettid();
+        bool reported = False;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    nothing lock() {
+        if (gettid() != creator && !reported) {
+            reported = True;
+            on_error events.push($1.err);
+            check();
+            events.push(\"no error\");
+        }
+        Mutex::lock();
+    }
+}
+
+class OwnLockMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    constructor(Queue events) {
+        m = new OwnLock(events);
+    }
+}
+
+object sub make_own_lock_monitor(Queue events) {
+    return new OwnLockMonitor(events);
+}
+";
+
+#! Raises an exception if the wait for the lock can be cancelled
+const CancelCheck = "
+class LockCheck {
+    private check() {
+        CancellationScope scope(1ms);
+        on_exit scope.release();
+        usleep(100ms);
+    }
+}
+";
+
+#! Raises an exception if the code may not control threads; by name, as the parser refuses the call otherwise
+const RightsCheck = "
+class LockCheck {
+    private check() {
+        call_function(\"defer_thread_cancel\", sub () {});
+    }
+}
+";
+
 class PollingConnectionMonitorRestrictedCallerTest inherits QUnit::Test {
     private {
         const EventWait = 30s;
@@ -141,11 +198,15 @@ class PollingConnectionMonitorRestrictedCallerTest inherits QUnit::Test {
                     \testHandlerError(), (kind, sub_class, False));
             }
         }
+        addTestCase("a lock of a subclass's own class can be cancelled", \testOwnLock(),
+            ("trusted", CancelCheck, "THREAD-CANCELLED"));
+        addTestCase("a lock of a subclass's own class has the rights of its program", \testOwnLock(),
+            ("no-thread-control", RightsCheck, "INVALID-FUNCTION-ACCESS"));
         set_return_value(main());
     }
 
     #! Returns the Program that uses the monitor
-    private Program program(string kind) {
+    private Program program(string kind, string source = "") {
         Program p;
         switch (kind) {
             case "trusted":
@@ -163,7 +224,7 @@ class PollingConnectionMonitorRestrictedCallerTest inherits QUnit::Test {
                 break;
             }
         }
-        p.parse(MonitorCode, "monitor-" + kind);
+        p.parse(MonitorCode + source, "monitor-" + kind);
         return p;
     }
 
@@ -237,5 +298,20 @@ class PollingConnectionMonitorRestrictedCallerTest inherits QUnit::Test {
         assertRegex("TEST-HANDLER-ERROR", msg ?? "");
         # the next ping is due after the ping repeat interval of the monitor
         assertEq("timer", p.callFunction("get_info", monitor).connections{Name});
+    }
+
+    #! The monitor waits for its lock on the threads of its pings: the code of such a lock runs as its program's
+    testOwnLock(string kind, string check, string err) {
+        Socket listener = listen();
+        on_exit listener.close();
+        Program p = program(kind, OwnLockCode + check);
+        Queue events();
+        object monitor = p.callFunction("make_own_lock_monitor", events);
+        on_exit p.callFunction("stop", monitor);
+
+        p.callFunction("add", monitor, p.callFunction("make_connection", Name, url(listener)));
+        assertEq(err, events.get(EventWait));
+        # the ping ended without a result; monitoring goes on
+        assertEq(True, p.callFunction("get_info", monitor).active);
     }
 }

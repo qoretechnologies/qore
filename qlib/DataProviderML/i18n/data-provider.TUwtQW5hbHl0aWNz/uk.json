@@ -4580,8 +4580,8 @@
           "message": "Автоматично зчитує текст із PDF, зображень і сканованих документів"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.desc": {
-          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP): runs OCR directly\n- **SVG files**: renders to image first, then OCR\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, and 100+ other formats), `cairo` (for SVGs).",
-          "message": "Видобуває текст із будь-якого формату документів, який можуть завантажити ваші користувачі: файлів PDF, фотографій документів, сканованих зображень, знімків екрана тощо.\n\nПроцесор автоматично визначає тип файлу та застосовує найкращу стратегію видобування:\n- **PDF**: видобуває цифровий текстовий шар (швидко); скановані сторінки автоматично растеризуються та обробляються за допомогою OCR\n- **Зображення** (PNG, JPEG, TIFF, BMP, GIF, WebP): безпосередньо запускає OCR\n- **Файли SVG**: спочатку рендерить у зображення, а потім застосовує OCR\n\nКожен запис збагачується такими даними:\n- `document_text` — повний видобутий текст\n- `document_format` — розпізнаний формат (наприклад, `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — кількість сторінок\n- `document_ocr_pages` — скільки сторінок потребували OCR\n- `document_confidence` — середня оцінка сторінок (цифровий текст — 1,0, для OCR використовується оцінка розпізнавання, для порожніх або неповністю прочитаних сторінок PDF — 0,0)\n- `document_page_results` — текст, стан, упевненість і діагностичні відомості для кожної сторінки за наявності\n- `document_review_pages` — індекси частково прочитаних або нечитабельних сторінок, починаючи з нуля\n\n**Додаткові модулі:** `pdf` (для PDF), `imagemagick` (для WebP, HEIC та понад 100 інших форматів), `cairo` (для SVG)."
+          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, ICO): runs OCR directly\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, AVIF, and ICO).",
+          "message": "Видобуває текст із будь-якого формату документів, який можуть завантажити ваші користувачі: файлів PDF, фотографій документів, сканованих зображень, знімків екрана тощо.\n\nПроцесор автоматично визначає тип файлу та застосовує найкращу стратегію видобування:\n- **PDF**: видобуває цифровий текстовий шар (швидко); скановані сторінки автоматично растеризуються та обробляються за допомогою OCR\n- **Зображення** (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, ICO): безпосередньо запускає OCR\n\nКожен запис збагачується такими даними:\n- `document_text` — повний видобутий текст\n- `document_format` — розпізнаний формат (наприклад, `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — кількість сторінок\n- `document_ocr_pages` — скільки сторінок потребували OCR\n- `document_confidence` — середня оцінка сторінок (цифровий текст — 1,0, для OCR використовується оцінка розпізнавання, для порожніх або неповністю прочитаних сторінок PDF — 0,0)\n- `document_page_results` — текст, стан, упевненість і діагностичні відомості для кожної сторінки за наявності\n- `document_review_pages` — індекси частково прочитаних або нечитабельних сторінок, починаючи з нуля\n\n**Додаткові модулі:** `pdf` (для PDF), `imagemagick` (для WebP, HEIC, AVIF та ICO)."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.display_name": {
           "source": "Document field",
@@ -4592,8 +4592,8 @@
           "message": "Яке поле містить двійкові дані документа"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.desc": {
-          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG, and any other format supported by ImageMagick.",
-          "message": "Назва поля в кожному записі, яке містить документ у вигляді двійкових даних. Підтримувані формати: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG та будь-який інший формат, що підтримується ImageMagick."
+          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, and ICO.",
+          "message": "Назва поля в кожному записі, яке містить документ у вигляді двійкових даних. Підтримувані формати: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF та ICO."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWltZV90eXBlX2ZpZWxk.display_name": {
           "source": "MIME type field",
@@ -4666,6 +4666,18 @@
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.c2Nhbm5lZF90aHJlc2hvbGQ.desc": {
           "source": "If a PDF page has fewer than this many characters of extractable text, it is treated as scanned and OCR is applied. Default: `50`.",
           "message": "Якщо сторінка PDF містить менше цієї кількості символів придатного для видобування тексту, вона вважається сканованою та до неї застосовується OCR. За замовчуванням: `50`."
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.display_name": {
+          "source": "Page limit",
+          "message": "Обмеження сторінок"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.short_desc": {
+          "source": "The most pages that a document can have",
+          "message": "Найбільша кількість сторінок, яку може мати документ"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.desc": {
+          "source": "A PDF or TIFF document with more pages is refused with an error before any page is read. From 1 to 65,535. Default: `1000`.",
+          "message": "Документ PDF або TIFF з більшою кількістю сторінок відхиляється з помилкою до читання будь-якої сторінки. Від 1 до 65 535. За замовчуванням: `1000`."
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.display_name": {
           "source": "Analyze images with vision AI",

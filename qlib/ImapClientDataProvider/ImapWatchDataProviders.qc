@@ -123,6 +123,9 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
 
     #! @cond nodoc
     private {
+        #! the checked values of all watch options
+        hash<auto> watch_values = {};
+
         #! the mailbox being watched
         string mailbox;
 
@@ -152,26 +155,59 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
     #! Creates the object from constructor options
     constructor(*hash<auto> options, hash<string, hash<DataProviderOptionInfo>> con_opts = WatchOptions)
             : ImapClientDataProviderBase(options, con_opts),
-              AbstractOrderedWatchDataProvider(options.poll_interval ?? 60) {
-        setWatchOptions(options);
+              AbstractOrderedWatchDataProvider(ImapWatchDataProviderBase::getPollSeconds(con_opts, options)) {
+        setWatchOptions(con_opts, options);
     }
 
     #! Creates the object from an existing IMAP client
     /** Used when the provider is acquired as a child of the root provider, which supplies the
-        connection; the watch options then come from the action's own option values.
+        connection; the watch options then come from the action's own option values, which the application gives with
+        @ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper".
     */
-    constructor(ImapClient::ImapClient imap, *hash<auto> options)
+    constructor(ImapClient::ImapClient imap, *hash<auto> options,
+            hash<string, hash<DataProviderOptionInfo>> con_opts = WatchOptions)
             : ImapClientDataProviderBase(imap),
-              AbstractOrderedWatchDataProvider(options.poll_interval ?? 60) {
-        setWatchOptions(options);
+              AbstractOrderedWatchDataProvider(ImapWatchDataProviderBase::getPollSeconds(con_opts, options)) {
+        setWatchOptions(con_opts, options);
     }
 
     #! @cond nodoc
-    private setWatchOptions(*hash<auto> options) {
-        mailbox = options.mailbox ?? "INBOX";
-        criteria = options.criteria ?? "ALL";
-        mark_seen = options.mark_seen ?? False;
-        delete_messages = options.delete_messages ?? False;
+    #! Returns the watch options among the constructor options: all but those of the connection
+    private static hash<string, hash<DataProviderOptionInfo>> getWatchOptionInfo(
+            hash<string, hash<DataProviderOptionInfo>> con_opts) {
+        return con_opts - keys ImapClientDataProviderBase::ConstructorOptions;
+    }
+
+    #! Returns the values of the watch options: those that are given, or else those of the action
+    /** Only the watch options are taken from the context, which can have the values of another object, too
+    */
+    private static hash<auto> getWatchValues(hash<string, hash<DataProviderOptionInfo>> con_opts,
+            *hash<auto> options) {
+        list<string> names = keys ImapWatchDataProviderBase::getWatchOptionInfo(con_opts);
+        *hash<auto> ctx = DataProviderDataContextHelper::getHash();
+        hash<auto> rv = {};
+        foreach string name in (names) {
+            auto value = options{name} ?? ctx{name};
+            if (exists value) {
+                rv{name} = value;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the poll interval in seconds
+    private static int getPollSeconds(hash<string, hash<DataProviderOptionInfo>> con_opts, *hash<auto> options) {
+        return max(int(ImapWatchDataProviderBase::getWatchValues(con_opts, options).poll_interval ?? 60), 1);
+    }
+
+    #! Sets the watch options
+    private setWatchOptions(hash<string, hash<DataProviderOptionInfo>> con_opts, *hash<auto> options) {
+        watch_values = checkOptions("CONSTRUCTOR-ERROR", ImapWatchDataProviderBase::getWatchOptionInfo(con_opts),
+            ImapWatchDataProviderBase::getWatchValues(con_opts, options)) ?? {};
+        mailbox = watch_values.mailbox.val() ? watch_values.mailbox : "INBOX";
+        criteria = watch_values.criteria.val() ? watch_values.criteria : "ALL";
+        mark_seen = watch_values.mark_seen;
+        delete_messages = watch_values.delete_messages;
     }
 
     #! Returns the configuration that defines which mailbox scan this provider follows
@@ -633,20 +669,21 @@ public class ImapAttachmentWatchDataProvider inherits ImapWatchDataProviderBase 
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) : ImapWatchDataProviderBase(options, AttachmentWatchOptions) {
-        setAttachmentOptions(options);
+        setAttachmentOptions();
     }
 
     #! Creates the object from an existing IMAP client
     constructor(ImapClient::ImapClient imap, *hash<auto> options)
-            : ImapWatchDataProviderBase(imap, options) {
-        setAttachmentOptions(options);
+            : ImapWatchDataProviderBase(imap, options, AttachmentWatchOptions) {
+        setAttachmentOptions();
     }
 
     #! @cond nodoc
-    private setAttachmentOptions(*hash<auto> options) {
-        attachment_glob = options.attachment_glob;
-        ignore_case = options.ignore_case ?? True;
-        retrieve_attachments = options.retrieve_attachments ?? True;
+    #! Sets the options of attachments from the values that the base class has checked
+    private setAttachmentOptions() {
+        attachment_glob = watch_values.attachment_glob;
+        ignore_case = watch_values.ignore_case;
+        retrieve_attachments = watch_values.retrieve_attachments;
     }
     #! @endcond
 

@@ -1013,7 +1013,7 @@ public:
                 static_cast<unsigned long>(eo), pattern, reinterpret_cast<const char*>(buffer));
             return -1;
         }
-        saveSource(pattern, pattern_len, opts, false);
+        limited.set(pattern, pattern_len, opts, false);
         return 0;
     }
 };

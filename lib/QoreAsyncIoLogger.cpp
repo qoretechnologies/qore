@@ -116,9 +116,11 @@ int qore_publish_async_io_logger(const char* what, QoreObject* logger_obj, Excep
     // recorded as published only by the former, and is published in full when such code sets it (qore#8245)
     bool governed = qore_caller_is_sandboxed();
     // the publication makes the admission of the caller (qore#7745), checks the logger's graph before it marks
-    // anything, and marks nothing as shared if it is refused
+    // anything, and marks nothing as shared if it is refused; the threads that log with the logger lock the appenders
+    // for each line, so the publication waits for the locks of the objects, as the registration of a logger does
+    // (qore#9880)
     if (qore_freeze_published_objects_intern(registered, cids.data(), cids.size(), false, false, nullptr, false,
-            xsink, what)) {
+            xsink, what, true)) {
         return -1;
     }
     if (!governed) {

@@ -373,7 +373,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             parse_error(*loc, "cannot cast<> to type '%s'", QoreTypeInfo::getName(target_ti));
             err = -1;
         }
-        ReferenceHolder<> holder(this, nullptr);
+        ParseNodeReplaceHolder holder(this, val);
         // A union member (softlist, for example) can convert even NOTHING on assignment.
         if (!err && target_ti && target_ti->isUnion() && pti->or_nothing) {
             parse_context.typeInfo = target_ti;
@@ -401,7 +401,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             }
             parse_context.typeInfo = objectTypeInfo;
             if (exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = new QoreClassCastOperatorNode(loc, nullptr, takeExp(), or_nothing);
             }
             set_cast_analysis();
@@ -420,7 +420,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             }
             parse_context.typeInfo = autoHashTypeInfo;
             if (exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = qore_make_cast<QoreHashDeclCastOperatorNode>(getSemanticPolicy(), loc, static_cast<const TypedHashDecl*>(nullptr), takeExp(),
                     or_nothing);
             }
@@ -441,7 +441,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             }
             parse_context.typeInfo = autoListTypeInfo;
             if (exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = qore_make_cast<QoreComplexListCastOperatorNode>(getSemanticPolicy(), loc, nullptr, takeExp(), or_nothing);
             }
             set_cast_analysis();
@@ -464,7 +464,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
                 err = -1;
             }
             if (exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = new QoreClassCastOperatorNode(loc, nullptr, takeExp(), or_nothing, parse_context.typeInfo);
             }
             set_cast_analysis();
@@ -479,7 +479,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
                 err = -1;
             }
             if (exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 std::string hashdecl_name = qore_cast_aot_deferred_hashdecl_name(parse_context.typeInfo);
                 val = hashdecl_name.empty()
                     ? qore_make_cast<QoreHashDeclCastOperatorNode>(getSemanticPolicy(), loc, static_cast<const TypedHashDecl*>(nullptr), takeExp(),
@@ -500,7 +500,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
                 QoreTypeInfo::getName(expTypeInfo), QoreTypeInfo::getName(parse_context.typeInfo));
             err = -1;
         }
-        ReferenceHolder<> holder(this, nullptr);
+        ParseNodeReplaceHolder holder(this, val);
         val = qore_make_cast<QoreScalarCastOperatorNode>(getSemanticPolicy(), loc, parse_context.typeInfo, takeExp(), or_nothing);
         set_cast_analysis();
         return err;
@@ -522,7 +522,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
                 err = -1;
             } else {
                 assert(exp);
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = new QoreClassCastOperatorNode(loc, qc, takeExp(), or_nothing, parse_context.typeInfo);
             }
             set_cast_analysis();
@@ -565,7 +565,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
 
                 parse_context.typeInfo = hd->getTypeInfo();
                 if (exp) {
-                    ReferenceHolder<> holder(this, nullptr);
+                    ParseNodeReplaceHolder holder(this, val);
                     val = qore_make_cast<QoreHashDeclCastOperatorNode>(getSemanticPolicy(), loc, hd, takeExp(), or_nothing);
                     set_cast_analysis();
                     return err;
@@ -595,7 +595,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             }
 
             if (exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = qore_make_cast<QoreComplexHashCastOperatorNode>(getSemanticPolicy(), loc, parse_context.typeInfo, takeExp(), or_nothing);
                 set_cast_analysis();
                 return err;
@@ -611,14 +611,14 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             qore_list_private::parseCheckComplexListInitialization(loc, ti, expTypeInfo, exp, "cast to", false);
 
             if (!exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = qore_list_private::newComplexListFromValue(parse_context.typeInfo, QoreValue(), nullptr);
                 set_cast_analysis();
                 return err;
             }
 
             if (exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = qore_make_cast<QoreComplexListCastOperatorNode>(getSemanticPolicy(), loc, parse_context.typeInfo, takeExp(), or_nothing);
                 set_cast_analysis();
                 return err;
@@ -652,7 +652,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             }
 
             if (exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = qore_make_cast<QoreComplexListCastOperatorNode>(getSemanticPolicy(), loc, parse_context.typeInfo, takeExp(), or_nothing);
                 set_cast_analysis();
                 return err;
@@ -681,7 +681,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             }
 
             if (exp) {
-                ReferenceHolder<> holder(this, nullptr);
+                ParseNodeReplaceHolder holder(this, val);
                 val = new QoreEnumCastOperatorNode(loc, ed, parse_context.typeInfo, takeExp(), or_nothing);
                 set_cast_analysis();
                 return err;

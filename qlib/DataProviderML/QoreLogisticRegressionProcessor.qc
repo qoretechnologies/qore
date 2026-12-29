@@ -28,6 +28,7 @@ public namespace DataProviderML {
 /** Accumulates records in windows and uses the ML::LogisticRegression algorithm to
     fit a model and predict class labels for each record.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -180,12 +181,51 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
 
         #! Retained model instance
         *ML::LogisticRegression model;
+        *ML::LogisticRegression model_at_flush;
 
         #! Accumulated records
         list<hash<auto>> buffer;
 
         #! Whether configured
         bool configured = False;
+    }
+
+    #! Keep the previous model until its replacement has successfully fitted
+    private fitOrUpdate(list<list<float>> matrix, list<float> targets) {
+        hash<auto> model_opts;
+        if (exists learning_rate) {
+            model_opts.learning_rate = learning_rate;
+        }
+        if (exists max_iterations) {
+            model_opts.max_iterations = max_iterations;
+        }
+        if (exists regularization) {
+            model_opts.regularization = regularization;
+        }
+        if (exists penalty) {
+            model_opts.penalty = penalty;
+        }
+        if (exists fit_intercept) {
+            model_opts.fit_intercept = fit_intercept;
+        }
+
+        if (model && online) {
+            float lr = learning_rate ?? 0.01;
+            model.updateMatrix(matrix, targets, lr);
+        } else {
+            auto candidate = new ML::LogisticRegression(model_opts);
+            candidate.fitMatrix(matrix, targets);
+            model = candidate;
+        }
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = model;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        model = model_at_flush;
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -282,35 +322,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
             push targets, DataProvider::AbstractDataProvider::getFieldValue(rec, target_field).toFloat();
         }
 
-        # create options hash for the model
-        hash<auto> model_opts;
-        if (exists learning_rate) {
-            model_opts.learning_rate = learning_rate;
-        }
-        if (exists max_iterations) {
-            model_opts.max_iterations = max_iterations;
-        }
-        if (exists regularization) {
-            model_opts.regularization = regularization;
-        }
-        if (exists penalty) {
-            model_opts.penalty = penalty;
-        }
-        if (exists fit_intercept) {
-            model_opts.fit_intercept = fit_intercept;
-        }
-
-        # fit or update the model
-        if (!model) {
-            model = new ML::LogisticRegression(model_opts);
-            model.fitMatrix(matrix, targets);
-        } else if (online) {
-            float lr = learning_rate ?? 0.01;
-            model.updateMatrix(matrix, targets, lr);
-        } else {
-            model = new ML::LogisticRegression(model_opts);
-            model.fitMatrix(matrix, targets);
-        }
+        fitOrUpdate(matrix, targets);
 
         # predict all records
         list<hash<ML::LogisticRegressionResult>> predictions = model.predictMatrix(matrix);
@@ -382,33 +394,7 @@ public class QoreLogisticRegressionProcessor inherits AbstractDataProviderMLProc
             push targets, field_values{target_field}[row].toFloat();
         }
 
-        hash<auto> model_opts;
-        if (exists learning_rate) {
-            model_opts.learning_rate = learning_rate;
-        }
-        if (exists max_iterations) {
-            model_opts.max_iterations = max_iterations;
-        }
-        if (exists regularization) {
-            model_opts.regularization = regularization;
-        }
-        if (exists penalty) {
-            model_opts.penalty = penalty;
-        }
-        if (exists fit_intercept) {
-            model_opts.fit_intercept = fit_intercept;
-        }
-
-        if (!model) {
-            model = new ML::LogisticRegression(model_opts);
-            model.fitMatrix(matrix, targets);
-        } else if (online) {
-            float lr = learning_rate ?? 0.01;
-            model.updateMatrix(matrix, targets, lr);
-        } else {
-            model = new ML::LogisticRegression(model_opts);
-            model.fitMatrix(matrix, targets);
-        }
+        fitOrUpdate(matrix, targets);
 
         list<hash<ML::LogisticRegressionResult>> predictions = model.predictMatrix(matrix);
 

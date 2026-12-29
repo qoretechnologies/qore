@@ -10545,6 +10545,39 @@ int Socket::getHttp2StreamTakenBytes(int stream_id) [flags=CONSTANT,NAMED_ARGS] 
     return qore_socket_object_h2_stream_taken(s, stream_id, xsink);
 }
 
+//! Returns if a WebSocket stream of a server's HTTP/2 connection had no data to read for a time
+/** Data that has arrived and that the connection has not read yet, as its I/O thread is late, is no idle time.  If the
+    connection must read again before this can be said, the call wakes it and returns @ref nothing; the caller asks
+    again a little later.  While an operation of the server sends on the connection, the connection is not read, and
+    this cannot be said until the send has ended.
+
+    @par Example:
+    @code{.py}
+    *bool idle = sock.isHttp2StreamIdle(stream_id, since_us, 30000000);
+    @endcode
+
+    @param stream_id the stream ID
+    @param since_us a time of the monotonic clock in microseconds (@ref clock_get_monotonic_us()): the idle time starts
+    then, or with the last data received on the stream if that is later
+    @param idle_us the idle time in microseconds
+
+    @return @ref True if the stream had no data to read for the idle time, or if the idle time has passed and no more
+    data can come on it, as it or its connection has ended; @ref False if the idle time has not passed; @ref nothing if
+    this cannot be said yet
+
+    @throw HTTP2-ERROR the stream ID is invalid
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+    @since %Qore 3.0
+*/
+*bool Socket::isHttp2StreamIdle(int stream_id, int since_us, int idle_us) [flags=NAMED_ARGS] {
+    if (stream_id < 0) {
+        xsink->raiseException("HTTP2-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return QoreValue();
+    }
+    return qore_socket_object_h2_stream_idle(s, stream_id, since_us, idle_us, xsink);
+}
+
 //! Returns the number of bytes that wait in the send buffer of an HTTP/2 stream
 /** The data waits there until the peer grants flow-control credit for it; the data that the connection has taken from
     the buffer (see @ref getHttp2StreamTakenBytes()) is not included.
@@ -11646,6 +11679,45 @@ int Socket::getQuicStreamAckedBytes(int session_id, int stream_id) [guard=none; 
         return -1;
     }
     return qore_socket_object_quic_stream_acked(s, session_id, stream_id, xsink);
+}
+
+//! Returns if a WebSocket stream of a server's HTTP/3 connection had no data to read for a time
+/** Data that has arrived and that the connection has not read yet, as its I/O thread is late, is no idle time.  If the
+    connection must read again before this can be said, the call wakes it and returns @ref nothing; the caller asks
+    again a little later.  While an operation of the server sends on the connection, the connection is not read, and
+    this cannot be said until the send has ended.
+
+    @par Example:
+    @code{.py}
+    *bool idle = sock.isQuicStreamIdle(session_id, stream_id, since_us, 30000000);
+    @endcode
+
+    @param session_id the QUIC session ID
+    @param stream_id the stream ID
+    @param since_us a time of the monotonic clock in microseconds (@ref clock_get_monotonic_us()): the idle time starts
+    then, or with the last data received on the stream if that is later
+    @param idle_us the idle time in microseconds
+
+    @return @ref True if the stream had no data to read for the idle time, or if the idle time has passed and no more
+    data can come on it, as it or its connection has ended; @ref False if the idle time has not passed; @ref nothing if
+    this cannot be said yet
+
+    @throw QUIC-ERROR the session or stream ID is invalid
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+    @since %Qore 3.0
+*/
+*bool Socket::isQuicStreamIdle(int session_id, int stream_id, int since_us,
+        int idle_us) [guard=none; flags=NAMED_ARGS] {
+    if (session_id <= 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0", (long long)session_id);
+        return QoreValue();
+    }
+    if (stream_id < 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return QoreValue();
+    }
+    return qore_socket_object_quic_stream_idle(s, session_id, stream_id, since_us, idle_us, xsink);
 }
 
 //! Returns the number of bytes of a server-side HTTP/3 stream's data that the peer has not acknowledged yet

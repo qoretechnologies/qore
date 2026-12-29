@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "fr": {
+      "messages": {
+        "connection.RWxhc3RpY1NlYXJjaERhdGFQcm92aWRlcg.scheme.RWxhc3RpY1NlYXJjaFJlc3RDb25uZWN0aW9u.display_name": {
+          "source": "ElasticSearch REST connection",
+          "message": "Connexion REST ElasticSearch"
+        },
+        "connection.RWxhc3RpY1NlYXJjaERhdGFQcm92aWRlcg.scheme.RWxhc3RpY1NlYXJjaFJlc3RDb25uZWN0aW9u.short_desc": {
+          "source": "A connection to an ElasticSearch server",
+          "message": "Une connexion à un serveur ElasticSearch"
+        },
+        "connection.RWxhc3RpY1NlYXJjaERhdGFQcm92aWRlcg.scheme.RWxhc3RpY1NlYXJjaFJlc3RDb25uZWN0aW9u.desc": {
+          "source": "A connection to an ElasticSearch server",
+          "message": "Une connexion à un serveur ElasticSearch"
+        }
+      }
+    }
+  }
+}

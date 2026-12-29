@@ -41,6 +41,7 @@ public class UnleashedDataProviderBase inherits DataProvider::AbstractDataProvid
                 "short_desc": "Options for creating an UnleashedRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating an `UnleashedRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "api_id": <DataProviderOptionInfo>{
                 "display_name": "API ID",

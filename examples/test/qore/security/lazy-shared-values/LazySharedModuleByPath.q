@@ -64,6 +64,16 @@ mkdir(dir + "/TogetherDataProviderCopy");
             continue;
         }
         string data = ReadOnlyFile::readTextFile(src + "/" + f);
+        # the copy is a class of sandboxed code, which cannot use the private methods of LoggerWrapper: it would be
+        # refused when it is parsed, before it registers anything
+        if (f == "TogetherDataProviderCommon.qc") {
+            string common = replace(data, "LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));",
+                "LoggerWrapper::setLogger(logger);");
+            if (common == data) {
+                throw "TEST-ERROR", "the module does not give its logger to its client as expected";
+            }
+            data = common;
+        }
         string target = f;
         if (f == "TogetherDataProvider.qm") {
             target = "TogetherDataProviderCopy.qm";

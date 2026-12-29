@@ -4595,7 +4595,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 continue;
             }
             case AOTExprKind::COMPLEX_BUFFER_NEW: {
-                // ref1 = type path, followed by one serialized list initializer
+                // ref1 = [optional argmap prefix] + type path, followed by one serialized list initializer
                 ref1 = reader.readStringRef(ptr);
                 QoreComplexBufferInitKind init_kind = QoreComplexBufferInitKind::Constructor;
                 if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_COMPLEX_BUFFER_INIT_KIND) != 0) {
@@ -4619,15 +4619,26 @@ static QoreAOTContext* buildContextFromSlotMap(
                     continue;
                 }
                 if (ref1 && *ref1) {
+                    std::string type_path(ref1);
+                    QoreAOTNamedCallArgs named;
+                    std::string map_err;
+                    if (qore_aot_parse_named_call_arg_prefix(type_path, named) || type_path.empty()
+                            || qore_aot_apply_list_call_arg_eval_map(arg_val, named, map_err)) {
+                        printd(0, "AOT v2: invalid named-arg map for complex buffer '%s': %s\n",
+                            ref1, map_err.c_str());
+                        arg_val.discard(nullptr);
+                        has_unsupported = true;
+                        continue;
+                    }
                     std::string type_error;
                     QoreAOTTypeResolver type_resolver(pgm);
-                    const QoreTypeInfo* ti = type_resolver.resolve(ref1, type_error);
+                    const QoreTypeInfo* ti = type_resolver.resolve(type_path.c_str(), type_error);
                     if (ti) {
                         NewComplexBufferNode* ncb = new NewComplexBufferNode(&loc_builtin, ti, arg_val, init_kind);
                         ctx->exprs[i] = toBitsNB(QoreValue(ncb));
                     } else {
                         printd(0, "AOT v2: cannot resolve type '%s' for complex buffer: %s\n",
-                            ref1, type_error.c_str());
+                            type_path.c_str(), type_error.c_str());
                         arg_val.discard(nullptr);
                         has_unsupported = true;
                     }
@@ -10927,7 +10938,8 @@ static std::string aotDepLoadExceptionText(ExceptionSink& xsink) {
     a module that is not available: %try-module must not replace it with its fallback code (issue #6047)
 */
 struct AOTThreadStackError {
-    //! the error code: QORE_PARSE_STACK_ERR or STACK-LIMIT-EXCEEDED; nullptr if there is none
+    //! the error code: QORE_PARSE_STACK_ERR, QORE_ALLOCATION_FAILURE_ERR or STACK-LIMIT-EXCEEDED; nullptr if there is
+    //! none
     const char* err = nullptr;
     //! the description of the error
     std::string desc;
@@ -10939,7 +10951,9 @@ struct AOTThreadStackError {
             return false;
         }
         QoreStringDataHelper code(e->err);
-        err = !strcmp(code.c_str(), QORE_PARSE_STACK_ERR) ? QORE_PARSE_STACK_ERR : "STACK-LIMIT-EXCEEDED";
+        err = !strcmp(code.c_str(), QORE_PARSE_STACK_ERR) ? QORE_PARSE_STACK_ERR
+            : !strcmp(code.c_str(), QORE_ALLOCATION_FAILURE_ERR) ? QORE_ALLOCATION_FAILURE_ERR
+            : "STACK-LIMIT-EXCEEDED";
         QoreStringValueHelper d(e->desc);
         desc = d->c_str();
         xsink.clear();

@@ -48,8 +48,8 @@
           "message": "Eine Nachricht an den Agenten senden"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.desc": {
-          "source": "Send a message to the A2A agent and get back a task",
-          "message": "Eine Nachricht an den A2A-Agenten senden und eine Aufgabe zurückerhalten"
+          "source": "Send a message to the A2A agent and get back its answer: a task, or a message from an agent that answers without a task",
+          "message": "Eine Nachricht an den A2A-Agenten senden und seine Antwort zurückerhalten: eine Aufgabe oder eine Nachricht von einem Agenten, der ohne Aufgabe antwortet"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.cm9sZQ.display_name": {
           "source": "Role",
@@ -96,8 +96,8 @@
           "message": "Nachrichtenteile"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.cGFydHM.desc": {
-          "source": "List of message parts (text, file, or data).\n\nEach part is a hash with a `type` key:\n- `text`: `{\"type\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"type\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"type\": \"data\", \"data\": {\"key\": \"value\"}}`",
-          "message": "Liste von Nachrichtenteilen (Text, Datei oder Daten).\n\nJeder Teil ist ein Hash mit einem Schlüssel `type`:\n- `text`: `{\"type\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"type\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"type\": \"data\", \"data\": {\"key\": \"value\"}}`"
+          "source": "List of message parts (text, file, or data).\n\nEach part is a hash with a `kind` key:\n- `text`: `{\"kind\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"kind\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"kind\": \"data\", \"data\": {\"key\": \"value\"}}`",
+          "message": "Liste von Nachrichtenteilen (Text, Datei oder Daten).\n\nJeder Teil ist ein Hash mit einem Schlüssel `kind`:\n- `text`: `{\"kind\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"kind\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"kind\": \"data\", \"data\": {\"key\": \"value\"}}`"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.bWVzc2FnZUlk.display_name": {
           "source": "Message ID",

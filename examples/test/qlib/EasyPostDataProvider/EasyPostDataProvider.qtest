@@ -171,7 +171,10 @@ class RecordingEasyPostTrackerCreatedEventDataProvider
 
     #! Delivers a webhook request, as the webhook endpoint would
     deliver(string body) {
-        handleWebhookEvent({"body": body, "hdr": {}});
+        webhook_secret = "test-secret";
+        handleWebhookEvent({"body": body, "hdr": {
+            SignatureHeader: SignaturePrefix + WebhookSignature::sign(webhook_secret, body),
+        }});
     }
 
     notifyObservers(string event_id, hash<auto> data) {

@@ -36,16 +36,16 @@
 class QoreBinaryOrOperatorNode : public QoreIntBinaryOperatorNode {
 OP_COMMON
 protected:
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
 public:
     DLLLOCAL QoreBinaryOrOperatorNode(const QoreProgramLocation* loc, QoreValue left, QoreValue right)
             : QoreIntBinaryOperatorNode(loc, left, right) {
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         QoreBinaryOrOperatorNode* rv = copyBackgroundExplicit<QoreBinaryOrOperatorNode>(xsink);
         if (rv) {
             rv->copyPluginTypeInfo(*this);

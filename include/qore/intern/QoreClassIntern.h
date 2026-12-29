@@ -8813,6 +8813,10 @@ public:
             const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, QoreProgram* pgm_ctx,
             const qore_class_private* fallback_ctx = qore_fallback_current_class()) const;
 
+    //! Completes a call after getMethodForEval() found no method, while its Program entry is held (qore#10162)
+    DLLLOCAL QoreValue evalMissingMethod(QoreObject* self, const char* nme, QoreListNode* args,
+            const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, bool given) const;
+
     //! as evalMethod() by name, with method \a w that getMethodForEval() found with \a entry for the call (qore#8395)
     /** The call adopts the Program entry of the lookup (see getMethodForEval()) instead of entering the method's
         Program a second time; a deleted object, which the lookup does not check, is called by name after the entry is
@@ -10112,7 +10116,8 @@ protected:
     //! type parameters of a binary module's class and of its module base classes (qore#7533)
     DLLLOCAL void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const;
 
-    //! Calls \a f with each type of the members, static variables, method signatures and type parameters
+    //! Calls \a f with each type of the members, static variables, method signatures and type parameters, with the
+    //! default types and bounds of the type parameters of the methods; \a f can be called with nullptr
     template <typename F>
     DLLLOCAL void forEachTypeOwnerType(F&& f) const;
 

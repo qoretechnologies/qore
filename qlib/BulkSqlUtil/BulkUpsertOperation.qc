@@ -137,5 +137,23 @@ on_error ds.rollback();
         private bool nativeLoadEligible() {
             return False;
         }
+
+        #! Flushes the buffer and switches upsert closure when the field set changes (qore#10403)
+        private bool groupByFieldSet() {
+            return True;
+        }
+
+        #! Clears the cached upsert closure when switching to a new field set or on discard()
+        private resetFieldSet() {
+            delete upsert;
+        }
+
+        #! Upserts an empty record (\c {}) directly via the table
+        private queueEmptyRecordImpl() {
+            streamBegin();
+            on_error finishStream(False);
+            getTable().upsert({}, upsert_strategy);
+            ++row_count;
+        }
     } # BulkUpsertOperation class
 } # BulkSqlUtil namespace

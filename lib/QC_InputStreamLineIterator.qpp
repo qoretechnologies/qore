@@ -49,6 +49,10 @@ while (it.next()) {
     @endcode
 
     @see @ref Qore::DataLineIterator
+
+    @note An object of this class is used by one call at a time.  A second call while one is running, from another
+    thread or from a method of the stream that the object uses, raises \c STREAM-IN-USE-ERROR; the first call goes on
+
     @see @ref Qore::FileLineIterator
  */
 qclass InputStreamLineIterator [arg=InputStreamLineIterator* isli; ns=Qore; vparent=AbstractLineIterator; internal_members=InputStream is,StreamReader sr; flags=noQoreValues];
@@ -168,7 +172,7 @@ while (i.next()) {
     @see InputStreamLineIterator::getLine()
  */
 string InputStreamLineIterator::getValue() [flags=RET_VALUE_ONLY] {
-    return isli->checkValid(xsink) ? nullptr : isli->getValue();
+    return isli->check(xsink) || isli->checkValid(xsink) ? nullptr : isli->getValue();
 }
 
 //! Returns the current line in the data or throws an \c ITERATOR-ERROR exception if the iterator is invalid.
@@ -187,7 +191,7 @@ while (i.next()) {
     @see InputStreamLineIterator::getValue()
  */
 string InputStreamLineIterator::getLine() [flags=RET_VALUE_ONLY] {
-    return isli->checkValid(xsink) ? nullptr : isli->getValue();
+    return isli->check(xsink) || isli->checkValid(xsink) ? nullptr : isli->getValue();
 }
 
 //! Returns @ref True if the iterator is currently pointing at a valid element, @ref False if not.
@@ -225,6 +229,9 @@ StreamReader sr = i.getStreamReader();
 
     @return the @ref StreamReader object used internally
 
+    @note The object keeps the @ref InputStream object that the iterator reads from, so
+    @ref Qore::StreamReader::getInputStream() "StreamReader::getInputStream()" returns that object
+
     @note The object shares its state with the iterator: if a sandbox governs the iterator, it governs and owns the
     object too, whoever calls this method; otherwise the object is created for the calling code (see
     @ref sandbox_object_ownership)
@@ -234,6 +241,18 @@ StreamReader InputStreamLineIterator::getStreamReader() {
     ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_STREAMREADER, getProgram(), sr), xsink);
     // the object's reference: taken once the object exists
     sr->ref();
+    // the object keeps the object of the stream, as one that was made with the stream does
+    ValueHolder stream(self->getReferencedMemberNoMethod("is", QC_INPUTSTREAMLINEITERATOR, xsink), xsink);
+    if (!stream) {
+        // the iterator was made with a reader
+        ValueHolder reader(self->getReferencedMemberNoMethod("sr", QC_INPUTSTREAMLINEITERATOR, xsink), xsink);
+        if (reader->getType() == NT_OBJECT) {
+            stream = reader->get<QoreObject>()->getReferencedMemberNoMethod("is", QC_STREAMREADER, xsink);
+        }
+    }
+    if (*xsink || rv->setMemberValue("is", QC_STREAMREADER, stream.release(), xsink)) {
+        return QoreValue();
+    }
     // the iterator reads from the same reader: a sandbox that governs the iterator governs the object too (qore#9565)
     qore_object_private::get(**rv)->setSharedStateProvenance(*qore_object_private::get(*self));
     return rv.release();

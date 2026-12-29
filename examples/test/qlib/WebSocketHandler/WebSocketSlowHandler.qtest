@@ -46,6 +46,10 @@
     handler returned.  The HTTP/1.1 cases pin that a fresh connection is still served
     while handlers are busy, that no frame is lost or reordered, and that a connection
     whose peer disconnects during a busy handler is finished once the handler returns.
+
+    The messages of the HTTP/2 and HTTP/3 streams are processed on the handler pool, as those of HTTP/1.1 are: with
+    more busy handlers than callback workers, timers and new connections must still be served, and the messages of
+    each connection stay in their order.
 */
 
 %modern
@@ -171,6 +175,11 @@ class WebSocketSlowHandlerTest inherits QUnit::Test {
 
         addTestCase("a slow WS handler neither starves the pool nor loses frames",
             \testSlowHandlerDoesNotStarvePool());
+        foreach string protocol in ("h2", "h3") {
+            addTestCase(protocol + ": more busy WS handlers than callback workers", \testBusyStreams(), protocol);
+            addTestCase(protocol + ": connections that end while their handlers are busy", \testEndDuringBusy(),
+                protocol);
+        }
         addTestCase("a slow HTTP/1.1 WS handler neither stops accepts nor loses frames",
             \testH1SlowHandlerDoesNotStopAccepts());
         addTestCase("an HTTP/1.1 WS peer that disconnects during a slow handler is finished after it",
@@ -193,6 +202,7 @@ class WebSocketSlowHandlerTest inherits QUnit::Test {
             "service": 0,
             "cert": new SSLCertificate(CertPem),
             "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
         }).port;
         mWsUrl = "wss://localhost:" + mPort + "/ws";
         mServer.waitForAsyncIo();
@@ -258,6 +268,109 @@ class WebSocketSlowHandlerTest inherits QUnit::Test {
             "frames that arrived while the handler was busy were never delivered");
         assertEq(expected, ws_messages,
             "every frame sent during the slow handler was delivered exactly once, in order");
+    }
+
+    #! Connects a client to the server over the given protocol
+    private WebSocketClient connectClient(string protocol) {
+        WebSocketClient rv(sub (*data msg) {}, {
+            "url": mWsUrl,
+            "logger": mLogger,
+            "ssl_verify_cert": False,
+            "timeout": 30000,
+        } + (protocol == "h3" ? {"http3_mode": "required"} : {"http_version": "2.0"}));
+        rv.connect();
+        assertEq(protocol == "h2", rv.isHttp2(), "HTTP/2 negotiation");
+        assertEq(protocol == "h3", rv.isHttp3(), "HTTP/3 negotiation");
+        return rv;
+    }
+
+    private static disconnectInBackground(WebSocketClient wsc, Counter disconnected) {
+        background sub () {
+            on_exit disconnected.dec();
+            wsc.disconnect();
+        }();
+    }
+
+    #! The handlers of more connections than there are callback workers are busy
+    testBusyStreams(string protocol) {
+        int conns = Workers + 2;
+        int more = 3;
+        ws_hold = new Counter(1);
+        ws_holding = new Counter(conns);
+        ws_handled = new Counter(conns * (more + 1));
+        ws_closed = NOTHING;
+        ws_recv_lock = new Mutex();
+        ws_messages = ();
+
+        list<WebSocketClient> clients = ();
+        on_exit {
+            # never leave the handlers parked, even on a failed assertion
+            if (ws_hold.getCount()) {
+                ws_hold.dec();
+            }
+            map $1.disconnect(), clients;
+        }
+        for (int i = 0; i < conns; ++i) {
+            clients += connectClient(protocol);
+        }
+        # all are connected before the first one is busy
+        for (int i = 0; i < conns; ++i) {
+            clients[i].send(sprintf("%d-0", i));
+        }
+        assertEq(0, ws_holding.waitForZero(HangTimeout), "each connection has a thread for its message");
+        for (int n = 1; n <= more; ++n) {
+            for (int i = 0; i < conns; ++i) {
+                clients[i].send(sprintf("%d-%d", i, n));
+            }
+        }
+
+        Counter probe(1);
+        getGlobalAsyncIoController().addTimer(now_us(), sub () {
+            probe.dec();
+        });
+        assertEq(0, probe.waitForZero(HangTimeout), "a callback worker is free");
+        probeNewConnection("busy WebSocket handlers stopped the server from serving new connections");
+        assertEq(conns * (more + 1), ws_handled.getCount(), "the handlers are still busy");
+
+        ws_hold.dec();
+        assertEq(0, ws_handled.waitForZero(HangTimeout), "a message was never handled");
+        for (int i = 0; i < conns; ++i) {
+            string prefix = i + "-";
+            assertEq((map prefix + $1, xrange(more + 1)), (select ws_messages, $1.startsWith(prefix)),
+                "the messages of a connection stay in their order");
+        }
+    }
+
+    #! The clients disconnect while a message is processed and others wait
+    testEndDuringBusy(string protocol) {
+        int conns = Workers + 2;
+        ws_hold = new Counter(1);
+        ws_holding = new Counter(conns);
+        ws_handled = new Counter(conns);
+        ws_closed = new Counter(conns);
+        ws_recv_lock = new Mutex();
+        ws_messages = ();
+
+        on_exit {
+            if (ws_hold.getCount()) {
+                ws_hold.dec();
+            }
+        }
+        list<WebSocketClient> clients = ();
+        for (int i = 0; i < conns; ++i) {
+            clients += connectClient(protocol);
+        }
+        map $1.send("hold"), clients;
+        assertEq(0, ws_holding.waitForZero(HangTimeout), "each connection has a thread for its message");
+        Counter disconnected(conns);
+        # in the background: the client can wait for the server's close frame
+        map disconnectInBackground($1, disconnected), clients;
+        probeNewConnection("connections that end during busy handlers stopped the server from serving new ones");
+
+        ws_hold.dec();
+        assertEq(0, ws_handled.waitForZero(HangTimeout), "a held message was never handled");
+        assertEq(0, ws_closed.waitForZero(HangTimeout), "a connection was never finished");
+        assertEq(0, disconnected.waitForZero(HangTimeout), "a client did not end");
     }
 
     #! Sends a request on a new connection, which needs the accept path and the async I/O callback workers

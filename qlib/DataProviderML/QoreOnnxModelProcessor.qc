@@ -399,6 +399,16 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
         bool configured = False;
     }
 
+    private discardWindowImpl() {
+        buffer = ();
+        io_binding_mutex.lock();
+        on_exit io_binding_mutex.unlock();
+        if (exists io_binding) {
+            io_binding.clearInputs();
+            io_binding.clearOutputs();
+        }
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }

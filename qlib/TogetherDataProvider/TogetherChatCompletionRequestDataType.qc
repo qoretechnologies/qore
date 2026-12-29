@@ -115,14 +115,14 @@ public class TogetherChatCompletionRequestDataType inherits HashDataType {
                 "display_name": "Model",
                 "short_desc": "The Together-hosted model to use",
                 "desc": "Together model identifier, e.g. "
-                    "`meta-llama/Llama-3.3-70B-Instruct-Turbo`, "
-                    "`Qwen/Qwen2.5-72B-Instruct-Turbo`, "
-                    "`deepseek-ai/DeepSeek-V3`.\n\n"
+                    "`MiniMaxAI/MiniMax-M3.1-Flash`, "
+                    "`Qwen/Qwen3.5-9B`, "
+                    "`deepseek-ai/DeepSeek-V4.1-Flash`.\n\n"
                     "Consult the [Together AI models list](https://docs.together.ai/docs/inference-models) "
                     "for the currently-served set.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
-                "example_value": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                "example_value": "MiniMaxAI/MiniMax-M3.1-Flash",
             },
             "messages": {
                 "display_name": "Messages",

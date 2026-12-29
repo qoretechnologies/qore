@@ -103,7 +103,9 @@ class MessageFormatsTest inherits QUnit::Test {
             assertThrows("MESSAGE-FORMAT-ERROR", sub () { DataProviderMessageFormat::validate(bad); });
         }
         foreach hash<auto> badopt in ((option("eligibility", "string"),
-                action.options.save + {"sensitive": True}, action.options.save + {"ui_type": "password"})) {
+                action.options.save + {"sensitive": True},
+                action.options.save + {"sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries},
+                action.options.save + {"ui_type": "password"})) {
             hash<auto> bad = action;
             bad.options.save = badopt;
             assertThrows("MESSAGE-FORMAT-ERROR", sub () { DataProviderMessageFormat::validate(bad); });

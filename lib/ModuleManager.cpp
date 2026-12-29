@@ -235,6 +235,10 @@ struct ModuleLoadFailKey {
     std::vector<int> version;
     QoreParseOptions po_restrictions;
     QoreParseOptions dep_restrictions;
+    // the mask of the masked module load in progress in the thread, if any (qore#9943)
+    bool has_po_mask = false;
+    QoreParseOptions mask_strip;
+    QoreParseOptions mask_add;
     int64 aot_relief_dom = 0;
     unsigned load_opt = 0;
     int warning_mask = 0;
@@ -262,14 +266,14 @@ struct ModuleLoadFailKey {
     std::vector<std::tuple<char, std::string, uint64_t>> reexport_imports;
 
     bool operator<(const ModuleLoadFailKey& o) const {
-        return std::tie(spec, script_dir, op, version, po_restrictions, dep_restrictions, aot_relief_dom,
-            load_opt, warning_mask, has_target_pgm, msg_restricted, target_sandboxed, own_sm_id, creator_sm_id,
+        return std::tie(spec, script_dir, op, version, po_restrictions, dep_restrictions, has_po_mask, mask_strip,
+            mask_add, aot_relief_dom, load_opt, warning_mask, has_target_pgm, msg_restricted, target_sandboxed, own_sm_id, creator_sm_id,
             caller_sandboxed, caller_sb_pgm_id, caller_sm_id, caller_policy_sm_id, lift_sm_id,
             caller_po_unresolved, caller_po_restrictions, caller_po_positive, caller_untrusted, msg_limited,
             caller_may_load_native, target_exec_mode, target_library_module, prepended_paths, appended_paths,
             reexport_imports)
             < std::tie(o.spec, o.script_dir, o.op, o.version, o.po_restrictions, o.dep_restrictions,
-                o.aot_relief_dom, o.load_opt, o.warning_mask, o.has_target_pgm, o.msg_restricted,
+                o.has_po_mask, o.mask_strip, o.mask_add, o.aot_relief_dom, o.load_opt, o.warning_mask, o.has_target_pgm, o.msg_restricted,
                 o.target_sandboxed, o.own_sm_id, o.creator_sm_id, o.caller_sandboxed, o.caller_sb_pgm_id,
                 o.caller_sm_id, o.caller_policy_sm_id, o.lift_sm_id, o.caller_po_unresolved,
                 o.caller_po_restrictions, o.caller_po_positive, o.caller_untrusted, o.msg_limited,
@@ -504,7 +508,7 @@ static QoreParseOptions get_inherited_module_parse_options(const QoreParseOption
         const QoreParseOptions& exclude = QoreParseOptions());
 
 static void get_module_load_fail_thread_modifiers(const QoreProgram* ctx_pgm,
-        QoreParseOptions& dep_restrictions, int64& relief_dom, bool& has_po_mask);
+        QoreParseOptions& dep_restrictions, int64& relief_dom, const QoreModuleParseOptionMask*& po_mask);
 
 // parent modules queued for %try-child-module attachment when the outermost module load in this thread
 // completes; see design/qore-module-structure.md "Child Modules"
@@ -4619,15 +4623,17 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     QoreProgram* ctx_pgm = pgm ? pgm : path_pgm;
     QoreParseOptions dep_restrictions;
     int64 relief_dom = 0;
-    bool has_po_mask = false;
-    get_module_load_fail_thread_modifiers(ctx_pgm, dep_restrictions, relief_dom, has_po_mask);
+    // unchanged when this load ends: the masks of nested loads end with them.  A change of the process's mask clears
+    // the cache (setParseOptionMask())
+    const QoreModuleParseOptionMask* load_po_mask = nullptr;
+    get_module_load_fail_thread_modifiers(ctx_pgm, dep_restrictions, relief_dom, load_po_mask);
 
     // A load with no target or path Program (ctx_pgm is null) is not cached: its search (the module path lists,
     // including the QoreModulePathScope entries registered for no Program, the tenant and staleness checks, the
     // Program passed to the loaders) uses ctx_pgm itself, while the loaders inherit options, reexports and module
     // paths from getProgram().  No key describes both: one built from getProgram() is also the key of a load whose
     // path Program is getProgram(), which searches other directories (qore#8988 fu9)
-    bool cacheable = !had_exc && !has_po_mask && !src && !mpgm && !mod_desc_func && ctx_pgm
+    bool cacheable = !had_exc && !src && !mpgm && !mod_desc_func && ctx_pgm
         && !(load_opt & (QMLO_INJECT | QMLO_REINJECT))
         && (strchrs(name, "./\\") || strcmp(name, "qore") != 0);
 
@@ -4651,6 +4657,13 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             fail_key.version.assign(version->begin(), version->end());
         }
         fail_key.dep_restrictions = dep_restrictions;
+        // a masked load gives the module other parse options, so its failure is not that of a load with another mask
+        // or without one (qore#9943)
+        if (load_po_mask) {
+            fail_key.has_po_mask = true;
+            fail_key.mask_strip = load_po_mask->strip;
+            fail_key.mask_add = load_po_mask->add;
+        }
         fail_key.aot_relief_dom = relief_dom;
         fail_key.has_target_pgm = (pgm != nullptr);
         if (ctx_pgm) {
@@ -7366,7 +7379,14 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
         QoreDirectiveLoadHelper dlh(loc ? pgm : nullptr);
         OptLocker ol(&mutex);
         // Load module; handle reexport flag separately to ensure correct module context
-        mod = loadModuleIntern(xsink, wsink, str.c_str(), pgm, false, mo, mo == MOD_OP_NONE ? nullptr : &iv);
+        try {
+            mod = loadModuleIntern(xsink, wsink, str.c_str(), pgm, false, mo, mo == MOD_OP_NONE ? nullptr : &iv);
+        } catch (const std::bad_alloc&) {
+            // an error of the load, which is handled below: a C++ exception would leave the parser of the source with
+            // the directive, which does not release the values on its stack then (qore#9202)
+            mod = nullptr;
+            qore_raise_allocation_failure(&xsink, "the load of a module");
+        }
         if (mod && !xsink) {
             // a directive parsed into the Program of the module that this thread is loading is a direct requirement
             // of that module (#7796); not one of another Program that the module's code parses while it is loaded,
@@ -7433,10 +7453,10 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
 
     if (loc && xsink && qore_has_thread_stack_error(xsink)) {
         // the module, or a module that it loads, could not be parsed or initialized within the stack of this thread
-        // (see qore_has_thread_stack_error()): this is not a module that is not available, so the error is a parse
-        // error of the parse that loads it, which the parse
-        // directive does not handle as the error of its load (as for %try-module, whose module would be replaced by
-        // its fallback code depending on the thread's stack)
+        // or with the memory that is left (see qore_has_thread_stack_error()): this is not a module that is not
+        // available, so the error is a parse error of the parse that loads it, which the parse directive does not
+        // handle as the error of its load (as for %try-module, whose module would be replaced by its fallback code
+        // depending on the thread's stack or the memory)
         qore_program_private::get(*pgm)->collectModuleLoadErrors(*loc, xsink);
         // the exceptions keep the locations where the parse ran short of stack
         qore_program_private::addParseException(pgm, xsink);
@@ -7764,10 +7784,10 @@ void QoreModuleManager::registerUserModuleFromSource(const char* name, const cha
 // const char* path, const char* feature, ReferenceHolder<QoreProgram>& pgm
 
 static void get_module_load_fail_thread_modifiers(const QoreProgram* ctx_pgm,
-        QoreParseOptions& dep_restrictions, int64& relief_dom, bool& has_po_mask) {
+        QoreParseOptions& dep_restrictions, int64& relief_dom, const QoreModuleParseOptionMask*& po_mask) {
     dep_restrictions = qore_module_dependency_restrictions;
     relief_dom = (ctx_pgm && ctx_pgm == aot_dependency_relief_pgm) ? aot_dependency_relief_dom : 0;
-    has_po_mask = (thread_load_po_mask != nullptr);
+    po_mask = thread_load_po_mask;
 }
 
 namespace {

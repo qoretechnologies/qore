@@ -35,6 +35,18 @@
           "source": "Read/write timeout in milliseconds",
           "message": "Тайм-аут читання/запису в мілісекундах"
         },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of a Memcached response body (and cumulative multi-get/stats total); 0 disables the limit",
+          "message": "Максимальний розмір тіла відповіді Memcached у байтах (і загальної суми для multi-get/stats); 0 вимикає обмеження"
+        },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "Максимальний розмір відповіді"
+        },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum response body size in bytes (0 = no limit)",
+          "message": "Максимальний розмір тіла відповіді в байтах (0 = без обмеження)"
+        },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.short_desc": {
           "source": "Connection to a memcached server",
           "message": "Підключення до сервера memcached"

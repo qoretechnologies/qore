@@ -1,0 +1,248 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - native ml module training and prediction
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires reflection
+%requires DataProviderML
+%exec-class MLDiscardTest
+
+public class MLDiscardTest inherits QUnit::Test {
+    constructor() : Test("MLDiscard", "1.0") {
+        hash<auto> options = {
+            "ClassificationMetrics": {"predicted_field": "pred", "true_field": "actual", "window_size": 5},
+            "ClusteringMetrics": {"fields": "x,y", "cluster_field": "cluster", "window_size": 6},
+            "DBSCANClustering": {"fields": "x,y", "window_size": 8, "epsilon": 2.0, "min_points": 2},
+            "DataProfile": {"fields": "x,y", "window_size": 5},
+            "DecisionTreeClassification": {"fields": "x,y", "target_field": "label",
+                "window_size": 6, "max_depth": 4},
+            "DecisionTreeRegression": {"fields": "x,y", "target_field": "target",
+                "window_size": 6, "max_depth": 4},
+            "EWMA": {"fields": "x", "alpha": 0.5},
+            "GBTClassification": {"fields": "x,y", "target_field": "label",
+                "window_size": 6, "n_estimators": 3, "max_depth": 3, "learning_rate": 0.1},
+            "GBTRegression": {"fields": "x,y", "target_field": "target",
+                "window_size": 6, "n_estimators": 3, "max_depth": 3, "learning_rate": 0.1},
+            "GMM": {"fields": "x,y", "window_size": 8, "n_components": 2},
+            "HoltWinters": {"fields": "x",
+                "window_size": 100, "period": 4, "alpha": 0.3, "beta": 0.1, "gamma": 0.3, "forecast_steps": 2},
+            "Imputer": {"fields": "x,y", "window_size": 4, "strategy": "mean"},
+            "IsolationForest": {"fields": "x,y",
+                "window_size": 10, "n_trees": 50, "sample_size": 8, "threshold": 0.5},
+            "KMeans": {"fields": "x,y", "window_size": 6, "k": 2},
+            "KNNClassification": {"fields": "x,y", "target_field": "label", "window_size": 6, "k": 3},
+            "KNNRegression": {"fields": "x,y", "target_field": "target", "window_size": 6, "k": 3},
+            "LOF": {"fields": "x,y", "window_size": 10, "k": 3, "threshold": 1.5},
+            "LinearRegression": {"fields": "x", "target_field": "y", "window_size": 5},
+            "LogisticRegression": {"fields": "x,y", "target_field": "label",
+                "window_size": 6, "online": False, "max_iterations": 100, "learning_rate": 0.1},
+            "MinMaxScaler": {"fields": "x", "window_size": 3},
+            "PCA": {"fields": "x,y,z", "window_size": 10, "n_components": 2},
+            "RandomForestClassification": {"fields": "x,y", "target_field": "label",
+                "window_size": 6, "n_trees": 3, "max_depth": 4},
+            "RandomForestRegression": {"fields": "x,y", "target_field": "target",
+                "window_size": 6, "n_trees": 3, "max_depth": 4},
+            "RegressionMetrics": {"predicted_field": "pred", "true_field": "actual", "window_size": 3},
+            "RollingStats": {"fields": "x", "window_size": 3, "statistics": ("mean", "min", "max")},
+            "SeasonalDecomposition": {"fields": "x", "window_size": 24, "period": 4, "type": "additive"},
+            "StandardScaler": {"fields": "x,y", "window_size": 5},
+        };
+        addTestCase("all ML processors are classified", \inventory(), (keys options,));
+        foreach string name in (keys options) {
+            addTestCase(name + " drops observations from a failed run", \checkDiscard(), (name, options{name}));
+        }
+        foreach bool prior in ((False, True)) {
+            foreach bool direct in ((False, True)) {
+                addTestCase(sprintf("scaler with prior fit %y, direct flush %y", prior, direct),
+                    \scaler(), (prior, direct));
+            }
+        }
+        foreach string name in (("EWMA", "RollingStats")) {
+            addTestCase(name + " restores the previous window", \running(), (name, options{name}));
+        }
+        addTestCase("Holt-Winters keeps only previously fitted fields", \holtWinters());
+        foreach string name in (("KMeans", "GMM", "LinearRegression", "LogisticRegression")) {
+            auto opts = options{name};
+            opts.online = False;
+            addTestCase(name + " restores the previous offline model", \offline(), (name, opts));
+        }
+        addTestCase("Holt-Winters restores partial training history", \history(), (options.HoltWinters,));
+        set_return_value(main());
+    }
+
+    inventory(list<string> covered) {
+        # The four model-backed cases run with local fixtures in DataProviderMLProcessors.qtest.
+        list<string> fixtures = ("OnnxModel", "RegistryModel", "EmbedText", "Reranker");
+        list<string> stateless = ("ChunkText", "DocumentOcr", "Extraction", "GuardrailFilter", "GuardrailTransform",
+            "Ocr", "PdfOcr", "SchemaValidation", "SemanticChunk", "TextNormalize", "Tokenize", "VisionExtraction");
+        list<string> names = ();
+        foreach Class cls in (Namespace::forName("DataProviderML").getClasses()) {
+            string name = cls.getName();
+            if (name =~ /^Qore.*Processor$/) {
+                push names, name;
+            }
+        }
+        list<string> expected = map "Qore" + $1 + "Processor", covered + fixtures + stateless;
+        assertEq(sort(expected), sort(names));
+    }
+
+    private hash<auto> row(int i) {
+        return {"x": i, "y": i * i, "z": i % 3, "label": i % 2, "target": i * 2,
+            "pred": i % 2, "actual": i % 2, "cluster": i % 2};
+    }
+
+    checkDiscard(string name, hash<auto> opts) {
+        Class cls = Class::forName("DataProviderML::Qore" + name + "Processor");
+        AbstractDataProcessor clean = cls.newObject(opts);
+        AbstractDataProcessor reused = cls.newObject(opts);
+        reused.submitAndCollect(row(100));
+        reused.discardPending();
+        reused.discardPending();
+        # An old observation would fill the next window one row too soon. Compare up to
+        # that boundary, without fitting two independently randomized models.
+        int n = (opts.window_size ?? 4) - 1;
+        if (name == "HoltWinters") {
+            n = 2 * opts.period - 1;
+        }
+        for (int i = 1; i <= n; ++i) {
+            assertEq(clean.submitAndCollect(row(i)), reused.submitAndCollect(row(i)), sprintf("row %d", i));
+        }
+    }
+
+    # A model fitted during a failed run goes away. A model fitted before it remains.
+    scaler(bool prior, bool direct) {
+        QoreMinMaxScalerProcessor proc({"fields": "x", "window_size": 3});
+        if (prior) {
+            foreach int x in ((0, 5, 10)) {
+                proc.processRecord({"x": x});
+            }
+            if (direct) {
+                proc.flushRecords();
+            } else {
+                proc.flushAndCollect();
+            }
+        }
+        foreach int x in ((100, 150, 200, 300)) {
+            proc.processRecord({"x": x});
+        }
+        proc.discardPending();
+        assertEq(NOTHING, proc.processRecord({"x": 2}));
+        assertEq(NOTHING, proc.processRecord({"x": 3}));
+        auto rows = proc.processRecord({"x": 4});
+        assertEq(3, rows.size());
+        assertEq(prior ? 0.2 : 0.0, rows[0].scaled_values.x);
+        assertEq(prior ? 0.4 : 1.0, rows[2].scaled_values.x);
+    }
+
+    running(string name, hash<auto> opts) {
+        Class cls = Class::forName("DataProviderML::Qore" + name + "Processor");
+        AbstractDataProcessor clean = cls.newObject(opts);
+        AbstractDataProcessor reused = cls.newObject(opts);
+        foreach AbstractDataProcessor proc in ((clean, reused)) {
+            proc.submitAndCollect(row(2));
+            proc.submitAndCollect(row(4));
+            proc.flushAndCollect();
+        }
+        reused.submitAndCollect(row(100));
+        reused.discardPending();
+        assertEq(clean.submitAndCollect(row(8)), reused.submitAndCollect(row(8)));
+    }
+
+    # Only x has a fitted model at the boundary. The failed run fits y as well.
+    holtWinters() {
+        QoreHoltWintersProcessor proc({
+            "fields": "x,y", "window_size": 100, "period": 4,
+            "alpha": 0.3, "beta": 0.1, "gamma": 0.3, "forecast_steps": 2,
+        });
+        for (int i = 1; i <= 8; ++i) {
+            proc.submitAndCollect({"x": i + 10});
+        }
+        proc.flushAndCollect();
+        for (int i = 1; i <= 8; ++i) {
+            proc.submitAndCollect({"x": i + 20, "y": i + 30});
+        }
+        proc.discardPending();
+        auto x = proc.submitAndCollect({"x": 42});
+        auto y = proc.submitAndCollect({"y": 42});
+        assertEq(2, x[0].forecast.size());
+        assertEq(0, y[0].forecast.size());
+    }
+
+    offline(string name, hash<auto> opts) {
+        Class cls = Class::forName("DataProviderML::Qore" + name + "Processor");
+        AbstractDataProcessor proc = cls.newObject(opts);
+        string member = name == "KMeans" ? "kmeans" : name == "GMM" ? "gmm_model" : "model";
+        NormalMember model = cast<NormalMember>(cls.getMember(member));
+        for (int i = 1; i <= opts.window_size; ++i) {
+            proc.submitAndCollect(row(i));
+        }
+        proc.flushAndCollect();
+        object saved = model.getValue(proc);
+        for (int i = 1; i <= opts.window_size; ++i) {
+            proc.submitAndCollect(row(i + 10));
+        }
+        assertEq(False, saved === model.getValue(proc));
+        proc.discardPending();
+        assertEq(True, saved === model.getValue(proc));
+
+        # Pass a ragged matrix directly to the shared row and bulk fit path.
+        NormalMethod fit = cast<NormalMethod>(cls.getMethod("fitOrUpdate"));
+        list<list<float>> matrix = ((1.0, 2.0), (3.0,));
+        string err = "";
+        try {
+            if (name == "LinearRegression" || name == "LogisticRegression") {
+                fit.call(proc, matrix, (0.0, 1.0));
+            } else {
+                fit.call(proc, matrix);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("ML-DATA-ERROR", err);
+        assertEq(True, saved === model.getValue(proc));
+    }
+
+    history(hash<auto> opts) {
+        QoreHoltWintersProcessor clean(opts);
+        QoreHoltWintersProcessor reused(opts);
+        foreach QoreHoltWintersProcessor proc in ((clean, reused)) {
+            for (int i = 11; i <= 13; ++i) {
+                proc.submitAndCollect(row(i));
+            }
+            proc.flushAndCollect();
+        }
+        reused.discardPending();
+        for (int i = 14; i <= 18; ++i) {
+            auto expected = clean.submitAndCollect(row(i));
+            assertEq(expected, reused.submitAndCollect(row(i)));
+            if (i == 18) {
+                assertEq(2, expected[0].forecast.size());
+            }
+        }
+    }
+}

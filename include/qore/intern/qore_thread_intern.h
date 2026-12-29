@@ -3397,10 +3397,15 @@ public:
 
     //! Counts an OS thread of \a m (referenced); waits while the limit is reached by threads that ended and are not
     //! joined yet
-    /** @return 0 for OK, -1 if the wait was cancelled or interrupted, or if the memory for the count could not be
-        allocated (\c MEMORY-ALLOCATION-ERROR); an exception was raised and nothing was counted
+    /** @param m sandbox manager to charge
+        @param xsink exception sink
+        @param limit_reached if non-null, set to true without raising if a thread that is ending cannot wait for
+        unjoined OS threads at the sandbox thread limit
+
+        @return 0 for OK, -1 if the limit was reached, the wait was cancelled or interrupted, or if the memory for the
+        count could not be allocated (\c MEMORY-ALLOCATION-ERROR); nothing was counted
     */
-    DLLLOCAL int charge(QoreSandboxManager* m, ExceptionSink* xsink);
+    DLLLOCAL int charge(QoreSandboxManager* m, ExceptionSink* xsink, bool* limit_reached = nullptr);
 
     //! Counts an OS thread of \a m (referenced) without waiting
     /** @return true if the thread is counted, false if the limit is reached (no exception is raised) or if the memory
@@ -3436,12 +3441,15 @@ private:
 class QoreInheritedSandbox {
 public:
     //! Captures the sandbox that governs the current thread for a thread that it starts
-    /** @param xsink raises \c THREAD-CREATION-FAILURE if the governing sandbox has reached its thread limit
+    /** @param xsink raises \c THREAD-CREATION-FAILURE if the governing sandbox has reached its thread limit (unless
+        \a limit_reached is given)
         @param rv set to the captured sandbox, or left empty if no sandbox governs the current thread
+        @param limit_reached if non-null, set to true without raising when the sandbox thread limit is reached
 
-        @return 0 for OK, -1 if an exception was raised
+        @return 0 for OK, -1 if the limit was reached or an exception was raised
     */
-    DLLLOCAL static int capture(ExceptionSink* xsink, std::unique_ptr<QoreInheritedSandbox>& rv);
+    DLLLOCAL static int capture(ExceptionSink* xsink, std::unique_ptr<QoreInheritedSandbox>& rv,
+        bool* limit_reached = nullptr);
 
     DLLLOCAL ~QoreInheritedSandbox();
 
@@ -3479,6 +3487,22 @@ private:
 */
 DLLLOCAL int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int flags,
         QoreOsThreadCharge* os_charge);
+
+//! Starts a thread like q_start_thread(), with optional sandbox-limit reporting and an exit counter decremented
+//! in q_run_thread() after the thread's teardown and sandbox slot release (qore#10392)
+/** @param xsink exception sink
+    @param f thread entry function
+    @param arg argument passed to \a f
+    @param sandbox_limited if non-null, initialized to false; if the thread is refused by the governing sandbox's
+    thread limit, set to true without raising an exception and -1 is returned
+    @param exit_counter if non-null, incremented only once the thread is ready to start (rolled back if thread
+    creation fails) and decremented in q_run_thread() after the thread has finished teardown and released its sandbox
+    thread slot
+
+    @return the new thread's TID, or -1 on error or sandbox thread limit refusal
+*/
+DLLLOCAL int q_start_thread_with_exit_counter(ExceptionSink* xsink, q_thread_t f, void* arg,
+        bool* sandbox_limited, QoreCounter* exit_counter);
 
 //! Finds the Program whose code called the running code: the caller Program (qore#6852)
 /** The caller Program is the first Program, from the running code outward, that is not a module's Program: library
@@ -5830,6 +5854,10 @@ DLLLOCAL void qore_set_last_exception_host_origin(ExceptionSink& xsink, bool hos
 //! Takes the first exception from \a xsink as ExceptionSink::getExceptionInfo() does, with its text as it was raised:
 //! a store that raises it again in another thread scrubs it there, for the code that receives it (qore#9181)
 DLLLOCAL QoreHashNode* qore_exception_take_raw_info(ExceptionSink& xsink);
+
+//! raises an exception whose code and description can have any type, as raiseExceptionArg() raises one with text; takes
+//! over the references of the values (qore#9945)
+DLLLOCAL void qore_raise_exception_values(ExceptionSink& xsink, QoreValue err, QoreValue desc, QoreValue arg);
 
 //! Returns true and sets \a pgm_id if an exception in \a xsink was raised by code that is sandboxed or acts for
 //! sandboxed code: the ID of the sandboxed Program of the first such exception, or 0 (qore#7139)
@@ -8562,6 +8590,14 @@ public:
             bool runtime) {
         set(xsink, pgm, runtime);
     }
+    //! Notes that the Program was entered for the destructor that is about to run
+    /** Its code can have the slice then, see QoreSandboxBudgetStack::noteDestructorEntry()
+    */
+    DLLLOCAL void noteDestructorEntry() {
+        if (restore) {
+            noteDestructorEntryIntern();
+        }
+    }
     //! Enters the Program for reference resolution, permitting re-entry under an existing tidmap hold (qore#8252)
     DLLLOCAL ProgramThreadCountContextHelper(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, ReferenceReentry) {
         setForReference(xsink, pgm, runtime);
@@ -8705,6 +8741,16 @@ public:
             takeModuleThreadCount(rv);
         }
         return rv;
+    }
+
+    //! Hands the thread count that set() took over to the caller as takeThreadCount() does, but takes none
+    /** If set() entered a Program with module lifetime without its thread count, no count is taken: such a Program is
+        deleted only by the module cleanup, not by code (qore#9890)
+
+        @return the Program entered, with no Program if set() took no thread count
+    */
+    DLLLOCAL QoreReferenceProgramEntry takeCountedEntry() {
+        return thread_count_incremented ? takeThreadCount() : QoreReferenceProgramEntry();
     }
 
     //! Returns true if set() raised an exception: the thread did not enter the Program, or its entry or thread
@@ -8885,6 +8931,9 @@ private:
         address is taken (and so no stack protector code)
     */
     DLLLOCAL void enterSandboxBudgets(ThreadData* td, qore_program_private* pp);
+
+    //! see noteDestructorEntry()
+    DLLLOCAL void noteDestructorEntryIntern();
 };
 
 // the helper is in the frame of every call that enters a Program, and of each level of the IR interpreter's recursion
@@ -9894,6 +9943,9 @@ public:
 
 private:
     size_t old_limit = 0;
+    //! the thread's record of the limit moved by the helper before this one
+    size_t old_elided_limit = 0;
+    size_t old_elided_old_limit = 0;
     bool shifted = false;
 };
 
@@ -9908,12 +9960,23 @@ private:
     was running when the floor was set returns, which restores the limit.  A destructor that recurses without end
     raises STACK-LIMIT-EXCEEDED at the floor, and once the slice is used up, a destructor fails as it did without it.
     The rest of the guard, below the floor, remains for raising the exception and the native frames of the functions
-    called.  Nothing is done until a check fails, so that a destructor costs nothing more.  The call of a builtin
-    destructor makes no check of its own, at any limit, see @ref QCEF_BUILTIN_DESTRUCTOR.
+    called.  Nothing is done until a check fails.  The call of a builtin destructor makes no check of its own, at any
+    limit, see @ref QCEF_BUILTIN_DESTRUCTOR.
 
-    The limit is never moved in a call into a sandbox with a stack size limit, whatever the object (also one of
-    trusted code, whose destructor runs within the sandbox's limit), or where a sandbox's stack is closed: a sandbox's
-    stack is never extended.
+    In a call into a sandbox with a stack size limit, the limit is moved in the same way, for the objects of the
+    sandboxed code and of trusted code alike, so that a lock that a destructor releases is not kept.  What the sandboxed
+    code can use beyond its limit is bounded:
+    - the floor is set once in a thread at a time: a destructor that runs in another one shares its floor, so that
+      destructors that call each other end at a fixed depth.  When the first one has returned, the next one can have the
+      slice, from the same limit: the depth is the same, and all other limits of the sandbox (wall time, CPU time,
+      memory) hold as before
+    - only a destructor that was called in the innermost call into a sandbox, or that is this call (that of an object
+      that the code of a sandbox created), gets it, not the code of a sandbox that a destructor calls
+    - the floor is never beyond the limit of another call into a sandbox, nor more than QORE_DESTRUCTOR_STACK_SLICE
+      bytes beyond the thread's own limit, as that of the sandbox is never beyond it.  In an exit block that has
+      QORE_EXIT_BLOCK_STACK_STEP it is counted from the end of the step, as without a sandbox: at most both together
+    - there is none where an exit block has no step (see QoreSandboxBudgetStack::getExitBlockStepLimit()), where a
+      sandbox's stack is closed, or where the entry into the Program was refused for its isolation
 */
 //@{
 //! Returns the number of destructors running in this thread; see RObject::DestructorRunHelper

@@ -11,6 +11,18 @@
           "source": "Telnet connection",
           "message": "Telnet spojenie"
         },
+        "connection.VGVsbmV0Q2xpZW50.scheme.VGVsbmV0Q29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes read by getAvailableData() or option subnegotiation; 0 disables the limit",
+          "message": "Maximálna veľkosť dát v bajtoch čítaných metódou getAvailableData() alebo pri vyjednávaní volieb; 0 vypne obmedzenie"
+        },
+        "connection.VGVsbmV0Q2xpZW50.scheme.VGVsbmV0Q29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "Maximálna veľkosť odpovede"
+        },
+        "connection.VGVsbmV0Q2xpZW50.scheme.VGVsbmV0Q29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum response size in bytes (0 = no limit)",
+          "message": "Maximálna veľkosť odpovede v bajtoch (0 = bez obmedzenia)"
+        },
         "connection.VGVsbmV0Q2xpZW50.scheme.VGVsbmV0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to a telnet server",
           "message": "Pripojenie k serveru telnet"

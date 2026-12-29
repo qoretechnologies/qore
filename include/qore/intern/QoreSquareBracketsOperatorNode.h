@@ -45,11 +45,11 @@ public:
             : QoreBinaryOperatorNode<>(loc, left, right) {
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return typeInfo;
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const;
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const override;
 
     DLLLOCAL static bool normalizeIndex(int64& offset, int64 size, bool negative_offsets);
 
@@ -138,9 +138,9 @@ protected:
     DLLLOCAL int parseCheckValueTypes(const QoreParseListNode* pln);
     DLLLOCAL int parseCheckValueTypes(const QoreListNode* ln);
 
-    DLLLOCAL QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
     //! The operator that takes the elements counts them; see FunctionalOperator::countsElements()
     DLLLOCAL virtual bool countsElements() const override {
@@ -148,10 +148,10 @@ protected:
     }
 
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
-            ExceptionSink* xsink) const;
+            ExceptionSink* xsink) const override;
 
     //! A selected value is the result of the operator; see FunctionalOperator::singleIsResult()
-    DLLLOCAL virtual bool singleIsResult() const {
+    DLLLOCAL virtual bool singleIsResult() const override {
         return true;
     }
 
@@ -181,9 +181,9 @@ public:
 
     DLLLOCAL virtual ~QoreFunctionalSquareBracketsOperator() {}
 
-    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink);
+    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const;
+    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const override;
 
 protected:
     ValueOptionalRefHolder leftValue;
@@ -212,9 +212,9 @@ public:
 
     DLLLOCAL virtual ~QoreFunctionalSquareBracketsComplexOperator() {}
 
-    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink);
+    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const;
+    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const override;
 
 protected:
     ValueOptionalRefHolder leftValue;

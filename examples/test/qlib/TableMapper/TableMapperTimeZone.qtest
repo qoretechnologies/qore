@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests the time zone options of a TableMapper (qore#10352); runs on SQLite
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class TableMapperTimeZoneTest
+
+class TableMapperTimeZoneTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TableMapperTimeZoneTest", "1.0", \ARGV) {
+        addTestCase("the time zone options as an object, text and seconds", \optionTest());
+        set_return_value(main());
+    }
+
+    optionTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%else
+        TmpDir dir("tablemapper-time-zone");
+        Datasource ds("sqlite3:@" + dir.path + "/test.db");
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        ds.exec("create table time_zone (id integer primary key, ts timestamp)");
+        ds.commit();
+        Table table(ds, "time_zone");
+        foreach auto tz in ((new TimeZone(9 * 3600), "Asia/Tokyo", 9 * 3600)) {
+            InboundTableMapper mapper(table, {"id": "id", "ts": "ts"}, {
+                "timezone": tz,
+                "input_timezone": tz,
+                "date_format": "DD.MM.YYYY HH:mm",
+            });
+            on_exit {
+                mapper.discard();
+            }
+            hash<auto> row = mapper.insertRow({"id": 1, "ts": 2026-07-01T12:00:00Z});
+            assertEq("2026-07-01 21:00", row.ts.format("YYYY-MM-DD HH:mm"), tz.type());
+            row = mapper.insertRow({"id": 2, "ts": "01.07.2026 21:00"});
+            assertEq(2026-07-01T12:00:00Z, row.ts, tz.type());
+            row = mapper.insertRow({"id": 3, "ts": 5h});
+            assertTrue(row.ts.relative(), tz.type() + ": a duration stays a duration");
+            assertEq(5h, row.ts, tz.type());
+            ds.rollback();
+        }
+        # without the option, a date keeps its own zone
+        InboundTableMapper mapper(table, {"id": "id", "ts": "ts"});
+        on_exit {
+            mapper.discard();
+        }
+        hash<auto> row = mapper.insertRow({"id": 1, "ts": 2026-07-01T12:00:00Z});
+        assertEq("2026-07-01 12:00", row.ts.format("YYYY-MM-DD HH:mm"));
+        row = mapper.insertRow({"id": 2, "ts": 5h});
+        assertTrue(row.ts.relative());
+        ds.rollback();
+        assertThrows("MAP-ERROR", "timezone", sub () {
+            new InboundTableMapper(table, {"id": "id", "ts": "ts"}, {"timezone": 1.5});
+        });
+%endif
+    }
+}

@@ -43,6 +43,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating an InsightlyRestClientIo object if one is not "
                     "provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 
@@ -678,6 +679,19 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
             }
         }
         return parts.join("&");
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 

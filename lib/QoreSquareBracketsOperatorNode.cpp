@@ -291,7 +291,7 @@ int QoreSquareBracketsOperatorNode::parseInitImpl(QoreValue& val, QoreParseConte
     // if the right side can be a list then we need to leave it unevaluated so we can support lazy evaluation with
     // functional operators
     if (!rti_can_be_list && right.isValue() && left.isValue()) {
-        SimpleRefHolder<QoreSquareBracketsOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder rv(this, *xsink);
         QoreValue result = rv.takeReferencedValue();

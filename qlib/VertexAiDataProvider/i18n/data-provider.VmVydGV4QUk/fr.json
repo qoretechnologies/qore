@@ -360,8 +360,8 @@
           "message": "Nom du modèle éditeur Gemini"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.bW9kZWw.desc": {
-          "source": "The Gemini publisher model name (e.g. `gemini-2.0-flash`, `gemini-2.5-pro`, `gemini-1.5-pro-002`); becomes the `{model}` segment in the Vertex URL path",
-          "message": "Le nom du modèle éditeur Gemini (par ex. `gemini-2.0-flash`, `gemini-2.5-pro`, `gemini-1.5-pro-002`) ; devient le segment `{model}` dans le chemin de l'URL Vertex"
+          "source": "The Gemini publisher model name (e.g. `gemini-3.5-flash-lite`, `gemini-3.8-flash`); becomes the `{model}` segment in the Vertex URL path",
+          "message": "Le nom du modèle éditeur Gemini (par ex. `gemini-3.5-flash-lite`, `gemini-3.8-flash`) ; devient le segment `{model}` dans le chemin de l'URL Vertex"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y29udGVudHM.display_name": {
           "source": "Contents",

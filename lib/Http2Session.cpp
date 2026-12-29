@@ -1564,7 +1564,8 @@ bool HttpStreamWakeDeferral::defer(const std::string& sock_hash) {
         return false;
     }
     // the I/O thread sends the credit of its own socket itself when the deferral ends
-    if (!st.in_callback && (!st.own_hash || sock_hash != *st.own_hash) && std::find(st.hashes.begin(), st.hashes.end(), sock_hash) == st.hashes.end()) {
+    if (!st.in_callback && (!st.own_hash || sock_hash != *st.own_hash)
+            && std::find(st.hashes.begin(), st.hashes.end(), sock_hash) == st.hashes.end()) {
         st.hashes.push_back(sock_hash);
     }
     return true;
@@ -3799,6 +3800,9 @@ int Http2Session::onDataChunkRecvCallback(nghttp2_session* session, uint8_t flag
         printd(5, "onDataChunkRecvCallback: discarding %zu bytes of oversized body on stream %d\n", len, stream_id);
     } else if (stream) {
         stream->body.insert(stream->body.end(), data, data + len);
+        if (h2->is_server && stream->is_connect && len) {
+            stream->last_data_us = q_get_monotonic_us();
+        }
         if (!h2->is_server && !stream->is_connect) {
             stream->client_recv_body_bytes += static_cast<int64_t>(len);
         }
@@ -5224,6 +5228,17 @@ int64_t Http2Session::streamTakenBytes(int32_t stream_id) {
     taken += qore_dbg_quic_simulated_stream_progress(stream_id);
 #endif
     return taken;
+}
+
+int64_t Http2Session::streamLastDataUs(int32_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    // as for streamTakenBytes()
+    if (isSessionClosed() || !session || !nghttp2_session_find_stream(session, stream_id)
+            || app_reset_unsent_streams.find(stream_id) != app_reset_unsent_streams.end()) {
+        return -1;
+    }
+    auto it = streams.find(stream_id);
+    return it == streams.end() ? -1 : it->second->last_data_us;
 }
 
 int64_t Http2Session::streamBufferedBytes(int32_t stream_id) {

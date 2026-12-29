@@ -70,15 +70,15 @@ public:
               iterator_func(dynamic_cast<FunctionalOperator*>(l.getInternalNode())) {
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const;
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override;
 
     // returns the type name as a c string
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return select_str.getBuffer();
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const override {
         // the select expression is evaluated for each element with the operator's implicit arguments
         QoreSelectOperatorNode* rv = copyBackgroundIterating<QoreSelectOperatorNode>(xsink, false);
         if (!rv) {
@@ -94,7 +94,7 @@ public:
     }
 
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
-            ExceptionSink* xsink) const;
+            ExceptionSink* xsink) const override;
 
     //! Returns the source expression for IR lowering.
     DLLLOCAL const QoreValue& getSourceExpression() const {
@@ -116,16 +116,16 @@ protected:
 
     DLLLOCAL static QoreString& select_str;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
     DLLLOCAL QoreValue evalFunc(bool& needs_deref, ExceptionSink* xsink) const;
 
     DLLLOCAL virtual ~QoreSelectOperatorNode() {
     }
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return returnTypeInfo;
     }
 

@@ -51,6 +51,7 @@ public class TallyWebhookDataType inherits HashDataType {
                 "short_desc": "Secret for payload signing",
                 "desc": "Optional secret used to sign webhook payloads for verification",
                 "type": AbstractDataProviderTypeMap."*string",
+                "sensitive": True,
             },
             "httpHeaders": {
                 "display_name": "HTTP headers",

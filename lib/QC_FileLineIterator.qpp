@@ -170,7 +170,7 @@ while (i.next()) {
     @see FileLineIterator::getLine()
  */
 string FileLineIterator::getValue() [flags=RET_VALUE_ONLY] {
-    return i->checkValid(xsink) ? 0 : i->getValue();
+    return i->check(xsink) || i->checkValid(xsink) ? 0 : i->getValue();
 }
 
 //! Returns the current line in the file or throws an \c ITERATOR-ERROR exception if the iterator is invalid
@@ -189,7 +189,7 @@ while (i.next()) {
     @see FileLineIterator::getValue()
  */
 string FileLineIterator::getLine() [flags=RET_VALUE_ONLY] {
-    return i->checkValid(xsink) ? 0 : i->getValue();
+    return i->check(xsink) || i->checkValid(xsink) ? 0 : i->getValue();
 }
 
 //! Returns @ref True "True" if the iterator is currently pointing at a valid element, @ref False "False" if not

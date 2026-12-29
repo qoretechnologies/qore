@@ -1073,8 +1073,14 @@ sub fork_republish() {
         pipe.write.close();
         string r = defer_thread_cancel(string sub () {
             string str = "";
-            while (*binary b = pipe.read.readBinary(1024)) {
-                str += b.toString();
+            try {
+                while (*binary b = pipe.read.readBinary(1024, Timeout)) {
+                    str += b.toString();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a child that hangs is ended, and the test fails instead of waiting for it
+                kill(pid, SIGKILL);
+                rethrow;
             }
             return str;
         });
@@ -1107,8 +1113,15 @@ sub fork_tid_release() {
     }
     pipe.write.close();
     string r = "";
-    while (*binary b = pipe.read.readBinary(1024)) {
-        r += b.toString();
+    try {
+        while (*binary b = pipe.read.readBinary(1024, Timeout)) {
+            r += b.toString();
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        # a child that hangs is ended, and the test fails instead of waiting for it
+        kill(pid, SIGKILL);
+        done.push(True);
+        rethrow;
     }
     done.push(True);
     thread_join(tid);

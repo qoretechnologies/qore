@@ -62,7 +62,7 @@ GuardrailEngine engine((
         "severity": GS_HIGH,
         "params": {"block_intents": ("confirmation-required",)},
     },
-), {"llm_config": <LlmBackendConfig>{"mode": "http", "url": "...", "model": "gpt-4o-mini"}});
+), {"llm_config": <LlmBackendConfig>{"mode": "http", "url": "...", "model": "gpt-6-luna"}});
 hash<GuardrailResult> r = engine.evaluateInput(
     "should I delete the broken workflow?");
 # r.passed == False; r.violations[0].metadata.intent == "confirmation-required"

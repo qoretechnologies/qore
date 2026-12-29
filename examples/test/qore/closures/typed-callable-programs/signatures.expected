@@ -1,0 +1,8 @@
+closure: True False True
+function: True False True
+builtin class: True False True
+generic 0: True True
+overloaded 0: True False
+generic 1: True True
+overloaded 1: True False
+scope: True False True PROGRAM-ERROR

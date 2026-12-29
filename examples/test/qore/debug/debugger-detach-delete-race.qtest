@@ -8,6 +8,8 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class DebuggerDetachDeleteRaceTest
 
@@ -91,6 +93,8 @@ class DebuggerDetachDeleteRaceTest inherits QUnit::Test {
     constructor() : QUnit::Test("DebuggerDetachDeleteRaceTest", "1.0") {
         addTestCase("delete DebugProgram while thread is between getDebugProgram() and onDetach()",
             \detachDeleteGapRaceTest());
+        addTestCase("dropping DebugProgram after removeProgram() with callback in gap prints no OBJECT-ALREADY-DELETED",
+            \dropAfterRemoveProgramNoStderrErrorTest());
         addTestCase("drop last reference to DebugProgram during active callback without deadlock",
             \lastRefDropDuringCallbackTest());
         addTestCase("drop last reference during onDetach() with throwing destructor",
@@ -160,6 +164,131 @@ class DebuggerDetachDeleteRaceTest inherits QUnit::Test {
         }
         runDetachGapCase(True);
         runDetachGapCase(False);
+    }
+
+    #! Verifies that dropping the last reference to DebugProgram (with or without removeProgram()) while a worker
+    #! thread is parked between getDebugProgram() and the callback prints no OBJECT-ALREADY-DELETED on stderr (qore#10126)
+    dropAfterRemoveProgramNoStderrErrorTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+        }
+        TmpFile script("qore-dbg-drop-gap-", ".q");
+        script.file.write("%modern
+%allow-debugger
+
+class DropRaceDebugger inherits DebugProgram {
+    public {
+        Queue dtor_events;
+    }
+    constructor(Queue q) { dtor_events = q; }
+    destructor() { dtor_events.push(True); }
+    onAttach(ProgramControl pgm, reference rs, reference rts) { rs = DebugRun; }
+    onDetach(ProgramControl pgm, reference rs, reference rts) {}
+    onStep(ProgramControl pgm, int bid, *int sid, *int bkid, reference flow, reference rs, reference rts) {}
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {}
+    onFunctionExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {}
+}
+
+# 1. 20 iterations: onDetach in gap, removeProgram() then drop last reference
+for (int i = 0; i < 20; ++i) {
+    Queue dtor_events();
+    Queue in_fn();
+    Queue exit_fn();
+    Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+    pgm.parse(\"sub f(Queue entered, Queue release) { entered.push(True); release.get(30s); }\", \"drop-gap-detach\");
+    *DropRaceDebugger dbg = new DropRaceDebugger(dtor_events);
+    dbg.addProgram(pgm.getProgram());
+
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        pgm.callFunction(\"f\", in_fn, exit_fn);
+    }();
+    in_fn.get(30s);
+
+    call_function(\"dbg_debug_call_gap\", \"arm\");
+    on_exit call_function(\"dbg_debug_call_gap\", \"disarm\");
+    exit_fn.push(True);
+    if (!call_function(\"dbg_debug_call_gap\", \"wait_enter\", 30s)) {
+        throw \"GAP-ERROR\", \"worker did not enter detach gap\";
+    }
+    dbg.removeProgram(pgm.getProgram());
+    remove dbg;
+    done.waitForZero(30s);
+    dtor_events.get(30s);
+}
+
+# 2. 10 iterations: onDetach in gap, drop last reference directly without removeProgram()
+for (int i = 0; i < 10; ++i) {
+    Queue dtor_events();
+    Queue in_fn();
+    Queue exit_fn();
+    Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+    pgm.parse(\"sub f(Queue entered, Queue release) { entered.push(True); release.get(30s); }\", \"drop-gap-direct\");
+    *DropRaceDebugger dbg = new DropRaceDebugger(dtor_events);
+    dbg.addProgram(pgm.getProgram());
+
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        pgm.callFunction(\"f\", in_fn, exit_fn);
+    }();
+    in_fn.get(30s);
+
+    call_function(\"dbg_debug_call_gap\", \"arm\");
+    on_exit call_function(\"dbg_debug_call_gap\", \"disarm\");
+    exit_fn.push(True);
+    if (!call_function(\"dbg_debug_call_gap\", \"wait_enter\", 30s)) {
+        throw \"GAP-ERROR\", \"worker did not enter direct gap\";
+    }
+    remove dbg;
+    done.waitForZero(30s);
+    dtor_events.get(30s);
+}
+
+# 3. 10 iterations: onAttach in gap, removeProgram() then drop last reference
+for (int i = 0; i < 10; ++i) {
+    Queue dtor_events();
+    Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+    pgm.parse(\"int sub f() { return 42; }\", \"drop-gap-attach\");
+    *DropRaceDebugger dbg = new DropRaceDebugger(dtor_events);
+    dbg.addProgram(pgm.getProgram());
+
+    call_function(\"dbg_debug_call_gap\", \"arm\");
+    on_exit call_function(\"dbg_debug_call_gap\", \"disarm\");
+    Queue res();
+    background sub () {
+        res.push(pgm.callFunction(\"f\"));
+    }();
+    if (!call_function(\"dbg_debug_call_gap\", \"wait_enter\", 30s)) {
+        throw \"GAP-ERROR\", \"worker did not enter attach gap\";
+    }
+    dbg.removeProgram(pgm.getProgram());
+    remove dbg;
+    if (res.get(30s) != 42) {
+        throw \"BAD-RESULT\", \"expected 42\";
+    }
+    dtor_events.get(30s);
+}
+printf(\"OK\\n\");
+");
+        script.file.close();
+
+        string cmd;
+        foreach string var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") {
+            if (ENV{var}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                cmd += sprintf("%s='%s' ", var, ENV{var}); # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+            }
+        }
+        cmd += sprintf("'%s' --enable-debug '%s' 2>&1", TestInterpreter::qore_interpreter(), script.path);
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, out);
+        assertFalse(out.contains("OBJECT-ALREADY-DELETED"), "stderr must not print OBJECT-ALREADY-DELETED: " + out);
+        assertFalse(out.contains("unhandled QORE System exception"), "stderr must not print unhandled exception: " + out);
+        assertEq("OK\n", out);
     }
 
     lastRefDropDuringCallbackTest() {
@@ -352,12 +481,14 @@ class DebuggerDetachDeleteRaceTest inherits QUnit::Test {
         assertEq(0, worker_done.waitForZero(Timeout));
 
         string child_result;
-        if (result.read.isDataAvailable(Timeout)) {
-            while (*binary data = result.read.readBinary(4096)) {
+        try {
+            while (*binary data = result.read.readBinary(4096, Timeout)) {
                 child_result += data.toString();
             }
-        } else {
+        } catch (hash<ExceptionInfo> ex) {
+            # a child that hangs is ended, and the test fails instead of waiting for it
             kill(pid, SIGKILL);
+            rethrow;
         }
         assertEq("debugger deleted,program deleted", child_result);
         dbg.removeProgram(pgm.getProgram());

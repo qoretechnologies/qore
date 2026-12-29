@@ -1,0 +1,521 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class ConditionOperatorValidationTest
+
+hashdecl PlainTypedVal {
+    int x = 1;
+}
+
+class InMemoryTestProvider inherits AbstractDataProvider {
+    public {
+        list<hash<auto>> rows;
+        bool exprs;
+        int reads = 0;
+        hash<string, AbstractDataField> fields;
+    }
+
+    constructor(bool with_exprs) {
+        exprs = with_exprs;
+        fields = {
+            "id": new QoreDataField("id", "id", AbstractDataProviderTypeMap."int"),
+            "s": new QoreDataField("s", "s", AbstractDataProviderTypeMap."*string"),
+            "meta": new QoreDataField("meta", "meta", AbstractDataProviderTypeMap."*hash"),
+            "typed_op": new QoreDataField("typed_op", "typed_op", new HashDataType("TypedOp", {
+                "op": new QoreDataField("op", "op", AbstractDataProviderTypeMap."string"),
+                "val": new QoreDataField("val", "val", AbstractDataProviderTypeMap."int"),
+            })),
+        };
+        resetRows();
+    }
+
+    resetRows() {
+        reads = 0;
+        rows = (
+            {"id": 1, "s": "alpha", "meta": {"op": "add", "value": 1}, "typed_op": {"op": "==", "val": 10}},
+            {"id": 2, "s": "beta", "meta": {"op": "sub", "value": 2}, "typed_op": {"op": "!=", "val": 20}},
+            {"id": 3, "s": NOTHING, "meta": NOTHING, "typed_op": NOTHING},
+            {"id": 4, "meta": {"op": "mul", "value": 3}},
+        );
+    }
+
+    string getName() {
+        return exprs ? "mem-expr" : "mem-noexpr";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": getName(),
+            "has_record": True,
+            "supports_read": True,
+            "supports_update": True,
+            "supports_delete": True,
+            "supports_search_expressions": exprs,
+            "expressions": exprs ? AbstractDataProvider::GenericExpressions : NOTHING,
+            "search_options": GenericRecordSearchOptions,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        ++reads;
+        return new DefaultRecordIterator(new ListHashIterator(rows), where_cond, search_options, fields);
+    }
+
+    private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        return updateRecordsImpl(set, where_cond, search_options) > 0;
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+            AbstractDataProviderRecordIterator::checkGenericWhere(where_cond, fields);
+        }
+        int count = 0;
+        for (int i = 0; i < rows.size(); ++i) {
+            bool matched = !where_cond
+                || (where_cond instanceof hash<DataProviderExpression>
+                    ? AbstractDataProviderRecordIterator::matchGeneric(rows[i],
+                        cast<hash<DataProviderExpression>>(where_cond))
+                    : AbstractDataProviderRecordIterator::matchGeneric(rows[i], where_cond, NOTHING, fields));
+            if (matched) {
+                rows[i] += set;
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+            AbstractDataProviderRecordIterator::checkGenericWhere(where_cond, fields);
+        }
+        list<hash<auto>> kept = ();
+        int count = 0;
+        foreach hash<auto> row in (rows) {
+            bool matched = !where_cond
+                || (where_cond instanceof hash<DataProviderExpression>
+                    ? AbstractDataProviderRecordIterator::matchGeneric(row,
+                        cast<hash<DataProviderExpression>>(where_cond))
+                    : AbstractDataProviderRecordIterator::matchGeneric(row, where_cond, NOTHING, fields));
+            if (matched) {
+                ++count;
+            } else {
+                kept += row;
+            }
+        }
+        rows = kept;
+        return count;
+    }
+}
+
+#! Provider with no record type (has_record: False) to verify F3 (empty regex refused without record type)
+class NoRecordTypeTestProvider inherits InMemoryTestProvider {
+    private {
+        bool has_exprs;
+    }
+
+    constructor(bool with_expressions) : InMemoryTestProvider(with_expressions) {
+        has_exprs = with_expressions;
+    }
+
+    string getName() {
+        return has_exprs ? "norec-expr" : "norec-noexpr";
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return NOTHING;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        hash<DataProviderInfo> info = InMemoryTestProvider::getStaticInfoImpl();
+        info.has_record = False;
+        return info;
+    }
+}
+
+#! Provider with has_record: False that still describes its fields (F5)
+class HasRecordFalseWithFieldsProvider inherits InMemoryTestProvider {
+    constructor(bool with_expressions) : InMemoryTestProvider(with_expressions) {
+        fields.id = new QoreDataField("id", "id", AbstractDataProviderTypeMap."softint");
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        hash<DataProviderInfo> info = InMemoryTestProvider::getStaticInfoImpl();
+        info.has_record = False;
+        return info;
+    }
+}
+
+class ConditionOperatorValidationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ConditionOperatorValidation", "1.0", \ARGV) {
+        addTestCase("bad operators refused in memory (with and without search expressions)",
+            \inMemoryBadOperatorsTest());
+        addTestCase("empty regex refused in updates/deletes and unchanged in searches",
+            \emptyRegexTest());
+        addTestCase("valid edge cases stay working (missing arg value, data op key, typed hash, missing field)",
+            \validEdgeCasesTest());
+        addTestCase("bad operators and empty regex on SQLite DbDataProvider",
+            \sqliteTest());
+        set_return_value(main());
+    }
+
+    private assertRefusedWithFieldAndOp(code fn, string field, string op, string label) {
+        *hash<ExceptionInfo> err;
+        try {
+            fn();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(exists err, label + ": expected exception");
+        if (err) {
+            bool is_expr_err = err.err == "DATA-PROVIDER-EXPRESSION-ERROR"
+                || err.desc =~ /DATA-PROVIDER-EXPRESSION-ERROR/;
+            bool right_code = err.err == "WHERE-ERROR" || is_expr_err
+                || ((err.err == "UPDATE-RECORDS-ERROR" || err.err == "DELETE-RECORDS-ERROR"
+                    || err.err == "UPDATE-SINGLE-RECORD-ERROR") && err.desc =~ /WHERE-ERROR/);
+            assertTrue(right_code, sprintf("%s: expected WHERE-ERROR or DATA-PROVIDER-EXPRESSION-ERROR (got %s: %s)",
+                label, err.err, err.desc));
+            if (is_expr_err) {
+                # DATA-PROVIDER-EXPRESSION-ERROR names the unknown operation (e.g. "There is no operation \"zz\"")
+                string expr_op = op == "unknown operator" ? "zz" : op;
+                assertTrue(err.desc.find(expr_op) >= 0,
+                    sprintf("%s: DATA-PROVIDER-EXPRESSION-ERROR mentions operator %y (got %s: %s)",
+                        label, expr_op, err.err, err.desc));
+            } else {
+                assertTrue(err.desc.find(field) >= 0,
+                    sprintf("%s: error mentions field %y (got %s: %s)", label, field, err.err, err.desc));
+                assertTrue(err.desc.find(op) >= 0,
+                    sprintf("%s: error mentions operator %y (got %s: %s)", label, op, err.err, err.desc));
+            }
+        }
+    }
+
+    inMemoryBadOperatorsTest() {
+        list<hash<auto>> bad_cases = (
+            {"label": "missing arg", "cond": {"s": {"op": "=="}}, "op": "=="},
+            {"label": "not around missing arg", "cond": {"s": {"op": "not", "arg": {"op": "=="}}}, "op": "=="},
+            {"label": "not around unknown op", "cond": {"s": {"op": "not", "arg": {"op": "zz", "arg": "a"}}}, "op": "unknown operator"},
+            {"label": "unknown op alone", "cond": {"s": {"op": "zz", "arg": "a"}}, "op": "unknown operator"},
+        );
+
+        foreach bool with_exprs in (False, True) {
+            InMemoryTestProvider p(with_exprs);
+            list<hash<auto>> orig = p.rows;
+            foreach hash<auto> bc in (bad_cases) {
+                string pfx = sprintf("%s / %s", p.getName(), bc.label);
+                assertRefusedWithFieldAndOp(sub () {
+                    p.searchRecords(bc.cond).next();
+                }, "s", bc.op, pfx + " / search");
+                assertEq(orig, p.rows, pfx + " / search: rows unchanged");
+
+                assertRefusedWithFieldAndOp(sub () {
+                    p.updateSingleRecord({"s": "CHANGED"}, bc.cond);
+                }, "s", bc.op, pfx + " / updateSingleRecord");
+                assertEq(orig, p.rows, pfx + " / updateSingleRecord: rows unchanged");
+
+                assertRefusedWithFieldAndOp(sub () {
+                    p.updateRecords({"s": "CHANGED"}, bc.cond);
+                }, "s", bc.op, pfx + " / updateRecords");
+                assertEq(orig, p.rows, pfx + " / updateRecords: rows unchanged");
+
+                assertRefusedWithFieldAndOp(sub () {
+                    p.deleteRecords(bc.cond);
+                }, "s", bc.op, pfx + " / deleteRecords");
+                assertEq(orig, p.rows, pfx + " / deleteRecords: rows unchanged");
+            }
+
+            # Empty provider (0 rows): bad operators are still refused immediately by searchRecords()
+            p.rows = ();
+            assertRefusedWithFieldAndOp(sub () {
+                p.searchRecords({"s": {"op": "=="}});
+            }, "s", "==", p.getName() + " / empty provider / missing arg");
+            assertRefusedWithFieldAndOp(sub () {
+                p.searchRecords({"s": dp_op_not({"op": "zz", "arg": 1})});
+            }, "s", "unknown operator", p.getName() + " / empty provider / not unknown op");
+
+            # S1: non-matching filter + unknown op on update/delete still refuses before reading/changing
+            assertRefusedWithFieldAndOp(sub () {
+                p.updateRecords({"s": "CHANGED"}, {"id": 99, "s": {"op": "zz", "arg": 1}});
+            }, "s", "unknown operator", p.getName() + " / non-matching / unknown op update");
+            assertRefusedWithFieldAndOp(sub () {
+                p.deleteRecords({"id": 99, "s": dp_op_not({"op": "zz", "arg": 1})});
+            }, "s", "unknown operator", p.getName() + " / non-matching / not unknown op delete");
+
+            # F4: "not" with a template reference is refused consistently with and without search expressions
+            hash<DataProviderTemplateReference> tmpl = <DataProviderTemplateReference>{
+                "tmpl_context": "ctx",
+                "tmpl_value": "val",
+                "raw": "$ctx:val",
+            };
+            assertRefusedWithFieldAndOp(sub () {
+                p.searchRecords({"s": dp_op_not(tmpl)});
+            }, "s", "not", p.getName() + " / not template ref search");
+            assertRefusedWithFieldAndOp(sub () {
+                p.updateRecords({"s": "CHANGED"}, {"s": dp_op_not(tmpl)});
+            }, "s", "not", p.getName() + " / not template ref update");
+        }
+    }
+
+    emptyRegexTest() {
+        hash<DataProviderExpression> rx_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_REGEX,
+            "args": (<DataProviderFieldReference>{"field": "s"}, ""),
+        };
+        hash<DataProviderExpression> eq_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "id"}, 1),
+        };
+        list<hash<auto>> mut_cases = (
+            {"label": "hash regex empty", "cond": {"s": dp_op_regex("")}},
+            {"label": "hash regex list empty", "cond": {"s": {"op": "regex", "arg": ("", 0)}}},
+            {"label": "hash not(regex empty)", "cond": {"s": dp_op_not(dp_op_regex(""))}},
+            {"label": "exp regex empty", "cond": rx_exp},
+            {"label": "exp not(regex empty)", "cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (rx_exp,)}},
+            {"label": "exp and(regex empty)", "cond": <DataProviderExpression>{"exp": DP_OP_AND, "args": (eq_exp, rx_exp)}},
+            {"label": "exp or(regex empty)", "cond": <DataProviderExpression>{"exp": DP_OP_OR, "args": (eq_exp, rx_exp)}},
+        );
+
+        foreach bool with_exprs in (False, True) {
+            InMemoryTestProvider p(with_exprs);
+            list<hash<auto>> orig = p.rows;
+            foreach hash<auto> mc in (mut_cases) {
+                if (!with_exprs && mc.cond instanceof hash<DataProviderExpression>) {
+                    continue;
+                }
+                string pfx = sprintf("%s / %s", p.getName(), mc.label);
+                assertRefusedWithFieldAndOp(sub () {
+                    p.updateSingleRecord({"s": "CHANGED"}, mc.cond);
+                }, "s", "regex", pfx + " / updateSingleRecord");
+                assertEq(orig, p.rows, pfx + " / updateSingleRecord: rows unchanged");
+
+                assertRefusedWithFieldAndOp(sub () {
+                    p.updateRecords({"s": "CHANGED"}, mc.cond);
+                }, "s", "regex", pfx + " / updateRecords");
+                assertEq(orig, p.rows, pfx + " / updateRecords: rows unchanged");
+
+                assertRefusedWithFieldAndOp(sub () {
+                    p.deleteRecords(mc.cond);
+                }, "s", "regex", pfx + " / deleteRecords");
+                assertEq(orig, p.rows, pfx + " / deleteRecords: rows unchanged");
+            }
+
+            # Searches stay as today: empty regex finds every text (both hash and expression forms)
+            if (with_exprs) {
+                p.rows = p.rows[0..1];
+                list<hash<auto>> found = map $1, p.searchRecords(rx_exp);
+                assertEq((1, 2), (map $1.id, found), "expr search with empty regex finds every text");
+            } else {
+                list<hash<auto>> found = map $1, p.searchRecords({"s": dp_op_regex("")});
+                assertEq((1, 2, 3, 4), (map $1.id, found), "hash search with empty regex stays unchanged");
+            }
+
+            # F3: Provider without a record type still refuses empty regex in updates and deletes (hash & expression)
+            NoRecordTypeTestProvider np(with_exprs);
+            list<hash<auto>> norig = np.rows;
+            assertRefusedWithFieldAndOp(sub () {
+                np.updateRecords({"s": "CHANGED"}, {"s": dp_op_regex("")});
+            }, "s", "regex", np.getName() + " / hash regex empty / updateRecords");
+            assertEq(norig, np.rows, np.getName() + " / hash regex empty / rows unchanged");
+            assertRefusedWithFieldAndOp(sub () {
+                np.deleteRecords({"s": dp_op_regex("")});
+            }, "s", "regex", np.getName() + " / hash regex empty / deleteRecords");
+            assertEq(norig, np.rows, np.getName() + " / hash regex empty / delete rows unchanged");
+            if (with_exprs) {
+                assertRefusedWithFieldAndOp(sub () {
+                    np.updateRecords({"s": "CHANGED"}, rx_exp);
+                }, "s", "regex", np.getName() + " / exp regex empty / updateRecords");
+                assertEq(norig, np.rows, np.getName() + " / exp regex empty / rows unchanged");
+                assertRefusedWithFieldAndOp(sub () {
+                    np.deleteRecords(rx_exp);
+                }, "s", "regex", np.getName() + " / exp regex empty / deleteRecords");
+                assertEq(norig, np.rows, np.getName() + " / exp regex empty / delete rows unchanged");
+            }
+        }
+    }
+
+    validEdgeCasesTest() {
+        foreach bool with_exprs in (False, True) {
+            InMemoryTestProvider p(with_exprs);
+            if (with_exprs) {
+                # Search expressions on this base require top-level referenced keys to exist in each record
+                p.rows[3] += {"s": NOTHING, "typed_op": NOTHING};
+            }
+
+            # 1. Known operator with "arg" without a value (NOTHING)
+            list<hash<auto>> null_rows = map $1, p.searchRecords({"s": {"op": "==", "arg": NOTHING}});
+            assertEq((3, 4), (map $1.id, null_rows), p.getName() + ": == NOTHING matches missing/NOTHING");
+
+            # 2. Field whose own data has a key "op" (non-operator value without "arg")
+            list<hash<auto>> meta_rows = map $1, p.searchRecords({"meta": {"op": "add", "value": 1}});
+            assertEq((1,), (map $1.id, meta_rows), p.getName() + ": field data with key 'op' matches");
+
+            # 2b. F2: Field whose own type has a member "op" can be compared with {"op": "==", ...} without "arg"
+            p.rows[0].typed_op = {"op": "==", "val": 10};
+            list<hash<auto>> typed_rows = map $1, p.searchRecords({"typed_op": {"op": "==", "val": 10}});
+            assertEq((1,), (map $1.id, typed_rows), p.getName() + ": typed_op field with op=='==' matches");
+            assertEq(1, p.updateRecords({"s": "upd"}, {"typed_op": {"op": "==", "val": 10}}),
+                p.getName() + ": typed_op field with op=='==' updates 1");
+            p.rows[0].s = "alpha";
+
+            # 2c. F1: Operator aliases with arg, without arg, and inside "not"
+            if (with_exprs) {
+                p.rows = p.rows[0..1];
+                list<hash<auto>> c_rows = map $1, p.searchRecords({"s": {"op": "CONTAINS", "arg": "lph"}});
+                assertEq((1,), (map $1.id, c_rows), p.getName() + ": alias CONTAINS with arg matches");
+                list<hash<auto>> ne_rows = map $1, p.searchRecords({"s": dp_op_not({"op": "ENDS-WITH", "arg": "ha"})});
+                assertEq((2,), (map $1.id, ne_rows), p.getName() + ": not + alias ENDS-WITH matches");
+                assertRefusedWithFieldAndOp(sub () {
+                    p.searchRecords({"s": {"op": "CONTAINS"}});
+                }, "s", "CONTAINS", p.getName() + ": alias CONTAINS without arg refused");
+            } else {
+                list<hash<auto>> eq_rows = map $1, p.searchRecords({"s": {"op": "eq", "arg": "alpha"}});
+                assertEq((1,), (map $1.id, eq_rows), p.getName() + ": generic alias eq with arg matches");
+                list<hash<auto>> neq_rows = map $1, p.searchRecords({"s": dp_op_not({"op": "eq", "arg": "alpha"})});
+                assertEq((2, 3, 4), (map $1.id, neq_rows), p.getName() + ": not + generic alias eq matches");
+                assertRefusedWithFieldAndOp(sub () {
+                    p.searchRecords({"s": {"op": "eq"}});
+                }, "s", "eq", p.getName() + ": generic alias eq without arg refused");
+
+                # 3. Record without the field (row 4 has no "s")
+                list<hash<auto>> alpha_rows = map $1, p.searchRecords({"s": "alpha"});
+                assertEq((1,), (map $1.id, alpha_rows), p.getName() + ": record without field skipped cleanly");
+            }
+
+            # 4. F5: Provider with has_record: False that still describes a softint field still refuses empty text
+            HasRecordFalseWithFieldsProvider hp(with_exprs);
+            list<hash<auto>> horig = hp.rows;
+            assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", sub () {
+                hp.updateRecords({"s": "C"}, {"id": ""});
+            }, NOTHING, hp.getName() + ": has_record False with described softint field refuses empty text");
+            assertEq(horig, hp.rows, hp.getName() + ": has_record False rows unchanged");
+        }
+
+        # 4. Typed hash without a member "op" compared as a value (no INVALID-MEMBER)
+        hash<PlainTypedVal> tv();
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"v": {"x": 1}}, {"v": tv}),
+            "typed hash without 'op' member matches as a value");
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"v": {"x": 2}}, {"v": tv}),
+            "typed hash without 'op' member mismatches cleanly");
+    }
+
+    sqliteTest() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module not available");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t (id integer primary key, s text)");
+        ds.exec("insert into t (id, s) values (1, 'alpha')");
+        ds.exec("insert into t (id, s) values (2, 'beta')");
+        ds.commit();
+
+        DbTableDataProvider p(new Table(ds, "t").getTable());
+        code snapshot = list<hash<auto>> sub () {
+            return map $1, p.searchRecords(NOTHING, {"orderby": "id"});
+        };
+        list<hash<auto>> orig = snapshot();
+
+        list<hash<auto>> bad_cases = (
+            {"label": "missing arg", "cond": {"s": {"op": "=="}}, "op": "=="},
+            {"label": "not around missing arg", "cond": {"s": {"op": "not", "arg": {"op": "=="}}}, "op": "=="},
+            {"label": "not around unknown op", "cond": {"s": {"op": "not", "arg": {"op": "zz", "arg": "a"}}}, "op": "unknown operator"},
+            {"label": "unknown op alone", "cond": {"s": {"op": "zz", "arg": "a"}}, "op": "unknown operator"},
+        );
+
+        foreach hash<auto> bc in (bad_cases) {
+            string pfx = "sqlite / " + bc.label;
+            assertRefusedWithFieldAndOp(sub () {
+                p.searchRecords(bc.cond).next();
+            }, "s", bc.op, pfx + " / search");
+            assertEq(orig, snapshot(), pfx + " / search: rows unchanged");
+
+            assertRefusedWithFieldAndOp(sub () {
+                p.updateSingleRecord({"s": "CHANGED"}, bc.cond);
+            }, "s", bc.op, pfx + " / updateSingleRecord");
+            assertEq(orig, snapshot(), pfx + " / updateSingleRecord: rows unchanged");
+
+            assertRefusedWithFieldAndOp(sub () {
+                p.updateRecords({"s": "CHANGED"}, bc.cond);
+            }, "s", bc.op, pfx + " / updateRecords");
+            assertEq(orig, snapshot(), pfx + " / updateRecords: rows unchanged");
+
+            assertRefusedWithFieldAndOp(sub () {
+                p.deleteRecords(bc.cond);
+            }, "s", bc.op, pfx + " / deleteRecords");
+            assertEq(orig, snapshot(), pfx + " / deleteRecords: rows unchanged");
+        }
+
+        # Empty regex refused in updates and deletes on SQLite
+        hash<DataProviderExpression> rx_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_REGEX,
+            "args": (<DataProviderFieldReference>{"field": "s"}, ""),
+        };
+        hash<DataProviderExpression> eq_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "id"}, 1),
+        };
+        foreach hash<auto> mc in (
+            {"label": "hash regex empty", "cond": {"s": dp_op_regex("")}},
+            {"label": "hash not(regex empty)", "cond": {"s": dp_op_not(dp_op_regex(""))}},
+            {"label": "exp regex empty", "cond": rx_exp},
+            {"label": "exp not(regex empty)", "cond": <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (rx_exp,)}},
+            {"label": "exp and(regex empty)", "cond": <DataProviderExpression>{"exp": DP_OP_AND, "args": (eq_exp, rx_exp)}},
+            {"label": "exp or(regex empty)", "cond": <DataProviderExpression>{"exp": DP_OP_OR, "args": (eq_exp, rx_exp)}},
+        ) {
+            string pfx = "sqlite / " + mc.label;
+            assertRefusedWithFieldAndOp(sub () {
+                p.updateSingleRecord({"s": "CHANGED"}, mc.cond);
+            }, "s", "regex", pfx + " / updateSingleRecord");
+            assertEq(orig, snapshot(), pfx + " / updateSingleRecord: rows unchanged");
+
+            assertRefusedWithFieldAndOp(sub () {
+                p.updateRecords({"s": "CHANGED"}, mc.cond);
+            }, "s", "regex", pfx + " / updateRecords");
+            assertEq(orig, snapshot(), pfx + " / updateRecords: rows unchanged");
+
+            assertRefusedWithFieldAndOp(sub () {
+                p.deleteRecords(mc.cond);
+            }, "s", "regex", pfx + " / deleteRecords");
+            assertEq(orig, snapshot(), pfx + " / deleteRecords: rows unchanged");
+        }
+
+        # F1 on SQLite: alias CONTAINS with arg works, without arg refused
+        list<hash<auto>> sql_c = map $1, p.searchRecords({"s": {"op": "CONTAINS", "arg": "lph"}});
+        assertEq((1,), (map $1.id, sql_c), "sqlite / alias CONTAINS with arg matches");
+        assertRefusedWithFieldAndOp(sub () {
+            p.searchRecords({"s": {"op": "CONTAINS"}});
+        }, "s", "CONTAINS", "sqlite / alias CONTAINS without arg");
+
+        # S2 on SQLite: op_in_select() subquery with operator missing "arg" refused on search, update, delete
+        hash<auto> subq_cond = {
+            "id": op_in_select("t", {"columns": ("id",), "where": {"s": {"op": "!="}}}),
+        };
+        assertRefusedWithFieldAndOp(sub () {
+            map $1, p.searchRecords(subq_cond);
+        }, "s", "!=", "sqlite / op_in_select subquery / search");
+        assertRefusedWithFieldAndOp(sub () {
+            p.updateRecords({"s": "CHANGED"}, subq_cond);
+        }, "s", "!=", "sqlite / op_in_select subquery / update");
+        assertEq(orig, snapshot(), "sqlite / op_in_select subquery / update: rows unchanged");
+        assertRefusedWithFieldAndOp(sub () {
+            p.deleteRecords(subq_cond);
+        }, "s", "!=", "sqlite / op_in_select subquery / delete");
+        assertEq(orig, snapshot(), "sqlite / op_in_select subquery / delete: rows unchanged");
+%endif
+    }
+}

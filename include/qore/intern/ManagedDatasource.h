@@ -426,10 +426,11 @@ public:
         }
     }
 
-    DLLLOCAL virtual Datasource* helperEndActionImpl(char cmd, bool new_transaction, ExceptionSink* xsink) {
+    DLLLOCAL virtual Datasource* helperEndActionImpl(char cmd, bool new_transaction, ExceptionSink* xsink,
+            bool not_started) {
         // execute a commit if auto-commit is enabled and the resource is being released
         // and the connection was not aborted
-        if (cmd == DAH_RELEASE) {
+        if (cmd == DAH_RELEASE && !not_started) {
             autoCommit(xsink);
         }
         return endDBAction(cmd, new_transaction) ? this : 0;

@@ -39,8 +39,11 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace {
 struct QorePcre2Version {
@@ -132,7 +135,40 @@ bool qore_pcre2_jit_enabled() {
 
 namespace {
 
-//! The calling thread's PCRE2 match context and its JIT stack.
+struct RegexCacheKey {
+    std::string pattern;          //!< Exact UTF-8 bytes passed to pcre2_compile()
+    uint32_t base_compile_opts;   //!< Base PCRE2 compile-option bitmask (uniquely determines compile_opts)
+
+    bool operator==(const RegexCacheKey& o) const {
+        return base_compile_opts == o.base_compile_opts && pattern == o.pattern;
+    }
+};
+
+struct RegexCacheKeyHash {
+    size_t operator()(const RegexCacheKey& k) const {
+        size_t h = std::hash<std::string>{}(k.pattern);
+        return h ^ (static_cast<size_t>(k.base_compile_opts) * 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+    }
+};
+
+struct RegexThreadCache {
+    struct Slot {
+        std::shared_ptr<QoreRegexBase::CachedPcre2Entry> entry;
+        uint64_t stamp = 0;
+    };
+    std::unordered_map<RegexCacheKey, Slot, RegexCacheKeyHash> map;
+    uint64_t clock = 0;
+};
+
+static size_t pcre2_compiled_footprint(const pcre2_code* code) {
+    size_t code_size = 0;
+    size_t jit_size = 0;
+    pcre2_pattern_info(code, PCRE2_INFO_SIZE, &code_size);
+    pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &jit_size);
+    return code_size + jit_size;
+}
+
+//! The calling thread's PCRE2 match context, JIT stack, and runtime regex cache.
 /** A JIT stack must not be used by two threads at the same time, so each thread owns one; the match
     context exists to carry it.
 
@@ -141,23 +177,29 @@ namespace {
     pointers are released by qore_pcre2_thread_cleanup below, which does have a destructor; keeping
     the two separate means a regular expression evaluated after that cleanup has run (for example
     from an object destructor executed during thread teardown, which on glibc happens after C++
-    thread_local destructors) safely falls back to PCRE2's defaults instead of using a freed
-    context.
+    thread_local destructors) safely falls back to PCRE2's defaults and compiles patterns without
+    the cache instead of using freed state.
  */
 struct qore_pcre2_thread_data {
     pcre2_match_context* mc = nullptr;
     pcre2_jit_stack* js = nullptr;
+    RegexThreadCache* regex_cache = nullptr;
     //! set when the context could not be created or has already been released; no (re)allocation
     bool disabled = false;
+    //! set when the runtime regex cache could not be created or has already been released
+    bool cache_disabled = false;
 };
 
 thread_local qore_pcre2_thread_data q_pcre2_td;
 
-//! Releases the calling thread's match context and JIT stack when the thread terminates
+//! Releases the calling thread's match context, JIT stack, and runtime regex cache when the thread terminates
 class qore_pcre2_thread_cleanup {
 public:
     ~qore_pcre2_thread_cleanup() {
         q_pcre2_td.disabled = true;
+        q_pcre2_td.cache_disabled = true;
+        delete q_pcre2_td.regex_cache;
+        q_pcre2_td.regex_cache = nullptr;
         // the context is released first; it refers to the JIT stack
         if (q_pcre2_td.mc) {
             pcre2_match_context_free(q_pcre2_td.mc);
@@ -169,6 +211,48 @@ public:
         }
     }
 };
+
+//! Returns the calling thread's runtime regex cache, or nullptr while the process ends or on allocation failure
+RegexThreadCache* qore_pcre2_thread_regex_cache() {
+    if (q_pcre2_td.regex_cache || q_pcre2_td.cache_disabled) {
+        return q_pcre2_td.regex_cache;
+    }
+
+    static thread_local qore_pcre2_thread_cleanup cleanup;
+    (void)cleanup;
+
+    RegexThreadCache* c = new (std::nothrow) RegexThreadCache;
+    if (!c) {
+        q_pcre2_td.cache_disabled = true;
+        return nullptr;
+    }
+    q_pcre2_td.regex_cache = c;
+    return c;
+}
+
+//! Returns the size of all code of an entry, also of that for matchLimited()
+size_t cached_entry_footprint(const QoreRegexBase::CachedPcre2Entry& entry) {
+    size_t rv = 0;
+    for (const pcre2_code* code : {static_cast<const pcre2_code*>(entry.p),
+            static_cast<const pcre2_code*>(entry.limited.range_code.load(std::memory_order_acquire)),
+            static_cast<const pcre2_code*>(entry.limited.stop_code.load(std::memory_order_acquire))}) {
+        rv += code ? pcre2_compiled_footprint(code) : 0;
+    }
+    return rv;
+}
+
+void evict_cached_regex_entry(const QoreRegexBase::CachedPcre2Entry* target) {
+    RegexThreadCache* cache = q_pcre2_td.regex_cache;
+    if (!cache || !target) {
+        return;
+    }
+    for (auto it = cache->map.begin(); it != cache->map.end(); ++it) {
+        if (it->second.entry.get() == target) {
+            cache->map.erase(it);
+            return;
+        }
+    }
+}
 
 //! Returns the calling thread's match context, creating it on first use
 /** Returns nullptr if the context could not be created or has already been released at thread exit;
@@ -360,13 +444,18 @@ int QoreRegexGlobalMatch::handleMatchError(int rc, ExceptionSink* xsink) {
     return 0;
 }
 
-bool QoreRegexBase::compileJitNow() {
-    assert(p);
+static bool compile_jit_code(pcre2_code* code) {
+    assert(code);
 #ifdef DEBUG
     ++regex_jit_compile_count;
 #endif
     // ignore errors in callers that fall back to the interpreter; return whether JIT code was attached
-    return pcre2_jit_compile(p, PCRE2_JIT_COMPLETE) == 0;
+    return pcre2_jit_compile(code, PCRE2_JIT_COMPLETE) == 0;
+}
+
+bool QoreRegexBase::compileJitNow() {
+    assert(p);
+    return compile_jit_code(p);
 }
 
 int QoreRegexBase::notCompiled(ExceptionSink* xsink) const {
@@ -391,12 +480,121 @@ bool QoreRegexBase::jitCompileDeferred() {
         return false;
     }
     jit_deferred = false;
-    return compileJitNow();
+    if (cached_entry) {
+        cached_entry->jit_deferred = false;
+    }
+    bool ok = compileJitNow();
+    if (ok && cached_entry && cached_entry_footprint(*cached_entry) > RUNTIME_CACHE_MAX_COMPILED_SIZE) {
+        evict_cached_regex_entry(cached_entry.get());
+    }
+    return ok;
+}
+
+std::shared_ptr<QoreRegexBase::CachedPcre2Entry> QoreRegexBase::getCachedRegex(const char* pattern, size_t len,
+        int opts, size_t subject_len, ExceptionSink* xsink) {
+    if (!pattern) {
+        pattern = "";
+        len = 0;
+    }
+    // Compute the base PCRE2 compile-option bitmask (UTF/UCP/caseless/multiline/dotall/extended/anchored/ungreedy,
+    // PCRE2_NEVER_BACKSLASH_C, and qore_pcre2_compile_options()).  Together with the exact pattern bytes this uniquely
+    // determines can_jit and compile_opts, so cache hits skip qore_pcre2_pattern_can_jit().
+    uint32_t base_compile_opts = static_cast<uint32_t>(opts) | PCRE2_NEVER_BACKSLASH_C | qore_pcre2_compile_options();
+
+    // Patterns are compiled without the cache while the process ends (or when above the pattern length cap).
+    RegexThreadCache* cache = (len <= RUNTIME_CACHE_MAX_PATTERN_LEN) ? qore_pcre2_thread_regex_cache() : nullptr;
+    RegexCacheKey key;
+    if (cache) {
+        key.pattern.assign(pattern, len);
+        key.base_compile_opts = base_compile_opts;
+        auto it = cache->map.find(key);
+        if (it != cache->map.end()) {
+            it->second.stamp = ++cache->clock;
+            std::shared_ptr<CachedPcre2Entry> ent = it->second.entry;
+            ++ent->hits;
+            // Promote deferred JIT on 2nd hit or when a long subject arrives (no-op when JIT is disabled)
+            if (ent->jit_deferred && (ent->hits >= 2 || subject_len >= ONESHOT_JIT_THRESHOLD)) {
+                ent->jit_deferred = false;
+                compile_jit_code(ent->p);
+                // Re-check compiled footprint after JIT attachment; drop from cache if over the cap while the
+                // current call keeps its own shared_ptr.
+                if (cached_entry_footprint(*ent) > RUNTIME_CACHE_MAX_COMPILED_SIZE) {
+                    cache->map.erase(it);
+                }
+            }
+            return ent;
+        }
+    }
+
+    bool can_jit = qore_pcre2_pattern_can_jit(pattern, len, base_compile_opts);
+    uint32_t compile_opts = can_jit ? base_compile_opts : (base_compile_opts | PCRE2_USE_OFFSET_LIMIT);
+
+    int errorcode;
+    PCRE2_SIZE eo;
+    pcre2_code* raw_code = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), len, compile_opts,
+        &errorcode, &eo, nullptr);
+    if (!raw_code) {
+        PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];
+        pcre2_get_error_message(errorcode, buffer, sizeof(buffer));
+        xsink->raiseException("REGEX-COMPILATION-ERROR", "Regular expression compilation failed at %lu ('%s'): %s",
+            eo, pattern, buffer);
+        return nullptr;
+    }
+
+    std::unique_ptr<pcre2_code, decltype(&pcre2_code_free)> owned_code(raw_code, &pcre2_code_free);
+    auto ent = std::make_shared<CachedPcre2Entry>();
+    ent->p = owned_code.release();
+    ent->hits = 1;
+    ent->limited.set(pattern, len, compile_opts, can_jit);
+    if (can_jit) {
+        if (subject_len >= ONESHOT_JIT_THRESHOLD || patternRequiresUpfrontJit(pattern, len)) {
+            compile_jit_code(ent->p);
+        } else {
+            ent->jit_deferred = true;
+        }
+    }
+
+    if (cache && pcre2_compiled_footprint(ent->p) <= RUNTIME_CACHE_MAX_COMPILED_SIZE) {
+        if (cache->map.size() >= RUNTIME_CACHE_MAX_ENTRIES) {
+            auto victim = cache->map.begin();
+            for (auto it = std::next(victim); it != cache->map.end(); ++it) {
+                if (it->second.stamp < victim->second.stamp) {
+                    victim = it;
+                }
+            }
+            cache->map.erase(victim);
+        }
+        cache->map.emplace(std::move(key), RegexThreadCache::Slot{ent, ++cache->clock});
+    }
+    return ent;
 }
 
 bool qore_pcre2_jit_compile_deferred(QoreRegexBase* re) {
     return re && re->jitCompileDeferred();
 }
+
+#ifdef DEBUG
+QoreHashNode* qore_pcre2_debug_regex_cache_stats(ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    int64 entries = 0;
+    int64 total_bytes = 0;
+    int64 max_entry_bytes = 0;
+    if (RegexThreadCache* cache = q_pcre2_td.regex_cache) {
+        entries = static_cast<int64>(cache->map.size());
+        for (const auto& kv : cache->map) {
+            int64 sz = kv.second.entry ? static_cast<int64>(cached_entry_footprint(*kv.second.entry)) : 0;
+            total_bytes += sz;
+            if (sz > max_entry_bytes) {
+                max_entry_bytes = sz;
+            }
+        }
+    }
+    h->setKeyValue("entries", entries, xsink);
+    h->setKeyValue("total_bytes", total_bytes, xsink);
+    h->setKeyValue("max_entry_bytes", max_entry_bytes, xsink);
+    return h.release();
+}
+#endif
 
 uint32_t qore_pcre2_compile_options() {
     static constinit QoreLazyValue<uint32_t> compile_options([]() -> uint32_t {
@@ -609,12 +807,13 @@ const pcre2_code* QoreRegexBase::getLimitedCode(std::atomic<pcre2_code*>& code, 
     }
     int errorcode = 0;
     PCRE2_SIZE erroroffset = 0;
-    rv = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(source.data()), source.size(), source_options | opts,
+    const LimitedCodes& codes = getLimitedCodes();
+    rv = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(codes.source.data()), codes.source.size(), codes.options | opts,
         &errorcode, &erroroffset, nullptr);
     if (!rv) {
         return nullptr;
     }
-    if (source_jit) {
+    if (codes.can_jit) {
         // without JIT code, the interpreter runs the pattern
         pcre2_jit_compile(rv, PCRE2_JIT_COMPLETE);
     }
@@ -624,6 +823,10 @@ const pcre2_code* QoreRegexBase::getLimitedCode(std::atomic<pcre2_code*>& code, 
         pcre2_code_free(rv);
         return other;
     }
+    // this object keeps the entry when the cache drops it
+    if (cached_entry && cached_entry_footprint(*cached_entry) > RUNTIME_CACHE_MAX_COMPILED_SIZE) {
+        evict_cached_regex_entry(cached_entry.get());
+    }
     return rv;
 }
 
@@ -632,6 +835,8 @@ int QoreRegexBase::matchLimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SI
     assert(p && xsink);
     pcre2_match_context* mc = qore_pcre2_thread_match_context();
     const PCRE2_SIZE rest = start < length ? length - start : 0;
+    const LimitedCodes& codes = getLimitedCodes();
+    const std::string& source = codes.source;
     // a pattern of characters only reads at most its own size at each start offset
     if (!mc || (rest * source.size() <= qore_regex_attempt_work
             && source.find_first_of("*+{?(\\") == std::string::npos)) {
@@ -650,7 +855,7 @@ int QoreRegexBase::matchLimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SI
         if (rest > qore_regex_short_subject
                 && (pcre2_pattern_info(p, PCRE2_INFO_ALLOPTIONS, &all_options) || !(all_options & PCRE2_ANCHORED))) {
             part = std::max(qore_regex_min_part, rest / qore_regex_max_parts);
-            code = getLimitedCode(range_code, PCRE2_USE_OFFSET_LIMIT);
+            code = getLimitedCode(codes.range_code, PCRE2_USE_OFFSET_LIMIT);
         }
         if (code) {
             pcre2_set_match_limit(mc, std::clamp<size_t>(qore_regex_attempt_work / std::max<size_t>(rest, 1),
@@ -685,7 +890,7 @@ int QoreRegexBase::matchLimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SI
         }
     }
 
-    const pcre2_code* code = getLimitedCode(stop_code, PCRE2_AUTO_CALLOUT);
+    const pcre2_code* code = getLimitedCode(codes.stop_code, PCRE2_AUTO_CALLOUT);
     if (!code) {
         // a large pattern can be too large with callouts: it gets the lower limit only
         return PCRE2_ERROR_MATCHLIMIT;

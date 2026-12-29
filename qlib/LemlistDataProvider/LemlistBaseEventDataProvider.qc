@@ -56,10 +56,20 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
     }
 
     #! Creates the object with a REST client
+    /** @param rest the REST client
+        @param options the options in \c LocalOptions; the value of an option that is not given is the one of the
+        action, which the application gives with
+        @ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper"
+    */
     constructor(LemlistRestClient::LemlistRestClientIo rest, *hash<auto> options)
             : LemlistDataProviderBase(rest) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", LocalOptions, options);
-        if (copts.campaignId) {
+        if (!copts.campaignId.val()) {
+            # only the option of the trigger is taken: the context can have the values of another object, too
+            copts = checkOptions("CONSTRUCTOR-ERROR", LocalOptions,
+                DataProviderDataContextHelper::getHash(){"campaignId",});
+        }
+        if (copts.campaignId.val()) {
             campaignId = copts.campaignId;
         }
     }
@@ -96,12 +106,15 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
                 "type": getWebhookEventType(),
             };
 
-            # Optionally filter by campaign
+            string path = "/hooks";
+            # Optionally filter by campaign: the API's description has the campaign as a query parameter, and its
+            # examples have it in the body
             if (campaignId) {
                 body.campaignId = campaignId;
+                path += "?" + buildQueryString({"campaignId": campaignId});
             }
 
-            hash<auto> response = doPost("/hooks", body);
+            hash<auto> response = doPost(path, body);
 
             # Lemlist returns the webhook ID
             webhook_id = response._id ?? response.id;
@@ -210,6 +223,12 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
         if (!received_type || received_type != getWebhookEventType()) {
             log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %s (expecting %s)",
                 received_type, getWebhookEventType());
+            return;
+        }
+
+        # the events of other campaigns are ignored whatever the service sends
+        if (campaignId && payload.campaignId.val() && payload.campaignId != campaignId) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring an event of another campaign");
             return;
         }
 

@@ -74,6 +74,9 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
             }
         ";
 
+        #! the optional items of a pattern that is too large for the cache with the code for the checks only
+        const LargeItems = (60, 120, 240, 480, 960);
+
         #! patterns that match at, before and after the borders of the parts, and those that need another way
         const Patterns = (
             "b", "a", "ab", "(b)", "(a+)b", "a*", "(a*)", "(|a)", "(a*?)", "(a+?)", "$", "^", "^a+", "(a+)$",
@@ -107,6 +110,8 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
         addTestCase("a pattern that is too large for the check gives up", \largeTest());
         addTestCase("host code called by a sandbox stops as well", \hostTest());
         addTestCase("the check of a poll pipeline stops at the limit", \pipelineTest());
+        addTestCase("the code for the checks is kept with a cached pattern, up to the size limit of the cache",
+            \cacheTest());
         set_return_value(main());
     }
 
@@ -188,12 +193,17 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
     }
 
     afterTest() {
-        Program sandbox = getProgram(ShortMs);
+        SandboxManager sm();
+        sm.setCPUTimeLimit(ShortMs);
+        Program sandbox = getProgram();
+        sandbox.setSandboxManager(sm);
         hash<auto> row = {"text": strmul("a", 1000000)};
         assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, "match", "a(?=a*c)", row.text));
         assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, "match", "^a*[ab]*a*[ab]*a*[bc]", strmul("a", 30000)));
         # neither the lower limit nor the check is left behind for the thread, in the sandbox or in host code
         string text = strmul("ab,", 20000);
+        # these have a result: with the short limit it would depend on the speed of the machine
+        sm.setCPUTimeLimit(LongMs);
         assertTrue(call(sandbox, "match", "^(?:(?:a|b)+,)*$", text));
         assertTrue(regex(text, "^(?:(?:a|b)+,)*$"));
         assertEq(20000, text.splitRegex(",").size());
@@ -244,5 +254,51 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
         assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, "pipeline", "a(?=a*c)", strmul("a", 1000000)));
         assertRegex("^SANDBOX-TIMEOUT: ",
             call(sandbox, "pipeline", "^a*[ab]*a*[ab]*a*[bc]", strmul("a", 30000)));
+    }
+
+    #! the calls of a new thread, whose cache of patterns is empty: the results of a sandbox, and the cache afterwards
+    private list<hash<auto>> cachedCalls(string pattern, string text) {
+        Program host = getProgram();
+        Program sandbox = getProgram(LongMs);
+        Queue q();
+        background sub () {
+            try {
+                list<hash<auto>> rv = ();
+                foreach Program p in ((host, sandbox, sandbox, host)) {
+                    rv += {
+                        "result": call(p, "match", pattern, text),
+%ifdef QoreDebug
+                        "cache": Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_regex_cache_stats") : NOTHING,
+%endif
+                    };
+                }
+                q.push(rv);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        return q.get();
+    }
+
+    cacheTest() {
+        # an attempt needs more steps than it can make without the checks
+        string text = strmul("a", 1000);
+        list<hash<auto>> small = cachedCalls("^a*[ab]*[bc]", text);
+        assertEq((False, False, False, False), (map $1.result, small));
+        # a repeated group is compiled once for each repetition, so a short pattern can have any size
+        list<list<hash<auto>>> larger = map cachedCalls(sprintf("^a*[ab]*[bc](?:(?:a|b)?){%d}", $1), text), LargeItems;
+        map assertEq((False, False, False, False), (map $1.result, $1)), larger;
+%ifdef QoreDebug
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq((1, 1, 1, 1), (map $1.cache.entries, small));
+            assertGt(small[0].cache.total_bytes, small[1].cache.total_bytes, "the code for the checks is counted");
+            assertEq(small[1].cache, small[2].cache, "and is compiled once");
+            # the size of the code depends on the platform and on the JIT compiler: the first pattern that is too large
+            # with the code for the checks is small enough without it
+            *list<hash<auto>> large = (select larger, !$1[1].cache.entries)[0];
+            assertTrue(exists large, "a pattern is too large with the code for the checks");
+            assertEq((1, 0, 0, 1), (map $1.cache.entries, large));
+        }
+%endif
     }
 }

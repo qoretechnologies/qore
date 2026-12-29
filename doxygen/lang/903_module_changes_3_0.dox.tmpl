@@ -851,6 +851,8 @@
       - see @ref datasourceprovider_1_3 "DatasourceProvider 1.3" and
         @ref datasourceprovider_1_2 "DatasourceProvider 1.2" for all changes
     - @ref dbdataproviderintro "DbDataProvider" module
+      - @ref dbdataprovider_v2_20 "SQL record type queries" leave caller-supplied SQL unexecuted and can require
+        the first read of the record or bulk iterator
       - @ref dbdataprovider_v2_17 "SQLite table reads" return dates and booleans in their declared types
         and use those values in client-side conditions
       - the \c datasource option of the data providers is declared sensitive, as a connection string holds the
@@ -1002,6 +1004,8 @@
         @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()", with which an operator adds a value to the
         arguments of a query (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
     - @ref tablemapperintro "TableMapper" module
+      - @ref tablemapperv1_10 "Input record discovery" executes a generated select only when required by the driver
+        and skips validation of raw SQL input fields when prepared metadata is unavailable
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see
         @ref sqlutil_sandbox_subclasses "Subclasses of the Library's Classes in Restricted Code and Code of a Tenant";
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
@@ -1016,6 +1020,8 @@
 
     @section module_changes_3_0_updated_formats Updated Modules: Files, Text and Data Formats
 
+    - @ref utilintro "Util" 3.14 accepts <tt>$$</tt> for a literal dollar sign in paths and other input to
+      @ref Util::substitute_env_vars() "substitute_env_vars()"
     - @ref utilintro "Util" 3.7 expands unset environment variables in file paths to empty strings
       (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
@@ -1136,10 +1142,10 @@
         the lines after the first unindented one were ignored, so that <tt>dedent("  a\nb\n  c\n")</tt> removed
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
     - @ref utilintro "Util" module
-      - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads literal values and
-        inline data only and raises \c LITERAL-VALUE-ERROR, with no text of the input, for \c %EVAL= and the
-        placeholders of files and URLs
-        (see @ref util_3_9 "Util 3.9"; <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
+      - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads literal values and inline data only and raises
+        \c LITERAL-VALUE-ERROR, with no text of the input, for \c %EVAL= and the placeholders of files and URLs;
+        \c parse_to_qore_literal_value() is another name for it (see @ref util_3_15 "Util 3.15";
+        <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
       - the new @ref Util::get_http_url_reading() "get_http_url_reading()" gives the origin, the target and the user
         information of an HTTP URL from one reading of it, and
         @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" uses it (see @ref util_3_10 "Util 3.10"; <a
@@ -1159,7 +1165,7 @@
         an IP address (see @ref util_3_10 "Util 3.10")
       - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
         is not a boolean value (see @ref util_3_0 "Util 3.0")
-      - a %Program restricted from the network, the file system, external information, embedded logic or reflection
+      - a %Program restricted from the network, the file system, external information or reflection
         can load the module first, as it declares those functional domains (see @ref util_3_0 "Util 3.0")
       - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that
         @ref Util::parse_to_qore_value() "parse_to_qore_value()" would not read back as they are, so that they are
@@ -1522,6 +1528,7 @@
     - @ref chromarestclientintro "ChromaRestClient": REST client for Chroma vector databases
     - @ref coheredataproviderintro "CohereDataProvider": data provider for Cohere chat, embeddings and reranking
     - @ref cohererestclientintro "CohereRestClient": REST client for the Cohere v2 API
+    - @ref commandlinevaluesintro "CommandLineValues": reads the values given on the command line of a tool
     - @ref dataprovidermlintro "DataProviderML": data pipeline processors for the ml module, including
       structured extraction with preset or custom schemas
     - @ref deepgramdataproviderintro "DeepgramDataProvider": data provider for Deepgram speech services

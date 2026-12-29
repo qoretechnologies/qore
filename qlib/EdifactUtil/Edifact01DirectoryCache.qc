@@ -26,6 +26,8 @@
 public namespace EdifactUtil {
     public const EdifactCacheEnvVar = "QORE_EDIFACT_DIRCACHE";
     public const EdifactCacheDefaultRoot = "~/.qore/edifact";
+    const DirectoryLoaderVersion = 2;
+
     public const EdifactCacheSchemaFile = "schema.qv";
 
     #! Cache helper for EDIFACT directory schemas
@@ -287,6 +289,10 @@ public namespace EdifactUtil {
             try {
                 string contents = FileLocationHandler::getTextFileFromLocation(schema_path);
                 hash data = cast<hash>(decodeCacheValue(Util::parse_to_qore_value(contents)));
+                # Caches written by the old flat directory parser can silently omit records.
+                if (data.meta.source == "flat-dir" && data.meta.loader_version != DirectoryLoaderVersion) {
+                    return NOTHING;
+                }
                 return new EdifactSchema(data);
             } catch (hash<ExceptionInfo> ex) {
                 # a cache file that cannot be opened or read, or whose contents are not a valid schema

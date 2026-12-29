@@ -41,6 +41,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/SocketPollEventsOps.h"
+#include "qore/intern/AsyncIoControllerPriv.h"
 
 /** @cond INTERNAL */
 
@@ -103,6 +104,10 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
             // Send complete or failed
             if (send_op->goalReached()) {
                 releaseSendOp(xsink);
+                // no frame is put in the data to send while a send is in progress, so a close frame queued was in it
+                if (close_frame_queued && (!pending_send || !pending_send->size())) {
+                    markCloseSent();
+                }
             } else {
                 // Send failed without reaching goal
                 releaseSendOp(xsink);
@@ -381,6 +386,10 @@ bool WebSocketClientPollOperationPriv::setWsStateValue(WsState s, const char* si
     bool rv = cur != WsState::CLOSED && cur != WsState::ERROR;
     if (s != WsState::CONNECTED) {
         closing.store(true, std::memory_order_release);
+    }
+    if (s == WsState::CLOSED || s == WsState::ERROR) {
+        // nothing is sent after the end of the operation
+        markCloseSent();
     }
 #ifdef DEBUG
     if (hook_fired) {
@@ -994,6 +1003,26 @@ void WebSocketClientPollOperationPriv::drainSendQueue(ExceptionSink* xsink) {
         }
         val.discard(xsink);
     }
+}
+
+int WebSocketClientPollOperationPriv::waitCloseSent(int timeout_ms, ExceptionSink* xsink) {
+    if (!close_requested.load(std::memory_order_acquire) && !closing.load(std::memory_order_acquire)) {
+        return 0;
+    }
+    if (close_sent_marked.load(std::memory_order_acquire)) {
+        return 0;
+    }
+    if (timeout_ms <= 0) {
+        return 1;
+    }
+    // only the I/O thread itself cannot wait: a worker that runs a step of another operation can
+    if (qore_on_async_io_thread()) {
+        xsink->raiseException("SOCKET-SYNC-ON-IO-THREAD-ERROR", "WebSocketClientPollOperationBase::waitCloseSent() "
+            "called on the async I/O thread, which writes the close frame itself");
+        return -1;
+    }
+    int rc = close_sent_counter.waitForZero(xsink, timeout_ms);
+    return *xsink ? -1 : (rc ? 1 : 0);
 }
 
 int WebSocketClientPollOperationPriv::checkDataSend(ExceptionSink* xsink) const {
@@ -1823,6 +1852,32 @@ poll_op.setCloseTimeout(5s);
 */
 nothing WebSocketClientPollOperationBase::setCloseTimeout(timeout close_timeout_ms) [flags=NAMED_ARGS] {
     priv->setCloseTimeout(close_timeout_ms);
+}
+
+//! Waits until the client's CLOSE frame has been written to the socket, or the operation has ended
+/** After @ref sendClose(), the frame is only queued; the thread that drives the operation writes it.  This method lets
+    the caller cancel the operation without losing the frame and without waiting for the server's answer.  The wait
+    needs no callback worker of the async I/O controller, so it can be made on one.
+
+    @param timeout_ms the longest time to wait; with 0 the method does not wait
+
+    @return @ref True "True" if there is nothing to wait for: the frame was written, the operation has ended, or no
+    close has started; @ref False "False" if the frame was not written in time
+
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on an async I/O thread, which writes the frame itself
+
+    @par Example:
+    @code{.py}
+poll_op.sendClose(WSCC_GoingAway, "shutting down");
+if (!poll_op.waitCloseSent(1s)) {
+    printf("the CLOSE frame could not be written in time\n");
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+bool WebSocketClientPollOperationBase::waitCloseSent(timeout timeout_ms) [flags=NAMED_ARGS] {
+    return !priv->waitCloseSent(static_cast<int>(timeout_ms), xsink);
 }
 
 //! Returns the client-initiated close cause tag, if any

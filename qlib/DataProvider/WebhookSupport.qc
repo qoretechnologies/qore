@@ -39,6 +39,8 @@ public namespace DataProvider {
     - \c callback (code): a callback taking the webhook payload to generate events
     - \c auth (*int): optional authentication requirement
     - \c perms (*list&lt;string&gt;): optional list of permissions
+    - \c signature_headers (*list&lt;string&gt;): the headers that the callback needs to verify a signed delivery; see
+      @ref DataProvider::DataProviderWebhook::createWebhook() "createWebhook()"
 
     Returns a hash with:
     - \c url (string): the public URL for the webhook
@@ -99,12 +101,34 @@ public class DataProviderWebhook {
         - \c callback (code): a callback taking the webhook payload to generate events
         - \c auth (*int): optional authentication requirement (0 = none, 1 = required)
         - \c perms (*list&lt;string&gt;): optional list of permissions when auth is required
+        - \c signature_headers (*list&lt;string&gt;): the names of the headers that the callback needs to verify a
+          signed delivery, such as the signature and the name of the event, for a webhook without authentication; the
+          infrastructure decides which headers it hands over and can refuse others
+
+        Without \c signature_headers, the callback gets the body of the request, parsed.  With it, the callback gets a
+        hash with these keys, as a signature covers the bytes that the service sent:
+        - \c hdr (hash): the named headers that the request has, with their names in lower case
+        - \c body (data): the body of the request, not parsed; if the request is compressed, the decompressed body
+
+        An infrastructure that does not know the key ignores it, and the callback gets the parsed body; it must then
+        refuse the delivery, because it cannot verify it.
+
+        @par Example:
+        @code{.py}
+hash<auto> info = DataProviderWebhook::createWebhook({
+    "method": "POST",
+    "callback": \handleDelivery(),
+    "signature_headers": ("x-hub-signature-256", "x-github-event"),
+});
+        @endcode
 
         @return a hash with:
         - \c url (string): the public URL for the webhook
         - \c ctx (auto): context object needed for webhook deletion
 
         @throw WEBHOOK-API-ERROR if webhook infrastructure is not available
+
+        @since %DataProvider 3.67 \c signature_headers
     */
     static hash<auto> createWebhook(hash<auto> config) {
         if (!webhookCreate) {

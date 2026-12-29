@@ -325,7 +325,7 @@ class RestSchemaRecordMatcher {
             return;
         }
         *hash<string, bool> rv;
-        foreach string code in (keys type.getDirectTypeHash()) {
+        foreach string code in (keys type.getValueTypeCodes()) {
             if (code == NT_NOTHING || code == NT_NULL) {
                 continue;
             }

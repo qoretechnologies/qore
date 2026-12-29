@@ -1,0 +1,52 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../RestHandler/ExampleProcess.qm
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SqlMutationObserverExampleTest
+
+#! Runs the example program examples/sql-mutation-observer.qr with a SQLite database in memory
+class SqlMutationObserverExampleTest inherits QUnit::Test {
+    private {
+        string example = get_script_dir() + "/../../../../examples/sql-mutation-observer.qr";
+    }
+
+    constructor() : QUnit::Test("SqlMutationObserverExampleTest", "1.0", \ARGV) {
+        addTestCase("the example", \testExample());
+        set_return_value(main());
+    }
+
+    testExample() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        if (!is_file(example)) {
+            testSkip("the example program is not available");
+        }
+        string text = File::readTextFile(example);
+        # with the second mask, the observer is also asked about reads, which it admits without a declaration
+        foreach string mask in ("SQL_MUTATION_MASK_DEFAULT", "SQL_MUTATION_MASK_ALL") {
+            TmpDir dir();
+            string file = dir.path + "/sql-mutation-observer.qr";
+            {
+                File f();
+                f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(replace(text, "SQL_MUTATION_MASK_DEFAULT", mask));
+            }
+            ExampleProcess program(get_script_path(), file, "'sqlite3:@:memory:'", dir.path);
+            on_exit program.end();
+            assertEq(0, program.wait(), program.output);
+            assertRegex("refused: UNDECLARED-MUTATION", program.output, mask);
+            assertRegex("refused: QUOTA-EXCEEDED", program.output, mask);
+            assertRegex("(?m)^  rows: 1$", program.output, mask);
+            assertRegex("(?m)^reservations outstanding: 1024 bytes$", program.output, mask);
+        }
+    }
+}

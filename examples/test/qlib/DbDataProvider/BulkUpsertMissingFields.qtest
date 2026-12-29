@@ -1,0 +1,894 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires SqlUtil
+%requires BulkSqlUtil
+%requires DbDataProvider
+%requires Mapper
+%requires RestClient
+%requires ElasticSearchDataProvider
+%requires OpenSearchDataProvider
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class BulkUpsertMissingFieldsTest
+
+#! Recording mock provider to inspect exact bulk upsert groups and call counts
+class RecordingUpsertProvider inherits AbstractDataProvider {
+    public {
+        bool bulk_enabled;
+        list<hash<auto>> single_upserts = ();
+        list<hash<auto>> bulk_upserts = ();
+        int bulk_call_count = 0;
+        *string fail_on_key;
+    }
+
+    constructor(bool bulk = True) {
+        bulk_enabled = bulk;
+    }
+
+    string getName() {
+        return "recording-upsert";
+    }
+
+    private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
+        if (exists fail_on_key && rec.hasKey(fail_on_key)) {
+            throw "SIMULATED-UPSERT-ERROR", sprintf("failing on key %y", fail_on_key);
+        }
+        push single_upserts, rec;
+        return UpsertResultInserted;
+    }
+
+    private *list<string> upsertRecordsBulkImpl(hash<auto> recs, *hash<auto> upsert_options) {
+        if (exists fail_on_key && recs.hasKey(fail_on_key)) {
+            throw "SIMULATED-UPSERT-ERROR", sprintf("failing on key %y", fail_on_key);
+        }
+        ++bulk_call_count;
+        push bulk_upserts, recs;
+        return map UpsertResultVerified, xrange(recs.firstValue().lsize());
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "RecordingUpsertProvider",
+            "supports_upsert": True,
+            "supports_bulk_upsert": bulk_enabled,
+        };
+    }
+}
+
+#! HashListIterator subclass that yields individual record hashes with differing field sets
+class RecordHashListIterator inherits HashListIterator {
+    private {
+        list<hash<auto>> recs;
+        int pos = -1;
+    }
+
+    constructor(list<hash<auto>> recs) : HashListIterator({}) {
+        self.recs = recs;
+    }
+
+    bool next() {
+        return ++pos < recs.size();
+    }
+
+    hash<auto> getValue() {
+        return recs[pos];
+    }
+}
+
+#! A stream that yields RowRecords lists with differing field sets
+class RowRecordsBulkStream inherits AbstractDataProviderBulkRecordInterface {
+    private {
+        list<list<hash<auto>>> blocks;
+        int idx = 0;
+    }
+
+    constructor(list<list<hash<auto>>> blocks, int block_size = 2)
+            : AbstractDataProviderBulkRecordInterface(block_size) {
+        self.blocks = blocks;
+    }
+
+    private *auto getShapedValueImpl() {
+        if (idx >= blocks.size()) {
+            return;
+        }
+        return blocks[idx++];
+    }
+
+    private *hash<auto> getValueImpl() {
+        *auto b = getShapedValueImpl();
+        return exists b ? AbstractDataProcessor::alignedRecordsToHashList(b) : NOTHING;
+    }
+}
+
+#! Pipeline sink processor that upserts records into a DbTableDataProvider
+class BulkUpsertSinkProcessor inherits AbstractDataProcessor {
+    private {
+        AbstractDataProvider target;
+        list<hash<auto>> pending = ();
+    }
+
+    constructor(AbstractDataProvider target) {
+        self.target = target;
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+
+    private submitImpl(code enqueue, auto _data) {
+        push pending, _data;
+        enqueue(_data);
+    }
+
+    private flushImpl(code enqueue) {
+        if (pending) {
+            target.upsertRecordsBulk(pending);
+            delete pending;
+        }
+    }
+}
+
+#! Mock REST client for offline ElasticSearch/OpenSearch bulk operation testing
+class MockBulkRestClient inherits RestClient::RestClient {
+    public {
+        list<string> payloads = ();
+    }
+
+    constructor() : RestClient({"url": "http://127.0.0.1:1"}, True) {
+    }
+
+    hash<RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        push payloads, body.typeCode() == NT_BINARY ? body.toString("UTF-8") : string(body);
+        return <RestResponseInfo>{
+            "status_code": 200,
+            "body": {"errors": False, "items": ()},
+        };
+    }
+}
+
+public class BulkUpsertMissingFieldsTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp_dir;
+        *Datasource sqlite_ds;
+        *Table sqlite_table;
+        *DbTableDataProvider sqlite_prov;
+
+        *Datasource pgsql_ds;
+        *Table pgsql_table;
+        *DbTableDataProvider pgsql_prov;
+        bool pg_iso_active = False;
+    }
+
+    constructor() : Test("BulkUpsertMissingFields", "1.0") {
+        addTestCase("grouping and order on mock provider", \testMockGrouping());
+        addTestCase("DefaultBulkUpserter flushes on field-set change", \testDefaultBulkUpserter());
+        addTestCase("ElasticSearch and OpenSearch bulk operations omit missing fields", \testSearchBulkOps());
+        addTestCase("SQLite: missing fields first/middle/last, explicit NULL vs omitted", \testSqliteMissingFields());
+        addTestCase("SQLite: upsert strategies preserve omitted fields and exact results", \testSqliteStrategies());
+        addTestCase("SQLite: atomicity on failure in second group (auto and caller tx)", \testSqliteAtomicity());
+        addTestCase("SQLite: empty records among others", \testSqliteEmptyRecords());
+        addTestCase("SQLite: BulkUpsertOperation and DbTableBulkUpserter", \testSqliteBulkUpserter());
+        addTestCase("SQLite: pipeline ending in upsert with differing fields", \testSqlitePipelineUpsert());
+        addTestCase("SQLite: alternating records count/timing and same-field-set fast path", \testSqliteAlternatingAndPerf());
+        addTestCase("PostgreSQL: full bulk upsert missing-fields matrix", \testPgsqlMatrix());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoSqlite3
+        tmp_dir = new TmpDir("qore-10403-");
+        sqlite_ds = new Datasource("sqlite3", NOTHING, NOTHING, tmp_dir.path + "/test.sqlite");
+        sqlite_ds.exec("create table items (id integer primary key, name text not null, note text, tag text)");
+        sqlite_ds.commit();
+        sqlite_table = new Table(sqlite_ds, "items");
+        sqlite_prov = new DbTableDataProvider(sqlite_table.getTable());
+%endif
+
+%ifndef NoPgsql
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (connstr) {
+            PgsqlRunSchema::setup(connstr, "BulkUpsertMissingFields");
+            pg_iso_active = True;
+            pgsql_ds = new Datasource(connstr);
+            pgsql_ds.exec("create table items (id integer primary key, name text not null, note text, tag text)");
+            pgsql_ds.commit();
+            pgsql_table = new Table(pgsql_ds, "items");
+            pgsql_prov = new DbTableDataProvider(pgsql_table.getTable());
+        }
+%endif
+    }
+
+    globalTearDown() {
+        delete sqlite_prov;
+        delete sqlite_table;
+        if (sqlite_ds) {
+            sqlite_ds.close();
+            delete sqlite_ds;
+        }
+        delete tmp_dir;
+
+        delete pgsql_prov;
+        delete pgsql_table;
+        if (pgsql_ds) {
+            pgsql_ds.close();
+            delete pgsql_ds;
+        }
+        if (pg_iso_active) {
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    private resetTable(Datasource ds) {
+        ds.exec("delete from items");
+        ds.exec("insert into items (id, name, note, tag) values (1, 'orig1', 'note1', 'tag1')");
+        ds.exec("insert into items (id, name, note, tag) values (2, 'orig2', 'note2', 'tag2')");
+        ds.exec("insert into items (id, name, note, tag) values (3, 'orig3', 'note3', 'tag3')");
+        ds.exec("insert into items (id, name, note, tag) values (4, 'orig4', 'note4', 'tag4')");
+        ds.commit();
+    }
+
+    private hash<string, hash<auto>> fetchAllById(Datasource ds) {
+        *list<auto> rows = ds.selectRows("select id, name, note, tag from items order by id");
+        hash<string, hash<auto>> rv = {};
+        foreach hash<auto> r in (rows) {
+            rv{string(r.id)} = r;
+        }
+        return rv;
+    }
+
+    testMockGrouping() {
+        # Same field set (including different key order) -> single bulk call
+        {
+            RecordingUpsertProvider prov(True);
+            *list<string> res = prov.upsertRecordsBulk((
+                {"id": 1, "name": "a"},
+                {"name": "b", "id": 2},
+                {"id": 3, "name": "c"},
+            ));
+            assertEq(3, res.size());
+            assertEq(1, prov.bulk_call_count, "same field set in different key order -> 1 bulk call");
+            assertEq(({"id": (1, 2, 3), "name": ("a", "b", "c")},), prov.bulk_upserts);
+        }
+
+        # Neighbouring groups in order, preserving empty records {}
+        {
+            RecordingUpsertProvider prov(True);
+            *list<string> res = prov.upsertRecordsBulk((
+                {"id": 1, "a": 10},
+                {"id": 2, "a": 20},
+                {},
+                {},
+                {"id": 3, "b": 30},
+                {"id": 4, "a": 40},
+            ));
+            assertEq(6, res.size());
+            assertEq(3, prov.bulk_call_count);
+            assertEq(2, prov.single_upserts.size());
+            assertEq(({}, {}), prov.single_upserts);
+            assertEq((
+                {"id": (1, 2), "a": (10, 20)},
+                {"id": (3,), "b": (30,)},
+                {"id": (4,), "a": (40,)},
+            ), prov.bulk_upserts);
+        }
+
+        # RowRecords stream yields blocks with differing field sets
+        {
+            RecordingUpsertProvider prov(True);
+            RowRecordsBulkStream stream((
+                ({"id": 1, "a": 1}, {"id": 2}),
+                ({"id": 3, "b": 3},),
+            ));
+            *list<string> res = prov.upsertRecordsBulk(stream);
+            assertEq(3, res.size());
+            assertEq(3, prov.bulk_call_count);
+            assertEq((
+                {"id": (1,), "a": (1,)},
+                {"id": (2,)},
+                {"id": (3,), "b": (3,)},
+            ), prov.bulk_upserts);
+        }
+
+        # Explicit NOTHING / NULL stays in the field set; omitted field does not
+        {
+            RecordingUpsertProvider prov(True);
+            prov.upsertRecordsBulk((
+                {"id": 1, "note": NOTHING},
+                {"id": 2, "note": NULL},
+                {"id": 3},
+            ));
+            assertEq(2, prov.bulk_call_count);
+            assertEq((
+                {"id": (1, 2), "note": (NOTHING, NULL)},
+                {"id": (3,)},
+            ), prov.bulk_upserts);
+        }
+    }
+
+    testDefaultBulkUpserter() {
+        RecordingUpsertProvider prov(True);
+        AbstractDataProviderBulkOperation op = prov.getBulkUpserter(10);
+        op.queueData({"id": 1, "name": "a", "note": "n1"});
+        op.queueData({"id": 2, "name": "b", "note": "n2"});
+        # field set changes -> flushes first group before buffering
+        op.queueData({"id": 3, "name": "c"});
+        op.queueData({});
+        op.queueData({"id": 4, "name": "d", "tag": "t4"});
+        op.flush();
+
+        assertEq(5, op.getRecordCount());
+        assertEq(3, prov.bulk_call_count);
+        assertEq(({},), prov.single_upserts);
+        assertEq((
+            {"id": (1, 2), "name": ("a", "b"), "note": ("n1", "n2")},
+            {"id": (3,), "name": ("c",)},
+            {"id": (4,), "name": ("d",), "tag": ("t4",)},
+        ), prov.bulk_upserts);
+
+        # Also test queueData(list) on DefaultBulkUpserter
+        RecordingUpsertProvider prov2(True);
+        AbstractDataProviderBulkOperation op2 = prov2.getBulkUpserter(10);
+        op2.queueData((
+            {"id": 1, "name": "a"},
+            {"id": 2, "name": "b", "note": "n2"},
+            {"id": 3, "name": "c", "note": "n3"},
+        ));
+        op2.flush();
+        assertEq(3, op2.getRecordCount());
+        assertEq(2, prov2.bulk_call_count);
+        assertEq((
+            {"id": (1,), "name": ("a",)},
+            {"id": (2, 3), "name": ("b", "c"), "note": ("n2", "n3")},
+        ), prov2.bulk_upserts);
+    }
+
+    testSearchBulkOps() {
+        # ElasticSearchBulkOperation ("index" / "update")
+        {
+            MockBulkRestClient rest();
+            RecordingUpsertProvider prov(True);
+            ElasticSearchBulkOperation op(prov, rest, "idx", "index", 10);
+            op.queueData({"_id": "1", "a": 1, "b": 2});
+            op.queueData({"_id": "2", "a": 10});
+            op.flush();
+            assertEq(2, rest.payloads.size(), "ES flushes on field-set change");
+            assertFalse(rest.payloads[1].find("\"b\"") >= 0, "ES second payload must not contain omitted field b");
+        }
+        {
+            MockBulkRestClient rest();
+            RecordingUpsertProvider prov(True);
+            ElasticSearchBulkOperation op(prov, rest, "idx", "update", 10);
+            op.queueData((
+                {"_id": "1", "a": 1, "b": 2},
+                {"_id": "2", "a": 10},
+            ));
+            op.flush();
+            assertEq(2, rest.payloads.size(), "ES update flushes on field-set change");
+            assertFalse(rest.payloads[1].find("\"b\"") >= 0, "ES update must not send null for omitted field b");
+        }
+        # OpenSearchBulkOperation ("index" / "update")
+        {
+            MockBulkRestClient rest();
+            RecordingUpsertProvider prov(True);
+            OpenSearchBulkOperation op(prov, rest, "idx", "index", 10);
+            op.queueData((
+                {"_id": "1", "a": 1, "b": 2},
+                {"_id": "2", "a": 10},
+            ));
+            op.flush();
+            assertEq(2, rest.payloads.size(), "OS flushes on field-set change");
+            assertFalse(rest.payloads[1].find("\"b\"") >= 0, "OS second payload must not contain omitted field b");
+        }
+    }
+
+    private runMissingFieldsSuite(Datasource ds, DbTableDataProvider prov, string label) {
+        # 1. Field missing in first record
+        resetTable(ds);
+        *list<string> res = prov.upsertRecordsBulk((
+            {"id": 1, "name": "upd1"},
+            {"id": 2, "name": "upd2", "note": "new2"},
+            {"id": 3, "name": "upd3", "note": "new3"},
+        ));
+        assertEq(3, res.size(), label + ": missing first count");
+        hash<string, hash<auto>> rows = fetchAllById(ds);
+        assertEq("upd1", rows."1".name, label + ": missing first row 1 name");
+        assertEq("note1", rows."1".note, label + ": missing first row 1 note preserved");
+        assertEq("tag1", rows."1".tag, label + ": missing first row 1 tag preserved");
+        assertEq("new2", rows."2".note, label + ": missing first row 2 note updated");
+        assertEq("tag2", rows."2".tag, label + ": missing first row 2 tag preserved");
+        assertEq("new3", rows."3".note, label + ": missing first row 3 note updated");
+
+        # 2. Field missing in middle record
+        resetTable(ds);
+        res = prov.upsertRecordsBulk((
+            {"id": 1, "name": "upd1", "note": "new1"},
+            {"id": 2, "name": "upd2"},
+            {"id": 3, "name": "upd3", "note": "new3"},
+        ));
+        assertEq(3, res.size(), label + ": missing middle count");
+        rows = fetchAllById(ds);
+        assertEq("new1", rows."1".note, label + ": missing middle row 1");
+        assertEq("note2", rows."2".note, label + ": missing middle row 2 note preserved");
+        assertEq("new3", rows."3".note, label + ": missing middle row 3");
+
+        # 3. Field missing in last record (and upsertRecordsShape with RowRecords)
+        resetTable(ds);
+        res = prov.upsertRecordsShape((
+            {"id": 1, "name": "upd1", "note": "new1"},
+            {"id": 2, "name": "upd2", "note": "new2"},
+            {"id": 3, "name": "upd3"},
+        ), DataProviderShape::RowRecords);
+        assertEq(3, res.size(), label + ": missing last count");
+        rows = fetchAllById(ds);
+        assertEq("new1", rows."1".note, label + ": missing last row 1");
+        assertEq("new2", rows."2".note, label + ": missing last row 2");
+        assertEq("note3", rows."3".note, label + ": missing last row 3 note preserved");
+
+        # 4. Explicit NULL and explicit NOTHING write NULL; omitted field preserves stored value
+        resetTable(ds);
+        res = prov.upsertRecordsBulk((
+            {"id": 1, "name": "upd1", "note": NULL},
+            {"id": 2, "name": "upd2", "note": NOTHING},
+            {"id": 3, "name": "upd3"},
+        ));
+        assertEq(3, res.size(), label + ": explicit null vs omitted count");
+        rows = fetchAllById(ds);
+        assertEq(NULL, rows."1".note, label + ": explicit NULL overwrites");
+        assertEq(NULL, rows."2".note, label + ": explicit NOTHING overwrites");
+        assertEq("note3", rows."3".note, label + ": omitted field preserved");
+
+        # 5. HashListIterator overload with differing fields
+        resetTable(ds);
+        RecordHashListIterator hli((
+            {"id": 1, "name": "hli1"},
+            {"id": 2, "name": "hli2", "note": "hli_note2"},
+        ));
+        res = prov.upsertRecordsBulk(hli);
+        assertEq(2, res.size(), label + ": HashListIterator count");
+        rows = fetchAllById(ds);
+        assertEq("note1", rows."1".note, label + ": HashListIterator preserves omitted note");
+        assertEq("hli_note2", rows."2".note, label + ": HashListIterator updates present note");
+
+        # 6. Columnar HashOfLists stays as given (NOTHING in a column writes NULL)
+        resetTable(ds);
+        res = prov.upsertRecordsBulk({
+            "id": (1, 2),
+            "name": ("col1", "col2"),
+            "note": ("col_note1", NOTHING),
+        });
+        assertEq(2, res.size(), label + ": HashOfLists count");
+        rows = fetchAllById(ds);
+        assertEq("col_note1", rows."1".note, label + ": HashOfLists row 1");
+        assertEq(NULL, rows."2".note, label + ": HashOfLists row 2 explicit NOTHING writes NULL");
+    }
+
+    private runStrategiesSuite(Datasource ds, DbTableDataProvider prov, string label) {
+        # UpsertSelectFirst: exact per-record result codes in order, preserving omitted fields
+        resetTable(ds);
+        *list<string> res = prov.upsertRecordsBulk((
+            {"id": 1, "name": "orig1"},                     # unchanged (omits note/tag)
+            {"id": 2, "name": "upd2", "note": "new2"},      # updated
+            {"id": 5, "name": "ins5"},                      # inserted (new row)
+            {"id": 3, "name": "upd3"},                      # updated (omits note/tag)
+        ), {"upsert_strategy": "UpsertSelectFirst"});
+        assertEq((
+            UpsertResultUnchanged,
+            UpsertResultUpdated,
+            UpsertResultInserted,
+            UpsertResultUpdated,
+        ), res, label + ": UpsertSelectFirst exact results");
+        hash<string, hash<auto>> rows = fetchAllById(ds);
+        assertEq("note1", rows."1".note, label + ": UpsertSelectFirst row 1 note preserved");
+        assertEq("new2", rows."2".note, label + ": UpsertSelectFirst row 2 note updated");
+        assertEq("tag2", rows."2".tag, label + ": UpsertSelectFirst row 2 tag preserved");
+        assertEq("note3", rows."3".note, label + ": UpsertSelectFirst row 3 note preserved");
+        assertEq("ins5", rows."5".name, label + ": UpsertSelectFirst row 5 inserted");
+
+        # UpsertInsertOnly & UpsertUpdateOnly
+        resetTable(ds);
+        res = prov.upsertRecordsBulk((
+            {"id": 1, "name": "skip1"},
+            {"id": 6, "name": "ins6", "note": "n6"},
+        ), {"upsert_strategy": "UpsertInsertOnly"});
+        assertEq((
+            UpsertResultUnchanged,
+            UpsertResultInserted,
+        ), res, label + ": UpsertInsertOnly results");
+        rows = fetchAllById(ds);
+        assertEq("orig1", rows."1".name, label + ": UpsertInsertOnly row 1 unchanged");
+        assertEq("n6", rows."6".note, label + ": UpsertInsertOnly row 6 inserted");
+
+        resetTable(ds);
+        res = prov.upsertRecordsBulk((
+            {"id": 1, "name": "upd1"},
+            {"id": 7, "name": "skip7", "note": "n7"},
+        ), {"upsert_strategy": "UpsertUpdateOnly"});
+        assertEq((
+            UpsertResultVerified,
+            UpsertResultUnchanged,
+        ), res, label + ": UpsertUpdateOnly results");
+        rows = fetchAllById(ds);
+        assertEq("upd1", rows."1".name, label + ": UpsertUpdateOnly row 1 updated");
+        assertEq("note1", rows."1".note, label + ": UpsertUpdateOnly row 1 note preserved");
+        assertFalse(rows.hasKey("7"), label + ": UpsertUpdateOnly row 7 not inserted");
+    }
+
+    private runAtomicitySuite(Datasource ds, DbTableDataProvider prov, string label) {
+        # 1. Without caller transaction: failure in group 2 rolls back group 1 completely
+        resetTable(ds);
+        assertFalse(ds.currentThreadInTransaction(), label + ": no caller tx");
+        bool threw = False;
+        try {
+            # Group 1 succeeds (updates id=1); Group 2 fails (NOT NULL violation on name)
+            prov.upsertRecordsBulk((
+                {"id": 1, "name": "should_rollback"},
+                {"id": 2, "name": NULL, "note": "boom"},
+            ));
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+        }
+        assertTrue(threw, label + ": group 2 failure throws");
+        assertFalse(ds.currentThreadInTransaction(), label + ": rolled back and ended tx");
+        hash<string, hash<auto>> rows = fetchAllById(ds);
+        assertEq("orig1", rows."1".name, label + ": group 1 rolled back when group 2 fails");
+        assertEq("note1", rows."1".note, label + ": group 1 note untouched");
+
+        # 2. With caller transaction: nothing committed on success or failure; caller controls rollback
+        resetTable(ds);
+        ds.exec("update items set tag = 'caller_tx' where id = 4");
+        assertTrue(ds.currentThreadInTransaction(), label + ": caller tx active");
+        prov.upsertRecordsBulk((
+            {"id": 1, "name": "in_tx_1"},
+            {"id": 2, "name": "in_tx_2", "note": "in_tx_note2"},
+        ));
+        assertTrue(ds.currentThreadInTransaction(), label + ": caller tx still open after multi-group upsert");
+        # Roll back caller transaction -> both caller's change and both upsert groups vanish
+        ds.rollback();
+        rows = fetchAllById(ds);
+        assertEq("orig1", rows."1".name, label + ": caller rollback reverts group 1");
+        assertEq("orig2", rows."2".name, label + ": caller rollback reverts group 2");
+        assertEq("tag4", rows."4".tag, label + ": caller rollback reverts caller change");
+    }
+
+    testSqliteMissingFields() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        runMissingFieldsSuite(sqlite_ds, sqlite_prov, "sqlite3");
+    }
+
+    testSqliteStrategies() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        runStrategiesSuite(sqlite_ds, sqlite_prov, "sqlite3");
+    }
+
+    testSqliteAtomicity() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        runAtomicitySuite(sqlite_ds, sqlite_prov, "sqlite3");
+    }
+
+    testSqliteEmptyRecords() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        # Empty record {} after valid group fails with the same error as upsertRecord({}) and rolls back group 1
+        resetTable(sqlite_ds);
+        string single_err;
+        try {
+            sqlite_prov.upsertRecord({});
+            fail("upsertRecord({}) should fail on a table with a primary key");
+        } catch (hash<ExceptionInfo> ex) {
+            single_err = ex.err;
+        }
+        assertThrows(single_err, \sqlite_prov.upsertRecordsBulk(), ((
+            {"id": 1, "name": "rolled_back"},
+            {},
+        ),));
+        assertFalse(sqlite_ds.currentThreadInTransaction());
+        hash<string, hash<auto>> rows = fetchAllById(sqlite_ds);
+        assertEq("orig1", rows."1".name, "empty record failure rolls back group 1");
+    }
+
+    testSqliteBulkUpserter() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        # Direct BulkUpsertOperation with differing field sets
+        resetTable(sqlite_ds);
+        {
+            BulkUpsertOperation op(sqlite_table, {"block_size": 10});
+            on_success {
+                op.flush();
+                sqlite_ds.commit();
+            }
+            on_error {
+                op.discard();
+                sqlite_ds.rollback();
+            }
+            op.queueData({"id": 1, "name": "b1"});
+            op.queueData({"id": 2, "name": "b2", "note": "bn2"});
+            op.queueData((
+                {"id": 3, "name": "b3"},
+                {"id": 4, "name": "b4", "tag": "bt4"},
+            ));
+        }
+        hash<string, hash<auto>> rows = fetchAllById(sqlite_ds);
+        assertEq("b1", rows."1".name);
+        assertEq("note1", rows."1".note, "BulkUpsertOperation preserves omitted note on row 1");
+        assertEq("bn2", rows."2".note);
+        assertEq("tag2", rows."2".tag, "BulkUpsertOperation preserves omitted tag on row 2");
+        assertEq("note3", rows."3".note, "BulkUpsertOperation preserves omitted note on row 3");
+        assertEq("bt4", rows."4".tag);
+        assertEq("note4", rows."4".note, "BulkUpsertOperation preserves omitted note on row 4");
+
+        # DbTableDataProvider::getBulkUpserter()
+        resetTable(sqlite_ds);
+        {
+            AbstractDataProviderBulkOperation up = sqlite_prov.getBulkUpserter(10);
+            on_success {
+                up.flush();
+                sqlite_prov.commit();
+            }
+            on_error {
+                up.discard();
+                sqlite_prov.rollback();
+            }
+            up.queueData({"id": 1, "name": "u1"});
+            up.queueData({"id": 2, "name": "u2", "note": "un2"});
+        }
+        rows = fetchAllById(sqlite_ds);
+        assertEq("note1", rows."1".note, "DbTableBulkUpserter preserves omitted note");
+        assertEq("un2", rows."2".note);
+        assertEq("tag2", rows."2".tag, "DbTableBulkUpserter preserves omitted tag");
+
+        # BulkInsertOperation (non-upsert) keeps its cached statement and field-set template across discard():
+        # - queueing a different field set after discard() is refused with BULK-SQL-OPERATION-ERROR
+        # - queueing the same field set after discard() succeeds and writes the right columns
+        sqlite_ds.exec("delete from items");
+        sqlite_ds.commit();
+        {
+            BulkInsertOperation ins(sqlite_table, {"block_size": 1});
+            on_success {
+                ins.flush();
+                sqlite_ds.commit();
+            }
+            on_error {
+                ins.discard();
+                sqlite_ds.rollback();
+            }
+            ins.queueData({"id": 1, "name": "one", "note": "n1"});
+            ins.discard();
+            assertThrows("BULK-SQL-OPERATION-ERROR", "different field set", \ins.queueData(),
+                ({"id": 2, "name": "two", "tag": "t2"},));
+            ins.queueData({"id": 2, "name": "two", "note": "n2"});
+        }
+        rows = fetchAllById(sqlite_ds);
+        assertEq("n1", rows."1".note, "BulkInsertOperation row 1 note");
+        assertEq(NULL, rows."1".tag, "BulkInsertOperation row 1 tag");
+        assertEq("n2", rows."2".note, "BulkInsertOperation same field set after discard writes right column");
+        assertEq(NULL, rows."2".tag, "BulkInsertOperation same field set after discard leaves tag NULL");
+
+        # BulkUpsertOperation after discard() with other fields writes the right columns
+        resetTable(sqlite_ds);
+        {
+            BulkUpsertOperation up_d(sqlite_table, {"block_size": 10});
+            on_success {
+                up_d.flush();
+                sqlite_ds.commit();
+            }
+            on_error {
+                up_d.discard();
+                sqlite_ds.rollback();
+            }
+            up_d.queueData({"id": 1, "name": "discarded", "note": "should_not_write"});
+            up_d.discard();
+            up_d.queueData({"id": 2, "name": "after_discard", "tag": "t_after_discard"});
+        }
+        rows = fetchAllById(sqlite_ds);
+        assertEq("orig1", rows."1".name, "BulkUpsertOperation discarded row 1 not written");
+        assertEq("note1", rows."1".note, "BulkUpsertOperation discarded row 1 note untouched");
+        assertEq("after_discard", rows."2".name, "BulkUpsertOperation after discard writes row 2 name");
+        assertEq("note2", rows."2".note, "BulkUpsertOperation after discard preserves omitted note");
+        assertEq("t_after_discard", rows."2".tag, "BulkUpsertOperation after discard writes tag to tag column");
+
+        # BulkUpsertOperation after an error in flush() (+ discard) and after rollback() with other fields
+        resetTable(sqlite_ds);
+        {
+            BulkUpsertOperation up_e(sqlite_table, {"block_size": 10});
+            on_error {
+                up_e.discard();
+                sqlite_ds.rollback();
+            }
+            # 1. Error in flush() (NOT NULL violation on name), then discard() + reuse with other fields
+            up_e.queueData({"id": 1, "name": NULL, "note": "bad"});
+            bool flush_threw = False;
+            try {
+                up_e.flush();
+            } catch (hash<ExceptionInfo> ex) {
+                flush_threw = True;
+            }
+            assertTrue(flush_threw, "BulkUpsertOperation flush() error throws");
+            up_e.discard();
+            sqlite_ds.rollback();
+
+            up_e.queueData({"id": 2, "name": "after_flush_err", "tag": "t_after_err"});
+            up_e.flush();
+            sqlite_ds.commit();
+
+            # 2. Rollback() with buffered data, then reuse with other fields
+            up_e.queueData({"id": 3, "name": "rolled_back", "note": "rb_note"});
+            up_e.rollback();
+            up_e.queueData({"id": 4, "name": "after_rb", "tag": "t_after_rb"});
+            up_e.commit();
+        }
+        rows = fetchAllById(sqlite_ds);
+        assertEq("orig1", rows."1".name, "row 1 untouched after flush error + rollback");
+        assertEq("after_flush_err", rows."2".name, "row 2 written after flush error + discard");
+        assertEq("note2", rows."2".note, "row 2 preserves omitted note after flush error + discard");
+        assertEq("t_after_err", rows."2".tag, "row 2 tag written to tag column after flush error + discard");
+        assertEq("orig3", rows."3".name, "row 3 untouched after rollback()");
+        assertEq("after_rb", rows."4".name, "row 4 written after rollback()");
+        assertEq("note4", rows."4".note, "row 4 preserves omitted note after rollback()");
+        assertEq("t_after_rb", rows."4".tag, "row 4 tag written to tag column after rollback()");
+    }
+
+    testSqlitePipelineUpsert() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        # 1. Pipeline ending in a bulk-upsert sink processor receiving records with different fields
+        resetTable(sqlite_ds);
+        {
+            DataProviderPipeline pipe(<PipelineOptionInfo>{"name": "upsert-sink-test"});
+            pipe.append(new BulkUpsertSinkProcessor(sqlite_prov));
+            pipe.submit({"id": 1, "name": "p1"});
+            pipe.submit({"id": 2, "name": "p2", "note": "pn2"});
+            pipe.submit({"id": 3, "name": "p3", "tag": "pt3"});
+            pipe.waitDone();
+        }
+        hash<string, hash<auto>> rows = fetchAllById(sqlite_ds);
+        assertEq("p1", rows."1".name);
+        assertEq("note1", rows."1".note, "pipeline sink preserves omitted note on row 1");
+        assertEq("tag1", rows."1".tag, "pipeline sink preserves omitted tag on row 1");
+        assertEq("pn2", rows."2".note);
+        assertEq("tag2", rows."2".tag, "pipeline sink preserves omitted tag on row 2");
+        assertEq("note3", rows."3".note, "pipeline sink preserves omitted note on row 3");
+        assertEq("pt3", rows."3".tag);
+
+        # 2. Pipeline ending in a Mapper with output_provider_upsert + output_provider_bulk
+        # using ignore_missing_input so records with differing fields reach DbTableBulkUpserter
+        resetTable(sqlite_ds);
+        {
+            Mapper m({"id": "id", "name": "name", "note": "note"}, {
+                "output_provider": sqlite_prov,
+                "output_provider_upsert": True,
+                "output_provider_bulk": True,
+                "ignore_missing_input": True,
+            });
+            on_success sqlite_prov.commit();
+            on_error sqlite_prov.rollback();
+            DataProviderPipeline pipe(<PipelineOptionInfo>{
+                "name": "mapper-upsert-test",
+                "synchronous": True,
+            });
+            pipe.append(m);
+            pipe.submit({"id": 1, "name": "m1"});
+            pipe.submit({"id": 2, "name": "m2", "note": "mn2"});
+            pipe.submit({"id": 3, "name": "m3"});
+            pipe.waitDone();
+        }
+        rows = fetchAllById(sqlite_ds);
+        assertEq("m1", rows."1".name);
+        assertEq("note1", rows."1".note, "pipeline Mapper bulk upsert preserves omitted note on row 1");
+        assertEq("mn2", rows."2".note, "pipeline Mapper bulk upsert updates present note on row 2");
+        assertEq("tag2", rows."2".tag, "pipeline Mapper bulk upsert preserves omitted tag on row 2");
+        assertEq("note3", rows."3".note, "pipeline Mapper bulk upsert preserves omitted note on row 3");
+    }
+
+    testSqliteAlternatingAndPerf() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        # 1. Many alternating records: check exact group/statement count on mock and correctness + timing on SQLite
+        int alt_n = 200;
+        list<hash<auto>> alternating = ();
+        for (int i = 0; i < alt_n; ++i) {
+            if (i % 2 == 0) {
+                push alternating, {"id": i + 1, "name": sprintf("a%d", i + 1), "note": sprintf("n%d", i + 1)};
+            } else {
+                push alternating, {"id": i + 1, "name": sprintf("b%d", i + 1)};
+            }
+        }
+        RecordingUpsertProvider mock(True);
+        *list<string> mres = mock.upsertRecordsBulk(alternating);
+        assertEq(alt_n, mres.size());
+        assertEq(alt_n, mock.bulk_call_count, "200 alternating records -> 200 groups");
+
+        sqlite_ds.exec("delete from items");
+        sqlite_ds.commit();
+        # Pre-populate odd and even rows with existing notes
+        list<hash<auto>> seed = map ("id": $1 + 1, "name": sprintf("s%d", $1 + 1), "note": sprintf("keep%d", $1 + 1)),
+            xrange(alt_n);
+        sqlite_prov.upsertRecordsBulk(seed);
+
+        date t0 = now_us();
+        *list<string> sres = sqlite_prov.upsertRecordsBulk(alternating);
+        int elapsed_ms = (now_us() - t0).durationMilliseconds();
+        assertEq(alt_n, sres.size());
+        # Verify even-indexed (id=1,3,...) got new note and odd-indexed (id=2,4,...) kept original note
+        hash<string, hash<auto>> rows = fetchAllById(sqlite_ds);
+        assertEq("n1", rows."1".note);
+        assertEq("keep2", rows."2".note);
+        assertEq("n199", rows."199".note);
+        assertEq("keep200", rows."200".note);
+        # Sanity bound: 200 alternating upserts in one SQLite tx should complete well under 30s
+        assertLt(30000, elapsed_ms, sprintf("200 alternating upserts took %d ms", elapsed_ms));
+
+        # 2. Same-field-set fast path: 1 bulk call, same cost as alignedRecordsToHashList
+        list<hash<auto>> uniform = map ("id": $1 + 1, "name": sprintf("u%d", $1 + 1), "note": sprintf("un%d", $1 + 1)),
+            xrange(500);
+        RecordingUpsertProvider mock_u(True);
+        mock_u.upsertRecordsBulk(uniform);
+        assertEq(1, mock_u.bulk_call_count, "500 uniform records -> 1 bulk call");
+    }
+
+    testPgsqlMatrix() {
+        if (!pgsql_prov) {
+            testSkip("no PostgreSQL connection (set QORE_DB_CONNSTR_PGSQL)");
+        }
+        runMissingFieldsSuite(pgsql_ds, pgsql_prov, "pgsql");
+        runStrategiesSuite(pgsql_ds, pgsql_prov, "pgsql");
+        runAtomicitySuite(pgsql_ds, pgsql_prov, "pgsql");
+
+        # Also test BulkUpsertOperation (UNNEST path!) on PostgreSQL with differing field sets
+        resetTable(pgsql_ds);
+        {
+            BulkUpsertOperation op(pgsql_table, {"block_size": 10});
+            on_success {
+                op.flush();
+                pgsql_ds.commit();
+            }
+            on_error {
+                op.discard();
+                pgsql_ds.rollback();
+            }
+            op.queueData((
+                {"id": 1, "name": "pg1"},
+                {"id": 2, "name": "pg2"},
+                {"id": 3, "name": "pg3", "note": "pg_note3"},
+                {"id": 4, "name": "pg4", "note": "pg_note4"},
+            ));
+        }
+        hash<string, hash<auto>> rows = fetchAllById(pgsql_ds);
+        assertEq("pg1", rows."1".name);
+        assertEq("note1", rows."1".note, "pgsql UNNEST preserves omitted note on row 1");
+        assertEq("note2", rows."2".note, "pgsql UNNEST preserves omitted note on row 2");
+        assertEq("pg_note3", rows."3".note);
+        assertEq("tag3", rows."3".tag, "pgsql UNNEST preserves omitted tag on row 3");
+        assertEq("pg_note4", rows."4".note);
+        assertEq("tag4", rows."4".tag, "pgsql UNNEST preserves omitted tag on row 4");
+    }
+}

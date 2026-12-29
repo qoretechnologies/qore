@@ -1,0 +1,653 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the limit of the requests that wait for a handler thread
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%exec-class HttpServerWaitingRequestsTest
+
+#! holds the thread of a request for the path "block" until the gate opens
+class WaitingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue logins();
+        Queue blocked();
+        Queue gate();
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        if (hdr.path =~ /block/) {
+            blocked.push(True);
+            gate.get();
+        } else {
+            logins.push(hdr.path);
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /error/) {
+            throw "HANDLER-ERROR", "the handler fails";
+        }
+        return makeResponse(200, body ? SHA256(body) : "none", {"Content-Type": "text/plain"});
+    }
+}
+
+#! reports each request that has been given to the handler pool
+class WaitingController inherits HttpAsyncSocketIoController {
+    public {
+        Queue submitted();
+        #! if set, a thread that has ended a task takes the next one only with an entry of this queue
+        *Queue next;
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
+        if (*Queue q = next) {
+            code run = task;
+            task = sub () {
+                on_exit q.get(2m);
+                run();
+            };
+        }
+        HttpAsyncSocketIoController::submitHandlerTask(pool, task, cancel_data);
+        submitted.push(True);
+    }
+}
+
+#! answers each request before it is given to the handler pool
+class AtOnceTarget inherits HttpAsyncTarget {
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{
+            "code": 200,
+            "status_message": "OK",
+            "hdr": {"Content-Type": "text/plain", "Content-Length": "7"},
+            "body": "at once",
+            "return_to_idle": True,
+        };
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        throw "UNEXPECTED-REQUEST", "the request was answered already";
+    }
+
+    onIdleTimeout(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpListenerInterface listener, *hash<auto> cx) {
+    }
+
+    onSseDisconnect(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+}
+
+#! reports each request that is not handled, as its client is gone
+class WaitingListener inherits HttpListener {
+    private {
+        Queue aborted;
+    }
+
+    constructor(WaitingServer server, code<nothing(...)> handleRequest, int id, Sequence ss,
+            *hash<HttpListenerOptionInfo> opts) : HttpListener(server, handleRequest, id, ss, opts) {
+        aborted = server.aborted;
+    }
+
+    logAbortedRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info, hash<auto> error) {
+        aborted.push(info.hdr.path);
+    }
+}
+
+#! has one handler thread
+class WaitingServer inherits HttpServer {
+    public {
+        Queue aborted();
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts, int max_waiting) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new WaitingController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger,
+            {"max_handler_threads": 1, "max_waiting_requests": max_waiting});
+        asyncIo.start();
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return new WaitingListener(self, \handleRequest(), id, seqSessions, info);
+    }
+
+    #! the listeners that are added after this call answer each request at once
+    answerAtOnce() {
+        asyncTarget = new AtOnceTarget();
+    }
+
+    WaitingController getController() {
+        return cast<WaitingController>(asyncIo);
+    }
+}
+
+#! records the warnings
+class WarningAppender inherits LoggerAppender {
+    public {
+        list<string> warnings = ();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /max_waiting_requests/) {
+            warnings += params;
+        }
+    }
+
+    auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+}
+
+class HttpServerWaitingRequestsTest inherits QUnit::Test {
+    private {
+        const Guard = 2m;
+
+        const MaxWaiting = 3;
+        const MaxEntries = MaxWaiting * 4;
+
+        #! a body that does not arrive with the header of its request, so that the server collects it: 12 of them are less
+        #! than the 16 MiB of a connection
+        const Part = strmul("x", 1000000);
+
+        Logger logger("test", LoggerLevel::getLevelWarn());
+        WarningAppender appender();
+        WaitingServer server;
+        WaitingController ctrl;
+        WaitingHandler handler;
+        Queue submitted;
+        #! the listeners without and with TLS
+        int port;
+        string url;
+        list<HttpClientIo::HttpClientConnectionManager> managers;
+    }
+
+    constructor() : Test("HttpServerWaitingRequestsTest", "1.1", \ARGV) {
+        addTestCase("the options", \optionTest());
+        addTestCase("HTTP/1.1: no place for another request", \h1Test());
+        addTestCase("HTTP/1.1: requests with a body that find no place", \h1BodyTest());
+        addTestCase("HTTP/1.1: an error of a request gives its place back", \h1ErrorTest());
+        foreach string p in (("h1", "h2", "h3")) {
+            addTestCase(p + ": requests that are answered at once give their places back", \atOnceTest(), (p,));
+        }
+        foreach string p in (("h2", "h3")) {
+            string l = p == "h2" ? "HTTP/2" : "HTTP/3";
+            addTestCase(l + ": no place for another request", \fullTest(), (p,));
+            addTestCase(l + ": a client that resets its requests again and again", \resetTest(), (p,));
+            addTestCase(l + ": requests of a connection whose other requests wait", \connectionTest(), (p,));
+            addTestCase(l + ": no place for requests that waited in their connection", \connectionFullTest(), (p,));
+            addTestCase(l + ": many connections whose requests wait", \connectionsTest(), (p,));
+        }
+        addTestCase("a server that stops", \stopTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        appender = new WarningAppender();
+        appender.open();
+        logger = new Logger("test", LoggerLevel::getLevelWarn());
+        logger.addAppender(appender);
+        handler = new WaitingHandler();
+        server = new WaitingServer(<HttpServerOptionInfo>{"logger": logger}, MaxWaiting);
+        server.setHandler("body", "^body", NOTHING, handler);
+        server.waitForAsyncIo();
+        ctrl = server.getController();
+        submitted = ctrl.submitted;
+        port = listen();
+        url = "https://127.0.0.1:" + listen(True);
+    }
+
+    tearDown() {
+        # no thread is held after a failure
+        handler.gate.push(True);
+        while (managers) {
+            *HttpClientIo::HttpClientConnectionManager mgr = shift managers;
+            delete mgr;
+        }
+        remove ctrl;
+        delete server;
+    }
+
+    #! Sets a listener whose connections have one handler thread each; returns the queue of the requests that wait for it
+    private Queue limitConnections() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see the requests that wait in their connection");
+        }
+        url = "https://127.0.0.1:" + listen(True, 1);
+        Queue rv();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetRequestPlaceHook",
+            sub (string event, string conn, int taken, int waiting) {
+            if (event == "wait") {
+                rv.push(waiting);
+            }
+        });
+        return rv;
+    }
+
+    private static removeHook() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetRequestPlaceHook");
+        }
+    }
+
+    private int listen(bool tls = False, *int connection_threads) {
+        hash<HttpListenerOptionInfo> lo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "request_body_min_rate": 0, "request_body_timeout": 0};
+        if (tls) {
+            lo += {"cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto", "enable_h3": True};
+        }
+        if (exists connection_threads) {
+            lo.max_connection_handler_threads = connection_threads;
+        }
+        return server.addListener(lo).port;
+    }
+
+    private checkInfo(int waiting, int entries, string label) {
+        assertEq(<HttpWaitingRequestInfo>{"max_waiting": MaxWaiting, "waiting": waiting, "queue_entries": entries},
+            ctrl.getWaitingRequestInfo(), label);
+    }
+
+    private Socket connect() {
+        Socket s();
+        s.connectINET("127.0.0.1", port, Guard);
+        s.setNoDelay();
+        return s;
+    }
+
+    private static send(Socket s, string method, string path, string fields = "", data body = "") {
+        s.send(sprintf("%s /body/%s HTTP/1.1\r\nHost: localhost\r\n%s\r\n", method, path, fields));
+        if (body.size()) {
+            s.send(body);
+        }
+    }
+
+    private static hash<auto> response(Socket s, bool head = False) {
+        hash<auto> h = s.readHTTPHeader(Guard);
+        return {
+            "code": h.status_code,
+            "body": head ? NOTHING : s.recv(h."content-length".toInt(), Guard),
+            "close": h.connection == "close",
+            "retry": h."retry-after",
+        };
+    }
+
+    #! holds the only handler thread
+    private Socket block() {
+        Socket s = connect();
+        HttpServerWaitingRequestsTest::send(s, "GET", "block");
+        handler.blocked.get(Guard);
+        submitted.get(Guard);
+        return s;
+    }
+
+    #! fills all places with requests of connections of their own
+    private list<Socket> fill() {
+        list<Socket> rv;
+        for (int i = 0; i < MaxWaiting; ++i) {
+            Socket s = connect();
+            HttpServerWaitingRequestsTest::send(s, "GET", "waits");
+            submitted.get(Guard);
+            rv += s;
+        }
+        checkInfo(MaxWaiting, MaxWaiting, "all places are taken");
+        return rv;
+    }
+
+    #! opens the gate; all requests that waited are answered
+    private finish(Socket b, list<Socket> open) {
+        handler.gate.push(True);
+        assertEq(200, HttpServerWaitingRequestsTest::response(b).code);
+        foreach Socket s in (open) {
+            assertEq({"code": 200, "body": "none", "close": False, "retry": NOTHING},
+                HttpServerWaitingRequestsTest::response(s));
+        }
+        checkInfo(0, 0, "no request waits");
+        foreach Socket s in (open) {
+            assertEq("body/waits", handler.logins.get(Guard));
+        }
+        assertTrue(handler.logins.empty(), "a refused request has no login");
+    }
+
+    optionTest() {
+        AsyncSocketIoController io = AsyncSocketIo::getGlobalAsyncIoController();
+        foreach hash<auto> i in ((
+            {"opts": {}, "max": NOTHING},
+            {"opts": {"max_waiting_requests": 5}, "max": NOTHING},
+            {"opts": {"max_handler_threads": 1}, "max": 1024},
+            {"opts": {"max_handler_threads": 64}, "max": 1024},
+            {"opts": {"max_handler_threads": 100}, "max": 1600},
+            {"opts": {"max_handler_threads": 100, "max_waiting_requests": 5}, "max": 5},
+            {"opts": {"max_handler_threads": 100, "max_waiting_requests": 0}, "max": NOTHING},
+        )) {
+            HttpAsyncSocketIoController c(io, NOTHING, i.opts);
+            assertEq(i.max, c.getWaitingRequestInfo().max_waiting, sprintf("%y", i.opts));
+            # the options of the server are those of its controller
+            hash<HttpServerOptionInfo> so = <HttpServerOptionInfo>{"logger": logger};
+            so += i.opts;
+            HttpServer s(so);
+            on_exit delete s;
+            assertEq(i.max, s.getHttpAsyncIo().getWaitingRequestInfo().max_waiting, sprintf("server: %y", i.opts));
+        }
+        assertThrows("HTTP-SERVER-INIT-ERROR", "max_waiting_requests", sub () {
+            new HttpAsyncSocketIoController(io, NOTHING, {"max_waiting_requests": -1});
+        });
+        assertThrows("HTTP-SERVER-INIT-ERROR", "max_waiting_requests", sub () {
+            new HttpServer(<HttpServerOptionInfo>{"logger": logger, "max_waiting_requests": -1});
+        });
+    }
+
+    h1Test() {
+        Socket b = block();
+        checkInfo(0, 0, "a request that has a thread does not wait");
+        list<Socket> open = fill();
+        hash<auto> refused = {"code": 503, "body": "Service Unavailable", "close": False, "retry": "1"};
+        Socket s = connect();
+        # the connection is kept
+        for (int i = 0; i < 2; ++i) {
+            HttpServerWaitingRequestsTest::send(s, "GET", "refused");
+            assertEq(refused, HttpServerWaitingRequestsTest::response(s));
+        }
+        HttpServerWaitingRequestsTest::send(s, "HEAD", "refused");
+        assertEq(refused + {"body": NOTHING}, HttpServerWaitingRequestsTest::response(s, True));
+        checkInfo(MaxWaiting, MaxWaiting, "a refused request takes no place");
+        assertTrue(submitted.empty(), "a refused request has no task");
+        # one message for all of them
+        assertEq(1, appender.warnings.size());
+        # the client asks for the end of the connection
+        {
+            Socket c = connect();
+            HttpServerWaitingRequestsTest::send(c, "GET", "refused", "Connection: close\r\n");
+            assertEq(refused + {"close": True}, HttpServerWaitingRequestsTest::response(c));
+        }
+        finish(b, open);
+        # there is room again
+        HttpServerWaitingRequestsTest::send(s, "GET", "later");
+        assertEq(200, HttpServerWaitingRequestsTest::response(s).code);
+        assertEq("body/later", handler.logins.get(Guard));
+        checkInfo(0, 0, "the last request");
+    }
+
+    h1BodyTest() {
+        Socket b = block();
+        list<Socket> open = fill();
+        hash<auto> refused = {"code": 503, "body": "Service Unavailable", "close": False, "retry": "1"};
+        string body = strmul("GET /body/inner HTTP/1.1\r\n\r\n", 100);
+        # the body was read, with its header or in parts: the connection is at the start of the next request
+        Socket s = connect();
+        HttpServerWaitingRequestsTest::send(s, "POST", "refused", "Content-Length: " + body.size() + "\r\n", body);
+        assertEq(refused, HttpServerWaitingRequestsTest::response(s), "a whole body");
+        HttpServerWaitingRequestsTest::send(s, "POST", "refused", "Content-Length: " + body.size() + "\r\n",
+            body.substr(0, 10));
+        s.send(body.substr(10));
+        assertEq(refused, HttpServerWaitingRequestsTest::response(s), "a body in parts");
+        assertEq(0, ctrl.getPendingBodySize(Guard), "the room of the body");
+        HttpServerWaitingRequestsTest::send(s, "POST", "refused", "Content-Length: 0\r\n");
+        assertEq(refused, HttpServerWaitingRequestsTest::response(s), "an empty body");
+        # the body was not read: the connection is closed
+        foreach string fields in ((
+            "Content-Length: " + (HttpServer::DefaultBodyStreamThreshold + 1) + "\r\n",
+            "Transfer-Encoding: chunked\r\n",
+        )) {
+            Socket c = connect();
+            HttpServerWaitingRequestsTest::send(c, "POST", "refused", fields);
+            assertEq(refused + {"close": True}, HttpServerWaitingRequestsTest::response(c), fields);
+            try {
+                assertEq("", c.recv(0, Guard));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-CLOSED", ex.err);
+            }
+        }
+        finish(b, open);
+        HttpServerWaitingRequestsTest::send(s, "POST", "later", "Content-Length: " + body.size() + "\r\n", body);
+        assertEq(SHA256(body), HttpServerWaitingRequestsTest::response(s).body);
+    }
+
+    h1ErrorTest() {
+        for (int i = 0; i < MaxEntries + 1; ++i) {
+            Socket s = connect();
+            HttpServerWaitingRequestsTest::send(s, "GET", "error");
+            assertEq(500, HttpServerWaitingRequestsTest::response(s).code);
+        }
+        checkInfo(0, 0, "after errors");
+        assertEq((), appender.warnings);
+    }
+
+    private HttpClientIo::HttpClientConnectionManager client(string protocol) {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol, "accept_all_certs": True, "request_timeout": Guard, "connect_timeout": Guard,
+        });
+        managers += mgr;
+        return mgr;
+    }
+
+    private HttpClientIo::HttpClientStreamHandle post(HttpClientIo::HttpClientConnectionManager mgr, string path,
+            string body = "abc") {
+        HttpClientIo::HttpClientStreamHandle h = mgr.acquireStream(url + "/body/" + path);
+        h.startStreaming("POST", "/body/" + path, {"content-type": "application/octet-stream"}, True);
+        h.sendData(body, True);
+        return h;
+    }
+
+    private static hash<auto> streamResponse(HttpClientIo::HttpClientStreamHandle h) {
+        string body;
+        while (auto d = h.readData(Guard)) {
+            if (d.typeCode() == NT_HASH) {
+                if (d.err) {
+                    throw d.err, d.desc;
+                }
+                body += (d.data ?? d.body ?? "").toString();
+                if (d.end_stream) {
+                    break;
+                }
+            } else {
+                body += d.toString();
+            }
+        }
+        hash<auto> r = h.getResponse();
+        return {"code": r.status_code, "body": body, "retry": (r.headers ?? r)."retry-after"};
+    }
+
+    fullTest(string protocol) {
+        Socket b = block();
+        list<Socket> open = fill();
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        for (int i = 0; i < 2; ++i) {
+            assertEq({"code": 503, "body": "Service Unavailable", "retry": "1"},
+                HttpServerWaitingRequestsTest::streamResponse(post(mgr, "refused")));
+        }
+        assertEq(1, appender.warnings.size());
+        finish(b, open);
+        # the connection serves the next request
+        assertEq({"code": 200, "body": SHA256("abc"), "retry": NOTHING},
+            HttpServerWaitingRequestsTest::streamResponse(post(mgr, "later")));
+        checkInfo(0, 0, "the last request");
+    }
+
+    resetTest(string protocol) {
+        Socket b = block();
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        for (int i = 1; i < MaxEntries; ++i) {
+            HttpClientIo::HttpClientStreamHandle h = post(mgr, "gone", Part);
+            submitted.get(Guard);
+            h.cancel();
+            assertEq("/body/gone", server.aborted.get(Guard));
+            checkInfo(0, i, "the place is given back, the task is still in the queue");
+        }
+        # the last entry of the queue
+        HttpClientIo::HttpClientStreamHandle last = post(mgr, "last");
+        submitted.get(Guard);
+        checkInfo(1, MaxEntries, "the queue is full");
+        assertEq(503, HttpServerWaitingRequestsTest::streamResponse(post(mgr, "refused")).code);
+        handler.gate.push(True);
+        assertEq(200, HttpServerWaitingRequestsTest::response(b).code);
+        # the only thread has skipped the others before it has the last one
+        assertEq({"code": 200, "body": SHA256("abc"), "retry": NOTHING},
+            HttpServerWaitingRequestsTest::streamResponse(last));
+        assertEq("body/last", handler.logins.get(Guard));
+        assertTrue(handler.logins.empty(), "no other request has a login");
+        checkInfo(0, 0, "no request waits");
+    }
+
+    connectionTest(string protocol) {
+        Socket b = block();
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        list<HttpClientIo::HttpClientStreamHandle> open;
+        # the body is sent with the header; the connection is read on while the request waits for the thread
+        for (int i = 0; i <= MaxWaiting; ++i) {
+            HttpClientIo::HttpClientStreamHandle h = mgr.acquireStream(url + "/body/waits");
+            h.startStreaming("POST", "/body/waits", {"content-type": "application/octet-stream"}, False, "abc");
+            open += h;
+            if (i < MaxWaiting) {
+                submitted.get(Guard);
+                checkInfo(i + 1, i + 1, "the request waits");
+            }
+        }
+        assertEq({"code": 503, "body": "Service Unavailable", "retry": "1"},
+            HttpServerWaitingRequestsTest::streamResponse(pop open));
+        handler.gate.push(True);
+        assertEq(200, HttpServerWaitingRequestsTest::response(b).code);
+        foreach HttpClientIo::HttpClientStreamHandle h in (open) {
+            assertEq({"code": 200, "body": SHA256("abc"), "retry": NOTHING},
+                HttpServerWaitingRequestsTest::streamResponse(h));
+        }
+        checkInfo(0, 0, "no request waits");
+    }
+
+    connectionFullTest(string protocol) {
+        on_exit HttpServerWaitingRequestsTest::removeHook();
+        Queue waits = limitConnections();
+        ctrl.next = new Queue();
+        on_exit ctrl.next.push(True);
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        # has the only thread of the server and the only place of its connection
+        HttpClientIo::HttpClientStreamHandle first = post(mgr, "block");
+        handler.blocked.get(Guard);
+        submitted.get(Guard);
+        list<HttpClientIo::HttpClientStreamHandle> others;
+        foreach string body in (("abc", Part, "abc")) {
+            others += post(mgr, "refused", body);
+            assertEq($# + 1, waits.get(Guard));
+            checkInfo(0, 0, "a request that waits in its connection does not count");
+        }
+        list<Socket> open = fill();
+        # the thread ends the request, and takes no other one yet: there is no place for the next requests
+        handler.gate.push(True);
+        assertEq(200, HttpServerWaitingRequestsTest::streamResponse(first).code);
+        # each one gives the place of the connection to the next one
+        foreach HttpClientIo::HttpClientStreamHandle h in (others) {
+            assertEq({"code": 503, "body": "Service Unavailable", "retry": "1"},
+                HttpServerWaitingRequestsTest::streamResponse(h));
+        }
+        checkInfo(MaxWaiting, MaxWaiting, "a refused request takes no place");
+        assertTrue(submitted.empty(), "a refused request has no task");
+        for (int i = 0; i <= MaxWaiting; ++i) {
+            ctrl.next.push(True);
+        }
+        foreach Socket s in (open) {
+            assertEq(200, HttpServerWaitingRequestsTest::response(s).code);
+            assertEq("body/waits", handler.logins.get(Guard));
+        }
+        # the connection serves the next request
+        assertEq({"code": 200, "body": SHA256("abc"), "retry": NOTHING},
+            HttpServerWaitingRequestsTest::streamResponse(post(mgr, "later")));
+        assertEq("body/later", handler.logins.get(Guard));
+        assertTrue(handler.logins.empty(), "a refused request has no login");
+        checkInfo(0, 0, "no request waits");
+    }
+
+    connectionsTest(string protocol) {
+        on_exit HttpServerWaitingRequestsTest::removeHook();
+        Queue waits = limitConnections();
+        Socket b = block();
+        list<HttpClientIo::HttpClientConnectionManager> mgrs;
+        list<HttpClientIo::HttpClientStreamHandle> open;
+        for (int i = 0; i < MaxWaiting; ++i) {
+            mgrs += client(protocol);
+            open += post(mgrs[i], "waits");
+            submitted.get(Guard);
+            for (int j = 1; j < 3; ++j) {
+                open += post(mgrs[i], "waits");
+                assertEq(j, waits.get(Guard));
+            }
+            checkInfo(i + 1, i + 1, "one request of each connection waits for a thread");
+        }
+        # each request of another connection is refused, and gives its place back
+        HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+        for (int i = 0; i < 3; ++i) {
+            assertEq({"code": 503, "body": "Service Unavailable", "retry": "1"},
+                HttpServerWaitingRequestsTest::streamResponse(post(mgr, "refused")));
+        }
+        checkInfo(MaxWaiting, MaxWaiting, "the requests of all connections");
+        handler.gate.push(True);
+        assertEq(200, HttpServerWaitingRequestsTest::response(b).code);
+        # a connection has one request at a time in the queue, so there is a place for each
+        foreach HttpClientIo::HttpClientStreamHandle h in (open) {
+            assertEq({"code": 200, "body": SHA256("abc"), "retry": NOTHING},
+                HttpServerWaitingRequestsTest::streamResponse(h));
+        }
+        checkInfo(0, 0, "no request waits");
+    }
+
+    atOnceTest(string protocol) {
+        server.answerAtOnce();
+        # the last place can be given back just after the answer, so there are more requests than places
+        if (protocol == "h1") {
+            port = listen();
+            Socket s = connect();
+            for (int i = 0; i < MaxWaiting * 2; ++i) {
+                HttpServerWaitingRequestsTest::send(s, "GET", "at-once");
+                assertEq({"code": 200, "body": "at once"}, HttpServerWaitingRequestsTest::response(s){"code", "body"});
+            }
+        } else {
+            url = "https://127.0.0.1:" + listen(True);
+            HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
+            for (int i = 0; i < MaxWaiting * 2; ++i) {
+                HttpClientIo::HttpClientStreamHandle h = mgr.acquireStream(url + "/body/at-once");
+                h.startStreaming("GET", "/body/at-once");
+                assertEq({"code": 200, "body": "at once", "retry": NOTHING},
+                    HttpServerWaitingRequestsTest::streamResponse(h));
+            }
+        }
+        assertTrue(submitted.empty(), "no handler thread was used");
+    }
+
+    stopTest() {
+        Socket b = block();
+        list<Socket> open = fill();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            server.stop();
+        }();
+        handler.gate.push(True);
+        assertEq(0, done.waitForZero(Guard));
+        checkInfo(0, 0, "the server has stopped");
+        remove open;
+        remove b;
+    }
+}

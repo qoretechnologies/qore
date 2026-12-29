@@ -2969,6 +2969,23 @@ while (exists (auto item = q.get())) {
         return 0;
     }
 
+    #! Returns @ref True if the stream had no data to read for the idle period (qore#10349)
+    /** Data that has arrived and was not read yet, because the I/O thread of the connection is late, does not count as
+        idle time: if this can only be told after one more read, the method requests that in the I/O thread of the
+        connection and returns @ref False; call it again after a short time.  Does not wait.
+
+        The base class goes by the time of @ref getLastDataUs() alone.
+
+        @param since_us the monotonic time in microseconds of the last activity known to the caller (same clock as
+        @ref Qore::clock_get_monotonic_us()); a later time of the last data of the stream takes its place
+        @param idle_us the idle period in microseconds
+
+        @since HttpClientIo 1.44
+    */
+    bool isIdle(int since_us, int idle_us) {
+        return clock_get_monotonic_us() - max(since_us, getLastDataUs()) >= idle_us;
+    }
+
     #! Send a QUIC DATAGRAM frame on this stream's datagram channel (RFC 9221/9297)
     /** @param data the datagram payload to send
 

@@ -339,6 +339,7 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         addTestCase("event polling", \eventPollingTest());
         addTestCase("record tables", \recordTableTest());
         addTestCase("dates in record tables", \recordTableDateTest());
+        addTestCase("an issue by its identity", \issueIdentityTest());
         addTestCase("the last activity of projects", \lastActivityTest());
         set_return_value(main());
     }
@@ -965,6 +966,26 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         GitLabNewCommitCommentDataProvider comments(rest, {"project": "1"});
         assertThrows("GITLAB-EVENT-ERROR", "\"commit\" option is required",
             \comments.observersReady());
+
+        # the action of each event says what is required, and its values reach the event (qore#10313): each event is
+        # created as when its action is started, with one required option less than it needs
+        hash<string, hash<DataProviderActionInfo>> actions = map {$1.action: $1},
+            DataProviderActionCatalog::getActions("Gitlab");
+        foreach string name in (ExpectedEvents) {
+            hash<string, hash<ActionOptionInfo>> options = actions{name}.options;
+            list<string> required = name == "new_commit_comment" ? ("project", "commit") : ("project",);
+            assertEq(sort(required), sort(map $1.key, options.pairIterator(), $1.value.required), name);
+            assertEq(GitLabManifest::RefProject, options.project.ref_data, name);
+
+            hash<auto> values = {};
+            foreach string option in (required) {
+                DataProviderDataContextHelper dch(values);
+                AbstractDataProvider event = events.getChildProviderEx(name);
+                assertThrows("GITLAB-EVENT-ERROR", sprintf("\"%s\" option is required", option),
+                    \cast<DelayedObservable>(event).observersReady(), NOTHING, name);
+                values{option} = "1";
+            }
+        }
     }
 
     private eventPollingTest() {
@@ -1064,6 +1085,40 @@ public class GitLabDataProviderTest inherits QUnit::Test {
             assertTrue(i.value.data_dependent_options,
                 sprintf("%y resolves its options from the chosen table", i.key));
             assertTrue(i.value.data_provider_info.has_record);
+        }
+    }
+
+    # an issue is changed only if the service returned the issue that was asked for (qore#10169)
+    private issueIdentityTest() {
+        FakeGitLabRestClient rest();
+        AbstractDataProvider table = (new GitLabDataProvider::GitLabDataProvider(rest)).getChildProviderEx(
+            GitLabDataProvider::GitLabDataProvider::TablesChildName).getChildProviderEx("issues");
+        hash<string, code> writes = {
+            "PUT": int sub (hash<auto> o) { return table.updateRecords({"title": "new"}, {"iid": 42}, o); },
+            "DELETE": int sub (hash<auto> o) { return table.deleteRecords({"iid": 42}, o); },
+        };
+        hash<auto> options = {"id": 9, "state": "opened"};
+        string uri = "/api/v4/projects/9/issues/42";
+        # with an option that is compared with the record, the record is read first
+        foreach auto id in ((42, "42")) {
+            foreach hash<auto> i in (writes.pairIterator()) {
+                string label = i.key + ": " + id.type();
+                rest.reset();
+                rest.default_response = {"body": {"iid": id, "state": "opened"}};
+                assertEq(1, i.value(options), label);
+                assertEq(("GET " + uri, i.key + " " + uri), (map $1.method + " " + $1.path, rest.requests), label);
+
+                # another record, which fits the option, and then the record, which does not
+                rest.reset();
+                rest.default_response = {"body": {"iid": 43, "state": "opened"}};
+                assertThrows(i.key == "DELETE" ? "DELETE-RECORDS-ERROR" : "UPDATE-RECORDS-ERROR",
+                    "nothing was written.*table \"issues\".*\"iid\" 42$", i.value, options, label);
+                assertEq(("GET " + uri,), (map $1.method + " " + $1.path, rest.requests), label);
+                rest.reset();
+                rest.default_response = {"body": {"iid": id, "state": "closed"}};
+                assertEq(0, i.value(options), label);
+                assertEq(("GET " + uri,), (map $1.method + " " + $1.path, rest.requests), label);
+            }
         }
     }
 

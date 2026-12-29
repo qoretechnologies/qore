@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) RestSchemaActions >= 1.1
 %requires BitbucketRestClient
 %requires RestClientIo
@@ -40,7 +40,7 @@
 module BitbucketDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for Bitbucket Cloud";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -111,6 +111,7 @@ module BitbucketDataProvider {
                     "action_code": DPAT_EVENT,
                     "action_val": i.key,
                     "groups": ("Events",),
+                    "options": DataProviderActionCatalog::getEventActionOptions(cls),
                 };
             }
             DataProviderActionCatalog::registerActions(batch);
@@ -287,6 +288,14 @@ printf("%d merged pull requests\n", all.size());
     @endcode
 
     @section bitbucketdataproviderrelnotes Release Notes
+
+    @subsection bitbucketdataproviderv1_4 BitbucketDataProvider v1.4
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
+    - the three event actions declare the options of their events, and the values that are set on an action reach its
+      event (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).  The workspace
+      and the repository are required: an event without them could not be started before either, but the action did not
+      say so
 
     @subsection bitbucketdataproviderv1_3 BitbucketDataProvider v1.3
     - Bitbucket <a href="https://developer.atlassian.com/cloud/bitbucket/changelog/">retired its three GET code

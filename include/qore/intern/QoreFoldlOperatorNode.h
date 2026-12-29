@@ -68,14 +68,14 @@ protected:
 
     DLLLOCAL QoreValue doFold(bool fwd, bool& needs_deref, ExceptionSink* xsink) const;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
     DLLLOCAL virtual ~QoreFoldlOperatorNode() {
     }
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return returnTypeInfo;
     }
 
@@ -88,15 +88,15 @@ public:
             iterator_func(dynamic_cast<FunctionalOperator*>(r.getInternalNode())) {
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const;
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override;
 
     // returns the type name as a c string
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return foldl_str.getBuffer();
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const override {
         // the fold expression is evaluated for each element with the operator's implicit arguments
         QoreFoldlOperatorNode* rv = copyBackgroundIterating<QoreFoldlOperatorNode>(xsink, true);
         if (!rv) {
@@ -118,7 +118,7 @@ public:
     /** That type is the type of the fold expression.  A list or an iterator can be empty, and the operator then has no
         value; a single value is given back
     */
-    DLLLOCAL bool mayGiveNothing() const {
+    DLLLOCAL virtual bool mayGiveNothing() const override {
         return !single_source;
     }
 

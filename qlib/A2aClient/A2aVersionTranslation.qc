@@ -304,6 +304,8 @@ public hash<auto> sub a2aTranslateMessageToV10(hash<auto> msg) {
     }
     # Remove timestamp from message (v1.0 puts it on TaskStatus only)
     delete result.timestamp;
+    # v1.0 objects have no discriminator
+    delete result.kind;
     return result;
 }
 
@@ -553,6 +555,29 @@ sub a2aTranslateSseEventContentToV03(reference<hash<auto>> event_data) {
     if (event_data.artifact.typeCode() == NT_HASH) {
         event_data.artifact = a2aTranslateArtifactToV03(event_data.artifact);
     }
+}
+
+#! Completes SendMessage params for an agent that uses v0.3
+/** The v0.3 \c Message object requires \c kind, as does each of its parts, and has the context ID.  The parts keep a
+    \c type that the caller gave, too, for agents that read it.
+
+    @param params the parameters: a part can give its type as \c kind or as \c type, and the context ID can be given
+    beside the message
+
+    @return the parameters as v0.3 defines them
+
+    @since A2aClient 1.9
+*/
+public hash<auto> sub a2aCompleteSendMessageParamsV03(hash<auto> params) {
+    hash<auto!> msg = (params.message ?? {}) + {"kind": "message"};
+    if (params.contextId && !msg.contextId) {
+        msg.contextId = params.contextId;
+    }
+    if (msg.parts) {
+        softlist<auto> parts = msg.parts;
+        msg.parts = map ($1.typeCode() == NT_HASH && !$1.kind && $1.type) ? $1 + {"kind": $1.type} : $1, parts;
+    }
+    return params - "contextId" + {"message": msg};
 }
 
 #! Translate SendMessage params from v0.3 to v1.0 format

@@ -812,10 +812,14 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 list<string> <string>::splitRegex(string separator_pattern, int options = 0, bool with_separator = False, int limit = -1) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex::JitPolicy jit_policy = limit == 1 ? QoreRegex::JitPolicy::Disabled
-        : (str->size() >= QoreRegex::ONESHOT_JIT_THRESHOLD
-            ? QoreRegex::JitPolicy::Upfront : QoreRegex::JitPolicy::Deferred);
-    QoreRegex qr(*separator_pattern, options, xsink, jit_policy);
+    if (limit == 1) {
+        QoreRegex qr(*separator_pattern, options, xsink, QoreRegex::JitPolicy::Disabled);
+        if (*xsink) {
+            return QoreValue();
+        }
+        return qr.extractWithPattern(*str, with_separator, xsink, limit);
+    }
+    QoreRegex qr(QoreRegex::CachedTag{}, *separator_pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -852,10 +856,14 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 list<string> <string>::splitRegex(string separator_pattern, bool with_separator = False, int limit = -1) [const;flags=RET_VALUE_ONLY] {
-    QoreRegex::JitPolicy jit_policy = limit == 1 ? QoreRegex::JitPolicy::Disabled
-        : (str->size() >= QoreRegex::ONESHOT_JIT_THRESHOLD
-            ? QoreRegex::JitPolicy::Upfront : QoreRegex::JitPolicy::Deferred);
-    QoreRegex qr(*separator_pattern, 0, xsink, jit_policy);
+    if (limit == 1) {
+        QoreRegex qr(*separator_pattern, 0, xsink, QoreRegex::JitPolicy::Disabled);
+        if (*xsink) {
+            return QoreValue();
+        }
+        return qr.extractWithPattern(*str, with_separator, xsink, limit);
+    }
+    QoreRegex qr(QoreRegex::CachedTag{}, *separator_pattern, 0, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -891,7 +899,7 @@ bool b = "hello".regex("^hel"); # returns True
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 bool <string>::regex(string pattern, int options = 0) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -932,7 +940,7 @@ string str = "ns:element";
     pattern(s) in a string
  */
 *list<*string> <string>::regexExtract(string pattern, int options = 0) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink)
         return QoreValue();
 
@@ -962,7 +970,7 @@ int n = "abc 123 def 456".regexCount("\\d+"); # returns 2
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
 */
 int <string>::regexCount(string pattern, int options = 0) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -997,7 +1005,7 @@ auto h = "2026-04-08".regexExtractNamed("(?<year>\\d{4})-(?<month>\\d{2})-(?<day
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
 */
 auto <string>::regexExtractNamed(string pattern, int options = 0) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -1030,7 +1038,7 @@ auto <string>::regexExtractNamed(string pattern, int options = 0) [const;flags=R
     @see regex_extract_detailed()
 */
 *list<hash<RegexMatchInfo>> <string>::regexExtractDetailed(string pattern, int options = 0) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }

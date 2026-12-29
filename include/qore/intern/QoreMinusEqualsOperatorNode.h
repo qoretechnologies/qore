@@ -37,8 +37,8 @@ OP_COMMON
 protected:
     bool timeout_rhs = false;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
 public:
     DLLLOCAL QoreMinusEqualsOperatorNode(const QoreProgramLocation* loc, QoreValue left, QoreValue right)
@@ -49,7 +49,7 @@ public:
         return timeout_rhs;
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const override {
         auto* copy = copyBackgroundExplicit<QoreMinusEqualsOperatorNode>(xsink);
         if (copy) {
             copy->timeout_rhs = timeout_rhs;

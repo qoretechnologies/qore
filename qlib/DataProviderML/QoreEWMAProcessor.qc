@@ -111,13 +111,25 @@ public class QoreEWMAProcessor inherits AbstractDataProviderMLProcessor {
         float alpha;
 
         #! Current EWMA values per field
-        hash<string, float> ewma_values;
+        hash<string, float> ewma_values = {};
+        hash<string, float> flushed_values = {};
+        bool flushed_initialized = False;
 
         #! Whether configured
         bool configured = False;
 
         #! Whether the first record has been seen (initializes EWMA)
         bool initialized = False;
+    }
+
+    private saveProcessorStateImpl() {
+        flushed_values = ewma_values;
+        flushed_initialized = initialized;
+    }
+
+    private discardWindowImpl() {
+        ewma_values = flushed_values;
+        initialized = flushed_initialized;
     }
 
     #! Creates the object with no options (for data provider navigation)

@@ -41,6 +41,7 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 "short_desc": "Options for creating a ShippoRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ShippoRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "apikey": <DataProviderOptionInfo>{
                 "display_name": "API token",

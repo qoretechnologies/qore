@@ -643,19 +643,25 @@ DLLLOCAL inline int parse_check_stack(const QoreProgramLocation* loc);
 //! Raises the parse error QORE_PARSE_STACK_ERR for parse_check_stack() and returns -1
 DLLLOCAL int parse_raise_stack_error(const QoreProgramLocation* loc);
 
-//! Returns true if the exception sink holds an error that depends on the stack of the thread, not on the code
+//! The error code of the exception raised when memory could not be allocated (see qore_raise_allocation_failure())
+#define QORE_ALLOCATION_FAILURE_ERR "MEMORY-ALLOCATION-ERROR"
+
+//! Returns true if the exception sink holds an error that depends on the stack of the thread or on the memory that is
+//! left, not on the code
 /** The parse error QORE_PARSE_STACK_ERR, raised where the parse of the code or of a module that it loads ran short of
     the stack of the thread, always is.  \c STACK-LIMIT-EXCEEDED, raised where code that runs while a module is loaded
     or initialized (the initialization of its constants, for example) ran short of it, is only in a thread whose stack
     is smaller than the default thread stack size (q_thread_stack_smaller_than_default(), which compares the total
     stack size, not the stack that remains): with at least that much stack, a module that exceeds it is assumed to
-    have a bug, such as a recursion without end, and is handled as a module that cannot be loaded.  A module whose
-    load fails with an error that depends on the thread is not a module that is not available (see
+    have a bug, such as a recursion without end, and is handled as a module that cannot be loaded.  An allocation that
+    failed (QORE_ALLOCATION_FAILURE_ERR) says nothing about the module either (qore#9202).  A module whose
+    load fails with an error that depends on the thread or the memory is not a module that is not available (see
     QoreModuleManager::parseLoadModule())
 */
 DLLLOCAL bool qore_has_thread_stack_error(const ExceptionSink& xsink);
 
-//! Returns the first exception in the sink with an error that depends on the stack of the thread, or nullptr
+//! Returns the first exception in the sink with an error that depends on the stack of the thread or on the memory that
+//! is left, or nullptr
 /** See qore_has_thread_stack_error() */
 DLLLOCAL const QoreException* qore_find_thread_stack_error(const ExceptionSink& xsink);
 
@@ -5075,6 +5081,18 @@ DLLLOCAL int q_get_mode(const QoreString& path);
 */
 DLLLOCAL int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_path, std::string& canon);
 
+//! gets the canonical path of a file that exists: absolute, without links, and with one separator at its start
+/** POSIX allows a system to keep exactly two slashes at the start of a path, and realpath() of musl does so
+    (\c "//etc" gives \c "//etc"), although both forms name the same file on the systems supported.  A path that is
+    compared with another one must have a single form, so it is resolved with this function and not with realpath().
+
+    @param path the path to resolve
+    @param canon the canonical path; not changed if there is an error
+
+    @return 0 for OK, -1 for an error (errno is set)
+*/
+DLLLOCAL int q_canonical_path(const char* path, std::string& canon);
+
 #ifdef HAVE_READLINK
 //! gets the whole target of a symbolic link
 /** The target is given whole, whatever its length, or there is an error: it is never cut.  A target that is replaced
@@ -5105,6 +5123,27 @@ DLLLOCAL int q_readlink(int dirfd, const char* path, std::string& target);
 */
 DLLLOCAL int q_check_opened_file_policy(QoreSandboxManager& sm, int fd, const char* name, int access_mode,
         ExceptionSink* xsink);
+
+//! returns whether an open file or directory is on a procfs file system, wherever it is mounted (qore#9106)
+/** @return 1 if it is, 0 if not, or a negative error number if it is not known, which the rules of a sandbox treat as a
+    file of procfs, so that no error allows anything
+*/
+DLLLOCAL int q_procfs_fd(int fd);
+
+//! returns whether an object in an open directory is on a procfs file system, as q_procfs_fd() does (qore#9106)
+/** The last component is not followed, so the answer for a link is the one for the link itself; for an object that does
+    not exist, the directory answers
+
+    @param dirfd the directory
+    @param leaf the name of the object in the directory; nullptr, "" and "." name the directory itself
+*/
+DLLLOCAL int q_procfs_at(int dirfd, const char* leaf);
+
+//! returns whether a canonical path is on a procfs file system, as q_procfs_fd() does (qore#9106)
+/** For a path that does not exist, its deepest existing ancestor answers.  The answer is for the moment only: code that
+    opens the path or pins it asks the object with q_procfs_fd() or q_procfs_at()
+*/
+DLLLOCAL int q_procfs_path(std::string canon);
 
 //! opens a file descriptor (close-on-exec) for a name that the sandbox filesystem policy, if any, allowed
 /** With a policy, the file actually opened is checked too (q_check_opened_file_policy()), and O_TRUNC is applied only
@@ -5149,6 +5188,8 @@ struct QoreSandboxPinnedPath {
     //! true for a descriptor alias (/dev/fd/N on macOS) read through a duplicate of its descriptor (dirfd; the leaf is
     //! empty)
     bool alias = false;
+    //! whether the object is on procfs (see q_procfs_at())
+    int procfs = 0;
 
     DLLLOCAL QoreSandboxPinnedPath() = default;
     DLLLOCAL ~QoreSandboxPinnedPath();

@@ -2055,13 +2055,43 @@ bool qore_shared_object_trace() {
 }
 }
 
+bool qore_object_private::runsInheritedClassCode(const QoreProgram* run_pgm) const {
+    if (!run_pgm || qore_program_is_restricted(run_pgm)) {
+        return false;
+    }
+    // the code that calls, if the innermost frame is that of a builtin
+    bool builtin = qore_innermost_frame_is_builtin();
+    const QoreObject* self = builtin ? runtime_get_caller_object() : runtime_get_stack_object();
+    if (self != obj) {
+        return false;
+    }
+    const qore_class_private* cls = builtin ? runtime_get_caller_class() : runtime_get_class();
+    if (!cls || cls->sys || cls->spgm.load() != run_pgm || cls->sandbox_ctx || cls->isRestrictedCode()) {
+        return false;
+    }
+    ClassAccess access;
+    return qore_class_private::get(*theclass)->getAccessClass(*cls, access);
+}
+
 bool qore_object_private::inOwnUpdateScope(bool governed) const {
     if (qore_shared_update_scopes.empty()) {
         return false;
     }
     const QoreProgram* pgm = getProgram();
+    // decided once, only for a scope of the object that another Program's code opened: -1: not decided
+    int inherited = -1;
     for (const SharedUpdateScope& scope : qore_shared_update_scopes) {
-        if (scope.obj == this && scope.pgm == pgm && !qore_thread_sandboxed_entered_since(scope.marker, governed)) {
+        if (scope.obj != this || qore_thread_sandboxed_entered_since(scope.marker, governed)) {
+            continue;
+        }
+        if (scope.pgm == pgm) {
+            return true;
+        }
+        // the code of a class that the object inherits from another Program, such as a module's (qore#9880)
+        if (inherited < 0) {
+            inherited = runsInheritedClassCode(pgm);
+        }
+        if (inherited) {
             return true;
         }
     }
@@ -7469,6 +7499,10 @@ bool qore_object_private::refusesCallLocked() const {
     // status but does not set in_destructor: no last reference was released, and every holder of a strong reference
     // can still call the object while its destructor runs, as before
     return st == OS_DELETED || (in_destructor.load(std::memory_order_relaxed) && st != getDestroyingStatus());
+}
+
+bool qore_object_refuses_call(const QoreObject& obj) {
+    return qore_object_private::get(const_cast<QoreObject&>(obj))->refusesCall();
 }
 
 int qore_object_private::checkFastCallEntrySlow(int st) {

@@ -28,7 +28,7 @@
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) AwsRestClient >= 1.5
 %requires(reexport) BedrockRestClient >= 1.7.0
-%requires RestClientIo >= 1.15
+%requires RestClientIo >= 1.33
 %requires RestSchemaActions
 %requires OpenApi3
 %requires json
@@ -37,7 +37,7 @@
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "typed AWS Bedrock inference, guardrail, model, evaluation, and administration actions";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -193,6 +193,14 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
     @endcode
 
     @section bedrockdataproviderrelnotes Release Notes
+
+    @subsection bedrockdataprovider_v1_10 BedrockDataProvider v1.10
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
+    - a request that is made while another one with options of its own is prepared does not get these options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
 
     @subsection bedrockdataprovider_v1_8 BedrockDataProvider v1.8
     - @ref BedrockDataProvider::BedrockEndpointRestClientIo "BedrockEndpointRestClientIo" now forwards active per-call

@@ -49,17 +49,19 @@ public class ElasticSearchIndexSearchDataProvider inherits ElasticSearchDataProv
         const RequestType = new ElasticSearchIndexSearchRequestDataType();
 
         #! Response type
-        const ResponseType = ElasticSearchAcknowledgedDataType;
+        const ResponseType = new ElasticSearchIndexSearchResponseDataType();
 
         #! Query args
-        const QueryArgs = ("name", "allow_no_indices", "allow_partial_search_results", "analyzer", "analyze_wildcard",
-            "batched_reduce_size", "ccs_minimize_roundtrips", "default_operator", "df", "docvalue_fields",
-            "expand_wildcards", "explain", "from", "ignore_throttled", "ignore_unavailable", "lenient",
+        /** An argument that the body of the request can have as well has the suffix \c "_query" in the request type
+        */
+        const QueryArgs = ("allow_no_indices", "allow_partial_search_results", "analyzer", "analyze_wildcard",
+            "batched_reduce_size", "ccs_minimize_roundtrips", "default_operator", "df", "docvalue_fields_query",
+            "expand_wildcards", "explain_query", "from_query", "ignore_throttled", "ignore_unavailable", "lenient",
             "max_concurrent_shard_requests", "pre_filter_shard_size", "preference", "q", "request_cache",
-            "rest_total_hits_as_int", "routing", "scroll", "search_type", "seq_no_primary_term", "size", "sort",
-            "_source", "_source_excludes", "_source_includes", "stats", "stored_fields", "suggest_field",
-            "suggest_mode", "suggest_size", "suggest_text", "terminate_after", "timeout", "track_scores",
-            "track_total_hits", "typed_keys", "version");
+            "rest_total_hits_as_int", "routing", "scroll", "search_type", "seq_no_primary_term_query", "size_query",
+            "sort", "_source_query", "_source_excludes", "_source_includes", "stats_query", "stored_fields_query",
+            "suggest_field", "suggest_mode", "suggest_size", "suggest_text", "terminate_after_query",
+            "timeout_query", "track_scores", "track_total_hits", "typed_keys", "version_query");
     }
 
     #! Creates the object from constructor options
@@ -101,10 +103,33 @@ public class ElasticSearchIndexSearchDataProvider inherits ElasticSearchDataProv
             } else {
                 uri_path += "&";
             }
-            if (arg =~ /_query$/) {
-                arg =~ s/_query$//;
+            auto value = remove req{arg};
+            # the API takes a list as comma-separated values
+            uri_path += sprintf("%s=%s", regex_subst(arg, "_query$", ""),
+                encode_url(value.typeCode() == NT_LIST ? value.join(",") : string(value), True));
+        }
+        # the type of these fields gives a text; the body has boolean values
+        foreach string field in ("seq_no_primary_term", "version") {
+            if (exists req{field}) {
+                req{field} = req{field} == "true";
             }
-            uri_path += sprintf("%s=%s", arg, encode_url(string(remove req{arg}), True));
+        }
+        # the names of several fields in one text: only the address splits them at the commas, the body has a list
+        foreach string field in ("stored_fields", "_source") {
+            if (req{field}.typeCode() != NT_STRING) {
+                continue;
+            }
+            string text = trim(req{field});
+            if (field == "_source" && (text == "true" || text == "false")) {
+                req{field} = text == "true";
+                continue;
+            }
+            *list<string> names = map trim($1), text.split(","), trim($1).val();
+            if (names) {
+                req{field} = names;
+            } else {
+                remove req{field};
+            }
         }
         return rest.restPost(uri_path, req).body;
     }
@@ -808,9 +833,50 @@ public class ElasticSearchIndexSearchRequestDataType inherits DataProvider::Hash
 
 #! ElasticSearch index search API response
 public class ElasticSearchIndexSearchResponseDataType inherits DataProvider::HashDataType {
+    private {
+        #! Field descriptions
+        const Fields = {
+            "_scroll_id": {
+                "type": StringOrNothingType,
+                "display_name": "Scroll ID",
+                "short_desc": "ID for next scroll request",
+                "desc": "The scroll ID for subsequent requests. This may change between requests.",
+            },
+            "took": {
+                "type": IntOrNothingType,
+                "display_name": "Time taken",
+                "short_desc": "Request duration in ms",
+                "desc": "How long the request took in milliseconds",
+                "example_value": 15,
+            },
+            "timed_out": {
+                "type": BoolOrNothingType,
+                "display_name": "Timed out?",
+                "short_desc": "Whether request timed out",
+                "desc": "Whether the request timed out",
+                "example_value": False,
+            },
+            "_shards": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Shards",
+                "short_desc": "Shard execution info",
+                "desc": "Shard information",
+            },
+            "hits": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Hits",
+                "short_desc": "Search results",
+                "desc": "The search hits containing total count and the actual hit documents",
+            },
+        };
+    }
+
     #! Creates the object
     constructor() {
-        setDefaultOtherFieldType(new ElasticSearchIndexDataTypeBase());
+        addQoreFields(Fields);
+
+        # such as "aggregations", which the request determines
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 }

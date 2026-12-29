@@ -253,20 +253,51 @@ auto sub open_pool(string host) {
     }
 
     #! a host name with a byte that is not valid in the default encoding is given escaped in the description of a
-    #! denial, which is valid (qore#9064)
+    #! denial for trusted callers, and hidden behind neutral text for sandboxed callers; both descriptions are valid
+    #! UTF-8 (qore#9064, qore#10174)
     testInvalidByteHost() {
         Program p = sandboxed(denyTestNet());
         string host = binary_to_string(binary("qore-test-caf") + <e9> + binary(".invalid"), "UTF-8");
-        hash<ExceptionInfo> ex = callError(p, "open_select", "dbitargetprobe", host);
+
+        # trusted host opening the sandbox-created Datasource sees the escaped invalid-byte host and port
+        Datasource ds1 = p.callFunction("make", "dbitargetprobe", host);
+        hash<ExceptionInfo> ex;
+        try {
+            ds1.open();
+            ds1.close();
+            fail("expected NETWORK-ACCESS-DENIED for unresolvable host");
+        } catch (hash<ExceptionInfo> caught) {
+            ex = caught;
+        }
         assertEq("NETWORK-ACCESS-DENIED", ex.err);
         assertTrue(ex.desc.isEncodingValid(), sprintf("the description %y is valid", binary(ex.desc)));
         assertEq("the host 'qore-test-caf\\xe9.invalid' of a dbitargetprobe connection cannot be resolved, so the "
             "connection cannot be checked against the sandbox", ex.desc);
-        ex = callError(p, "open_select", "dbitargetprobe", host, 70000);
+
+        Datasource ds2 = p.callFunction("make", "dbitargetprobe", host, 70000);
+        try {
+            ds2.open();
+            ds2.close();
+            fail("expected NETWORK-ACCESS-DENIED for invalid port");
+        } catch (hash<ExceptionInfo> caught) {
+            ex = caught;
+        }
         assertEq("NETWORK-ACCESS-DENIED", ex.err);
         assertTrue(ex.desc.isEncodingValid(), sprintf("the description %y is valid", binary(ex.desc)));
         assertEq("the dbitargetprobe driver reported an invalid destination of a connection (host "
             "'qore-test-caf\\xe9.invalid', port 70000), which cannot be checked against the sandbox", ex.desc);
+
+        # sandboxed caller sees neutral text naming no host or port
+        ex = callError(p, "open_select", "dbitargetprobe", host);
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertTrue(ex.desc.isEncodingValid(), sprintf("the restricted description %y is valid", binary(ex.desc)));
+        assertFalse(ex.desc.find("qore-test-caf") >= 0, sprintf("host leaked in %y", ex.desc));
+
+        ex = callError(p, "open_select", "dbitargetprobe", host, 70000);
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertTrue(ex.desc.isEncodingValid(), sprintf("the restricted description %y is valid", binary(ex.desc)));
+        assertFalse(ex.desc.find("qore-test-caf") >= 0, sprintf("host leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("70000") >= 0, sprintf("port leaked in %y", ex.desc));
     }
 
     testNoTargets() {

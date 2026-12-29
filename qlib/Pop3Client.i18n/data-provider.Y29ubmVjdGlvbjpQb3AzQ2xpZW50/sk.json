@@ -35,6 +35,30 @@
           "source": "The I/O timeout in milliseconds",
           "message": "Časový limit I/O v milisekundách"
         },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X21haWxfc2l6ZQ.desc": {
+          "source": "Maximum total size in bytes of all messages retrieved by a single `Pop3Client::getMail()` or `Pop3FetchPollOperation` call; `0` (default) means no total limit (each individual multi-line response is still bounded by `max_response_size`)",
+          "message": "Maximálna celková veľkosť v bajtoch všetkých správ získaných jedným volaním `Pop3Client::getMail()` alebo `Pop3FetchPollOperation`; `0` (predvolená hodnota) znamená bez celkového obmedzenia (každá jednotlivá viacriadková odpoveď je naďalej obmedzená voľbou `max_response_size`)"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X21haWxfc2l6ZQ.display_name": {
+          "source": "Maximum mail size",
+          "message": "Maximálna veľkosť pošty"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X21haWxfc2l6ZQ.short_desc": {
+          "source": "Maximum total size in bytes of messages fetched by getMail()",
+          "message": "Maximálna celková veľkosť správ získaných metódou getMail() v bajtoch"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of the data of a single multi-line POP3 response (such as a message retrieved with `RETR`); `0` uses the default (`64 MiB`)",
+          "message": "Maximálna veľkosť dát jednej viacriadkovej odpovede POP3 v bajtoch (napríklad správy získanej pomocou `RETR`); `0` používa predvolenú hodnotu (`64 MiB`)"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "Maximálna veľkosť odpovede"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum size in bytes of a multi-line POP3 response",
+          "message": "Maximálna veľkosť viacriadkovej odpovede POP3 v bajtoch"
+        },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.cGFzc3dvcmQ.desc": {
           "source": "The password for authentication; conflicts with the `token` option",
           "message": "Heslo pre overenie; konfliktné s možnosťou `token`"

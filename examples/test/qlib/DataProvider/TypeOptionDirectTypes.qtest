@@ -1,0 +1,192 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Mapper
+
+%exec-class TypeOptionDirectTypesTest
+
+#! qore#10352: options that convert the values of a type, given at its creation or set later
+class TypeOptionDirectTypesTest inherits QUnit::Test {
+    private {
+        const Latin1 = "iso-8859-1";
+    }
+
+    constructor() : QUnit::Test("TypeOptionDirectTypes", "1.0") {
+        addTestCase("options set after the creation", \setLaterTest());
+        addTestCase("options that are taken back", \takenBackTest());
+        addTestCase("types made from a type", \derivedTypesTest());
+        addTestCase("values through a mapper", \mapperTest());
+        addTestCase("the types of the values", \valueTypesTest());
+        addTestCase("search conditions", \conditionTest());
+        addTestCase("a refused change", \refusedTest());
+        set_return_value(main());
+    }
+
+    #! The types with an option that converts values: the same type without the option, the option, and its base type
+    private list<hash<auto>> getTypes() {
+        return (
+            {"type": new QoreStringDataType(), "opts": {"string.encoding": Latin1}, "code": NT_STRING},
+            {"type": new QoreSoftStringDataType(), "opts": {"string.encoding": Latin1}, "code": NT_STRING},
+            {"type": new QoreStringOrNothingDataType(), "opts": {"string.empty_to_nothing": True}, "code": NT_STRING},
+            {"type": new QoreIntDataType(), "opts": {"number.min": 0}, "code": NT_INT},
+            {"type": new QoreIntOrNothingDataType(), "opts": {"number.max": 0}, "code": NT_INT},
+            {"type": new QoreSoftIntDataType(), "opts": {"number.min": 0, "number.max": 10}, "code": NT_INT},
+        );
+    }
+
+    private static bool isDirect(AbstractDataProviderType type, int code) {
+        return type.getDirectTypeHash(){code}.val();
+    }
+
+    private static list<AbstractDataProviderType> getList(AbstractDataProviderType a, AbstractDataProviderType b) {
+        list<AbstractDataProviderType> rv = ();
+        push rv, a;
+        push rv, b;
+        return rv;
+    }
+
+    setLaterTest() {
+        foreach hash<auto> i in (getTypes()) {
+            string name = sprintf("%s with %y", i.type.className(), keys i.opts);
+            bool optional = i.type.getDirectTypeHash(){NT_NOTHING}.val();
+            assertTrue(isDirect(i.type, i.code), name + ": without the option");
+            AbstractDataProviderType one = i.type.copy();
+            map one.setOption($1.key, $1.value), i.opts.pairIterator();
+            assertFalse(isDirect(one, i.code), name + ": setOption()");
+            i.type.setOptions(i.opts);
+            assertFalse(isDirect(i.type, i.code), name + ": setOptions()");
+            assertEq(optional, i.type.getDirectTypeHash(){NT_NOTHING}.val(), name + ": no value");
+        }
+        # given at the creation
+        assertFalse(isDirect(new QoreStringDataType({"string.encoding": Latin1}), NT_STRING));
+        assertFalse(isDirect(new QoreStringOrNothingDataType({"string.empty_to_nothing": True}), NT_STRING));
+        assertFalse(isDirect(new QoreIntDataType({"number.max": 5}), NT_INT));
+        assertFalse(isDirect(new QoreUnsignedByteDataType(), NT_INT));
+        # options that convert no value of the base type
+        assertTrue(isDirect(new QoreStringDataType({"string.max_size_chars": 5}), NT_STRING));
+        assertTrue(isDirect(new QoreSoftIntDataType({"number.format": ".,"}), NT_INT));
+    }
+
+    takenBackTest() {
+        QoreStringOrNothingDataType s({"string.encoding": Latin1, "string.empty_to_nothing": True});
+        s.setOption("string.empty_to_nothing", False);
+        assertFalse(isDirect(s, NT_STRING), "the other option still converts");
+        s.setOption("string.encoding", "");
+        assertTrue(isDirect(s, NT_STRING));
+    }
+
+    derivedTypesTest() {
+        foreach hash<auto> i in (getTypes()) {
+            i.type.setOptions(i.opts);
+            string name = sprintf("%s with %y", i.type.className(), keys i.opts);
+            assertFalse(isDirect(i.type.getSoftType(), i.code), name + ": soft type");
+            assertFalse(isDirect(i.type.getOrNothingType(), i.code), name + ": optional type");
+            assertFalse(isDirect(i.type.getMandatoryType(), i.code), name + ": mandatory type");
+        }
+    }
+
+    mapperTest() {
+        QoreStringDataType s();
+        s.setOption("string.encoding", Latin1);
+        QoreIntDataType n({"number.min": 0, "number.max": 10});
+        Mapper m({"s": {"name": "s"}, "n": {"name": "n"}, "x": {"name": "n"}}, {
+            "output": {
+                "s": new QoreDataField("s", "s", s),
+                "n": new QoreDataField("n", "n", n),
+                "x": new QoreDataField("x", "x", n),
+            },
+        });
+        foreach int num in (99, -1, 5) {
+            hash<auto> rec = {"s": "\xc3\xa9", "n": num};
+            foreach hash<auto> r in ((m.mapData(rec), m.mapAll((rec,))[0])) {
+                assertEq("ISO-8859-1", r.s.encoding());
+                assertEq("\xc3\xa9", convert_encoding(r.s, "UTF-8"));
+                assertEq(max(0, min(10, num)), r.n, "within the limits");
+                assertEq(r.n, r.x, "a field with another name");
+            }
+        }
+    }
+
+    valueTypesTest() {
+        foreach hash<auto> i in (getTypes()) {
+            hash<string, bool> before = i.type.getValueTypeCodes();
+            assertTrue(before{i.code});
+            i.type.setOptions(i.opts);
+            string name = sprintf("%s with %y", i.type.className(), keys i.opts);
+            assertEq(sort(keys before), sort(keys i.type.getValueTypeCodes()), name);
+            # a union has no base type if its alternatives have different ones
+            QoreUnionDataType u(getList(i.type, new QoreBoolDataType()));
+            assertEq(NT_ALL, u.getBaseTypeCode(), name + ": union");
+            assertTrue(u.getValueTypeCodes(){i.code}, name + ": union");
+            assertFalse(isDirect(u, i.code), name + ": union");
+            assertTrue(isDirect(u, NT_BOOLEAN), name + ": union");
+        }
+        # a soft type whose option converts text does not match the numbers of another alternative
+        QoreUnionDataType any(getList(new QoreSoftStringDataType({"string.encoding": Latin1}), new QoreIntDataType()));
+        AbstractDataProviderType one = any.copyWithConstraints(<DataTypeConstraintInfo>{"exclusive_union": True});
+        assertEq(5, one.acceptsValue(5));
+        assertEq("abc", one.acceptsValue("abc"));
+    }
+
+    conditionTest() {
+        QoreStringDataType s({"string.encoding": Latin1});
+        QoreIntDataType n({"number.min": 0, "number.max": 10});
+        hash<string, AbstractDataField> rec = {
+            "s": new QoreDataField("s", "s", s),
+            "n": new QoreDataField("n", "n", n),
+        };
+        foreach hash<auto> i in ({"s": "abc", "n": 5}.pairIterator()) {
+            *DataProviderCondition c = DataProviderCondition::prepare({i.key: i.value}, rec);
+            assertTrue(c.fits({i.key: i.value}), i.key);
+            c = DataProviderCondition::prepare({i.key: {"op": DP_SEARCH_OP_NE, "arg": i.value}}, rec);
+            assertFalse(c.fits({i.key: i.value}), i.key + ": not equal");
+            string field = i.key;
+            assertThrows("WHERE-ERROR", "of type \"bool\"", sub () {
+                DataProviderCondition::prepare({field: True}, rec);
+            });
+        }
+        # a list in a field for text is no text that is different, but a value that cannot be compared
+        foreach auto cond in (("abc", {"op": DP_SEARCH_OP_EQ, "arg": "abc"}, {"op": DP_SEARCH_OP_NE, "arg": "abc"})) {
+            *DataProviderCondition c = DataProviderCondition::prepare({"s": cond}, rec);
+            assertThrows("WHERE-ERROR", "cannot be compared", sub () { c.fits({"s": (1, 2)}); });
+        }
+    }
+
+    refusedTest() {
+        # the first option is set before the second one is refused
+        foreach bool shared in (False, True) {
+            QoreStringOrNothingDataType s();
+            if (shared) {
+                SandboxManager::shareObject(s, False);
+            }
+            assertThrows("TYPE-OPTION-ERROR", sub () {
+                s.setOptions({"string.encoding": Latin1, "string.max_size_chars": "no number"});
+            });
+            # a shared type gets its options back; in both cases, what the type takes fits its options
+            assertEq(shared ? NOTHING : Latin1, s.getOptionValue("string.encoding"));
+            assertEq(shared, isDirect(s, NT_STRING));
+            assertThrows("TYPE-OPTION-ERROR", sub () {
+                s.setOptions({"qore.no_null": True, "string.max_size_chars": "no number"});
+            });
+            if (shared) {
+                assertNothing(s.getOptionValue("qore.no_null"));
+                assertNothing(s.acceptsValue(NULL), "NULL is still accepted");
+                assertTrue(s.getAcceptTypeHash()."null");
+                assertTrue(s.getAcceptTypeHash(True)."null");
+            } else {
+                assertThrows("TYPE-VALUE-ERROR", sub () { s.acceptsValue(NULL); });
+            }
+        }
+        # a change that is accepted
+        QoreIntDataType n();
+        SandboxManager::shareObject(n, False);
+        n.setOption("number.max", 5);
+        assertFalse(isDirect(n, NT_INT));
+    }
+}

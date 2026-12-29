@@ -553,7 +553,8 @@
     @par A Hash Literal with a Value from foldl or foldr Has an "or Nothing" Value Type
     As these operators give no value for an empty list, a call with such a literal now selects a variant with
     a <tt>hash&lt;string, *int&gt;</tt> parameter before one with a <tt>hash&lt;string, int&gt;</tt> parameter (see
-    @ref hash_complex_types_literals "the types of hash literals").
+    @ref hash_complex_types_literals "the types of hash literals").  This applies also if the fold is an operand of
+    <tt>? :</tt>, <tt>+</tt>, <tt>-</tt> or <tt>*</tt> and the result of that operator can be no value.
 
     @section porting_3_0_strings Strings, Encodings and Formatting
 
@@ -700,6 +701,11 @@
     The name of an encoding that is not predefined is the standard spelling of a standard character set (ex:
     \c "Shift_JIS") or the name in upper case (ex: \c "CP1047"), not the spelling with which the program first used
     it, which made the name depend on the order of use (see @ref character_encoding_overview; issue #6570).
+
+    @par A Regular Expression Pattern With an Embedded NUL Byte Uses Its Full Length
+    @ref Qore::regex() "regex()", @ref Qore::regex_extract() "regex_extract()", and @ref Qore::Regex "Regex" now
+    compile the full length of a pattern string containing an embedded NUL byte instead of stopping at the NUL byte
+    (matching @ref Qore::regex_subst() "regex_subst()").
 
     @par A Regular Expression Substitution Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     The @ref regex_subst_operator "=~ s///" operator and @ref Qore::regex_subst() "regex_subst()" raise an
@@ -1345,6 +1351,11 @@
     limit is set (a body that a handler reads as a stream is not limited); set the
     @ref HttpServer::HttpServerOptionInfo::max_request_body_size "max_request_body_size" option to \c 0 for no limit.
 
+    @par HttpServer Limits the Requests That Wait for a Handler Thread
+    If the number of handler threads has a maximum, @ref HttpServer::HttpServer "HttpServer" answers a request with
+    HTTP 503 and \c Retry-After when too many others wait for a thread; see the
+    @ref HttpServer::HttpServerOptionInfo::max_waiting_requests "max_waiting_requests" option (\c 0 for no limit).
+
     @par HttpServer Reads a Request Body After the Authentication and Within a Time Limit
     @ref HttpServer::HttpServer "HttpServer" authenticates a request before it gives the body to the handler (a signature
     over the body must be checked there), over HTTP/2 and HTTP/3 once 1 MiB of a slow body is there, and refuses a slow
@@ -1616,6 +1627,10 @@
 
     @section porting_3_0_sql Databases and SQL
 
+    @par Describing a Prepared Statement
+    @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" reads metadata without executing prepared SQL
+    and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
+
     @par SQLStatement Executions Start a Server Transaction
     @parblock
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
@@ -1675,6 +1690,12 @@
     zone-aware type to a session-zone-dependent text/character or numeric target, now raises
     @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless @c timestamp_source_zones gives the zone; see @ref sqlutil_timestamp_alignment "Aligning timestamp columns with different time-zone semantics"
     (<a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>, <a href="https://github.com/qoretechnologies/qore/issues/8729">8729</a>, <a href="https://github.com/qoretechnologies/qore/issues/8739">8739</a>).
+
+    @par SqlUtil Stores Dates in datetimeoffset Columns of SQL Server as Instants
+    With version 1.6 of the \c freetds module, @ref sqlutilintro "SqlUtil" gives dates to \c datetimeoffset columns with
+    their offset, no longer as the connection's local time taken as UTC.  Rows stored before keep their values; see
+    @ref freetdssqlutil_datetimeoffset "Dates and datetimeoffset Columns" before correcting them
+    (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>).
 
     @par Oracle Converts Populated Timestamp Columns Online
     On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see
@@ -1772,6 +1793,11 @@
     comparison operator and in conditions given as text or as an expression; before, it was taken as 0, false or
     1 January 1970, or passed to the database, and other records could be changed; see
     @ref DataProvider::AbstractDataProvider::updateRecords() "AbstractDataProvider::updateRecords()".
+
+    @par DataProvider Conditions Refuse Unknown Operators
+    A condition value that is a hash with the keys \c op and \c arg and an unknown operator raises \c WHERE-ERROR;
+    before, it was compared as data.  An empty regular expression is refused in updates and deletes
+    (<a href="https://github.com/qoretechnologies/qore/issues/10161">issue 10161</a>).
 
     @par SqlUtil Refuses a List as a Compared Value
     @parblock
@@ -1927,6 +1953,22 @@
     output definition has mandatory flag: False</tt>): remove the key (see @ref dataprovider_v3_64
     "DataProvider v3.64"; <a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>).
 
+    @par A Mapper Applies the Limits of Integer Types
+    An output field whose type has the option \c number.min or \c number.max, such as a byte type, gets the nearest
+    limit for an integer outside of them; a @ref mapperintro "Mapper" copied the integer unchanged (see
+    @ref dataprovider_v3_66 "DataProvider v3.66"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
+
+    @par The Output Time Zone of Date Types Applies to Dates
+    With the \c timezone option of a \c Mapper or \c TableMapper, or \c date.output_timezone, a date is written in that
+    zone, not its own: the same point in time, but the \c odbc driver stores another local time, also in \c DATE and
+    \c TIME columns.  Durations do not change.  Remove the option to keep the zone of the dates (see
+    @ref mapper_date_fields "date fields"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
+
+    @par Mapper Fields of the Types "*date", "softdate" and "*softdate"
+    These output fields work like type \c "date" now: numbers count the seconds from 1970-01-01 UTC, not local time;
+    text of a duration (\c "P1D"), text in another format than \c date_format and empty text raise \c TYPE-VALUE-ERROR;
+    empty text gives no value with \c empty_strings_to_nothing if optional (@ref mapper_date_fields "details"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
+
     @par Mapper Checks Fields That Name an Input Field With the Same Name
     A mapping such as <tt>"count": {"name": "count", "type": "int"}</tt> or <tt>"count": "count"</tt> copied the value
     without any check; now its type, length, default and \c mand apply as for every other field, and wrong data raises
@@ -2059,11 +2101,20 @@
 
     @section porting_3_0_modules Standard Modules and Tools
 
+    @par Literal Dollar Signs in Paths and Other Strings
+    @ref Util::substitute_env_vars() "substitute_env_vars()" now reads <tt>$$</tt> as one literal dollar sign. Use <tt>$$$$</tt> for two.
+
     @anchor porting_3_0_csv_rfc4180
     @par CsvUtil Writes and Reads RFC 4180 CSV Data by Default
     The @ref csvutilintro "CsvUtil" writers escape quotes by doubling them and the readers read a backslash as an
     ordinary character; set the \c quote_escape option to a backslash to read or write files in the earlier format;
     see @ref csvutil_rfc4180 "Quoting and RFC 4180".
+
+    @par CsvUtil Refuses Values That Are Not of the Type of Their Field
+    The @ref csvutilintro "CsvUtil" readers raise \c FIELD-VALUE-ERROR for an empty \c "date" value, which was
+    \c 1970-01-01Z, and for an empty \c "bool" value or a text that is no boolean value, which were @ref False "False".
+    Use \c "*date" or \c "*bool" for a field that can be empty; see
+    @ref abstractcsviterator_option_field_types "Option Field Types" (issues #10410 and #10411).
 
     @par OpenAI Assistants API Removed
     OpenAiDataProvider removes the retired Assistants API providers and actions. See
@@ -2173,8 +2224,7 @@
 
     @par Option Strings of App Actions Hold Literal Values Only
     An app action option given as a string with \c %EVAL= or a file or URL placeholder (\c {a=$<file>}) raises
-    \c PARSE-ERROR, for all callers; pass such values as hashes from code or call
-    @ref Util::parse_to_qore_value() "Util::parse_to_qore_value()" on trusted text (issue 9695).
+    \c PARSE-ERROR, for all callers; pass such values as hashes from code (issue 9695).
 
     @par CdsRestDataProvider Queries Refuse Values and Names That OData Cannot Write
     In a query of the @ref cdsrestdataproviderintro "CdsRestDataProvider" module, a string whose encoding is invalid
@@ -2330,8 +2380,14 @@
 
     @par Util Does Not Hand Its Functional Domains to Restricted Callers
     @ref utilintro "Util"'s network retrieval functions are in the \c NETWORK domain; local files and
-    @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code restricted from the file system,
-    as does \c %EVAL= for code restricted from embedded logic (see @ref util_3_0 "Util 3.0").
+    @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code restricted from the file system (see
+    @ref util_3_0 "Util 3.0").
+
+    @par Util's parse_to_qore_value() Reads Plain Values Only
+    @ref Util::parse_to_qore_value() "parse_to_qore_value()" and its form for YAML raise \c LITERAL-VALUE-ERROR for
+    \c %EVAL=, the placeholders of files and URLs, and more than 100 nested levels; a command-line tool calls
+    @ref CommandLineValues::evaluate_command_line_value() "evaluate_command_line_value()" instead (see
+    @ref util_3_15 "Util 3.15").
 
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
     Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse, commit or

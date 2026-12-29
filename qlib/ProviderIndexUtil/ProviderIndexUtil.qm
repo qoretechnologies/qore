@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.12";
+    version = "1.13";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -299,6 +299,10 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_13 ProviderIndexUtil v1.13
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section providerindexutil_v1_12 ProviderIndexUtil v1.12
     - @ref ProviderIndexUtil::ProviderIndexUtil::getIndexedActionInfo() "ProviderIndexUtil::getIndexedActionInfo()" can

@@ -2208,11 +2208,22 @@ public:
     DLLLOCAL int checkSharedUpdateChange(const char* what, ExceptionSink* xsink) const;
 
     //! Returns true if the calling code runs in an update scope for the object, as the code of the Program that opened
-    //! it, and no code that a sandbox governs was entered since the scope opened
-    /** @param governed true: also no code of a trusted (governed) sandbox was entered since; false: only no code of a
+    //! it or of a class that the object inherits, and no code that a sandbox governs was entered since the scope opened
+    /** The class of the object can be declared in another Program than the class that it is derived from, which can be
+        a module's: the code of the inherited class runs in the Program of the module (runsInheritedClassCode();
+        qore#9880)
+
+        @param governed true: also no code of a trusted (governed) sandbox was entered since; false: only no code of a
         restricting sandbox (as qore_thread_sandboxed_entered_since())
     */
     DLLLOCAL bool inOwnUpdateScope(bool governed) const;
+
+    //! Returns true if the calling code is a method of a class of the object that runs for the object itself, in the
+    //! Program \a run_pgm that declared the class, which no sandbox restricts (qore#9880)
+    /** Fails closed: false for code that runs outside a class or for another object, for a class that restricted code
+        declared, and for a class whose Program is gone
+    */
+    DLLLOCAL bool runsInheritedClassCode(const QoreProgram* run_pgm) const;
 
     //! Returns true if the calling code runs in an update scope opened by the object's Program (for any object), as
     //! that Program's code, and no restricted code was entered since the scope opened, also code that has returned
@@ -3632,6 +3643,24 @@ public:
             return -1;
         }
         return 0;
+    }
+
+    //! returns true if a call on this object would be refused with OBJECT-ALREADY-DELETED
+    /** The caller must hold a strong reference to the object taken before calling this method so that its acquire
+        synchronizes with any concurrent customDeref() marking (qore#7509, qore#10126).
+    */
+    DLLLOCAL bool refusesCall() const {
+        int st = status.load(std::memory_order_relaxed);
+        if (st == OS_OK) {
+            return false;
+        }
+        if (st == OS_DELETED) {
+            return true;
+        }
+        if (st == getDestroyingStatus()) {
+            return false;
+        }
+        return refusesCallLocked();
     }
 
     //! raises the error of a call of the method @a mname of the class @a cls on the object, which has been deleted

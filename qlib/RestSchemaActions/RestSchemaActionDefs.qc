@@ -369,6 +369,13 @@ public hashdecl RestSchemaFieldOverlayInfo {
     #! Mark the field as holding sensitive data
     *bool sensitive;
 
+    #! Which entries of the field's hash value are sensitive, if the field is not sensitive as a whole
+    /** @see @ref dataprovider_sensitive_entries
+
+        @since RestSchemaActions 1.13
+    */
+    *hash<SensitiveEntriesInfo> sensitive_entries;
+
     #! Names the either/or groups this field participates in
     *softlist<string> required_groups;
 
@@ -640,5 +647,26 @@ public hashdecl RestSchemaActionInfo {
 
     #! Free-form metadata attached to the generated action
     *hash<auto> metadata;
+}
+
+# private function
+# returns True if an error ended the work of the thread, or belongs to the thread that got it, and so says nothing about
+# the value or the schema that was read
+#
+# Such an error is raised unchanged: DataProviderActionCatalog runs a lazy registration that ended with it again for the
+# next reader, but keeps any other error.  The codes are those of its TransientFailures; an exception can have any value
+# as its code
+bool sub is_reader_failure(auto err) {
+    if (type(err) != Type::String) {
+        return False;
+    }
+    switch (err) {
+        case "SANDBOX-ERROR":
+        case "INVALID-FUNCTION-ACCESS":
+        case "SHARED-INIT-CYCLE":
+        case "SANDBOX-REGISTRATION-BUSY":
+            return True;
+    }
+    return AbstractDataProviderType::isCheckEnded(err);
 }
 }

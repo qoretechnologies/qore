@@ -840,8 +840,8 @@
           "message": "Оновити існуючий контакт"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\n**Important**: This uses PUT semantics (full replace). Any fields not included in the request will be cleared to their default values. Include all fields you want to preserve",
-          "message": "Оновити наявний контакт у Constant Contact.\n\n**Важливо**: використовується семантика PUT (повна заміна). Усі поля, не включені в запит, будуть очищені до значень за замовчуванням. Вкажіть усі поля, які ви хочете зберегти"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "Оновити наявний контакт у Constant Contact.\n\nПоля, які не заповнено, зберігають свої значення, а поле, заповнене як порожнє, очищується. Контакт спочатку зчитується, а потім надсилається назад зі змінами, тому зміна, зроблена між двома запитами, може бути втрачена"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
@@ -1024,8 +1024,8 @@
           "message": "Джерело оновлення контакту"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.desc": {
-          "source": "The source of the contact update",
-          "message": "Джерело оновлення контакту"
+          "source": "The source of the contact update; `Account` if it is left out",
+          "message": "Джерело оновлення контакту; `Account`, якщо його не вказано"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.allowed-value.c3RyaW5nOkFjY291bnQ.display_name": {
           "source": "Account",
@@ -1076,8 +1076,8 @@
           "message": "Місяць народження (1-12)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.desc": {
-          "source": "The birthday month of the contact (`1`-`12`)",
-          "message": "Місяць народження контакту (`1`-`12`)"
+          "source": "The birthday month of the contact (`1`-`12`); `0` empties the birthday",
+          "message": "Місяць народження контакту (`1`-`12`); `0` очищує день народження"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
           "source": "Birthday day",
@@ -1088,8 +1088,8 @@
           "message": "День народження (1-31)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.desc": {
-          "source": "The birthday day of the contact (`1`-`31`)",
-          "message": "День народження контакту (`1`-`31`)"
+          "source": "The birthday day of the contact (`1`-`31`); `0` empties the birthday",
+          "message": "День народження контакту (`1`-`31`); `0` очищує день народження"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YW5uaXZlcnNhcnk.display_name": {
           "source": "Anniversary",

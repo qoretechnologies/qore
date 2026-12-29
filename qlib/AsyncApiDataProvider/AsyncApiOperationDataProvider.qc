@@ -34,6 +34,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
                 "short_desc": "Transport headers to pass with the message",
                 "desc": "Optional transport headers or metadata passed to the AsyncAPI transport.",
                 "type": AbstractDataProviderTypeMap."*hash",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "correlation_id": <DataProviderOptionInfo>{
                 "display_name": "Correlation ID",

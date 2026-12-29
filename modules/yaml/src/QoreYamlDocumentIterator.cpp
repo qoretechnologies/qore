@@ -49,8 +49,8 @@ QoreYamlDocumentIterator::QoreYamlDocumentIterator(QoreObject* self, QoreObject*
       max_documents(max_docs), doc_number(0), has_event(false), from_stream(true),
       read_handler(nullptr), limits(limits) {
 
-    // Use shared streaming read handler for true streaming input; the handler only points to the stream and to the
-    // reader, which the internal members of the iterator object reference
+    // Use shared streaming read handler for true streaming input; the handler has weak references to the stream and
+    // the reader, which the internal members of the iterator object reference
     read_handler.reset(new YamlStreamReadHandler(stream, encoding, self, QC_YAMLDOCUMENTITERATOR));
     initParser(xsink);
 }

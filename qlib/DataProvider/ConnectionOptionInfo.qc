@@ -53,7 +53,7 @@ public hashdecl ConnectionOptionInfo inherits DataProvider::BaseOptionInfo {
     #! Do environment variable substitution on the value via @ref Util::substitute_env_vars()?
     /** When @ref True, @ref ConnectionProvider::ConnectionSchemeCache "ConnectionSchemeCache" expands \c $VAR,
         \c ${VAR}, and <tt>\$(VAR)</tt> references in the option value; an undefined variable becomes an empty string,
-        and \c $ has no escape syntax
+        and <tt>$$</tt> gives a literal dollar sign
     */
     bool subst_env_vars = False;
 

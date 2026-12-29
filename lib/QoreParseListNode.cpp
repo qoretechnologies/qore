@@ -204,7 +204,7 @@ int QoreParseListNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_con
     }
 
     // evaluate immediately
-    SimpleRefHolder<QoreParseListNode> holder(this);
+    ParseNodeReplaceHolder holder(this, val);
     ValueEvalOptimizedRefHolder rv(this, nullptr);
     QoreValue result = rv.takeReferencedValue();
     // only use parse-time folding if we got a valid result
@@ -285,7 +285,7 @@ QoreValue QoreParseListNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) c
 }
 
 int QoreParseListNode::initArgs(QoreParseContext& parse_context, type_vec_t& arg_types, QoreListNode*& args) {
-    ReferenceHolder<> holder(this, nullptr);
+    ParseNodeReplaceHolder holder(this);
     if (args) {
         // AOT expression-tree deserialization can prebuild args with
         // resolveParseArgs(); parse initialization owns the final args list

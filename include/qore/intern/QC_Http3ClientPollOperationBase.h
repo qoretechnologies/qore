@@ -37,6 +37,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/AsyncCompletionAction.h"
+#include "qore/intern/HttpClientIdleCheck.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
 #include "qore/intern/AbstractHttpPollConnectionLink.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
@@ -228,6 +229,13 @@ public:
 
     //! Returns the monotonic timestamp (microseconds) of the last data received on a stream, or 0 if none
     DLLLOCAL int64_t getStreamLastDataUs(int64_t stream_id);
+
+    //! Checks if a stream had no data to read for an idle period; see HttpClientIdleCheck::check() (qore#10349)
+    /** @param stream_id the stream
+        @param since_us the monotonic time (microseconds) of the last activity that the caller knows of
+        @param idle_us the idle period in microseconds
+    */
+    DLLLOCAL HttpClientIdleCheck::Result checkStreamIdle(int64_t stream_id, int64_t since_us, int64_t idle_us);
 
     //! Wait on stream_capacity_cond (for STREAM_ID_BLOCKED retry)
     DLLLOCAL void waitStreamCapacity(int64_t timeout_ms);
@@ -551,6 +559,9 @@ private:
 
     //! The socket object (ref'd)
     QoreSocketObject* sock_obj;
+
+    //! tells idle streams from those whose data was not read yet
+    HttpClientIdleCheck idle_check;
 
     //! Connection state (atomic for lock-free reads from app threads)
     std::atomic<H3State> h3_state{H3State::CONNECTING};

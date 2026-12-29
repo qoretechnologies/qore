@@ -30,6 +30,7 @@ public namespace DataProviderML {
     window fits the scaler (learning per-feature min/max); subsequent windows apply
     the already-fitted scaler.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreMinMaxScalerProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -132,6 +133,7 @@ public class QoreMinMaxScalerProcessor inherits AbstractDataProviderMLProcessor 
 
         #! Retained MinMaxScaler instance (fitted on first window)
         *ML::MinMaxScaler scaler;
+        bool model_at_flush = False;
 
         #! Accumulated records
         list<hash<auto>> buffer;
@@ -147,6 +149,17 @@ public class QoreMinMaxScalerProcessor inherits AbstractDataProviderMLProcessor 
 
         #! Whether configured
         bool configured = False;
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = exists scaler;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        if (!model_at_flush) {
+            remove scaler;
+        }
     }
 
     #! Creates the object with no options (for data provider navigation)

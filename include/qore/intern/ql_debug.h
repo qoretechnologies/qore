@@ -391,6 +391,12 @@ DLLLOCAL extern std::atomic<int> qore_dbg_file_unnamed_mode;
 */
 DLLLOCAL void qore_dbg_fs_swap_on_open(const char* fn);
 
+//! returns the answer to the question if a file is on procfs, as dbg_fs_procfs_mode() sets it (qore#9106)
+/** @param answer the real answer
+    @param by_name true for the check of a name before the object is opened or pinned
+*/
+DLLLOCAL int qore_dbg_procfs_answer(int answer, bool by_name);
+
 //! Debug-only test hook: a reader of a StreamPipe input stream starts (\a start) or ends a wait for data (qore#8159)
 /** Called with the pipe's mutex held, right before the wait releases it and right after it took it again: a writer
     that dbg_stream_pipe_wait_readers() released takes the mutex only once the reader waits
@@ -604,6 +610,11 @@ DLLLOCAL void qore_dbg_ws_frame_state_waiting(int64_t n);
 DLLLOCAL void qore_dbg_ws_frame_state_buffered(int64_t n);
 //! a WebSocket stream frame state of a server stopped decoding, as the most messages that may wait are in its queue
 DLLLOCAL void qore_dbg_ws_frame_state_paused();
+//! counts an end of a server WebSocket stream that its frame state reported (dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_ended();
+//! counts an end of a server WebSocket stream that its frame state noted while decoding waited
+//! (dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_end_noted();
 //! the message in progress of a WebSocket stream of a server waits for the advance budget of its connection
 DLLLOCAL void qore_dbg_ws_advance_budget_waited();
 //! adds to the advance that the budgets of server WebSocket connections hold (for dbg_ws_frame_state_stats())

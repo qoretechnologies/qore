@@ -5936,6 +5936,24 @@ public:
     */
     DLLLOCAL void addMortal(const QoreTypeInfo* ti);
 
+    //! References the mortal declarations that the type is built on, at any depth, in addition to those already
+    //! referenced
+    /** addMortal() starts at the whole type and follows its specs, which do not lead to every part of a type: those of
+        "? super X" are the specs of any type, and those of a union are copies without the signature of a code type.
+        Here each part of the type is visited on its own.  Each part is visited once.
+
+        For user signatures only: the type of a Program-scoped pending class that was bound names the class bound to
+        it, and its placeholder class, which owns the type, is not referenced.  A builtin signature can have such a
+        type; the types of a user signature are looked up by name, and a placeholder class is in no namespace.
+    */
+    DLLLOCAL void addMortalParts(const QoreTypeInfo* ti);
+
+    //! Returns true if the type is built on a mortal declaration, as addMortalParts() finds them, or is a mortal
+    //! derived type; takes no lock and no reference
+    /** The caller keeps the declarations that the type names
+    */
+    DLLLOCAL static bool namesMortal(const QoreTypeInfo* ti);
+
     //! Appends to \a types the own types of the declarations that \a ti names (as addMortal() finds them) that are
     //! not mortal (qore#7608)
     /** The type of a class (QoreClass::getTypeInfo()), of a hashdecl or of an enum (not or-nothing) is appended: a
@@ -5961,9 +5979,26 @@ public:
         return !priv;
     }
 
+    //! Releases the references
+    DLLLOCAL void clear();
+
+    //! Hands the references over to be released where a thread has left Qore code; never throws
+    /** For a caller that can hold locks when the release can free the declarations; see
+        qore_release_deferred_type_decl_refs()
+    */
+    DLLLOCAL void defer() noexcept;
+
 private:
     qore_type_decl_refs_private* priv = nullptr;
 };
+
+//! the references that wait for qore_release_deferred_type_decl_refs()
+DLLLOCAL extern std::atomic<qore_type_decl_refs_private*> qore_deferred_type_decl_refs;
+
+//! Releases the references handed over with QoreTypeDeclRefs::defer()
+/** Called at a thread's outermost exit from Qore code and by the library cleanup, with no lock held
+*/
+DLLLOCAL void qore_release_deferred_type_decl_refs();
 
 //! Returns the current call-local generic type-parameter instantiation, if any
 DLLLOCAL const QoreTypeParamInstantiation* runtime_get_type_param_instantiation();

@@ -716,7 +716,7 @@ const QoreException* qore_find_thread_stack_error(const ExceptionSink& xsink) {
         if (!err) {
             continue;
         }
-        if (!strcmp(err.c_str(), QORE_PARSE_STACK_ERR)
+        if (!strcmp(err.c_str(), QORE_PARSE_STACK_ERR) || !strcmp(err.c_str(), QORE_ALLOCATION_FAILURE_ERR)
                 || (small_stack && !strcmp(err.c_str(), "STACK-LIMIT-EXCEEDED"))) {
             return e;
         }
@@ -6992,7 +6992,7 @@ static std::atomic<void*> qore_alloc_failure_reserve{nullptr};
 //! raises the exception; returns false if it could not be allocated
 static bool qore_raise_allocation_failure_intern(ExceptionSink* xsink, const char* context) noexcept {
     try {
-        xsink->raiseException("MEMORY-ALLOCATION-ERROR", "%s could not allocate the memory that it needed", context);
+        xsink->raiseException(QORE_ALLOCATION_FAILURE_ERR, "%s could not allocate the memory that it needed", context);
         return true;
     } catch (...) {
         // the exception could not be allocated

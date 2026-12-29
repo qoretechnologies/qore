@@ -7604,6 +7604,107 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0));
     }
 
+    #! Returns the options of an event action from the declaration of the event's data provider
+    /** The options are the constructor options in the \c ProviderInfo constant of the class without the options of the
+        application's connection, so that the action offers what the provider accepts and the application repeats
+        nothing.  The values that are set on the action reach the provider when its parent creates it with
+        @ref createEventProvider().
+
+        @param cls the class of the event's data provider
+        @param excluded the names of the constructor options that are not options of the event: the options of the
+        application's connection, and any other option that the event ignores
+
+        @return the options of the action with \c loc set to \c "constructor"; an empty hash if the provider declares
+        no option of its own
+
+        @see @ref dataprovider_event_action_options
+
+        @since %DataProvider 3.67
+    */
+    static hash<string, hash<ActionOptionInfo>> getEventActionOptions(Class cls, softlist<string> excluded = ()) {
+        return DataProviderActionCatalog::getActionOptionFromFields(
+            DataProviderActionCatalog::getEventOptionFields(cls, excluded), {"loc": "constructor"});
+    }
+
+    #! Creates the data provider of an event with the options that are set on its action
+    /** To be called by the parent data provider when it creates the child for an event.  An event that is started
+        through the path of its action has the values of the action's options in the data context of the thread (see
+        @ref DataProviderDataContextHelper); only the values of options that the provider declares are taken from there,
+        and never the value of an excluded option.  No value is kept for another event.
+
+        @param cls the class of the event's data provider; its constructor takes the client, and a hash of options as
+        the second argument if it declares any
+        @param client the client of the application's connection
+        @param excluded the names of the constructor options that are not options of the event; the same as in the call
+        to @ref getEventActionOptions()
+        @param defaults option values of the connection for options that have no value in the data context
+
+        @return the new data provider; an option that is required to start the event is not checked here, as the
+        provider is also created to list the events and to describe them
+
+        @see @ref dataprovider_event_action_options
+
+        @since %DataProvider 3.67
+    */
+    static AbstractDataProvider createEventProvider(Class cls, *object client, softlist<string> excluded = (),
+            *hash<auto> defaults) {
+        hash<auto> fields = DataProviderActionCatalog::getEventOptionFields(cls, excluded);
+        # a provider without options of its own can have a constructor that takes only the client
+        if (!fields && !defaults) {
+            return cast<AbstractDataProvider>(cls.newObject(client));
+        }
+        return cast<AbstractDataProvider>(cls.newObject(client,
+            DataProviderActionCatalog::getEventOptionValues(cls, excluded, defaults)));
+    }
+
+    #! Returns the values that are set on the action of an event for the options that its data provider declares
+    /** For a parent data provider that cannot create the child for an event with @ref createEventProvider(), because
+        the constructor of the child takes other arguments, too.
+
+        @param cls the class of the event's data provider
+        @param excluded the names of the constructor options that are not options of the event; the same as in the call
+        to @ref getEventActionOptions()
+        @param defaults option values of the connection for options that have no value in the data context
+
+        @return the values for the constructor of the event's data provider, each one converted to the type that is
+        declared for its option; a value that this type does not accept is given as it is; the value of an excluded
+        option in the data context is not among them
+
+        @see @ref dataprovider_event_action_options
+
+        @since %DataProvider 3.68
+    */
+    static *hash<auto> getEventOptionValues(Class cls, softlist<string> excluded = (), *hash<auto> defaults) {
+        hash<auto> fields = DataProviderActionCatalog::getEventOptionFields(cls, excluded);
+        *hash<auto> ctx = DataProviderDataContextHelper::getHash(){keys fields};
+        # merged into a new hash: the defaults can have a value type that does not accept the values of the action
+        return defaults + (map {$1.key: DataProviderActionCatalog::getEventOptionValue(fields{$1.key}, $1.value)},
+            ctx.pairIterator(), exists $1.value);
+    }
+
+    #! Returns the value of an option as the first of its declared types that accepts it gives it
+    /** The constructors of the events read the values without a conversion; a value that no type accepts is returned as
+        it is, for the constructor to refuse
+    */
+    private static auto getEventOptionValue(hash<auto> field, auto value) {
+        foreach AbstractDataProviderType type in (field.type) {
+            try {
+                return type.acceptsValue(value);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "TYPE-VALUE-ERROR" && ex.err != "RUNTIME-TYPE-ERROR") {
+                    rethrow;
+                }
+            }
+        }
+        return value;
+    }
+
+    #! Returns the declared constructor options of the given event provider class without the excluded ones
+    private static hash<auto> getEventOptionFields(Class cls, softlist<string> excluded) {
+        *hash<auto> fields = cls.getConstant("ProviderInfo").getValue().constructor_options;
+        return (fields - excluded) ?? {};
+    }
+
     #! Converts field definitions into option descriptions
     static hash<string, hash<ActionOptionInfo>> getActionOptionFromFields(hash<auto> fields,
             *hash<auto> additional_fields) {
@@ -7650,6 +7751,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
                 if (info.attr.sensitive) {
                     i.value.sensitive = True;
+                }
+                if (info.attr.sensitive_entries) {
+                    i.value.sensitive_entries = info.attr.sensitive_entries;
                 }
                 if (info.attr.disabled) {
                     i.value.disabled = True;
@@ -7712,7 +7816,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     i.value.input_field_names = True;
                 }
                 if (raw_info) {
-                    i.value += raw_info{"required", "sensitive", "ref_data", "element_ref_data",
+                    i.value += raw_info{"required", "sensitive", "sensitive_entries", "ref_data",
+                        "element_ref_data",
                         "default_ref_data", "preselected", "required_groups", "exclusive_with",
                         "validation_regex", "validation_regex_desc", "depends_on", "on_change", "metadata",
                         "messages",
@@ -7728,6 +7833,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     AbstractDataField::getShortDescription(i.value.desc ?? DefaultDescription),
                 "desc": i.value.desc ?? DefaultDescription,
             };
+            if (i.value.sensitive_entries) {
+                # the declaration lost its type with that of the fields
+                info.sensitive_entries = SensitiveOptionEntries::getDeclaration(i.value.sensitive_entries);
+            }
             auto type = i.value.type;
             if (type.typeCode() == NT_LIST) {
                 type = type[0];
@@ -8157,6 +8266,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             if (i.value.sensitive) {
                 fh.attr.sensitive = True;
+            }
+            if (i.value.sensitive_entries) {
+                fh.attr.sensitive_entries = i.value.sensitive_entries;
             }
             if (i.value.readonly) {
                 fh.attr.readonly = True;

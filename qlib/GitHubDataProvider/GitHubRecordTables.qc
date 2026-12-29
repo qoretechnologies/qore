@@ -194,6 +194,12 @@ public class GitHubRecordTables {
             {"name": "make_latest", "desc": "\"true\", \"false\" or \"legacy\"", "type": "*string"},
         );
 
+        #! The timestamps are columns with text, and are compared as dates in the condition of an update
+        const Timestamps = {
+            "created_at": <RestSchemaRecordComparisonInfo>{"type": "*softdate"},
+            "updated_at": <RestSchemaRecordComparisonInfo>{"type": "*softdate"},
+        };
+
         #! The state search option, which a table defaults to "all" where GitHub's listing defaults to "open"
         /** The application this module replaces returned open <b>and</b> closed records from a table by
             default, and a table that quietly adopted GitHub's own default would return a different set.
@@ -217,10 +223,12 @@ public class GitHubRecordTables {
             "scope_options": ("owner", "repo"),
             "search_options": ("state", "sort", "direction"),
             "search_option_overrides": StateDefaultsToAll,
+            "comparisons": Timestamps,
             "paging": Paging,
             "filters": (
                 <RestSchemaRecordFilterInfo>{
                     "field": "state", "operator": DP_SEARCH_OP_EQ, "option": "state", "exact": True,
+                    "special_values": {"all": True},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "updated_at", "operator": DP_SEARCH_OP_GT, "option": "since",
@@ -260,10 +268,12 @@ public class GitHubRecordTables {
             "scope_options": ("owner", "repo"),
             "search_options": ("state", "sort", "direction"),
             "search_option_overrides": StateDefaultsToAll,
+            "comparisons": Timestamps,
             "paging": Paging,
             "filters": (
                 <RestSchemaRecordFilterInfo>{
                     "field": "state", "operator": DP_SEARCH_OP_EQ, "option": "state", "exact": True,
+                    "special_values": {"all": True},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "base", "operator": DP_SEARCH_OP_EQ, "option": "base", "exact": True,

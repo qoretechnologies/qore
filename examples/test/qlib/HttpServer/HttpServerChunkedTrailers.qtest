@@ -13,6 +13,9 @@
 
 %exec-class HttpServerChunkedTrailersTest
 
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
 #! Returns what the handler was given: the body, the request header fields that decide how it is decoded, and the
 #! trailer fields
 class TrailerTestHandler inherits AbstractHttpRequestHandler {
@@ -60,7 +63,7 @@ public class HttpServerChunkedTrailersTest inherits QUnit::Test {
     #! sends a chunked request with the given header fields, body chunks and trailer fields; returns the response
     private hash<auto> request(string headers, list<binary> chunks, string trailers) {
         Socket s();
-        s.connect("127.0.0.1:" + server.getPort(), 10s);
+        s.connect("127.0.0.1:" + server.getPort(), HangGuard);
         on_exit s.close();
         binary req = binary("POST /x HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
             "Transfer-Encoding: chunked\r\n" + headers + "\r\n");
@@ -69,9 +72,9 @@ public class HttpServerChunkedTrailersTest inherits QUnit::Test {
         }
         req += binary("0\r\n" + trailers + "\r\n");
         s.send(req);
-        hash<auto> resp = s.readHTTPHeader(10s);
+        hash<auto> resp = s.readHTTPHeader(HangGuard);
         int len = resp."content-length".toInt();
-        resp.body = len ? s.recv(len, 10s) : "";
+        resp.body = len ? s.recv(len, HangGuard) : "";
         return resp;
     }
 

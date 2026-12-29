@@ -30,7 +30,7 @@
 
 %requires(reexport) Util >= 3.13
 %requires Logger >= 1.12
-%requires(reexport) DataProvider >= 3.25
+%requires(reexport) DataProvider >= 3.67
 %requires AsyncSocketIo
 %requires FtpClientIo >= 1.1
 %requires HttpClientIo >= 1.6
@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.32";
+    version = "3.35";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -257,6 +257,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     An option whose name looks like a credential but that holds none is given, with the reason, in the \c allowed
     argument.
 
+    An option with a hash value of which only some entries are sensitive, such as headers, declares \c sensitive_entries
+    in place of \c sensitive (see @ref dataprovider_sensitive_entries); the information of the connection then shows the
+    other entries.  A program that has the option values of a connection and not the connection finds what is
+    sensitive in them with
+    @ref ConnectionProvider::ConnectionSchemeCache::getSensitiveEntries() "ConnectionSchemeCache::getSensitiveEntries()".
+
     @subsection connectionprovider_safe_urls Safe Connection URLs
     The safe URL of a connection
     (@ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()") and the \c url and
@@ -429,6 +435,29 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_35 ConnectionProvider 3.35
+    - @ref ConnectionProvider::PollingConnectionMonitor::stop() "PollingConnectionMonitor::stop()", \c stopClear() and
+      the destructor take back the pings whose tasks have not started, and do not wait for running ping tasks on a
+      thread of the async I/O controller
+
+    @section connectionprovider_3_34 ConnectionProvider 3.34
+    - the \c headers and \c ping_headers options declare which of their entries are sensitive, so that a program that
+      shows or stores the options of a connection finds them; the information of a connection also redacts a header
+      with the text of a login, such as \c "Bearer" and a token, that is no form of a sensitive option of the
+      connection (see @ref dataprovider_sensitive_entries)
+    - the polling methods of a connection make the same checks as \c get()
+
+    @section connectionprovider_3_33 ConnectionProvider 3.33
+    - a connection scheme can declare which entries of an option's hash value are sensitive; the information of its
+      connections redacts them, also in options with other names than \c headers and \c ping_headers (see
+      @ref dataprovider_sensitive_entries)
+    - added
+      @ref ConnectionProvider::ConnectionSchemeCache::getSensitiveEntries() "ConnectionSchemeCache::getSensitiveEntries()"
+      to find the sensitive options and entries in the option values of a connection without the connection
+    - the information of a connection redacts an option that is not a header option as a whole if its text holds a
+      credential by its form, such as a URL with a token in its query or \c "Token" and more text, and looks for the
+      values in a list or hash that is the value of a sensitive option in the headers
 
     @section connectionprovider_3_32 ConnectionProvider 3.32
     - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" pings the connections of sandboxed
@@ -920,8 +949,10 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - a sandboxed caller is refused the I/O of a connection whose class belongs to a module that registers a data
       provider app with external I/O that is not sandbox-aware (\c APP-SANDBOX-ACCESS-DENIED), also when trusted code
       created the connection: @ref ConnectionProvider::AbstractConnection::get() "AbstractConnection::get()",
-      \c getAsync(), \c ping(), \c getFileLocationHandler() and \c getFileLocationRedirect() check it first, and a
-      refused ping does not change the connection's status; added
+      \c getAsync(), \c ping(), \c getFileLocationHandler() and \c getFileLocationRedirect() check it first, the
+      polling methods of a connection and \c getDataProvider() make the same access check as \c get(), and a refused
+      call of \c ping() does not change the connection's status (for a monitor's pings, see
+      @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor"); added
       @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()" for
       subclasses and for code that serves a sandboxed caller on a thread that no sandbox governs; the module requires
       DataProvider 3.12

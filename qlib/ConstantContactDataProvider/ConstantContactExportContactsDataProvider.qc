@@ -100,8 +100,14 @@ public class ConstantContactExportContactsDataProvider inherits ConstantContactD
     }
 
     #! Makes the request and returns the response
+    /** The API takes the segment as a list with one ID
+    */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("activities/contact_exports", req);
+        hash<auto> body = req - "segment_id";
+        if (exists req.segment_id) {
+            body.segment_ids = (req.segment_id,);
+        }
+        return doPost("activities/contact_exports", body);
     }
 
     #! Returns static provider info

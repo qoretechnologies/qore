@@ -10747,6 +10747,30 @@
           "source": "Fires for each profile created in the account.\n\nThe event carries the profile with its attributes beside its identity, which is the same shape **Get Profile** and **List Profiles** return.\n\nA profile that is edited later does **not** fire this again: the feed is positioned by `created`.",
           "message": "アカウントでプロファイルが作成されるたびに実行されます。\n\nイベントには、**Get Profile**および**List Profiles**が返すのと同じ形式で、IDに加えて属性を含むプロファイルが含まれます。\n\n後から編集されたプロファイルでは再実行**されません**。フィードは`created`によって配置されます。"
         },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Klaviyo をポーリングする間隔 (秒、最小 60)。\n\nKlaviyo はアカウントごとにレートを制限しており、その枠は同じ認証情報による他のすべての処理と共有されます。最小値はこの枠を守るためのものです。"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "この時刻以降のレコードを配信します"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "この時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、アカウントに既にあるものは配信されません"
+        },
         "app.S2xhdml5bw.action.bmV3X2V2ZW50.display_name": {
           "source": "New event",
           "message": "新しいイベント"
@@ -10758,6 +10782,42 @@
         "app.S2xhdml5bw.action.bmV3X2V2ZW50.desc": {
           "source": "Fires for each event recorded against the chosen metric.\n\n`metric` is required and names the metric by **ID** - a feed of every event in the account would be unusably large, and a workflow reacting to \"Placed Order\" does not want \"Viewed Product\".\n\nThe event carries the event record with its attributes beside its identity. The feed is positioned by `datetime`, which is when the event happened rather than when Klaviyo received it.",
           "message": "選択されたメトリクスに対して記録されたイベントごとにトリガーされます。\n\n`metric`は必須であり、メトリクスを**ID**で指定します。アカウント内のすべてのイベントのフィードは肥大化して実用に耐えず、「注文済み (Placed Order)」に反応するワークフローに「製品の閲覧 (Viewed Product)」は不要なためです。\n\nイベントにはIDに加え、その属性を含むイベントレコードが含まれます。フィードの位置付けは、Klaviyoが受信した日時ではなくイベントが発生した日時である`datetime`によって行われます。"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Klaviyo をポーリングする間隔 (秒、最小 60)。\n\nKlaviyo はアカウントごとにレートを制限しており、その枠は同じ認証情報による他のすべての処理と共有されます。最小値はこの枠を守るためのものです。"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "この時刻以降のレコードを配信します"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "この時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、アカウントに既にあるものは配信されません"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.display_name": {
+          "source": "Metric",
+          "message": "メトリクス"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.short_desc": {
+          "source": "The metric whose events to report",
+          "message": "イベントを通知するメトリック"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.desc": {
+          "source": "The metric whose events to report, by ID",
+          "message": "イベントを通知するメトリック (ID で指定)"
         },
         "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.display_name": {
           "source": "Profile added to list",
@@ -10771,6 +10831,42 @@
           "source": "Fires for each profile added to the chosen list.\n\nThe feed is positioned by `joined_group_at`, so this fires when the profile **joins the list** rather than when the profile itself was created - a profile that has existed for a year fires this the moment it is added.\n\nThe event carries the profile with its attributes beside its identity.",
           "message": "選択されたリストに追加されたプロファイルごとにトリガーされます。\n\nフィードの位置付けは`joined_group_at`によって行われるため、プロファイル自体が作成された時ではなくプロファイルが**リストに追加された**時にトリガーされます（1年前から存在するプロファイルであっても追加された瞬間にトリガーされます）。\n\nイベントにはIDに加え、その属性を含むプロファイルが含まれます。"
         },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Klaviyo をポーリングする間隔 (秒、最小 60)。\n\nKlaviyo はアカウントごとにレートを制限しており、その枠は同じ認証情報による他のすべての処理と共有されます。最小値はこの枠を守るためのものです。"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "この時刻以降のレコードを配信します"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "この時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、アカウントに既にあるものは配信されません"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.display_name": {
+          "source": "List",
+          "message": "リスト"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.short_desc": {
+          "source": "The list whose new members to report",
+          "message": "新しいメンバーを通知するリスト"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.desc": {
+          "source": "The list whose new members to report",
+          "message": "新しいメンバーを通知するリスト"
+        },
         "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.display_name": {
           "source": "Profile added to segment",
           "message": "セグメントに追加されたプロファイル"
@@ -10782,6 +10878,42 @@
         "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.desc": {
           "source": "Fires for each profile that enters the chosen segment.\n\nA segment is a rule Klaviyo evaluates continuously, so a profile enters one by **coming to match it** - editing a profile, or an event it records, can be what does that. The feed is positioned by `joined_group_at`.\n\nThe event carries the profile with its attributes beside its identity.",
           "message": "選択したセグメントにプロファイルが入るたびに実行されます。\n\nセグメントはKlaviyoが継続的に評価するルールであるため、プロファイルが**条件に一致する**ことでセグメントに入ります（プロファイルの編集や記録されたイベントが要因となります）。フィードは`joined_group_at`によって配置されます。\n\nイベントには、IDに加えて属性を含むプロファイルが含まれます。"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Klaviyo をポーリングする間隔 (秒、最小 60)。\n\nKlaviyo はアカウントごとにレートを制限しており、その枠は同じ認証情報による他のすべての処理と共有されます。最小値はこの枠を守るためのものです。"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "この時刻以降のレコードを配信します"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "この時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、アカウントに既にあるものは配信されません"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.display_name": {
+          "source": "Segment",
+          "message": "セグメント"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.short_desc": {
+          "source": "The segment whose new members to report",
+          "message": "新しいメンバーを通知するセグメント"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.desc": {
+          "source": "The segment whose new members to report",
+          "message": "新しいメンバーを通知するセグメント"
         }
       }
     }

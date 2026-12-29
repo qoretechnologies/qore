@@ -114,6 +114,10 @@ bool qore_dbg_wait_thread_pool_worker_exit_held(int timeout_ms) {
 
 thread_local constinit ThreadPoolThread* ThreadPoolThread::current = nullptr;
 
+bool ThreadPoolThread::onIoTaskWorker() {
+    return current && current->getPool().isIoTaskPool();
+}
+
 ThreadPoolThread::ThreadPoolThread(ThreadPool& n_tp, QoreSandboxManager* charge_sbx, ExceptionSink* xsink) : tp(n_tp) {
     // a worker runs the tasks of every submitter, each under the sandbox the task captured when it was submitted
     // (see ThreadTask), so it does not inherit the sandbox of the code that happens to start it
@@ -192,7 +196,16 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         // unrelated task; a request made from here on is aimed at this task and ends with it (see "Thread Cleanup and
         // Worker Recycling" in design/cooperative-cancellation.md)
         end_thread_cancellation();
-        task->run(xsink).discard(xsink);
+        // the worker stays counted in the task's Program until all that the task left behind has been released: a
+        // destructor can delete the Program, whose deletion then waits for the other destructors (qore#9890)
+        QoreReferenceProgramEntry entry;
+        task->run(xsink, entry).discard(xsink);
+        if (tp.inForkedChild()) {
+            // the task created this process with fork(): the pool belongs to the parent, and a thread that does not
+            // exist here can hold the locks of the pool and of this worker
+            endInForkedChild(entry, xsink);
+            return;
+        }
         // Handle any exceptions from the task so they don't leak into the next task
         // on this thread.  Without this, a failed task leaves xsink dirty, and the
         // next ThreadTask::run() sees *xsink == true in the program-context check
@@ -221,6 +234,14 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         // have access to thread-local state if needed, while preventing leakage
         // between unrelated tasks on the same worker thread.
         clear_all_program_thread_local_data();
+        if (entry.pgm) {
+            // a deletion of the Program that a destructor made is completed here
+            qore_program_private::decThreadCount(*entry.pgm, entry.tid, xsink);
+            xsink->handleExceptions();
+            // the deletion releases the values of the Program, whose destructors can be code of other Programs: the
+            // next task does not find what they stored in the thread
+            clear_late_thread_local_data();
+        }
         cleanup_delegate.reset();
         current = nullptr;
         lock();
@@ -269,6 +290,28 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         unlock();
         finalize(xsink);
     }
+}
+
+void ThreadPoolThread::endInForkedChild(const QoreReferenceProgramEntry& entry, ExceptionSink* xsink) {
+    // the exception of the task is printed: the task error callback belongs to the pool
+    xsink->handleExceptions();
+    end_thread_cancellation();
+    ThreadTask* done_task = task;
+    task = nullptr;
+    done_task->del(xsink);
+    xsink->handleExceptions();
+    clear_all_program_thread_local_data();
+    if (entry.pgm) {
+        // the count that the task took in its Program is given back as in worker()
+        qore_program_private::decThreadCount(*entry.pgm, entry.tid, xsink);
+        xsink->handleExceptions();
+        clear_late_thread_local_data();
+    }
+    current = nullptr;
+    --qore_thread_counter_share;
+    qore_counter_ops(thread_counter).dec();
+    free_all_program_thread_local_data();
+    qore_set_thread_ending();
 }
 
 void ThreadTask::error(const ResolvedCallReferenceNode* pool_cb, ExceptionSink* xsink) {
@@ -405,7 +448,7 @@ void ThreadPool::reportWorkerStartFailure(ExceptionSink* xsink, size_t queued) {
 
 bool ThreadPool::detachCurrentThread() {
     ThreadPoolThread* tpt = ThreadPoolThread::current;
-    if (!tpt || &tpt->getPool() != this) {
+    if (!tpt || &tpt->getPool() != this || inForkedChild()) {
         return false;
     }
     AutoLocker al(m);
@@ -838,6 +881,23 @@ WARNING: ThreadPool 0x55d0c8e4a2c0: a worker thread could not be started for 1 q
     The failures of the retries are not reported again until a worker has been started.  Tasks that still wait when
     the pool stops are canceled as other queued tasks are.
 
+    @anchor threadpool_task_release
+    @par Release of a Task's Values
+    A worker keeps the @ref Qore::Program "Program" of a task in use until the result of the task, its code and the
+    thread-local data that it left have been released, so that the destructors of these values can run in it.  A
+    destructor that deletes the %Program does not wait for the worker: the deletion is completed when the values have
+    been released.  A destructor that waits for another thread that deletes the %Program waits forever, as code of the
+    task itself would: the other thread waits until the worker has left the %Program.
+
+    @anchor threadpool_fork
+    @par Child Processes
+    The threads of a pool exist only in the process that created it.  In a child process created with
+    @ref Qore::fork() "fork()", the methods of a pool that was created before raise \c THREADPOOL-ERROR (except
+    @ref Qore::Thread::ThreadPool::toString() "ThreadPool::toString()" and
+    @ref Qore::Thread::ThreadPool::detachCurrentThread() "ThreadPool::detachCurrentThread()", which returns
+    @ref False), and its destructor returns at once; the tasks that are queued then run only in the parent.  Create a
+    new pool in the child.
+
     @par Pools of Published Loggers
     The publication of a logger (@ref Qore::set_async_io_logger() "set_async_io_logger()") shares every pool that the
     logger reaches, such as the worker pool of an appender queue: restricted code can then neither submit tasks to the
@@ -949,6 +1009,11 @@ delete tp;
     cancellations, which the end of the process waits for
  */
 ThreadPool::destructor() {
+    if (tp->inForkedChild()) {
+        // the threads of the pool run only in the parent: there is nothing to stop, and nothing would end the wait for
+        // them; the reference is not released (see ThreadPool::inForkedChild())
+        return;
+    }
     if (tp->isOwnWorker()) {
         // a task of the pool released the last reference to the object: stopping the pool here would wait for the
         // worker running that task, so the manager thread stops it, as it would for a stop from another thread
@@ -992,6 +1057,9 @@ ThreadPool::stop() {
     if (tp_check_change(self, "stop the threads", "stop the threads of", xsink)) {
         return QoreValue();
     }
+    if (tp->checkForkedChild("stop", xsink)) {
+        return QoreValue();
+    }
     if (tp->isOwnWorker()) {
         xsink->raiseException("THREADPOOL-ERROR", "ThreadPool::stop() cannot be called from a task of the same pool: "
             "it waits for all of the pool's workers, including the one that runs the calling task; stop the pool from "
@@ -1026,6 +1094,9 @@ tp.stopWait();
  */
 ThreadPool::stopWait() {
     if (tp_check_change(self, "stop the threads", "stop the threads of", xsink)) {
+        return QoreValue();
+    }
+    if (tp->checkForkedChild("stopWait", xsink)) {
         return QoreValue();
     }
     if (tp->isOwnWorker()) {
@@ -1084,7 +1155,7 @@ tp.submit(task: sub () { call_function(arg); });
         does), and code that a sandbox with an isolation domain governs calls the method
  */
 ThreadPool::submit(code task, *code cancel_callback, auto cancel_data) [flags=NAMED_ARGS] {
-    if (tp_check_submit(self, xsink)) {
+    if (tp->checkForkedChild("submit", xsink) || tp_check_submit(self, xsink)) {
         return QoreValue();
     }
     // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
@@ -1193,7 +1264,8 @@ tp.submit(sub () { queued.dec(); doWork(); });
     @since %Qore 3.0
  */
 nothing ThreadPool::setTaskCancelCallback(*code cancel_callback) {
-    if (tp_check_change(self, "set the task cancel callback", "set the task cancel callback of", xsink)) {
+    if (tp->checkForkedChild("setTaskCancelCallback", xsink)
+            || tp_check_change(self, "set the task cancel callback", "set the task cancel callback of", xsink)) {
         return QoreValue();
     }
     // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
@@ -1286,7 +1358,8 @@ tp.submit(sub () { req.run(); }, NOTHING, req);
     @since %Qore 3.0
  */
 nothing ThreadPool::setTaskErrorCallback(*code error_callback) {
-    if (tp_check_change(self, "set the task error callback", "set the task error callback of", xsink)) {
+    if (tp->checkForkedChild("setTaskErrorCallback", xsink)
+            || tp_check_change(self, "set the task error callback", "set the task error callback of", xsink)) {
         return QoreValue();
     }
     // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)

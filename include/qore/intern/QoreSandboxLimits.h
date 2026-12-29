@@ -231,6 +231,11 @@ private:
     bool caller_carrier = false;
     //! true for a carrier of the build's own entry of a sandbox of the Program that created the capability
     bool build_own_carrier = false;
+    //! the number of the entry that started the budget: that of all budgets started by the same one, 0 for none
+    /** Set before the budget is shared.  A continuation attaches the budgets of all calls of the thread that started
+        it at once, and knows by this number which of them were one entry (QoreSandboxBudgetStack::findInnermostEntry())
+    */
+    uint64_t entry_id = 0;
 
     //! a thread attached to the budget; guarded by the watchdog lock
     struct Attachment {
@@ -407,11 +412,14 @@ public:
     /** \a iso is the isolation of the build in which the continuation was captured; the isolation of a build that
         the thread runs holds as well (a continuation that runs on the thread of a build: a pool's cancel callback, a
         native callback; the workers that run tasks inherit no sandbox, so they have no floor; qore#6536)
+
+        \a continued is true if the budgets are those of all calls of the code that started the continuation, not of
+        one entry
     */
     DLLLOCAL void attach(int tid, const QoreSandboxBudgetList& budgets, const void* owner, bool in_build = false,
-            QoreSandboxIsolation* iso = nullptr);
+            QoreSandboxIsolation* iso = nullptr, bool continued = false);
 
-    //! Returns the number of frames of the thread (for tests)
+    //! Returns the number of frames of the thread
     DLLLOCAL size_t frameCount() const {
         return frames.size();
     }
@@ -446,6 +454,11 @@ public:
         \a owner (QoreProgramDeletionBudgetScope, qore#9751)
     */
     DLLLOCAL void captureOwner(const void* owner, QoreSandboxBudgetList& out) const;
+
+    //! Gives each budget that \a owner started a number of its own (see QoreSandboxCallBudget::entry_id)
+    /** For budgets that are started at once, but that different entries can attach; called before they are captured
+    */
+    DLLLOCAL void separateEntries(const void* owner);
 
     //! Returns true if a budget in \a in that belongs to \a own or \a creator (or to one of their constituents) is over
     //! (QoreSandboxCallBudget::isOver(), qore#9751)
@@ -540,15 +553,23 @@ public:
     */
     DLLLOCAL bool getOuterStackLimit(size_t& limit) const;
 
-    //! Gets the limit up to which the step of an exit block can go (see QoreExitBlockStackHelper)
+    //! Gets the limit up to which the step of an exit block (see QoreExitBlockStackHelper) or the slice of a
+    //! destructor (destructor_stack_floor) can go
     /** If the thread's own limit is in force, or an exit block runs on a destructor's slice of the guard, the step goes
         beyond it, but not beyond that of any entry into a sandbox.
 
         If a sandbox's limit is in force, the step goes beyond it only if it is the limit of the thread's innermost
-        entry and the running code is that sandbox's or has none.  The limits of all other entries hold; the thread's
-        own does not, so a step that starts near it can use a part of the stack guard, less than without a sandbox.
-        The code that a trusted build or a module's init closure runs gets no step there: the innermost entry carries
-        a charge, and does not say whose limit is in force.
+        entry and the running code is that sandbox's or has none.  An entry has a frame for each sandbox that governs
+        the Program, also the one that the call of the Program's method made (see joinEntry()): they are one entry here,
+        whichever of their limits is in force.  The limits of all other entries hold, also that of an earlier call into
+        the sandbox of the code that created the Program, and also in a thread that the code started; the thread's own
+        does not, so a step that starts near it can use a part of the stack guard, less than without a sandbox.
+
+        The slice of a destructor also goes beyond the limits of the innermost entry where the thread's own limit is in
+        force: the end of the sandbox's stack can be a few bytes beyond it.
+        Code of a sandbox that a trusted build or a module's init closure calls gets no step there: the innermost
+        entry carries a charge, and does not say whose limit is in force.  The trusted code of the build has made no
+        entry, and gets the step as its caller would.
 
         The limits of the code that loads a module do not count in the module's init closure, but in code of the
         loader's sandboxes that the closure calls, and in a trusted build that it runs.
@@ -556,16 +577,41 @@ public:
         @param running the running Program or nullptr
         @param current the stack limit in force
         @param limit the limit with the whole step on input; tightened to those of the other entries
+        @param destructor true for the slice of a destructor
 
         @return false if there is no step
     */
-    DLLLOCAL bool getExitBlockStepLimit(QoreProgram* running, size_t current, size_t& limit) const;
+    DLLLOCAL bool getExitBlockStepLimit(QoreProgram* running, size_t current, size_t& limit,
+            bool destructor = false) const;
+
+    //! Notes that the frames just below those of \a owner were made by the call that \a owner enters the Program for
+    /** A call of a method of a Program that the code of a sandbox created enters the sandbox of the object's creator
+        before it enters the Program, which then has no frame of its own for that sandbox.  See getExitBlockStepLimit().
+
+        @param owner the helper that entered the Program
+        @param call the helper that entered the sandbox of the object's creator for this call
+        @param own the Program's own sandbox or nullptr
+        @param creator the sandbox of the code that created the Program or nullptr
+    */
+    DLLLOCAL void joinEntry(const void* owner, const void* call, const QoreSandboxManager* own,
+        const QoreSandboxManager* creator);
 
     //! Returns true if a call of the thread into a sandbox has a stack size limit, applied or not
-    /** A destructor of an object released at the stack limit does not get the slice of the stack guard in such a
-        call (destructor_stack_floor, qore#6861): the sandbox's limit is never extended
+    /** In such a call, only a destructor that was called in it gets a slice of the stack beyond the limit
+        (destructor_stack_floor, qore#6861); see getEntryDestructorDepth()
     */
     DLLLOCAL bool hasStackBudget() const;
+
+    //! Returns the number of destructors that ran in the thread when its innermost call into a sandbox started
+    DLLLOCAL unsigned getEntryDestructorDepth() const {
+        return frames.empty() ? 0 : frames.back().destructor_depth;
+    }
+
+    //! Notes that the frames of \a owner were made for the destructor that is about to run
+    /** The destructor of an object that the code of a sandbox created runs in that sandbox: it is counted already, but
+        it is not one that called the code of the sandbox (see getEntryDestructorDepth())
+    */
+    DLLLOCAL void noteDestructorEntry(const void* owner);
 
     //! Tightens each limit to the tightest of that kind of the thread's calls into sandboxes (qore#9420)
     /** Each argument is a limit (0 = none) that is set to the limit of that kind of a budget of the thread if it is
@@ -622,8 +668,22 @@ private:
         bool charge_set;
         //! true if another budget of the same sandbox had expired when the frame was attached (noteExpiredBefore())
         bool expired_before;
+        //! the number of destructors that ran in the thread when the frame was pushed
+        unsigned destructor_depth;
+        //! true for a frame of a budget that was started before, in another entry or thread (see attach())
+        bool attached = false;
+        //! true for a frame of a continuation, whose budgets can be of several entries (see attach())
+        bool continued = false;
+        //! true for a frame of the entry that a destructor makes: \a destructor_depth does not count that destructor
+        bool destructor = false;
     };
     std::vector<Frame> frames;
+    //! Returns true if two frames that follow each other are of one entry into a sandbox
+    DLLLOCAL static bool isSameEntry(const Frame& below, const Frame& above);
+    //! Returns the index of the first frame of the thread's innermost entry into a sandbox, not below \a first
+    /** @param first the first frame to look at; there must be one
+    */
+    DLLLOCAL size_t findInnermostEntry(size_t first) const;
     //! Returns true if another budget of the sandbox of \a budget on the thread's frames has expired (qore#9751)
     DLLLOCAL bool otherExpired(const QoreSandboxCallBudget* budget) const;
     //! a trusted build that the thread runs (see suspendCharge())
@@ -740,6 +800,18 @@ DLLLOCAL size_t qore_sandbox_swap_stack(size_t limit);
 
 //! Restores the current thread's stack limit address saved by qore_sandbox_tighten_stack()
 DLLLOCAL void qore_sandbox_restore_stack(size_t saved);
+
+//! Restores the current thread's stack limit address as a frame ends
+/** If the frame tightened the limit and was there when the floor of a destructor was set (see
+    @ref destructor_stack_floor), the limit that the floor replaced ends with it, and so does the floor: the
+    destructor's code has returned, or a part of it has.  The floor stays when a frame ends that did not tighten the
+    limit, or that is newer than the floor.
+
+    @param applied the address that the frame set, or 0 if it did not change the limit
+    @param saved the address from before the frame
+    @param frame_count the number of the thread's frames with this one
+*/
+DLLLOCAL void qore_sandbox_leave_stack(size_t applied, size_t saved, size_t frame_count);
 
 //! Stops the watchdog thread (see QoreWatchdog); called by qore_cleanup()
 DLLLOCAL void qore_sandbox_watchdog_stop();

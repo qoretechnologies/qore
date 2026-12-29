@@ -29,8 +29,8 @@
 #include <cmath>
 
 /** @cond INTERNAL */
-JsonStreamWriter::JsonStreamWriter(OutputStream* os, int format, ExceptionSink* xsink)
-    : os(os), format(format), iteration(0) {
+JsonStreamWriter::JsonStreamWriter(QoreObject* stream, OutputStream* os, int format)
+    : stream(stream), os(os), format(format), iteration(0) {
 }
 
 JsonStreamWriter::~JsonStreamWriter() {
@@ -104,7 +104,13 @@ int JsonStreamWriter::flush(ExceptionSink* xsink) {
     if (buffer.empty()) {
         return 0;
     }
-    os->writeHelper(&buffer, xsink);
+    if (stream->isValid()) {
+        os->writeHelper(&buffer, xsink);
+    } else {
+        // raises OBJECT-ALREADY-DELETED
+        PrivateDataRefHolder<OutputStream> deleted(*stream, CID_OUTPUTSTREAM, xsink);
+        assert(*xsink);
+    }
     buffer.clear();
     if (*xsink) {
         return -1;
@@ -462,6 +468,12 @@ int JsonStreamWriter::value(QoreValue v, ExceptionSink* xsink) {
     efficient writing of large JSON documents without building the entire
     structure in memory first.
 
+    The writer keeps the stream object as long as it exists. If the stream is deleted explicitly, the next call that
+    writes raises \c OBJECT-ALREADY-DELETED.
+
+    A writer can be used by one call at a time: a call that is made while another one runs, in another thread or by the
+    stream's own methods, raises \c JSON-STREAM-WRITER-ERROR.
+
     @par Example: Writing a simple object
     @code{.py}
     StringOutputStream sos();
@@ -491,7 +503,7 @@ int JsonStreamWriter::value(QoreValue v, ExceptionSink* xsink) {
 
     @since json 1.11
 */
-qclass JsonStreamWriter [arg=JsonStreamWriter* writer; ns=Qore::Json];
+qclass JsonStreamWriter [arg=JsonStreamWriter* writer; ns=Qore::Json; internal_members=OutputStream stream];
 
 //! Creates a new JsonStreamWriter
 /** @param os the output stream to write to
@@ -500,9 +512,19 @@ qclass JsonStreamWriter [arg=JsonStreamWriter* writer; ns=Qore::Json];
            - @ref JGF_ADD_FORMATTING "JGF_ADD_FORMATTING": pretty-printed output with indentation
 */
 JsonStreamWriter::constructor(Qore::OutputStream[OutputStream] os, int format = JGF_NONE) {
-    self->setPrivate(CID_JSONSTREAMWRITER, new JsonStreamWriter(*os, format, xsink));
-    // Store reference to output stream in the object to prevent GC
-    self->setValue("os", obj_os->refSelf(), xsink);
+    // the internal member holds the stream, where the garbage collector can follow it (a stream that refers to the
+    // writer is a cycle)
+    if (self->setMemberValue("stream", QC_JSONSTREAMWRITER, obj_os->refSelf(), xsink)) {
+        return;
+    }
+    self->setPrivate(CID_JSONSTREAMWRITER, new JsonStreamWriter(const_cast<QoreObject*>(obj_os), os.release(), format));
+}
+
+//! JsonStreamWriter objects cannot be copied
+/** @throw COPY-ERROR always raised
+*/
+JsonStreamWriter::copy() {
+    xsink->raiseException("COPY-ERROR", "JsonStreamWriter objects cannot be copied");
 }
 
 //! Writes the start of a JSON object '{'
@@ -514,7 +536,10 @@ JsonStreamWriter::constructor(Qore::OutputStream[OutputStream] os, int format = 
     @throw JSON-STREAM-WRITER-ERROR if maximum nesting depth exceeded (in sandbox)
 */
 nothing JsonStreamWriter::startObject() {
-    writer->startObject(xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->startObject(xsink);
+    }
 }
 
 //! Writes the end of a JSON object '}'
@@ -526,7 +551,10 @@ nothing JsonStreamWriter::startObject() {
     @throw JSON-STREAM-WRITER-ERROR if no matching startObject() was called
 */
 nothing JsonStreamWriter::endObject() {
-    writer->endObject(xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->endObject(xsink);
+    }
 }
 
 //! Writes the start of a JSON array '['
@@ -538,7 +566,10 @@ nothing JsonStreamWriter::endObject() {
     @throw JSON-STREAM-WRITER-ERROR if maximum nesting depth exceeded (in sandbox)
 */
 nothing JsonStreamWriter::startArray() {
-    writer->startArray(xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->startArray(xsink);
+    }
 }
 
 //! Writes the end of a JSON array ']'
@@ -550,7 +581,10 @@ nothing JsonStreamWriter::startArray() {
     @throw JSON-STREAM-WRITER-ERROR if no matching startArray() was called
 */
 nothing JsonStreamWriter::endArray() {
-    writer->endArray(xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->endArray(xsink);
+    }
 }
 
 //! Writes an object key
@@ -567,7 +601,10 @@ nothing JsonStreamWriter::endArray() {
     @throw JSON-STREAM-WRITER-ERROR if not inside an object
 */
 nothing JsonStreamWriter::key(string k) {
-    writer->key(k, xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->key(k, xsink);
+    }
 }
 
 //! Writes a string value
@@ -579,7 +616,10 @@ nothing JsonStreamWriter::key(string k) {
     @param str the string value to write
 */
 nothing JsonStreamWriter::stringValue(string str) {
-    writer->stringValue(str, xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->stringValue(str, xsink);
+    }
 }
 
 //! Writes an integer value
@@ -591,7 +631,10 @@ nothing JsonStreamWriter::stringValue(string str) {
     @param n the integer value to write
 */
 nothing JsonStreamWriter::numberValue(int n) {
-    writer->numberValue(n, xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->numberValue(n, xsink);
+    }
 }
 
 //! Writes a floating-point value
@@ -605,7 +648,10 @@ nothing JsonStreamWriter::numberValue(int n) {
     @note NaN and Infinity are written as null per JSON spec
 */
 nothing JsonStreamWriter::numberValue(float n) {
-    writer->numberValue(n, xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->numberValue(n, xsink);
+    }
 }
 
 //! Writes a boolean value
@@ -617,7 +663,10 @@ nothing JsonStreamWriter::numberValue(float n) {
     @param b the boolean value to write
 */
 nothing JsonStreamWriter::boolValue(bool b) {
-    writer->boolValue(b, xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->boolValue(b, xsink);
+    }
 }
 
 //! Writes a null value
@@ -627,7 +676,10 @@ nothing JsonStreamWriter::boolValue(bool b) {
     @endcode
 */
 nothing JsonStreamWriter::nullValue() {
-    writer->nullValue(xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->nullValue(xsink);
+    }
 }
 
 //! Writes any Qore value as JSON
@@ -648,7 +700,10 @@ nothing JsonStreamWriter::nullValue() {
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
 */
 nothing JsonStreamWriter::value(auto v) {
-    writer->value(v, xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->value(v, xsink);
+    }
 }
 
 //! Flushes any buffered data to the output stream
@@ -658,5 +713,8 @@ nothing JsonStreamWriter::value(auto v) {
     @endcode
 */
 nothing JsonStreamWriter::flush() {
-    writer->flush(xsink);
+    QoreInUseHelper call(writer->mark, "JSON-STREAM-WRITER-ERROR", "JsonStreamWriter", xsink);
+    if (call) {
+        writer->flush(xsink);
+    }
 }

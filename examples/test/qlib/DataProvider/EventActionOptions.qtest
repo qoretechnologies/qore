@@ -1,0 +1,543 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires BitbucketDataProvider
+%requires BitbucketRestClient
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires ClickFunnelsDataProvider
+%requires ClickFunnelsRestClient
+%requires GitLabDataProvider
+%requires GitLabRestClient
+%requires KlaviyoDataProvider
+%requires KlaviyoRestClient
+%requires SharePointDataProvider
+%requires OneDriveRestClient
+%requires reflection
+
+%exec-class EventActionOptionsTest
+
+#! The client of the connection; it only has a name to be recognized by
+class TestClient {
+    public {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+}
+
+#! Keeps what an event provider was created with
+class TestEventBase inherits AbstractDataProvider {
+    public {
+        *TestClient client;
+        *hash<auto> options;
+        #! which constructor was used
+        string how;
+    }
+
+    constructor(*TestClient client) {
+        self.client = client;
+        how = "client";
+    }
+
+    constructor(*TestClient client, *hash<auto> options) {
+        self.client = client;
+        self.options = options;
+        how = "client and options";
+    }
+
+    string getName() {
+        return "test";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "test"};
+    }
+}
+
+#! An event with options of its own and options of the connection
+public class TestEvent inherits TestEventBase {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "TestEvent",
+            "name": "test",
+            "constructor_options": {
+                "client": <DataProviderOptionInfo>{
+                    "display_name": "Client",
+                    "short_desc": "The client",
+                    "type": AbstractDataProviderType::get(AutoType),
+                    "desc": "The client of the connection",
+                },
+                "url": <DataProviderOptionInfo>{
+                    "display_name": "URL",
+                    "short_desc": "The URL",
+                    "type": AbstractDataProviderTypeMap."string",
+                    "desc": "The URL of the connection",
+                    "sensitive": True,
+                },
+                "project": <DataProviderOptionInfo>{
+                    "display_name": "Project",
+                    "short_desc": "The project",
+                    "type": AbstractDataProviderTypeMap."string",
+                    "desc": "The project to watch",
+                    "required": True,
+                    "ref_data": "projects",
+                },
+                "interval": <DataProviderOptionInfo>{
+                    "display_name": "Interval",
+                    "short_desc": "The interval",
+                    "type": AbstractDataProviderTypeMap."int",
+                    "desc": "The poll interval in seconds",
+                    "default_value": 60,
+                },
+                "labels": <DataProviderOptionInfo>{
+                    "display_name": "Labels",
+                    "short_desc": "The labels",
+                    "type": new ListDataType("softlist<string>", AbstractDataProviderTypeMap."string"),
+                    "desc": "Only with these labels",
+                },
+            },
+        };
+    }
+
+    constructor(*TestClient client, *hash<auto> options) : TestEventBase(client, options) {
+    }
+}
+
+#! An event that declares no options and whose constructor takes only the client
+public class TestClientOnlyEvent inherits TestEventBase {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "TestClientOnlyEvent",
+            "name": "test",
+        };
+    }
+
+    constructor(*TestClient client) : TestEventBase(client) {
+    }
+}
+
+public class EventActionOptionsTest inherits QUnit::Test {
+    private {
+        const ConnectionOptions = ("client", "url");
+
+        const Event = Class::forName("TestEvent");
+        const ClientOnlyEvent = Class::forName("TestClientOnlyEvent");
+
+        #! Options that do not change which records an event returns, with the reason, by application and option
+        /** The poll interval is such an option for every event.  An action in the key limits the entry to that action.
+        */
+        const PositionIndependent = {
+            ClickFunnelsDataProvider::AppName: {
+                "form-submission-created/workspace_id": "a form is read by its own ID",
+                "enrollment-created/workspace_id": "a course is read by its own ID",
+            },
+            GitLabDataProvider::AppName: {
+                "withStats": "adds the statistics to the same commits",
+            },
+            # the position is in the changes of the whole library; an event that starts anew only reports what changes
+            # from then on, so that it would lose the changes since the position and could not gain any
+            SharePointDataProvider::AppName: {
+                "new-file/site_id": "a library is read by its own ID",
+                "file-modified/site_id": "a library is read by its own ID",
+                "new-folder/site_id": "a library is read by its own ID",
+                "folder_id": "filters the changes of the library",
+                "recursive": "filters the changes of the library",
+                "mask": "filters the changes of the library",
+                "regex": "filters the changes of the library",
+            },
+        };
+    }
+
+    constructor() : Test("EventActionOptionsTest", "1.0", \ARGV) {
+        addTestCase("options of the action", \actionOptionsTest());
+        addTestCase("values of the action", \valuesTest());
+        addTestCase("options of the connection", \connectionOptionsTest());
+        addTestCase("values of the connection as defaults", \defaultsTest());
+        addTestCase("the values alone", \valuesAloneTest());
+        addTestCase("an event without options", \clientOnlyTest());
+        addTestCase("one event after the other", \sequenceTest());
+        addTestCase("two events at the same time", \threadTest());
+        addTestCase("the declared types", \typesTest());
+        addTestCase("the events of the applications", \applicationTest());
+        addTestCase("the saved position of the events", \identityTest());
+        set_return_value(main());
+    }
+
+    #! Creates an event as its parent does while the given values are in the data context
+    private static TestEventBase create(*hash<auto> ctx, *hash<auto> defaults, Class cls = Event,
+            TestClient client = new TestClient("connection")) {
+        DataProviderDataContextHelper dch(ctx);
+        return cast<TestEventBase>(DataProviderActionCatalog::createEventProvider(cls, client, ConnectionOptions,
+            defaults));
+    }
+
+    private actionOptionsTest() {
+        hash<auto> options = DataProviderActionCatalog::getEventActionOptions(Event, ConnectionOptions);
+        assertEq(("project", "interval", "labels"), keys options);
+        foreach hash<auto> i in (options.pairIterator()) {
+            assertEq("constructor", i.value.loc, i.key);
+            assertEq(TestEvent::ProviderInfo.constructor_options{i.key}.desc, i.value.desc, i.key);
+        }
+        assertTrue(options.project.required);
+        assertEq("projects", options.project.ref_data);
+        assertFalse(options.interval.required ?? False);
+        assertEq(60, options.interval.default_value);
+
+        # one name instead of a list, and none
+        assertEq(("client", "project", "interval", "labels"),
+            keys DataProviderActionCatalog::getEventActionOptions(Event, "url"));
+        assertEq(5, DataProviderActionCatalog::getEventActionOptions(Event).size());
+
+        # an event without options: a hash for the action, which other options can be added to
+        assertEq({}, DataProviderActionCatalog::getEventActionOptions(ClientOnlyEvent, ConnectionOptions));
+        assertEq({}, DataProviderActionCatalog::getEventActionOptions(Event,
+            keys TestEvent::ProviderInfo.constructor_options));
+    }
+
+    private valuesTest() {
+        TestEventBase event = create({"project": "p1", "interval": 5, "labels": ("a", "b"), "unknown": 1});
+        assertEq("connection", event.client.name);
+        assertEq({"project": "p1", "interval": 5, "labels": ("a", "b")}, event.options);
+
+        # false values are values; an option without a value is as if it were not given
+        assertEq({"project": "", "interval": 0}, create({"project": "", "interval": 0, "labels": NOTHING}).options);
+        assertEq({}, create().options ?? {});
+        assertEq({}, create({"unknown": 1}).options ?? {});
+
+        # a context of one type of value
+        assertEq({"interval": 5}, create(cast<hash<string, int>>({"interval": 5, "other": 1})).options);
+        assertEq({"project": "p1"}, create(cast<hash<string, string>>({"project": "p1", "other": "x"})).options);
+    }
+
+    private connectionOptionsTest() {
+        TestClient other("other");
+        TestEventBase event = create({"client": other, "url": "https://other.invalid", "project": "p1"});
+        assertEq("connection", event.client.name);
+        assertEq({"project": "p1"}, event.options);
+
+        # nor when nothing else is there
+        event = create({"client": other, "url": "https://other.invalid"});
+        assertEq("connection", event.client.name);
+        assertEq({}, event.options ?? {});
+
+        # nor in place of the value that the parent gives
+        event = create({"url": "https://other.invalid"}, {"url": "https://connection.invalid"});
+        assertEq({"url": "https://connection.invalid"}, event.options);
+    }
+
+    private defaultsTest() {
+        # the defaults with one type of value, as in a literal
+        hash<string, string> defaults = {"project": "p0"};
+        assertEq({"project": "p0"}, create(NOTHING, defaults).options);
+        assertEq({"project": "p0", "interval": 5}, create({"interval": 5}, defaults).options);
+        assertEq({"project": "p1", "interval": 5}, create({"project": "p1", "interval": 5}, defaults).options);
+        assertEq({"project": "p0"}, create({"project": NOTHING}, defaults).options);
+        # the caller's hash is left as it is
+        assertEq({"project": "p0"}, defaults);
+    }
+
+    # for a parent that creates the event itself
+    private valuesAloneTest() {
+        assertEq({}, DataProviderActionCatalog::getEventOptionValues(Event) ?? {});
+        DataProviderDataContextHelper dch({"url": "https://other.invalid", "project": "p1", "labels": NOTHING,
+            "unknown": 1});
+        assertEq({"project": "p1"}, DataProviderActionCatalog::getEventOptionValues(Event, ConnectionOptions));
+        assertEq({"url": "https://connection.invalid", "project": "p1", "interval": 5},
+            DataProviderActionCatalog::getEventOptionValues(Event, ConnectionOptions,
+                {"url": "https://connection.invalid", "project": "p0", "interval": 5}));
+        assertEq({}, DataProviderActionCatalog::getEventOptionValues(ClientOnlyEvent) ?? {});
+    }
+
+    # a value has the declared type of its option when the event gets it
+    private typesTest() {
+        # the event decides about a value that the type does not accept
+        assertEq({"interval": "x"}, create({"interval": "x"}).options);
+
+        ClickFunnelsEventsDataProvider parent(
+            new ClickFunnelsRestClient::ClickFunnelsRestClientIo({"apikey": "x", "team": "x"}));
+        foreach hash<auto> i in ({
+            ClickFunnelsDataProvider::EVENT_FORM_SUBMISSION_CREATED: "form_id",
+            ClickFunnelsDataProvider::EnrollmentCreatedProviderName: "course_id",
+        }.pairIterator()) {
+            NormalMember m = cast<NormalMember>(Class::forName(parent.getChildProviderEx(i.key).className())
+                .getMember(i.value));
+            foreach auto id in ((123, "123")) {
+                DataProviderDataContextHelper dch({i.value: id});
+                assertEq("123", m.getValue(parent.getChildProviderEx(i.key)), i.key);
+            }
+            assertNothing(m.getValue(parent.getChildProviderEx(i.key)), i.key);
+        }
+    }
+
+    private clientOnlyTest() {
+        foreach *hash<auto> ctx in ((NOTHING, {"project": "p1", "client": new TestClient("other")})) {
+            TestEventBase event = create(ctx, NOTHING, ClientOnlyEvent);
+            assertEq("client", event.how);
+            assertEq("connection", event.client.name);
+        }
+        # without a client, as when the application is described without a connection
+        TestEventBase event = cast<TestEventBase>(DataProviderActionCatalog::createEventProvider(ClientOnlyEvent));
+        assertNothing(event.client);
+        event = cast<TestEventBase>(DataProviderActionCatalog::createEventProvider(Event, NOTHING, ConnectionOptions));
+        assertNothing(event.client);
+        assertEq({}, event.options ?? {});
+    }
+
+    private sequenceTest() {
+        TestClient client("connection");
+        TestEventBase e1 = create({"project": "p1", "interval": 5, "labels": ("a",)}, NOTHING, Event, client);
+        TestEventBase e2 = create({"project": "p2"}, NOTHING, Event, client);
+        TestEventBase e3 = create(NOTHING, NOTHING, Event, client);
+        assertEq({"project": "p1", "interval": 5, "labels": ("a",)}, e1.options);
+        assertEq({"project": "p2"}, e2.options);
+        assertEq({}, e3.options ?? {});
+
+        # an event that is created while the values of another one are set has only its own
+        {
+            DataProviderDataContextHelper dch({"project": "p1", "interval": 5});
+            assertEq({"project": "p2"}, create({"project": "p2", "interval": NOTHING}).options);
+            e1 = cast<TestEventBase>(DataProviderActionCatalog::createEventProvider(Event, client, ConnectionOptions));
+            assertEq({"project": "p1", "interval": 5}, e1.options);
+        }
+    }
+
+    private threadTest() {
+        const int Threads = 4;
+        TestClient client("connection");
+        # each thread creates its event while the values of all of them are set
+        Counter ready(Threads);
+        Counter done(Threads);
+        Queue errors();
+        hash<string, object> events();
+        Mutex m();
+        code run = sub (int n) {
+            on_exit done.dec();
+            try {
+                DataProviderDataContextHelper dch(n % 2 ? {"project": "p" + n, "interval": n} : {"project": "p" + n});
+                ready.dec();
+                ready.waitForZero(30s);
+                TestEventBase event = cast<TestEventBase>(DataProviderActionCatalog::createEventProvider(Event, client,
+                    ConnectionOptions));
+                AutoLock al(m);
+                events{n.toString()} = event;
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(get_exception_string(ex));
+            }
+        };
+        for (int i = 0; i < Threads; ++i) {
+            background run(i);
+        }
+        assertEq(0, done.waitForZero(60s));
+        assertTrue(errors.empty(), errors.empty() ? "no errors" : errors.get());
+        for (int i = 0; i < Threads; ++i) {
+            assertEq(i % 2 ? {"project": "p" + i, "interval": i} : {"project": "p" + i},
+                cast<TestEventBase>(events{i.toString()}).options, "thread " + i);
+        }
+        # and nothing is left in this thread
+        assertEq({}, create().options ?? {});
+    }
+
+    #! The applications whose events use the options of their actions
+    /** - \c app: the name of the application
+        - \c parent: returns the parent of the events; no request is made
+        - \c connection: the names of the options of the connection
+        - \c ignored: other constructor options that are not offered, by action
+        - \c required: the names of the required options by action
+    */
+    private list<hash<auto>> getApplications() {
+        return (
+            {
+                "app": BitbucketDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new BitbucketEventsDataProvider(
+                        new BitbucketRestClient::BitbucketRestClientIo({"token": "x"}));
+                },
+                "connection": (),
+                "required": map {$1: ("repo_slug", "workspace")}, keys BitbucketEventsDataProvider::EventMap,
+            },
+            {
+                "app": ClickFunnelsDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ClickFunnelsEventsDataProvider(
+                        new ClickFunnelsRestClient::ClickFunnelsRestClientIo({"apikey": "x", "team": "x"}));
+                },
+                "connection": keys ClickFunnelsDataProviderBase::BaseConstructorOptions,
+                # a form and a course are read by their own ID, without the workspace
+                "required": (map {$1.action: ("workspace_id",)},
+                    DataProviderActionCatalog::getActions(ClickFunnelsDataProvider::AppName),
+                    $1.action_code == DPAT_EVENT) + {
+                    "form-submission-created": ("form_id",),
+                    "enrollment-created": ("course_id",),
+                },
+            },
+            {
+                "app": CdsRestDataProvider::DynamicsAppName,
+                "parent": AbstractDataProvider sub () {
+                    return new CdsEventsDataProvider(
+                        new CdsRestClient::CdsRestClientIo({"url": "http://127.0.0.1:1", "token": "x",
+                            "oauth2_client_id": "x", "oauth2_client_secret": "x"}));
+                },
+                "connection": (),
+                "required": {"new-custom-entity": ("entityName",)},
+            },
+            {
+                "app": KlaviyoDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new KlaviyoEventsDataProvider(
+                        new KlaviyoRestClient::KlaviyoRestClientIo({"token": "x"}));
+                },
+                "connection": (),
+                "required": {
+                    KlaviyoNewEventDataProvider::EventName: ("metric",),
+                    KlaviyoNewListProfileDataProvider::EventName: ("list",),
+                    KlaviyoNewSegmentProfileDataProvider::EventName: ("segment",),
+                },
+            },
+            {
+                "app": GitLabDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new GitLabEventsDataProvider(new GitLabRestClient::GitLabRestClientIo({"token": "x"}));
+                },
+                "connection": (),
+                "required": {
+                    "new_commit": ("project",),
+                    "new_commit_comment": ("commit", "project"),
+                    "new_issue": ("project",),
+                    "new_merge_request": ("project",),
+                },
+            },
+            {
+                "app": SharePointDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SharePointEventsDataProvider(
+                        new OneDriveRestClient::OneDriveRestClientIo({"token": "x"}));
+                },
+                "connection": keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions,
+                "ignored": {"new-row": ("drive_id",)},
+            },
+        );
+    }
+
+    private applicationTest() {
+        foreach hash<auto> app in (getApplications()) {
+            code get_parent = app.parent;
+            AbstractDataProvider parent = get_parent();
+            list<hash<DataProviderActionInfo>> actions = select DataProviderActionCatalog::getActions(app.app),
+                $1.action_code == DPAT_EVENT;
+            assertGt(0, actions.size(), app.app);
+            foreach hash<DataProviderActionInfo> action in (actions) {
+                string label = app.app + " " + action.action;
+                string name = (action.path =~ x/([^\/]+)$/)[0];
+
+                # every option that the event declares is offered on its action, and nothing else
+                AbstractDataProvider event = parent.getChildProviderEx(name);
+                *hash<auto> declared = event.getInfo().constructor_options;
+                assertEq(sort(keys (declared - app.connection - (app.ignored{action.action} ?? ()))),
+                    sort(keys action.options), label);
+                assertEq((), (map $1.key, action.options.pairIterator(), $1.value.loc != "constructor") ?? (), label);
+                assertEq(app.required{action.action} ?? sort((map $1.key, declared.pairIterator(),
+                    $1.value.required && action.options.hasKey($1.key)) ?? ()),
+                    sort((map $1.key, action.options.pairIterator(), $1.value.required) ?? ()), label);
+
+                # a value reaches the event, and is not there for the next one; a value that no connection option has is
+                # not even looked at
+                int interval = cast<AbstractWatchDataProviderBase>(event).getPollIntervalSeconds();
+                {
+                    hash<auto> ctx = (map {$1: new TestClient("other")}, app.connection) ?? {};
+                    DataProviderDataContextHelper dch(ctx + {"poll_interval": interval + 1234});
+                    assertEq(interval + 1234, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
+                        .getPollIntervalSeconds(), label);
+                }
+                {
+                    DataProviderDataContextHelper dch({"poll_interval": (interval + 4321).toString()});
+                    assertEq(interval + 4321, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
+                        .getPollIntervalSeconds(), label);
+                }
+                assertEq(interval, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
+                    .getPollIntervalSeconds(), label);
+
+                # nor is a value for an option of the event's provider that its action does not offer
+                if (*softlist<string> ignored = app.ignored{action.action}) {
+                    DataProviderDataContextHelper dch(map {$1: new TestClient("other")}, ignored);
+                    parent.getChildProviderEx(name);
+                }
+            }
+        }
+    }
+
+    #! Returns two different values for an option of an event
+    private static list<auto> getTwoValues(string name, hash<auto> option) {
+        if (option.allowed_values) {
+            return (map $1.value, option.allowed_values);
+        }
+        foreach list<auto> values in (((2026-01-01Z, 2026-01-02Z), (True, False), ("a.example.com", "b.example.com"))) {
+            try {
+                return (map option.type.acceptsValue($1), values);
+            } catch (hash<ExceptionInfo> ex) {
+                # the type takes other values
+            }
+        }
+        throw "TEST-ERROR", sprintf("no values for option %y of type %y", name, option.type.getName());
+    }
+
+    #! Every option that selects the records of an event belongs to the identity of its saved position
+    private identityTest() {
+        hash<string, bool> used = {};
+        foreach hash<auto> app in (getApplications()) {
+            code get_parent = app.parent;
+            AbstractDataProvider parent = get_parent();
+            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.app)) {
+                if (action.action_code != DPAT_EVENT) {
+                    continue;
+                }
+                string name = (action.path =~ x/([^\/]+)$/)[0];
+                code identity = *hash<auto> sub (hash<auto> ctx) {
+                    DataProviderDataContextHelper dch(ctx);
+                    return cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
+                        .getWatchStreamIdentity();
+                };
+                # the first value of each option
+                hash<auto> values = map {$1.key: getTwoValues($1.key, $1.value)}, action.options.pairIterator();
+                hash<auto> ctx = map {$1.key: $1.value[0]}, values.pairIterator();
+                *hash<auto> base = identity(ctx);
+                assertTrue(exists base, app.app + " " + action.action);
+                assertEq(base, identity(ctx), app.app + " " + action.action + ": the same options");
+                foreach hash<auto> i in (values.pairIterator()) {
+                    string label = sprintf("%s %s: option %y", app.app, action.action, i.key);
+                    *hash<auto> changed = identity(ctx + {i.key: i.value[1]});
+                    string key;
+                    foreach string k in ((i.key, action.action + "/" + i.key)) {
+                        if (PositionIndependent{app.app}{k}) {
+                            key = app.app + ":" + k;
+                        }
+                    }
+                    if (i.key == "poll_interval" || key.val()) {
+                        assertEq(base, changed, label);
+                        used{key} = True;
+                    } else {
+                        assertNeq(base, changed, label);
+                    }
+                }
+            }
+        }
+        # no entry without an option
+        foreach hash<auto> i in (PositionIndependent.pairIterator()) {
+            map assertTrue(used{i.key + ":" + $1} ?? False, i.key + ": " + $1), keys i.value;
+        }
+
+        # the position of an event that has one already stays valid
+        AbstractDataProvider parent = new CdsEventsDataProvider(new CdsRestClient::CdsRestClientIo({
+            "url": "http://127.0.0.1:1", "token": "x", "oauth2_client_id": "x", "oauth2_client_secret": "x"}));
+        assertEq({"start_date": NOTHING}, cast<AbstractWatchDataProviderBase>(
+            parent.getChildProviderEx("new-or-updated-account")).getWatchStreamIdentity());
+    }
+}

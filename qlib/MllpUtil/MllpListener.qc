@@ -195,12 +195,12 @@ public namespace MllpUtil {
         }
 
         private acceptLoop(code<*string(string)> handler) {
-            on_exit {
+            on_exit defer_thread_cancel(sub () {
                 AutoLock al(m);
                 closeSocketIntern(listener);
                 running = False;
                 listener_done.dec();
-            }
+            });
 
             while (!isStopping()) {
                 try {
@@ -218,11 +218,11 @@ public namespace MllpUtil {
 
         private serveClient(int client_id, Socket client, code<*string(string)> handler) {
             markClientThread();
-            on_exit {
+            on_exit defer_thread_cancel(sub () {
                 unmarkClientThread();
                 removeClient(client_id);
                 closeSocketIntern(client);
-            }
+            });
 
             while (!isStopping()) {
                 string message;

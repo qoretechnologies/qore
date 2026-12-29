@@ -599,7 +599,8 @@ class ExecutionState {
             bool has_value = exists values{vd.name};
             if (!has_value) {
                 if (exists vd.defaultValue) {
-                    variables{vd.name} = GraphQLValue::valueFromAst(vd.defaultValue, {});
+                    variables{vd.name} = coerceInputValue(GraphQLValue::valueFromAst(vd.defaultValue, {}),
+                        vd.type, sprintf("default of variable %y", vd.name));
                     continue;
                 }
                 if (vd.type.kind == NK_NON_NULL_TYPE) {
@@ -685,7 +686,8 @@ class ExecutionState {
                         out{ivd.name} = coerceInputValue(value{ivd.name}, ivd.type,
                             sprintf("%s.%s", ctx, ivd.name));
                     } else if (exists ivd.defaultValue) {
-                        out{ivd.name} = GraphQLValue::valueFromAst(ivd.defaultValue, {});
+                        out{ivd.name} = coerceInputValue(GraphQLValue::valueFromAst(ivd.defaultValue, {}),
+                            ivd.type, sprintf("%s.%s", ctx, ivd.name));
                     } else if (ivd.type.kind == NK_NON_NULL_TYPE) {
                         throw GRAPHQL_VALIDATION_ERROR, sprintf("%s is missing required input "
                             "field %y", ctx, ivd.name);
@@ -703,26 +705,27 @@ class ExecutionState {
     private auto coerceScalar(auto value, string tname, string ctx) {
         switch (tname) {
             case "Int": {
-                int iv;
-                if (value.typeCode() == NT_INT) {
-                    iv = value;
-                } else if (value.typeCode() == NT_STRING && value =~ /^-?[0-9]+$/) {
-                    iv = value.toInt();
-                } else {
+                # JSON transports can supply an integral number as a float (for example 1.0).
+                if (value.typeCode() != NT_INT && !(value.typeCode() == NT_FLOAT
+                        && !value.nanp() && !value.infp())) {
                     throw GRAPHQL_VALIDATION_ERROR, sprintf("%s must be an integer", ctx);
                 }
-                # the GraphQL Int scalar is a signed 32-bit value
-                if (iv < Int32Min || iv > Int32Max) {
-                    throw GRAPHQL_VALIDATION_ERROR, sprintf("%s value %d is outside the 32-bit "
-                        "range of the Int scalar", ctx, iv);
+                if (value < Int32Min || value > Int32Max) {
+                    throw GRAPHQL_VALIDATION_ERROR, sprintf("%s value %y is outside the 32-bit "
+                        "range of the Int scalar", ctx, value);
+                }
+                int iv = int(value);
+                if (value != iv) {
+                    throw GRAPHQL_VALIDATION_ERROR, sprintf("%s must be an integer", ctx);
                 }
                 return iv;
             }
             case "Float":
-                if (value.typeCode() == NT_FLOAT || value.typeCode() == NT_INT) {
+                if (value.typeCode() == NT_INT || (value.typeCode() == NT_FLOAT
+                        && !value.nanp() && !value.infp())) {
                     return value.toFloat();
                 }
-                throw GRAPHQL_VALIDATION_ERROR, sprintf("%s must be a number", ctx);
+                throw GRAPHQL_VALIDATION_ERROR, sprintf("%s must be a finite number", ctx);
             case "Boolean":
                 if (value.typeCode() == NT_BOOLEAN) {
                     return value;
@@ -976,43 +979,68 @@ class ExecutionState {
 
     #! coerces a leaf scalar result value to its serialized form
     private auto completeLeafScalar(auto result, string tname, list<auto> path) {
-        # a structured (hash/list/object) value can never represent a built-in leaf scalar;
-        # reject it as a field error rather than silently coercing it (for example int(hash)
-        # yields 0 and boolean(hash) yields True, masking a resolver bug as a valid result)
-        switch (result.typeCode()) {
-            case NT_HASH:
-            case NT_LIST:
-            case NT_OBJECT: {
-                if (tname == "Int" || tname == "Float" || tname == "Boolean"
-                        || tname == "String" || tname == "ID") {
-                    throw GRAPHQL_EXECUTION_ERROR, sprintf("%s field at path %s cannot represent "
-                        "the value %y", tname, pathToString(path), result);
-                }
-            }
-        }
+        int kind = result.typeCode();
+        bool numeric = kind == NT_INT || ((kind == NT_FLOAT || kind == NT_NUMBER)
+            && !result.nanp() && !result.infp());
         switch (tname) {
             case "Int": {
-                int iv = int(result);
-                # the GraphQL Int scalar is a signed 32-bit value; an out-of-range result is an error
-                if (iv < Int32Min || iv > Int32Max) {
+                if (kind == NT_BOOLEAN) {
+                    return int(result);
+                }
+                # Limit significant digits before conversion to avoid machine integer overflow.
+                if (kind == NT_STRING && result =~ /^-?0*[0-9]{1,10}\z/) {
+                    result = result.toInt(10);
+                } else if (!numeric) {
+                    break;
+                }
+                if (result < Int32Min || result > Int32Max) {
                     throw GRAPHQL_EXECUTION_ERROR, sprintf("Int field at path %s cannot represent "
-                        "the value %d (outside the 32-bit range)", pathToString(path), iv);
+                        "the value %y (outside the 32-bit range)", pathToString(path), result);
+                }
+                int iv = int(result);
+                if (result != iv) {
+                    break;
                 }
                 return iv;
             }
-            case "Float":
-                return float(result);
+            case "Float": {
+                if (kind == NT_STRING) {
+                    if (result !~ /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/) {
+                        break;
+                    }
+                } else if (!numeric && kind != NT_BOOLEAN) {
+                    break;
+                }
+                float f = float(result);
+                if (f.nanp() || f.infp() || (kind == NT_INT && number(f) != number(result))
+                        || (f == 0.0 && (numeric ? result != 0
+                            : kind == NT_STRING && result =~ /^[^eE]*[1-9]/))) {
+                    break;
+                }
+                return f;
+            }
             case "Boolean":
-                return boolean(result);
+                if (kind == NT_BOOLEAN || numeric) {
+                    return boolean(result);
+                }
+                break;
             case "String":
+                if (kind == NT_STRING || kind == NT_BOOLEAN || numeric) {
+                    return result.toString();
+                }
+                break;
             case "ID":
-                return result.toString();
+                if (kind == NT_STRING || kind == NT_INT) {
+                    return result.toString();
+                }
+                break;
             default: {
-                # custom scalar: use a registered output coercer if present, else serialize as-is
                 *code coercer = scalar_coercers{tname}.output;
                 return exists coercer ? coercer(result) : result;
             }
         }
+        throw GRAPHQL_EXECUTION_ERROR, sprintf("%s field at path %s cannot represent the value %y",
+            tname, pathToString(path), result);
     }
 
     #! resolves the concrete object type for an interface or union result
@@ -1215,7 +1243,9 @@ class ExecutionState {
                         if (exists variables{vname}) {
                             coerced{argDef.name} = variables{vname};
                         } else if (exists argDef.defaultValue) {
-                            coerced{argDef.name} = GraphQLValue::valueFromAst(argDef.defaultValue, {});
+                            coerced{argDef.name} = coerceInputValue(
+                                GraphQLValue::valueFromAst(argDef.defaultValue, {}), argDef.type,
+                                sprintf("default of argument %y", argDef.name));
                         } else if (argDef.type.kind == NK_NON_NULL_TYPE) {
                             # the argument is bound to a variable that was not provided (or was null)
                             # and the argument is non-null with no default
@@ -1228,7 +1258,8 @@ class ExecutionState {
                             sprintf("argument %y", argDef.name));
                     }
                 } else if (exists argDef.defaultValue) {
-                    coerced{argDef.name} = GraphQLValue::valueFromAst(argDef.defaultValue, {});
+                    coerced{argDef.name} = coerceInputValue(GraphQLValue::valueFromAst(argDef.defaultValue, {}),
+                        argDef.type, sprintf("default of argument %y", argDef.name));
                 } else if (argDef.type.kind == NK_NON_NULL_TYPE) {
                     throw GRAPHQL_EXECUTION_ERROR, sprintf("required argument %y of field %y is missing",
                         argDef.name, fieldDef.name);

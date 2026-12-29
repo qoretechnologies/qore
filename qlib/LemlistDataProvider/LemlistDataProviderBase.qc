@@ -41,6 +41,7 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
                 "short_desc": "Options for creating a LemlistRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `LemlistRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "apikey": <DataProviderOptionInfo>{
                 "display_name": "API key",
@@ -125,7 +126,7 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     #! Makes a GET request to the Lemlist API
-    /** @param path the API path (version=v2 is added automatically by the REST client)
+    /** @param path the API path (the REST client adds version=v2 if the request needs it)
         @param params optional query parameters
         @return the response body
 

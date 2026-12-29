@@ -12,8 +12,8 @@
           "message": "Tally REST 接続"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
-          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: API access requires a Tally Pro or Business plan",
-          "message": "Tally に接続するには API キーが必要です：\n\n1. [Tally アカウント](https://tally.so/)にサインイン\n2. **設定** → **API** へ移動\n3. **API キーの作成** をクリック\n4. キーをコピーして、上記の `apikey` フィールドに貼り付けます\n\n**注意**：API アクセスには Tally Pro または Business プランが必要です"
+          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: The API is available on all Tally plans",
+          "message": "Tally に接続するには API キーが必要です：\n\n1. [Tally アカウント](https://tally.so/)にサインイン\n2. **設定** → **API** へ移動\n3. **API キーの作成** をクリック\n4. キーをコピーして、上記の `apikey` フィールドに貼り付けます\n\n**注意**：API は Tally のすべてのプランで利用できます"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.title": {
           "source": "How to Get Your Tally API Key",

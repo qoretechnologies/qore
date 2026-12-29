@@ -30,6 +30,8 @@ class CountingMcpServerHandler inherits McpServerHandler {
         Mutex count_lck();
         #! the number of initialize requests
         int init_count = 0;
+        #! the name and version of the client of each initialize request
+        list<string> init_clients = ();
         #! the number of server/discover requests
         int discover_count = 0;
         #! if set, the first initialize request waits until it reaches zero
@@ -92,6 +94,8 @@ class CountingMcpServerHandler inherits McpServerHandler {
                 count_lck.lock();
                 on_exit count_lck.unlock();
                 ++init_count;
+                init_clients += sprintf("%s/%s", req.params.clientInfo.name ?? "-",
+                    req.params.clientInfo.version ?? "-");
                 if (refuse_init) {
                     return <HttpResponseInfo>{
                         "code": 200,
@@ -125,6 +129,13 @@ class CountingMcpServerHandler inherits McpServerHandler {
         return init_count;
     }
 
+    #! Returns the names and versions of the clients that made a handshake
+    list<string> getInitClients() {
+        count_lck.lock();
+        on_exit count_lck.unlock();
+        return init_clients;
+    }
+
     int getDiscoverCount() {
         count_lck.lock();
         on_exit count_lck.unlock();
@@ -149,6 +160,7 @@ class CountingMcpServerHandler inherits McpServerHandler {
         count_lck.lock();
         on_exit count_lck.unlock();
         init_count = 0;
+        init_clients = ();
         discover_count = 0;
         remove hold_init;
         remove init_arrived;
@@ -227,6 +239,8 @@ public class McpClientDataProviderUrlInitTest inherits QUnit::Test {
         addTestCase("mcp option: initialized client", \initializedClient());
         addTestCase("mcp option: uninitialized client", \uninitializedClient());
         addTestCase("McpClient::initializeIfNeeded()", \initializeIfNeeded());
+        addTestCase("connection: the data provider", \connection());
+        addTestCase("connection: the client information", \connectionClientInfo());
         addTestCase("negative: server down", \serverDown());
         addTestCase("negative: failed initialization is not cached", \failedInitNotCached());
         set_return_value(main());
@@ -497,6 +511,70 @@ public class McpClientDataProviderUrlInitTest inherits QUnit::Test {
         hash<auto> rv = mcp.readResource("file:///whoami");
         assertEq(sprintf("%s/%s", McpClientName, McpClientVersion), rv.contents[0].text, "default client info");
         mcp.close();
+    }
+
+    #! Every action of the application starts at the data provider of a connection, which makes no request itself
+    connection() {
+        foreach TestServer s in (modern, legacy) {
+            McpConnection conn = getConnection(s);
+            assertTrue(conn.hasDataProvider());
+            AbstractDataProvider prov = conn.getDataProvider();
+            assertEq("McpClientDataProvider", prov.className());
+            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions("MCP");
+            assertEq(8, actions.size());
+            foreach hash<DataProviderActionInfo> action in (actions) {
+                if (action.action == "ping") {
+                    continue;
+                }
+                AbstractDataProvider p = prov.getChildProviderPath(action.path);
+                assertTrue(action.action_code == DPAT_EVENT ? p.supportsObservable() : p.supportsRequest(),
+                    action.action);
+            }
+            assertEq((0, 0), (s.handler.getInitCount(), s.handler.getDiscoverCount()), "no request is made for it");
+            # only a server with a handshake has "ping", which is known after the first request
+            if (s === legacy) {
+                assertTrue(prov.getChildProviderPath("/ping").supportsRequest());
+                assertEq(1, s.handler.getInitCount());
+            } else {
+                assertThrows("INVALID-CHILD-PROVIDER", "\"ping\" is unknown", \prov.getChildProviderPath(), "/ping");
+            }
+            hash<auto> rv = prov.getChildProviderPath("/tools/call").doRequest({
+                "name": "echo",
+                "arguments": {"text": "hi"},
+            });
+            assertRegex("hi", rv.content[0].text);
+        }
+    }
+
+    #! A connection reports its client name and version also if its client is initialized by the first request
+    connectionClientInfo() {
+        foreach TestServer s in (modern, legacy) {
+            foreach hash<auto> opts in (({}, {"client_name": "test-7", "client_version": "4.5"})) {
+                string expected = opts ? "test-7/4.5" : sprintf("%s/%s", McpClientName, McpClientVersion);
+                McpConnection conn = getConnection(s, opts);
+                s.handler.resetCounts();
+                hash<auto> rv = conn.getDataProvider().getChildProviderPath("/resources/read").doRequest({
+                    "uri": "file:///whoami",
+                });
+                McpClient client = conn.get();
+                on_exit client.close();
+                hash<auto> rv1 = client.readResource("file:///whoami");
+                # the first by the first request, the second at once; a server with a handshake is told only there
+                assertEq((expected, expected), s === legacy
+                    ? s.handler.getInitClients()
+                    : (rv.contents[0].text, rv1.contents[0].text));
+            }
+        }
+    }
+
+    #! Returns a connection to the server
+    private McpConnection getConnection(TestServer s, hash<auto> opts = {}) {
+        return new McpConnection({
+            "name": "test",
+            "desc": "test",
+            "url": regex_subst(s.url, "^http:", "mcp:"),
+            "opts": opts,
+        });
     }
 
     serverDown() {

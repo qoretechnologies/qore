@@ -59,6 +59,18 @@
           "source": "Sets the data serialization option",
           "message": "データのシリアル化オプションを設定"
         },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.desc": {
+          "source": "Maximum incoming WebSocket message size in bytes on HTTP/1.1, HTTP/2, and HTTP/3, also applied to the decompressed payload with `permessage-deflate`; `0` (default) uses the built-in 16 MiB frame limit and the extension's decompression limit",
+          "message": "HTTP/1.1、HTTP/2、HTTP/3 で受信する WebSocket メッセージの最大サイズ（バイト単位）。`permessage-deflate` では展開後のデータにも適用されます。`0`（既定値）では、組み込みのフレーム制限 16 MiB と拡張機能の展開制限が使用されます"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.display_name": {
+          "source": "Maximum message size",
+          "message": "最大メッセージサイズ"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.short_desc": {
+          "source": "Maximum incoming WebSocket message size in bytes",
+          "message": "受信する WebSocket メッセージの最大サイズ（バイト単位）"
+        },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.desc": {
           "source": "Raise events for WebSocket pings?",
           "message": "WebSocketのpingに対してイベントを発行しますか？"

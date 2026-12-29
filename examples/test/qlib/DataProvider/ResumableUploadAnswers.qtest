@@ -75,7 +75,9 @@ class UploadHandler inherits AbstractHttpRequestHandler {
             }
             stored += exists answer.keep ? binary(body).substr(0, answer.keep) : binary(body);
         }
-        if ((!m || m[2] == stored.size().toString()) && !answer.incomplete) {
+        # a request without content tells the total or asks what is kept ("bytes */total")
+        *string total = (hdr."content-range" =~ x/\/(\d+|\*)$/)[0];
+        if (total == stored.size().toString() && !answer.incomplete) {
             return makeResponse(200, make_json({"id": "f1", "name": "o", "bucket": "b", "size": stored.size()}),
                 {"Content-Type": MimeTypeJson});
         }
@@ -175,7 +177,7 @@ class ResumableUploadAnswersTest inherits QUnit::Test {
 
     #! the start of each request with content
     private list<int> requestStarts() {
-        return map ($1 =~ x/^bytes (\d+)-/)[0].toInt(), handler.ranges;
+        return map ($1 =~ x/^bytes (\d+)-/)[0].toInt(), handler.ranges, $1 !~ /^bytes \*/;
     }
 
     #! an upload with the given answers succeeds, with requests that start at the given octets
@@ -186,7 +188,7 @@ class ResumableUploadAnswersTest inherits QUnit::Test {
         assertEq(starts, requestStarts(), label + ": the start of each request");
         assertTrue(handler.stored == b, label + ": the server has the content");
         # Drive gets the total with the requests that end with the last octet, Cloud Storage with each request
-        foreach string range in (handler.ranges) {
+        foreach string range in (select handler.ranges, $1 !~ /^bytes \*/) {
             bool to_end = (range =~ x/-(\d+)\//)[0].toInt() == b.size() - 1;
             assertEq(kind =~ /^drive/ && !to_end ? "*" : b.size().toString(), (range =~ x/\/(.+)$/)[0],
                 label + ": the total in " + range);
@@ -239,8 +241,10 @@ class ResumableUploadAnswersTest inherits QUnit::Test {
     stalledTest(string kind) {
         checkError(kind, "the first chunk", ({"keep": 0}, {"keep": 0}), "stalled", 2);
         checkError(kind, "a middle chunk", ({}, {"keep": 0}, {"keep": 0}), "stalled", 3);
+        # without a Range header the server has nothing at all, also not the chunks before: Drive's chunks are gone then
+        # (qore#10398)
         checkError(kind, "a middle chunk, no header", ({}, {"keep": 0, "range": ""}, {"keep": 0, "range": ""}),
-            "stalled", 3);
+            kind == "drive" ? "restart the upload" : "stalled", kind == "drive" ? 2 : 3);
         checkError(kind, "after a part", ({"keep": 262144}, {"keep": 0}, {"keep": 0}), "stalled", 3);
         checkError(kind, "the last chunk", ({}, {}, {"keep": 0}, {"keep": 0}), "stalled", 4);
     }
@@ -260,6 +264,13 @@ class ResumableUploadAnswersTest inherits QUnit::Test {
 
         # a client that returns error answers: only a 2xx answer to the last chunk completes the upload
         foreach int code in ((403, 503)) {
+            if (kind == "drive" && code == 503) {
+                # Drive is asked what it has after a temporary error, and gets what is missing (qore#10398)
+                checkUpload(kind + "-passthru", "503 after the last chunk", ({}, {}, {"status": code}),
+                    (0, Chunk, Chunk * 2, Chunk * 2));
+                assertEq("bytes */" + content.size(), handler.ranges[3], "the question after the 503");
+                continue;
+            }
             checkError(kind + "-passthru", sprintf("%d after the last chunk", code), ({}, {}, {"status": code}),
                 code.toString(), 3);
         }

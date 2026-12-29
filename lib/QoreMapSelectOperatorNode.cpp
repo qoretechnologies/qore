@@ -195,7 +195,7 @@ int QoreMapSelectOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
     if (qore_type_contains_type_parameter(expTypeInfo)) {
         // the result of a map in a generic callable has the type argument of the call in place of the type
         // parameter; other maps keep their code path (issue #5988)
-        ReferenceHolder<> holder(this, nullptr);
+        ParseNodeReplaceHolder holder(this, val);
         QoreMapSelectOperatorNode* generic_map = getSemanticPolicy().strictBoolean()
             ? static_cast<QoreMapSelectOperatorNode*>(new QoreGenericMapSelectOperatorNode<true>(*this))
             : new QoreGenericMapSelectOperatorNode<false>(*this);

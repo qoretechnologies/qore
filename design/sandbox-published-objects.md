@@ -284,7 +284,13 @@ object that a published value reaches must be frozen (shared) or a constant of t
   a stop by a limit or a cancellation, an object that is not frozen in a strict publication or the check of a
   published value (code 14, qore#8992)
 - `SANDBOX-REGISTRATION-BUSY`: a lock that another thread holds (decision code 7; marking failures `QRMR_BUSY`,
-  `QRMR_PRIVATE_DATA_BUSY`, `QRMR_CONCURRENT`); retryable
+  `QRMR_PRIVATE_DATA_BUSY`, `QRMR_CONCURRENT`); retryable.  The setters of the async I/O loggers
+  (`qore_publish_async_io_logger()`) publish with `wait_locks` (`QorePublication::wait_locks`): for code that no
+  sandbox governs, the walks then wait for the locks of objects and captured variables, as those of a registration
+  do, because a logger's appenders are locked for each line that other threads log.  This cannot deadlock: no Qore
+  code runs with such a lock held, except that of an iterator whose values a store puts into a list (qore#9672), and
+  the setters hold none.  Locks of private data are only tried, as a class can hold one while it runs Qore code
+  (qore#9880)
 
 A refusal after the marking walk started leaves registered (possibly pending) marks on the publisher's objects: the
 #7882 over-mark. Objects and call references that the publication refuses itself are never marked or followed, also

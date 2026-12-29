@@ -756,6 +756,8 @@ DLLLOCAL const char* qore_module_programs_closed_desc();
 DLLLOCAL int64 qore_dbg_program_constant_only_rounds();
 DLLLOCAL void qore_dbg_program_plock_enter();
 DLLLOCAL void qore_dbg_program_plock_leave();
+//! returns true if the thread is in a section with a Program's lock held that a QoreDbgProgramPlockGuard marks
+DLLLOCAL bool qore_dbg_program_plock_held();
 
 struct QoreDbgProgramPlockGuard {
     DLLLOCAL QoreDbgProgramPlockGuard() { qore_dbg_program_plock_enter(); }
@@ -5591,7 +5593,30 @@ public:
         return QoreProgramCreationHold::Held;
     }
 
-    //! Releases a hold taken with tryHoldForCompile() or tryHoldForCreation()
+    //! Keeps the Program's teardown from releasing its declarations while the types of a signature are read
+    //! (QoreSignatureTypeAccess)
+    /** A hold as tryHoldForCompile() takes it.  Unlike the others, it is taken also when the module cleanup has closed
+        the Programs of modules to the thread: a thread that is still in such a Program calls its functions without
+        entering it again, so their types must be found as well, and the teardown, which waits for the hold, has not
+        marked the Program yet.
+
+        @return \c Held if the hold was taken (released with releaseCompileHold()), \c NotNeeded if the thread tears
+        the Program down or the teardown waits for it, or \c Deleted if a call could not enter the Program any more
+    */
+    DLLLOCAL QoreProgramCreationHold tryHoldForSignature() {
+        int tid = q_gettid();
+        AutoLocker al(plock);
+        if (!canEnterIntern(tid)) {
+            return QoreProgramCreationHold::Deleted;
+        }
+        if (ptid) {
+            return QoreProgramCreationHold::NotNeeded;
+        }
+        ++compile_holds;
+        return QoreProgramCreationHold::Held;
+    }
+
+    //! Releases a hold taken with tryHoldForCompile(), tryHoldForCreation() or tryHoldForSignature()
     DLLLOCAL void releaseCompileHold() {
         AutoLocker al(plock);
         assert(compile_holds);
@@ -5764,15 +5789,15 @@ public:
         // the source location is stored twice, however
         QoreParseLocationHelper qplh(sname, src, offset);
 
-        // endParsing() is called by yyparse() below
-        beginParsing(sname, nullptr, src, offset);
-
         // no need to save buffer, because it's deleted automatically in lexer
         //printd(5, "qore_program_private::internParsePending() parsing tag: %s (%p): '%s'\n", label, label, code);
 
-        yyscan_t lexer;
         QoreParseState state(*xsink);
-        yylex_init_extra(&state, &lexer);
+        // releases the scanner and the parse location also if a C++ exception leaves the parser (qore#9202)
+        QoreScannerScope scanner(state);
+        yyscan_t lexer = scanner.get();
+        // endParsing() is called by yyparse() below
+        scanner.begin(sname, src, offset);
 
         // the rules of the parse directives end with a newline, which a directive on the last line of the code
         // without one would not match: such code gets one at its end; other code is not changed, so that an error
@@ -5820,9 +5845,6 @@ public:
             }
         }
 
-        printd(5, "qore_program_private::internParsePending() about to call yylex_destroy()\n");
-        yylex_destroy(lexer);
-        printd(5, "qore_program_private::internParsePending() returned from yylex_destroy()\n");
         return rc;
     }
 
@@ -6363,7 +6385,6 @@ public:
         // push back read character
         ungetc(c, fp);
 
-        yyscan_t lexer;
         QoreParseState state(*xsink);
         // the number of exceptions not shown, reported when the parse lock has been released
         int skipped = 0;
@@ -6412,8 +6433,11 @@ public:
             // the source location is stored twice, however
             QoreParseLocationHelper qplh(sname);
 
+            // releases the scanner and the parse location also if a C++ exception leaves the parser (qore#9202)
+            QoreScannerScope scanner(state);
+            yyscan_t lexer = scanner.get();
             // endParsing() is called by yyparse() below
-			beginParsing(sname);
+            scanner.begin(sname);
 
             // a Program without PO_ALLOW_REPARSE is marked here (see beginParse())
             if (!parsing_in_progress) {
@@ -6424,7 +6448,6 @@ public:
 
             psg.handOver();
             //printd(5, "QoreProgram::parse(): about to call yyparse()\n");
-            yylex_init_extra(&state, &lexer);
             yyset_in(fp, lexer);
             // yyparse() will call endParsing() and restore old pgm position
             {
@@ -6456,7 +6479,6 @@ public:
             // release program-level parse lock
         }
 
-        yylex_destroy(lexer);
         if (skipped)
             fprintf(stderr, "\n%d exception(s) skipped\n\n", skipped);
     }
@@ -10794,6 +10816,9 @@ private:
 typedef std::map<QoreProgram*, qore_program_private*> qore_program_map_t;
 class QoreDebugProgram;
 
+//! Returns true if a call on \a obj would be refused with OBJECT-ALREADY-DELETED (qore#10126)
+DLLLOCAL bool qore_object_refuses_call(const QoreObject& obj);
+
 class qore_debug_program_private {
 private:
     //! Holds the callback object reference across a debugger callback and releases the debugger call
@@ -10819,9 +10844,19 @@ private:
                 qo->tRef();
                 qo->ref();
                 qo->tDeref();
+                // If the last external reference was already dropped (in_destructor) or qo is already
+                // OS_DELETED before our ref() ran, qo->evalMethod() would fail with OBJECT-ALREADY-DELETED
+                // and print an unhandled exception from the callback's local ExceptionSink (qore#10126).
+                if (qore_object_refuses_call(*qo)) {
+                    active = false;
+                }
             } else {
                 dpgm->refForCallback();
             }
+        }
+
+        DLLLOCAL bool isActive() const {
+            return active;
         }
 
         DLLLOCAL ~CallbackGuard() {
@@ -10851,6 +10886,7 @@ private:
         QoreDebugProgram* dpgm;
         AutoQoreCounterDec& dpgm_ad;
         ExceptionSink* xsink;
+        bool active = true;
     };
 
 public:
@@ -11036,6 +11072,10 @@ public:
     DLLLOCAL void onAttach(QoreProgram* pgm, DebugRunStateEnum& rs, const AbstractStatement*& rts,
             ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onAttach(pgm, rs, rts, xsink);
@@ -11044,6 +11084,10 @@ public:
     DLLLOCAL void onDetach(QoreProgram* pgm, DebugRunStateEnum& rs, const AbstractStatement*& rts,
             ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDetach(pgm, rs, rts, xsink);
@@ -11060,6 +11104,10 @@ public:
             unsigned bkptId, int& flow, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink,
             AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink);
@@ -11068,6 +11116,10 @@ public:
     DLLLOCAL void onFunctionEnter(QoreProgram* pgm, const StatementBlock* statement, DebugRunStateEnum& rs,
             const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onFunctionEnter(pgm, statement, rs, rts, xsink);
@@ -11079,6 +11131,10 @@ public:
     DLLLOCAL void onFunctionExit(QoreProgram* pgm, const StatementBlock* statement, QoreValue& returnValue,
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink);
@@ -11089,6 +11145,10 @@ public:
     DLLLOCAL void onException(QoreProgram* pgm, const AbstractStatement* statement, DebugRunStateEnum& rs,
             const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onException(pgm, statement, rs, rts, xsink);
@@ -11099,24 +11159,38 @@ public:
     DLLLOCAL void onExit(QoreProgram* pgm, const StatementBlock* statement, QoreValue& returnValue,
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onExit(pgm, statement, returnValue, rs, rts, xsink);
     }
 
     //! gives the debugger a warning about the Program (qore#7789)
-    DLLLOCAL void onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
+    /** @return true if the warning was passed to the debugger, false if the debugger object was already being deleted
+    */
+    DLLLOCAL bool onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
             ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            return false;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onWarning(pgm, err, desc, info, xsink);
+        return true;
     }
 
     //! stops the thread for data breakpoints whose watched values changed (qore#5565)
     DLLLOCAL void onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement, const QoreListNode* hits,
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
@@ -11127,6 +11201,9 @@ public:
     DLLLOCAL void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink,
             AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointExpired(pgm, ids, xsink);
@@ -11137,6 +11214,9 @@ public:
     DLLLOCAL void onDataBreakpointForeignChange(QoreProgram* pgm, const AbstractStatement* statement,
             const QoreListNode* hits, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointForeignChange(pgm, statement, hits, xsink);

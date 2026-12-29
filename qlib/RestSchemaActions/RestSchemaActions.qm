@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) RestSchemaDataProvider
 %requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClient >= 2.32
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.14";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -279,6 +279,9 @@ module RestSchemaActions {
     for costs a little client-side work and nothing else.  Declaring a rule exact is a statement about the
     API, and it is the one way this machinery can under-return.
 
+    An update or a delete compares each record that was found once more with the whole condition before anything is
+    written, whatever the rules declare; see @ref restschemarecordfilter_write
+
     @section restschemaactions_records_native What Native Search Means
 
     @ref DataProvider::DataProviderBaseInfo::supports_native_search "supports_native_search" is declared only by
@@ -388,6 +391,30 @@ module RestSchemaActions {
     predicate that also asks something more is not, because answering only the identity half would return -
     or write to - a record the caller did not match.
 
+    An update or a delete whose condition is the identity and nothing else is sent directly.  The record is read
+    first only in two cases:
+    - the table sets @ref RestSchemaActions::RestSchemaRecordTableInfo::check_write_identity "check_write_identity"
+    - the caller gives one of the table's
+      @ref RestSchemaActions::RestSchemaRecordTableInfo::search_options "search_options" whose value is compared with
+      the record, such as a state
+
+    The record in the answer must then have the identity that was asked for, in every part of a composite one.
+    Otherwise nothing is written, and an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR,
+    with the name of the table and of the field.
+
+    |!Answer of the Service|!Result
+    |the record with the identity; the number 5 and the text \c "5" are the same|written if it fits the options
+    |another record, or a record without a value in the identity field|refused
+    |a list|the element with the identity is used; refused if there is none or more than one
+    |a map keyed by identity, or by the first part of a composite one|the record under the key is used, also if it has \
+        no value for this part; refused if it has another one, or if any other part is missing or different
+    |status 404, or an empty answer|there is no such record: nothing is written, and no error is raised
+
+    If the service answers with another form or another letter case of the identity, such as the ID of a project for its
+    path, the update or the delete is refused and nothing is written; use the identity as the record has it.
+
+    @since RestSchemaActions 1.12 the identity of a record that is read before an update or a delete is checked
+
     @section restschemaactions_records_actions A Table Is Reached by an Action
 
     Declaring the providers is only half of it: a table no action reaches is offered to nobody.
@@ -477,6 +504,35 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_14 RestSchemaActions v1.14
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
+    - conditions of REST record tables refuse a list as an operand of \c "and", \c "or" or \c "not", also an empty
+      one, which an update or a delete could leave out before; an update or a delete with such an operator without
+      operands is refused as well
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+
+    @section restschemaactionsv1_13 RestSchemaActions v1.13
+    - the options of actions and record tables keep the declaration of the sensitive entries of a field (see
+      @ref dataprovider_sensitive_entries)
+
+    @section restschemaactionsv1_12 RestSchemaActions v1.12
+    - behaviour change: an update or a delete in a record table writes only to the records that were asked for (see
+      @ref restschemarecordfilter_write):
+      - each record found is compared once more with the whole condition before anything is written; nothing is changed
+        if a record or a value of the condition cannot be compared
+      - a record that is read by its identity must have this identity, in every part
+      - if one of several requests fails, the description of the error says which one, and how many records were
+        confirmed before it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: an update or a delete in a record table refuses \c limit, and an \c offset other than 0, before
+      any request is made; they had no effect
+      (<a href="https://github.com/qoretechnologies/qore/issues/10202">issue 10202</a>)
+    - a time limit, an interrupt or a cancellation that ends the check of a schema keeps its own error code and is not
+      kept as an error of the application's types
+    - a record filter reads text as a number or a date also for a field whose type converts its values with an option
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
 
     @section restschemaactionsv1_11 RestSchemaActions v1.11
     - @ref RestSchemaActions::RestSchemaDrift "RestSchemaDrift" also reports members of the objects in an option that

@@ -121,6 +121,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "short_desc": "Sets HTTP headers to include in each request",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "Sets HTTP headers to include in each outgoing request",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "http_version": <DataProviderOptionInfo>{
                 "display_name": "HTTP version",
@@ -273,6 +274,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "short_desc": "The HTTP proxy to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The proxy URL to use",
+                "sensitive": True,
             },
             "redirect_passthru": <DataProviderOptionInfo>{
                 "display_name": "Redirect passthrough",
@@ -463,8 +465,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns a REST connection

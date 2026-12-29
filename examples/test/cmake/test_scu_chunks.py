@@ -7,6 +7,7 @@ tool that maintains its cost table (tools/update-scu-chunk-costs.py).
   it does not list) drives the assignment, more chunks than units leave no empty chunk, a stale chunk file of an
   earlier larger N is removed, and a wrapper text with a character that breaks CMake list handling, an unsupported
   line or an unterminated conditional is rejected;
+- every chunk includes the configuration header before its first unit, also when that unit is a conditional group;
 - on the real wrapper of CMakeLists.txt and the real cost table, for several N: every include exactly once, the
   #if/#endif pairs matched, "#undef ECHO" right after scanner.cpp, the order of the wrapper kept, the chunks balanced
   by cost, and the isolated files in no chunk;
@@ -58,6 +59,18 @@ def flat(text):
     to one space: CMake word-wraps the text of a message, and where it breaks a line depends on the lengths of the
     words, such as the path of a temporary file at the start of the message"""
     return re.sub(r"\s+", " ", text)
+
+
+# the first lines of every chunk after its comment: the configuration, which the conditional groups need
+CHUNK_START = ("#include <qore/intern/config.h>\n#ifndef QORE_CONFIG_H\n"
+               "#error the conditional groups of this chunk need the configuration\n#endif\n")
+
+
+def units(text):
+    """the text of a chunk without its comment and its first lines"""
+    comment, rest = text.split("\n", 1)
+    assert comment.startswith("// Auto-generated") and rest.startswith(CHUNK_START), text[:300]
+    return rest[len(CHUNK_START):]
 
 
 def includes(text):
@@ -132,6 +145,13 @@ class SmallWrapperTest(unittest.TestCase):
                 self.assertRegex(text, r'scanner\.cpp"\n#undef ECHO\n')
             if "/s/lib/C.cpp" in inc:
                 self.assertRegex(text, r'#ifdef HAVE_SIGNAL_HANDLING\n#include "/s/lib/C\.cpp"\n#endif\n')
+
+    def test_configuration_comes_before_the_first_unit(self):
+        # with a chunk for each unit, the conditional group is the first unit of its chunk
+        _, chunks = self.split().run(8)
+        self.assertEqual(len(chunks), 8)
+        first = [units(t).split("\n")[0] for t in chunks.values()]
+        self.assertIn("#ifdef HAVE_SIGNAL_HANDLING", first)
 
     def test_single_chunk_has_everything_in_order(self):
         _, chunks = self.split().run(1)
@@ -243,6 +263,7 @@ class RealWrapperTest(unittest.TestCase):
                 self.assertEqual(len(chunks), n)
                 got = [i for t in chunks.values() for i in includes(t)]
                 self.assertEqual(sorted(got), sorted(kept))
+                chunks = {name: units(text) for name, text in chunks.items()}
                 for name, text in chunks.items():
                     inc = includes(text)
                     self.assertEqual(inc, [i for i in kept if i in set(inc)], name)
@@ -266,7 +287,7 @@ class RealWrapperTest(unittest.TestCase):
                     if n <= 4:
                         self.assertLess(max(loads) / min(loads), 1.02, loads)
                 _, again = Split(self, self.wrapper, COST_TABLE.read_text()).run(n)
-                self.assertEqual(again, chunks)
+                self.assertEqual({name: units(text) for name, text in again.items()}, chunks)
 
     def test_termios_header_stays_out_of_the_other_sources(self):
         # <termios.h> defines CR1, ECHO, ...; the LLVM headers use such names as identifiers.  Only these two

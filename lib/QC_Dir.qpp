@@ -117,7 +117,7 @@ static int dir_entry_policy_status(QoreSandboxManager& sm, DIR* dptr, const char
         return -1;
     }
     bool allowed = QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, cname.c_str(), fname.c_str(), QSEC_READ,
-        &denied);
+        q_procfs_at(dirfd(dptr), name), &denied);
     denied.clear();
     if (!allowed) {
         return -1;

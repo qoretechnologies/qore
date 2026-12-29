@@ -54,6 +54,7 @@ public class QoreRecordLimitProcessor inherits AbstractDataProvider {
 
         #! Current record count
         int count = 0;
+        int flushed_count = 0;
 
         #! Flag indicating if the processor has been configured
         bool configured = False;
@@ -88,6 +89,16 @@ public class QoreRecordLimitProcessor inherits AbstractDataProvider {
         return ProviderInfo;
     }
 
+    #! Only records of completed runs continue to count against the limit
+    private *list<auto> flushRecordsImpl() {
+        flushed_count = count;
+        return NOTHING;
+    }
+
+    private discardPendingImpl() {
+        count = flushed_count;
+    }
+
     #! Processes a single record and returns the result
     private *auto processRecordImpl(auto record) {
         if (!configured) {
@@ -112,7 +123,8 @@ public class QoreRecordLimitProcessor inherits AbstractDataProvider {
         int take = record_count < remaining ? record_count : remaining;
         switch (shape) {
             case DataProviderShape::RowRecords:
-                return records;
+                # a value that is not a list of records is one record
+                return AbstractDataProcessor::isRecordList(records) ? records[0..take - 1] : records;
             case DataProviderShape::DataFrameBlock:
                 return records.head(take);
             case DataProviderShape::BufferColumns:

@@ -88,9 +88,11 @@ class BuiltinDestructorLimitTest inherits QUnit::Test {
                 # a call can start with a little less stack left than the one that looked for the last level
                 assertGe(m[1].toInt() - m[0].toInt() * 5, m[3].toInt(), name + ": levels at the limit");
                 assertEq("0", m[4], name + ": locks that were kept");
-                # the levels are beyond what a destructor written in Qore needs; on the thread itself, such a
-                # destructor has a slice of the stack beyond the limit
-                if (place != "thread") {
+                # the levels are beyond what a destructor written in Qore needs; it has a slice of the stack beyond the
+                # limit on the thread itself and in the innermost call into a sandbox, unless a destructor used it up
+                if (place =~ /^(sandbox|thread)$/) {
+                    assertEq("0", m[5], name + ": destructors written in Qore that were refused");
+                } else {
                     assertGt(0, m[5].toInt(), name + ": a destructor written in Qore is refused at one of the levels");
                 }
             }

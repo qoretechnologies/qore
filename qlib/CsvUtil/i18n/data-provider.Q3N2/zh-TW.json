@@ -36,8 +36,8 @@
           "message": "輸入檔案的位置"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.desc": {
-          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
-          "message": "CSV 資料的位置；與 `stream` 和 `data` 衝突；透過呼叫 [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) 來解析。對於本機 `file://` 路徑，`Util::substitute_env_vars()` 會替換環境變數（`$VAR`、`${VAR}`、`$(VAR)`）。未定義的變數會替換為空字串。`$` 沒有逸出語法。"
+          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$$` gives a literal dollar sign",
+          "message": "CSV 資料的位置；與 `stream` 和 `data` 衝突；透過呼叫 [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) 來解析。對於本機 `file://` 路徑，`Util::substitute_env_vars()` 會替換環境變數（`$VAR`、`${VAR}`、`$(VAR)`）。未定義的變數會替換為空字串。使用 `$$` 表示字面上的 `$`。"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.display_name": {
           "source": "Automatically detect headers",
@@ -448,8 +448,8 @@
           "message": "驗證輸入資料以確保其具有預期的結構"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "若為 `true`（預設為 `false`），解析出的某一行若與其他行的資料行數或欄位數不同，將會引發 `CSVFILEITERATOR-DATA-ERROR` 例外狀況\n\n請注意，啟用此選項將會影響效能"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "若為 `true`（預設為 `false`），解析出的某一行若與其他行的資料行數或欄位數不同，將會引發 `ABSTRACTCSVITERATOR-ERROR` 例外狀況；以分隔符號結尾的標題行有一個沒有名稱的最後一欄，每一行都必須有該欄\n\n請注意，啟用此選項將會影響效能"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.display_name": {
           "source": "Read CSV inline data",
@@ -884,8 +884,8 @@
           "message": "驗證輸入資料以確保其具有預期的結構"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "若為 `true`（預設為 `false`），解析出的某一行若與其他行的資料行數或欄位數不同，將會引發 `CSVFILEITERATOR-DATA-ERROR` 例外狀況\n\n請注意，啟用此選項將會影響效能"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "若為 `true`（預設為 `false`），解析出的某一行若與其他行的資料行數或欄位數不同，將會引發 `ABSTRACTCSVITERATOR-ERROR` 例外狀況；以分隔符號結尾的標題行有一個沒有名稱的最後一欄，每一行都必須有該欄\n\n請注意，啟用此選項將會影響效能"
         },
         "app.Q3N2.action.cHJvZmlsZQ.display_name": {
           "source": "Profile CSV data",
@@ -1028,8 +1028,8 @@
           "message": "寫入 CSV 輸出檔案的位置"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.desc": {
-          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
-          "message": "輸出 CSV 資料檔案的位置；與 \"stream\" 互斥；輸出位置由呼叫 [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9) 來處理。對於本機 `file://` 路徑，`Util::substitute_env_vars()` 會替換環境變數（`$VAR`、`${VAR}`、`$(VAR)`）。未定義的變數會替換為空字串。`$` 沒有逸出語法。"
+          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$$` gives a literal dollar sign",
+          "message": "輸出 CSV 資料檔案的位置；與 \"stream\" 互斥；輸出位置由呼叫 [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9) 來處理。對於本機 `file://` 路徑，`Util::substitute_env_vars()` 會替換環境變數（`$VAR`、`${VAR}`、`$(VAR)`）。未定義的變數會替換為空字串。使用 `$$` 表示字面上的 `$`。"
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
           "source": "Output stream",
@@ -1216,8 +1216,8 @@
           "message": "驗證輸入資料以確保其具有預期的結構"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "若為 `true`（預設值為 `false`），則當解析某一行的欄位數量與其他行不同時，將會擲出 `CSVFILEWRITER-DATA-ERROR` 例外狀況。\n\n請注意，啟用此選項將會降低效能"
+          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "若為 `true`（預設值為 `false`），則當解析某一行的欄位數量與其他行不同時，將會擲出 `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` 例外狀況。\n\n請注意，啟用此選項將會降低效能"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.display_name": {
           "source": "Output headers",
@@ -1416,8 +1416,8 @@
           "message": "驗證輸入資料以確保其具有預期的結構"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "若為 `true`（預設值為 `false`），則當解析某一行的欄位數量與其他行不同時，將會擲出 `CSVFILEWRITER-DATA-ERROR` 例外狀況。\n\n請注意，啟用此選項將會降低效能"
+          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "若為 `true`（預設值為 `false`），則當解析某一行的欄位數量與其他行不同時，將會擲出 `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` 例外狀況。\n\n請注意，啟用此選項將會降低效能"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.display_name": {
           "source": "Output headers",

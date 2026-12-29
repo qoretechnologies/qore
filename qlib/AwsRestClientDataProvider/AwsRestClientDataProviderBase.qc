@@ -41,8 +41,7 @@ public class AwsRestClientDataProviderBase inherits DataProvider::AbstractDataPr
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! This provider opts out of the framework-injected generic API call child

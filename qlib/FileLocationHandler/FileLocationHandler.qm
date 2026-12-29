@@ -38,7 +38,7 @@
 %requires FtpClientIo >= 1.1
 
 module FileLocationHandler {
-    version = "3.22";
+    version = "3.23";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -134,7 +134,7 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     Any other location string is a local file path for the \c "file://" handler, also one that has a \c "://"
     after another character, such as a \c "/" or a space.  Local \c "file://" paths undergo environment variable
     substitution via @ref Util::substitute_env_vars() (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>), where an undefined
-    variable becomes an empty string and \c $ has no escape syntax.  A Windows path such as \c "c:\\dir\\file" or
+    variable becomes an empty string and <tt>$$</tt> gives a literal dollar sign.  A Windows path such as \c "c:\\dir\\file" or
     \c "c:/dir/file" is a file path as well, but a drive letter followed by a doubled slash, as in
     \c "c://dir/file", is a scheme-shaped prefix and is refused as the unknown scheme \c "c" (as in earlier
     releases); write such a path with a single slash or with a \c "file://" prefix.
@@ -722,6 +722,14 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_23 FileLocationHandler v3.23
+    - the declaration of an option says if its value or some of its entries are sensitive
+      (@ref FileLocationHandler::FileHandlerOptionInfo::sensitive "sensitive" and
+      @ref FileLocationHandler::FileHandlerOptionInfo::sensitive_entries_rule "sensitive_entries_rule"), as the
+      \c proxy, \c headers and \c conn_rtopts options do
+    - a location with options can end with a line feed; before, the options were used, but the location kept their
+      opening brace
 
     @section filelocationhandler_v3_22 FileLocationHandler v3.22
     - an input stream or a stream reader of an \c ftp(s) or \c sftp location that is dropped before its end ends the

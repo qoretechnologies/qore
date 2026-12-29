@@ -7,11 +7,11 @@
     This example starts an HTTP server exposing a small GraphQL API. Run it and then issue a
     query, for example:
 
-        curl -s localhost:8088/graphql -d '{"query": "{ human(id: 1000) { name friends { name } } }"}'
+        curl -s 127.0.0.1:8088/graphql -d '{"query": "{ human(id: 1000) { name friends { name } } }"}'
 
     or an introspection query:
 
-        curl -s localhost:8088/graphql -d '{"query": "{ __schema { queryType { name } } }"}'
+        curl -s 127.0.0.1:8088/graphql -d '{"query": "{ __schema { queryType { name } } }"}'
 */
 
 %requires GraphQLHandler
@@ -56,9 +56,9 @@ const Resolvers = {
         },
     },
     "Human": {
-        # the hero's friends: return the humans plus the droid
+        # the friends of a human: the other humans and the droid
         "friends": auto sub (auto parent, hash<auto> args, auto cx) {
-            return Humans.values() + Droid;
+            return (select Humans.values(), $1.id != parent.id) + Droid;
         },
     },
 };
@@ -69,10 +69,11 @@ GraphQLHandler handler(SDL, Resolvers);
 HttpServer server(<HttpServerOptionInfo>{});
 server.setHandler("graphql", "/graphql", MimeTypeJson, handler, NOTHING, False);
 server.setDefaultHandler("graphql", handler);
-int listening = server.addListener(<HttpListenerOptionInfo>{"service": port}).port;
+# there is no login, so only programs on this computer can connect
+int listening = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": port}).port;
 
-printf("GraphQL server listening on http://localhost:%d/graphql\n", listening);
-printf("try: curl -s localhost:%d/graphql -d '{\"query\": \"{ human(id: \\\"1000\\\") { name homePlanet } }\"}'\n",
+printf("GraphQL server listening on http://127.0.0.1:%d/graphql\n", listening);
+printf("try: curl -s 127.0.0.1:%d/graphql -d '{\"query\": \"{ human(id: \\\"1000\\\") { name homePlanet } }\"}'\n",
     listening);
 
 # run until interrupted

@@ -25,8 +25,8 @@
 #! Contains all public definitions in the DataProviderML module
 public namespace DataProviderML {
 #! Pipeline processor that extracts text from any document format
-/** Accepts PDF documents, images (PNG, JPEG, TIFF, BMP, WebP, etc.), and SVG
-    files. Automatically detects the format and applies the best text extraction
+/** Accepts PDF documents and images (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF,
+    ICO). Automatically detects the format and applies the best text extraction
     strategy — digital text extraction for PDFs, OCR for images and scanned pages.
 
     The returned record includes \c document_page_results with a @ref QoreOcrUtils::PdfPageOcrResult for
@@ -60,7 +60,7 @@ public class QoreDocumentOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "short_desc": "Which field contains the document binary data",
                 "desc": "The name of the field in each record containing the document "
                     "as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, "
-                    "WebP, SVG, and any other format supported by ImageMagick.",
+                    "WebP, HEIC, AVIF, and ICO.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "input_field_names": True,
@@ -124,6 +124,15 @@ public class QoreDocumentOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "required": False,
                 "default_value": 50,
             },
+            "max_pages": <DataProviderOptionInfo>{
+                "display_name": "Page limit",
+                "short_desc": "The most pages that a document can have",
+                "desc": "A PDF or TIFF document with more pages is refused with an error before any page is "
+                    "read. From 1 to 65,535. Default: `1000`.",
+                "type": AbstractDataProviderTypeMap."int",
+                "required": False,
+                "default_value": 1000,
+            },
         };
     }
 
@@ -159,6 +168,7 @@ public class QoreDocumentOcrProcessor inherits AbstractDataProviderMLProcessor {
             "language": copts.language ?? "eng",
             "dpi": copts.dpi ?? 300,
             "scanned_threshold": copts.scanned_threshold ?? 50,
+            "max_pages": copts.max_pages ?? 1000,
         });
 
         configured = True;

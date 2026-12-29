@@ -27,13 +27,13 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.5
+%requires SqlUtil >= 3.35
 
 # requires the Util module
-%requires Util >= 1.0
+%requires Util >= 3.0
 
 # the implementation is in MssqlSqlUtilBase
-%requires MssqlSqlUtilBase
+%requires MssqlSqlUtilBase >= 1.7
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -43,7 +43,7 @@
 # enable all warnings
 
 module FreetdsSqlUtil {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for working with FreeTDS SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -72,6 +72,31 @@ module FreetdsSqlUtil {
     for communication with MS SQL Server and Sybase databases
 
     @see @ref mssqlsqlutilbaseintro for implementation information about this module
+
+    @section freetdssqlutil_datetimeoffset Dates and datetimeoffset Columns
+
+    A date with a time zone or an offset is an instant.  %SqlUtil gives it to a \c datetimeoffset column of SQL Server
+    as this instant in inserts, updates, upserts, bulk operations and \c where clauses, whatever the time zone of the
+    connection is, also in the hour that is repeated when daylight saving time ends.
+
+    This needs version 1.6 of the \c freetds module, which has the bind type \c "datetimeoffset".  An older version
+    sends each date as the local time in the time zone of the connection without its offset, and the server takes this
+    as a time in UTC.
+
+    Rows that were stored before keep their values.  To correct them, the time zone that the connection had at the date
+    of each row must be known.  The two instants of the hour that is repeated when daylight saving time ends have the
+    same stored value there, so only the source of the data can tell them apart.
+
+    Columns of the types \c datetime, \c datetime2 and \c smalldatetime have no offset: they get the local time in the
+    time zone of the connection, and the two instants of a repeated hour give the same value there.
+
+    @section freetdssqlutil_relnotes Release Notes
+
+    @subsection freetdssqlutilv19 FreetdsSqlUtil v1.9
+    - with version 1.6 of the \c freetds module, dates are stored in \c datetimeoffset columns and compared with them as
+      the instants that they are; they were given as local times without their offset
+      (see @ref freetdssqlutil_datetimeoffset)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>)
 
     @subsection freetdssqlutilv18 FreetdsSqlUtil v1.8
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
@@ -165,6 +190,114 @@ public class FreetdsTable inherits MssqlSqlUtilBase::MssqlTable {
     constructor(AbstractDatasource nds, string nname, *hash<auto> opts) : MssqlTable(nds, nname, opts) {
     }
 
+    private:internal {
+        #! if the driver binds a date with the type \c datetimeoffset; not set before the first such date
+        /** not serialized, as the table can be used with another driver where it is read
+        */
+        transient *bool driver_binds_instants;
+    }
+
+    #! Returns @ref True "True" if the driver binds a date with the type \c datetimeoffset
+    /** The driver has the bind type since version 1.6 (qore#10360).  It is asked, as builds of 1.6 from before its
+        release do not have it; a driver without it refuses the value before it sends anything to the server, and dates
+        are then bound without a type.  The table keeps the answer.  Threads that use a new table at the same time can
+        each ask the driver, with the same answer: no lock is held while a connection is taken from a pool
+    */
+    private:internal bool bindsInstants() {
+        if (!exists driver_binds_instants) {
+            *string version = ds.getDriverName() == "freetds" ? get_module_hash().freetds.version : NOTHING;
+            bool ok = version && compare_version(version, "1.6") >= 0;
+            if (ok) {
+                try {
+                    ds.selectRow("select %v as d", {"type": "datetimeoffset", "value": 1970-01-01Z});
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "TDS-BIND-ERROR") {
+                        rethrow;
+                    }
+                    ok = False;
+                }
+            }
+            driver_binds_instants = ok;
+        }
+        return driver_binds_instants;
+    }
+
+    #! Returns @ref True "True": a date for a \c datetimeoffset column is bound with this type, see getRowBindArgs()
+    private bool hasTypedBinds() {
+        return True;
+    }
+
+    #! Returns the values of a row as they are bound: a date for a \c datetimeoffset column is bound with this type
+    /** Without the type, the driver sends the local time in the server's time zone without its UTC offset, which the
+        server takes for a time in UTC in such a column
+
+        @param row the values by the names of their columns; a list for a column has the values of several rows
+
+        @return the values to bind
+
+        @since %FreetdsSqlUtil 1.9
+    */
+    list<auto> getRowBindArgs(hash<auto> row) {
+        if (!(map True, row.iterator(), FreetdsTable::hasInstant($1))) {
+            return row.values();
+        }
+        Columns cols = describeForLibrary();
+        return map FreetdsTable::hasInstant($1.value) && cols.hasKey($1.key)
+            && FreetdsTable::isOffsetColumn(cols.memberGate($1.key)) && bindsInstants()
+                ? FreetdsTable::bindInstants($1.value) : $1.value, row.pairIterator();
+    }
+
+    #! Returns the SQL of a comparison of a \c datetimeoffset column with dates, which are bound with this type
+    private *string getWhereColumnComparisonIntern(reference<hash<QueryInfo>> info, string cn, string column_name,
+            *string cprefix, string op, auto arg) {
+        if (!FreetdsTable::hasInstant(arg)) {
+            return;
+        }
+        *AbstractColumn col = getWhereColumnIntern(info, column_name, cprefix);
+        if (!col || !FreetdsTable::isOffsetColumn(col) || !bindsInstants()) {
+            return;
+        }
+        return info.where_operator_map{op}.code(\info, cn, FreetdsTable::bindInstants(arg));
+    }
+
+    #! Returns an expression whose dates are bound as \c datetimeoffset values if it has a column of this type
+    private hash<DataProviderExpression> getBindExpressionImpl(hash<QueryInfo> info,
+            hash<DataProviderExpression> exp) {
+        if (map True, exp.args, FreetdsTable::hasInstant($1)) {
+            foreach auto arg in (exp.args) {
+                if (arg instanceof hash<DataProviderFieldReference>) {
+                    *AbstractColumn col = getWhereColumnIntern(info, arg.field);
+                    if (col && FreetdsTable::isOffsetColumn(col) && bindsInstants()) {
+                        exp.args = map FreetdsTable::bindInstants($1), exp.args;
+                        break;
+                    }
+                }
+            }
+        }
+        return exp;
+    }
+
+    #! Returns @ref True "True" if the value is an absolute date or a list with one
+    private:internal static bool hasInstant(auto v) {
+        if (v instanceof list<auto>) {
+            return (map True, v, $1 instanceof date && $1.absolute()) ? True : False;
+        }
+        return v instanceof date && v.absolute();
+    }
+
+    #! Returns @ref True "True" if the column stores a date with its UTC offset
+    private:internal static bool isOffsetColumn(AbstractColumn col) {
+        return col.native_type =~ /^datetimeoffset\b/i;
+    }
+
+    #! Returns the value with each absolute date in the driver's bind hash for a \c datetimeoffset value
+    private:internal static auto bindInstants(auto v) {
+        if (v instanceof list<auto>) {
+            return map FreetdsTable::bindInstants($1), v;
+        }
+        return v instanceof date && v.absolute() ? {"type": "datetimeoffset", "value": v} : v;
+    }
+
     #! returns a string for use in SQL queries representing the DB-specific value of the argument
     /** returns NOTHING if the type cannot be converted to an SQL string
     */
@@ -188,6 +321,13 @@ public class FreetdsTable inherits MssqlSqlUtilBase::MssqlTable {
 
             case NT_DATE: return sprintf("cast('%s' as datetimeoffset(6))",
                 TimeZone::get().date(v).format("YYYY-MM-DD HH:mm:SS.us"));
+
+            # a date that is compared with a datetimeoffset column (see bindInstants()) is given with its UTC offset
+            case NT_HASH: {
+                if (v.type === "datetimeoffset" && v.value instanceof date) {
+                    return sprintf("cast('%s' as datetimeoffset(6))", v.value.format("YYYY-MM-DD HH:mm:SS.us Z"));
+                }
+            }
         }
     }
 }

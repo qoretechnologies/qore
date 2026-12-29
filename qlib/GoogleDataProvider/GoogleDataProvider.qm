@@ -30,13 +30,13 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.22
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) GoogleRestClient
 %requires json
 %requires FileLocationHandler >= 3.11
 
 module GoogleDataProvider {
-    version = "2.7";
+    version = "2.8";
     desc = "user module providing a base data provider API for Google REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";

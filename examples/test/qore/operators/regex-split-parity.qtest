@@ -156,7 +156,7 @@ class RegexSplitParityTest inherits QUnit::Test {
                 "short anchored splitRegex (1 byte) skips upfront JIT");
             assertEq(0, jit_delta(sub () { "abc12345abc12345".splitRegex("[a-z]+[0-9]+", RE_Anchored, False); }),
                 "short anchored splitRegex (16 bytes / split2) skips upfront JIT");
-            assertEq(0, jit_delta(sub () { strmul("a", 255).splitRegex("a", RE_Anchored, False); }),
+            assertEq(0, jit_delta(sub () { strmul("b", 255).splitRegex("b", RE_Anchored, False); }),
                 "short anchored splitRegex (255 bytes) skips upfront JIT");
             assertEq(0, jit_delta(sub () { "a,b".splitRegex(",", False); }),
                 "short unanchored 3-arg splitRegex skips upfront JIT");
@@ -168,9 +168,9 @@ class RegexSplitParityTest inherits QUnit::Test {
             # Non-control-verb (*...) options like (*LIMIT_DEPTH=1) always compile JIT upfront when JIT is enabled.
             assertEq(0, jit_delta(sub () { "abc".splitRegex("a*(*SKIP)(*FAIL)|b", False); }),
                 "short unanchored (*SKIP splitRegex compiles no JIT (B1, #9660)");
-            assertEq(expect_jit, jit_delta(sub () { strmul("a", 256).splitRegex("a", RE_Anchored, False); }),
+            assertEq(expect_jit, jit_delta(sub () { strmul("c", 256).splitRegex("c", RE_Anchored, False); }),
                 "long anchored splitRegex (256 bytes) compiles JIT upfront");
-            assertEq(expect_jit, jit_delta(sub () { strmul("abc12345", 128).splitRegex("[a-z]+[0-9]+", RE_Anchored, False); }),
+            assertEq(expect_jit, jit_delta(sub () { strmul("def67890", 128).splitRegex("[a-f]+[0-9]+", RE_Anchored, False); }),
                 "long anchored splitRegex (1024 bytes / split128) compiles JIT upfront");
             assertEq(expect_jit, jit_delta(sub () {
                 try { "a,b,c".splitRegex("(*LIMIT_DEPTH=1),", False); } catch (hash<ExceptionInfo> ex) {}

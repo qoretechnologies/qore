@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) SGLangRestClient >= 1.4
 %requires RestClientIo
 %requires Logger >= 1.12
@@ -35,7 +35,7 @@
 module SGLangDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for SGLang model servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -234,6 +234,10 @@ module SGLangDataProvider {
     underlying \c SGLangRestConnection.
 
     @section SGLangDataProviderRelnotes Release Notes
+
+    @subsection SGLangDataProviderv1_3 SGLangDataProvider v1.3
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection SGLangDataProviderv1_2 SGLangDataProvider v1.2
     - the actions \c generate, \c server-info and \c flush-cache call the native API at the root of the server; they were

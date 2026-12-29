@@ -1036,19 +1036,22 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 %ifdef NoSqlite3
         testSkip("the sqlite3 module is not available");
 %endif
-        Program p = getSqliteProgram();
-        assertValid("DATASOURCE-PATH-ERROR", "db-dir-caf\\xe9/",
-            sub () { p.callFunction("o", bad(dir + "/db-dir-caf", "/")); }, "sqlite3 database file '.../'");
+        assertNoName(getSqliteProgram(), bad(dir + "/db-dir-caf", "/"), "sandboxed: sqlite3 database file '.../'");
     }
 
     sqliteMissingDirTest() {
 %ifdef NoSqlite3
         testSkip("the sqlite3 module is not available");
 %endif
-        Program p = getSqliteProgram();
-        assertValid("DATASOURCE-PATH-ERROR", "db-missing-caf\\xe9/db",
-            sub () { p.callFunction("o", bad(dir + "/db-missing-caf", "/db")); },
-            "sqlite3 database file in a missing dir");
+        assertNoName(getSqliteProgram(), bad(dir + "/db-missing-caf", "/db"),
+            "sandboxed: sqlite3 database file in a missing dir");
+    }
+
+    #! asserts that the error of a datasource that sandboxed code opens is valid and does not name its file
+    private assertNoName(Program p, string path, string label) {
+        hash<ExceptionInfo> ex = assertValid("DATASOURCE-PATH-ERROR", "required by the sqlite3 connection",
+            sub () { p.callFunction("o", path); }, label);
+        assertEq(-1, ex.desc.find("caf"), sprintf("%s: the description %y does not name the file", label, ex.desc));
     }
 
     #! the file downloaded is written to the local path after the transfer: a directory cannot be written

@@ -104,6 +104,7 @@ set(OCR_QPP_SRC
 # C++ source files
 set(OCR_CPP_SRC
     src/ocr-module.cpp
+    src/OcrImage.cpp
     src/TesseractEngine.cpp
 )
 

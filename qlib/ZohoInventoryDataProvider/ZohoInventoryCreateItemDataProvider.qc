@@ -57,7 +57,7 @@ public class ZohoInventoryCreateItemDataProvider inherits ZohoInventoryDataProvi
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryItemCreateDataType();
+        return new ZohoInventoryCreateItemRequestDataType();
     }
 
     #! Returns the response type
@@ -67,9 +67,9 @@ public class ZohoInventoryCreateItemDataProvider inherits ZohoInventoryDataProvi
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
         hash<auto> response = doPost("/items", req, org_id);
-        return response.item;
+        return getAnsweredRecord(response, "item");
     }
 
     #! Returns static provider info

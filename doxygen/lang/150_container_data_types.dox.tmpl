@@ -711,6 +711,9 @@ hash<string, int> h(("key1": 2, "key2": 3));
     <tt>list&lt;int&gt;</tt>, the literal <tt>{"sum": (foldl $1 + $2, l)}</tt> has the type
     <tt>hash&lt;string, *int&gt;</tt>, and a call with it selects a variant with a parameter of that type before one
     with a <tt>hash&lt;string, int&gt;</tt> parameter (see @ref overloading).
+    The same applies to a value of the @ref conditional_operator "?:" operator with a fold as one of its results, and to
+    a sum, difference or product of a fold and another operand that can have no value either, such as a second fold, a
+    variable or a member of an object or a hash.
 
     @see @ref hash_complex_type
 
@@ -1020,12 +1023,11 @@ sub test() {
     it, until that destructor returns; the destructor, every call that it makes and the destructors of the objects that
     it releases run against the lower limit.  A destructor that recurses raises \c STACK-LIMIT-EXCEEDED at the lower
     limit, and once the slice is used up, a destructor written in %Qore that cannot start raises
-    \c STACK-LIMIT-EXCEEDED, which is chained to the exception being raised.  The limit of a
-    @ref sandbox_stack_limit "sandbox stack size limit" is never lowered: in a call into a sandbox with a stack size
-    limit, a destructor written in %Qore that cannot start within the sandbox's limit does not run, also that of an
-    object of trusted code that the sandboxed code releases.  The destructor of a builtin class, such as
-    @ref Qore::Thread::AutoLock "AutoLock", is called at any limit, unless the object belongs to another %Program whose
-    thread entry code, which must run first, cannot run there (qore#6861).
+    \c STACK-LIMIT-EXCEEDED, which is chained to the exception being raised.  In a call into a sandbox with a
+    @ref sandbox_stack_limit "stack size limit", the sandbox's limit is lowered in the same way, but never beyond that
+    of another call.  The destructor of a builtin class, such as @ref Qore::Thread::AutoLock "AutoLock", is called at
+    any limit, unless the object belongs to another %Program whose thread entry code, which must run first, cannot run
+    there (qore#6861).
 
     The following affect objects' scope:
     - external references to the object: an object's automatic scope is prolonged as long as the object has valid external references
