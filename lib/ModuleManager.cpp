@@ -423,6 +423,10 @@ static bool is_cacheable_exception_arg(const QoreValue& arg) {
 }
 
 static bool is_cacheable_module_load_error(const ExceptionSink& xsink) {
+    // Stack and memory exhaustion depend on the caller, even when reported by the parser.
+    if (qore_has_thread_stack_error(xsink)) {
+        return false;
+    }
     const QoreException* head = qore_es_private::get(xsink)->head;
     if (!head) {
         return false;
