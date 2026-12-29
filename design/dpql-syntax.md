@@ -679,8 +679,9 @@ once. Expressions in list arguments count too, one level below the owner of the 
 has a level. Lists that hold only values may go on to 224 levels (`DpqlMaxValueLevels`, counted together with the
 expressions around them): most methods don't look into them, and those that do, such as the one that writes a literal
 as text, need less of the stack for a level than an expression does. An expression inside such lists is refused beyond
-128 levels as anywhere else. The parser counts the levels of an expression and the brackets of a literal separately and
-the check adds them, so a text near both limits can be read and then be refused.
+128 levels as anywhere else. In a text, a literal can have at most 100 levels of brackets, so a list with more levels
+can be written as text, but not be read again from it. The parser counts the levels of an expression and the brackets
+of a literal separately and the check adds them, so a text near both limits can be read and then be refused.
 
 `evalGenericExpression()` runs for each record and doesn't count again: it expects an expression that has been prepared or
 verified. `SqlUtil`'s own methods (`getExpressionArg()`, `getExpressionIntern()`) don't count either when code gives a

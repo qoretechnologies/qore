@@ -1668,9 +1668,10 @@ AbstractDataProviderRecordIterator i2 = provider.searchRecords(
     An expression in a list argument counts as well, one level below the expression that has the list. A list argument
     has no level of its own; each list inside another list has one.  Lists that hold only values can have more levels
     than expressions: at most @ref DataProvider::DpqlMaxValueLevels "DpqlMaxValueLevels" (224) lists and expressions
-    can be inside each other.  In a text, a literal can have at most 100 levels of brackets.  The parser counts the
-    levels of an expression and the brackets of a literal separately and this check adds them, so that a text near both
-    limits can be read and then be refused.
+    can be inside each other.  In a text, a literal can have at most 100 levels of brackets, so that a list with more
+    levels can be written as text, but not be read again from it.  The parser counts the levels of an expression and
+    the brackets of a literal separately and this check adds them, so that a text near both limits can be read and then
+    be refused.
 
     @section dpql_round_trip Round-Trip Conversion
 
