@@ -149,7 +149,7 @@ public class KitWatchSubscriberBounceDataProvider inherits KitWatchDataProviderB
             "desc": "Watch for subscriber bounces in Kit",
             "type": "KitWatchSubscriberBounceDataProvider",
             "supports_observable": True,
-            "constructor_options": WatchConstructorOptions,
+            "constructor_options": WatchConstructorOptions - "start_date",
         };
     }
 
@@ -161,7 +161,7 @@ public class KitWatchSubscriberBounceDataProvider inherits KitWatchDataProviderB
     *string getDesc() { return "Watch for subscriber bounces in Kit"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchChangedSubscribers("bounced", since);
+        return fetchSubscribersByStatus("bounced");
     }
 
     private string getEventName() { return EVENT_SUBSCRIBER_BOUNCE; }
@@ -170,7 +170,9 @@ public class KitWatchSubscriberBounceDataProvider inherits KitWatchDataProviderB
     private *date getWatchRecordTimestamp(hash<auto> record) { return NOTHING; }
 
     #! The subscribers are known by their IDs
-    private string getUndatedRecords() { return WUR_CHANGED_LIST; }
+    private string getUndatedRecords() {
+        return last_undated_list == WUR_CHANGED_LIST ? WUR_CHANGED_LIST : WUR_FULL_LIST;
+    }
 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
@@ -193,7 +195,7 @@ public class KitWatchSubscriberComplainDataProvider inherits KitWatchDataProvide
             "desc": "Watch for subscriber complaints in Kit",
             "type": "KitWatchSubscriberComplainDataProvider",
             "supports_observable": True,
-            "constructor_options": WatchConstructorOptions,
+            "constructor_options": WatchConstructorOptions - "start_date",
         };
     }
 
@@ -205,7 +207,7 @@ public class KitWatchSubscriberComplainDataProvider inherits KitWatchDataProvide
     *string getDesc() { return "Watch for subscriber complaints in Kit"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchChangedSubscribers("complained", since);
+        return fetchSubscribersByStatus("complained");
     }
 
     private string getEventName() { return EVENT_SUBSCRIBER_COMPLAIN; }
@@ -214,7 +216,9 @@ public class KitWatchSubscriberComplainDataProvider inherits KitWatchDataProvide
     private *date getWatchRecordTimestamp(hash<auto> record) { return NOTHING; }
 
     #! The subscribers are known by their IDs
-    private string getUndatedRecords() { return WUR_CHANGED_LIST; }
+    private string getUndatedRecords() {
+        return last_undated_list == WUR_CHANGED_LIST ? WUR_CHANGED_LIST : WUR_FULL_LIST;
+    }
 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 

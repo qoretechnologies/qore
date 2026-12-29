@@ -37,7 +37,7 @@ public class BigCommerceWatchNewCustomerAddressDataProvider inherits BigCommerce
             "desc": "Triggers when a new customer address is created in BigCommerce",
             "type": "BigCommerceWatchNewCustomerAddressDataProvider",
             "supports_observable": True,
-            "constructor_options": WatchConstructorOptions,
+            "constructor_options": WatchConstructorOptions - "start_date",
         };
     }
 

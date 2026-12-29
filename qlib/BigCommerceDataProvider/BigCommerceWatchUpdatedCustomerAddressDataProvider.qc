@@ -38,8 +38,13 @@ public class BigCommerceWatchUpdatedCustomerAddressDataProvider inherits BigComm
             "desc": "Triggers when a customer address is updated in BigCommerce",
             "type": "BigCommerceWatchUpdatedCustomerAddressDataProvider",
             "supports_observable": True,
-            "constructor_options": WatchConstructorOptions,
+            "constructor_options": WatchConstructorOptions - "start_date",
         };
+    }
+
+    private {
+        #! The IDs of the addresses that were known before the current look
+        hash<string, bool> known_addresses = {};
     }
 
     #! Creates the object with a REST client
@@ -59,7 +64,13 @@ public class BigCommerceWatchUpdatedCustomerAddressDataProvider inherits BigComm
 
     #! Fetches all customer addresses
     private list<hash<auto>> fetchRecords(date since) {
+        known_addresses = getKnownAddresses();
         return fetchCustomerAddresses();
+    }
+
+    #! Returns @ref True if the address was there before; there is an event of its own for new addresses
+    private bool isNewUndatedRecord(hash<auto> record) {
+        return known_addresses{record.id} ?? False;
     }
 
     #! Returns a composite record ID that includes a hash of modifiable fields

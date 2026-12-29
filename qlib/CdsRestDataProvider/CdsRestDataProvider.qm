@@ -405,9 +405,8 @@ module CdsRestDataProvider {
 
     @subsection cdsrestdataprovider_v2_12_0 CdsRestDataProvider v2.12.0
     - a saved position belongs to the condition of the event, and for \c new-custom-entity to the entity, so that an
-      event with another one starts anew instead of skipping the records that are older than the position.  The position
-      of an event with the default condition and a fixed entity stays valid; any other one starts anew once, and
-      without a start date, the records in between are not reported
+      event with another one starts anew instead of skipping the records that are older than the position.  A position
+      that was saved by an earlier version stays valid
 
     @subsection cdsrestdataprovider_v2_11 CdsRestDataProvider v2.11
     - calling \c setLogger() on a data provider now forwards the logger atomically to its REST client(s)

@@ -859,7 +859,10 @@ module KitDataProvider {
             "groups": "Events",
             "display_name": "Subscriber bounced",
             "short_desc": "Watch for subscriber bounces",
-            "desc": "Triggers when a subscriber's email bounces in Kit",
+            "desc": "Triggers when a subscriber's email bounces in Kit. The service gives no time for it, so each poll "
+                "compares the list of all bounced subscribers with the one before: the first poll reports nothing, and "
+                "only what comes after it is reported. With more than 10,000 bounced subscribers, a later "
+                "change of one who bounced before may be reported as a new bounce.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_BOUNCE,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -875,7 +878,10 @@ module KitDataProvider {
             "groups": "Events",
             "display_name": "Subscriber complained",
             "short_desc": "Watch for subscriber complaints",
-            "desc": "Triggers when a subscriber marks an email as spam in Kit",
+            "desc": "Triggers when a subscriber marks an email as spam in Kit. The service gives no time for it, so "
+                "each poll compares the list of all such subscribers with the one before: the first poll reports "
+                "nothing, and only what comes after it is reported. With more than 10,000 such subscribers, a "
+                "later change of one who complained before may be reported as a new complaint.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_COMPLAIN,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -942,11 +948,14 @@ module KitDataProvider {
     - the event actions declare the options of their events, and the values that are set on an action reach its event
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
       started from the time of their start with the default poll interval
-    - the events have the option \c start_date, which they read before but did not declare
+    - the events have the option \c start_date, which they read before but did not declare; the events for bounces and
+      complaints do not have it
     - the event for unsubscribes reports them again, in the order of their time, which the subscriber has in the new
       field \c canceled_at; it looked for a field that the subscribers do not have, and so reported nothing
-    - the trigger for unsubscribes reads the date from \c canceled_at, and the ones for bounces and complaints report
-      subscribers by their ID, as the API gives no date for them; before, they reported nothing.
+    - the triggers for bounces and complaints compare the complete list of these subscribers with the one of the last
+      look, as the API gives no date for them; before, they reported nothing.  A subscriber who is active again and then
+      bounces again is reported again.  With more than 10,000 such subscribers, only the changed ones are read, and a
+      later change of one who is known for long may be reported as a new bounce or complaint.
       A trigger that has reported nothing so far starts at the time of the update; older records are not reported
     - the triggers for new subscribers, forms, courses, and unsubscribes report a subscriber six minutes after the event
       at the earliest, because Kit can list it up to five minutes late; before, it was not reported if a later one was

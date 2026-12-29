@@ -58,6 +58,9 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
         #! Sheet ID to watch (if applicable)
         *string sheet_id;
 
+        #! True if the sheet is the one of the event's action
+        bool sheet_from_action = False;
+
         #! Event type filter
         string event_type;
     }
@@ -69,6 +72,7 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
                   MinPollInterval)) {
         self.event_type = event_type;
         self.sheet_id = options.sheetId;
+        sheet_from_action = AbstractWatchDataProviderBase::isActionValue("sheetId", sheet_id);
     }
 
     destructor() {
@@ -92,13 +96,14 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
     /** The sheet scopes the events and the event type selects which of them are delivered, so
         either one changing is a different stream and the opaque stream position from the previous
         one cannot be reused.  The poll interval is excluded: it changes how often the same stream
-        is read, not what it contains.
+        is read, not what it contains.  The sheet of an action is not here either: the stored positions are from the
+        time when it did not reach the event, and the stream has the events of all sheets, so they stay right.
 
         @since SmartSheetDataProvider 1.0
     */
     private *hash<auto> getWatchStreamIdentityImpl() {
         return {
-            "sheet_id": sheet_id,
+            "sheet_id": sheet_from_action ? NOTHING : sheet_id,
             "event_type": event_type,
         };
     }

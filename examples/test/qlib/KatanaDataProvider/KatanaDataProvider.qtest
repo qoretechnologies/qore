@@ -618,7 +618,10 @@ public class KatanaDataProviderTest inherits QUnit::Test {
         # the same time in time zones east and west of UTC
         list<date> starts = (2026-01-02T14:00:00+02:00, 2026-01-02T07:00:00-05:00);
         assertEq(30, KatanaEventsDataProvider::ChildMap.size());
+        list<hash<auto>> records = handler.records;
         foreach hash<auto> i in (KatanaEventsDataProvider::ChildMap.pairIterator()) {
+            # a row that was deleted is not reported as received
+            handler.records = i.key == "purchase-order-row-received" ? (map $1 - "deleted_at", records) : records;
             foreach date start_date in (starts) {
                 handler.requests = ();
                 object event = i.value.newObject(rest, {"start_date": start_date});

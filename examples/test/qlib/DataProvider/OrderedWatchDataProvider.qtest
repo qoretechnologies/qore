@@ -243,6 +243,17 @@ class MockTimestampWatchProvider inherits DataProvider::AbstractTimestampWatchDa
 
         #! the values that select the records
         hash<auto> choice = {};
+
+        #! the IDs have a state after "-", and only a new state of a known record is reported
+        bool state_ids = False;
+
+        #! the list of the known records is certain
+        bool confirmed = False;
+    }
+
+    private {
+        #! the records that were known before the look
+        hash<string, bool> known = {};
     }
 
     constructor(*date start_date, string undated = WUR_IGNORE)
@@ -281,12 +292,21 @@ class MockTimestampWatchProvider inherits DataProvider::AbstractTimestampWatchDa
         return ascending_ids;
     }
 
+    private bool isUndatedListConfirmed() {
+        return confirmed || AbstractTimestampWatchDataProvider::isUndatedListConfirmed();
+    }
+
+    private bool isNewUndatedRecord(hash<auto> record) {
+        return !state_ids || known{record.id.split("-")[0]};
+    }
+
     private hash<auto> getWatchChoiceImpl() {
         return choice;
     }
 
     private list<hash<auto>> fetchRecords(date since) {
         push fetch_args, {"since": since};
+        known = map {$1.split("-")[0]: True}, getKnownUndatedIds();
         if (fail_fetch) {
             fail_fetch = False;
             throw "MOCK-FETCH-ERROR", "page 2 failed";
@@ -346,6 +366,7 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         addTestCase("a look that did not report all records starts at the old place", \undatedOldPlaceTest());
         addTestCase("a record without a date that fails for days stays in the list", \undatedFailsForDaysTest());
         addTestCase("the known IDs belong to the values that select the records", \undatedOtherChoiceTest());
+        addTestCase("IDs with the state of a record", \undatedStateTest());
         addTestCase("the number of remembered IDs is limited", \undatedLimitTest());
         addTestCase("the number of remembered IDs is limited, ascending IDs", \undatedAscendingLimitTest());
 
@@ -859,8 +880,8 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         provider.look();
         assertEq((), obs.getIds(), "what is there at the first look is not reported");
         assertEq(1, saved.size(), "the known IDs are stored");
-        assertEq({"version": 1, "last_check": base, "last_ids": (), "choice": {}, "undated_ids": ("1", "2")},
-            saved.last() - "scan_date");
+        assertEq({"version": 1, "last_check": base, "last_ids": (), "choice": {}, "undated_ids": ("1", "2"),
+            "undated_list": "full-list"}, saved.last() - "scan_date");
 
         provider.look();
         assertEq(1, saved.size(), "nothing is stored if nothing has changed");
@@ -884,10 +905,19 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         restarted.look();
         assertEq(("5",), obs2.getIds());
 
-        # an ID that has left the complete list is forgotten; when it comes back, it is new
+        # an ID that has left the complete list is forgotten after two looks; when it comes back, it is new
+        list<hash<auto>> all = restarted.records;
         restarted.records = ({"id": "1"},);
         restarted.look();
+        assertEq(("1", "2", "3", "4", "5"), saved.last().undated_ids, "one look without an ID forgets nothing");
+        restarted.records = all;
+        restarted.look();
+        restarted.records = ({"id": "1"},);
+        restarted.look();
+        assertEq(("1", "2", "3", "4", "5"), saved.last().undated_ids, "only looks in a row count");
+        restarted.look();
         assertEq(("1",), saved.last().undated_ids);
+        assertEq(("5",), obs2.getIds());
         restarted.records += {"id": "2"};
         restarted.look();
         assertEq(("5", "2"), obs2.getIds());
@@ -1200,6 +1230,44 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         }
     }
 
+    #! The IDs have the state of the record, and only the change of a known record is reported
+    undatedStateTest() {
+        date base = 2026-07-29T10:00:00Z;
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        MockTimestampWatchProvider provider(base, WUR_FULL_LIST);
+        provider.state_ids = provider.confirmed = True;
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        provider.setCheckpointPersistence(NOTHING, saver);
+        provider.records = ({"id": "1-a"}, {"id": "2-a"});
+        provider.look();
+        provider.records += {"id": "3-a"};
+        provider.look();
+        assertEq((), obs.getIds(), "a new record is not a changed one");
+        assertEq(("1-a", "2-a", "3-a"), saved.last().undated_ids, "it is known from then on");
+        provider.records[2] = {"id": "3-b"};
+        provider.look();
+        assertEq(("3-b",), obs.getIds());
+        # back to the state before
+        provider.records[2] = {"id": "3-a"};
+        provider.look();
+        assertEq(("3-b", "3-a"), obs.getIds());
+
+        # the report of a change fails: the next look must still know the record
+        provider.records[0] = {"id": "1-b"};
+        provider.fail_on = "1-b";
+        provider.look();
+        provider.look();
+        assertEq(("3-b", "3-a"), obs.getIds());
+        provider.fail_on = NOTHING;
+        provider.look();
+        assertEq(("3-b", "3-a", "1-b"), obs.getIds());
+        assertEq(("1-b", "2-a", "3-a"), sort(saved.last().undated_ids));
+    }
+
     undatedLimitTest() {
         date base = 2026-07-29T10:00:00Z;
         int max_ids = AbstractTimestampWatchDataProvider::MaxUndatedIds;
@@ -1225,16 +1293,27 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         assertEq(1, provider.errors.size(), "it is logged once that IDs are forgotten");
         assertRegex("MOCK-RECORD.*" + max_ids, provider.errors[0]);
 
-        # a complete list is not cut
+        # a complete list is not cut; a longer one is an error that changes nothing
         MockTimestampWatchProvider full(base, WUR_FULL_LIST);
+        RecordingObserver full_obs();
+        full.registerObserver(full_obs);
         full.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {
             saved = checkpoint;
         });
-        full.records = getUndatedRecords(max_ids + 10);
+        full.records = getUndatedRecords(max_ids);
         full.look();
+        assertEq(max_ids, saved.undated_ids.size());
+        hash<auto> before = saved;
+        full.records += {"id": "new"};
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("WATCH-LIST-ERROR", "MOCK-RECORD.*" + max_ids, \full.look());
+        }
+        assertEq(before, saved);
+        assertEq((), full_obs.getIds());
+        # one record less, and the new one is reported
+        splice full.records, 0, 1;
         full.look();
-        assertEq(max_ids + 10, saved.undated_ids.size());
-        assertEq((), full.errors);
+        assertEq(("new",), full_obs.getIds());
     }
 
     #! If new records have higher IDs, no old one is reported, however many there are

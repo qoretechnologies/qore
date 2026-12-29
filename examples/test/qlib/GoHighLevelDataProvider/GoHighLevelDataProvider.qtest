@@ -523,7 +523,7 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
             event.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) { position = checkpoint; });
             assertEq(("a", "b"), sort(map $1.id, look(event, observer)), i.key);
             assertEq({"version": 1, "last_check": date(added), "last_ids": ("a", "b")},
-                position + {"last_ids": sort(position.last_ids)}, i.key);
+                position{"version", "last_check"} + {"last_ids": sort(position.last_ids)}, i.key);
             assertEq(i.value, event.getWatchStreamIdentity(), i.key + ": the identity stays");
 
             # another event goes on from there; the new record has the time of the known ones

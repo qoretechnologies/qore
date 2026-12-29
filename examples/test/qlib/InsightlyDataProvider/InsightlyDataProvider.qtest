@@ -851,13 +851,14 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
             assertEq((2, 3), watch.look(), sprintf("the new records are reported (offset %d)", offset));
             assertEq(("2026-01-02T11:59:59Z",), watch.bounds, "the request has the time in UTC");
             assertEq((), watch.look(), "no record is reported twice");
-            push watch.records, {"CONTACT_ID": 5, "DATE_CREATED_UTC": "2026-01-02 12:00:05"};
+            push watch.records, {"CONTACT_ID": 5, "DATE_CREATED_UTC": "2026-01-02 13:00:05"};
             assertEq((5,), watch.look(), "a later record is reported");
 
             # the start of the event is the time of the object if no other is given
-            LocalContactWatch later(records + {"CONTACT_ID": 7,
-                "DATE_CREATED_UTC": gmtime(now() + 5s).format("YYYY-MM-DD HH:mm:SS")});
-            assertEq((7,), later.look(), "a record after the default start is reported");
+            date before = now_us();
+            LocalContactWatch later(records);
+            assertEq(True, later.getLastCheck() >= before && later.getLastCheck() <= now_us(), "the default start");
+            assertEq((), later.look(), "a record before the default start is not reported");
 
             # a saved position: one record of that second was reported, and the other one was not
             LocalContactWatch restored(records + {"CONTACT_ID": 8, "DATE_CREATED_UTC": "2026-01-02 12:00:00"});
@@ -1042,7 +1043,7 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         restarted.look();
         server.handler.takeRequests();
         restarted.look();
-        assertEq(("2026-04-03T07:55:00Z",), (map $1.query.updated_after_utc, server.handler.takeRequests()));
+        assertEq(("2026-04-03T07:54:59Z",), (map $1.query.updated_after_utc, server.handler.takeRequests()));
 
         # a contact comes after its page was read, and a moment later one that is on a later page
         code contact = hash<auto> sub (int id, date created) {

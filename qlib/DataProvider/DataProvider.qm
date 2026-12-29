@@ -2612,6 +2612,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
         @ref DataProvider::AbstractTimestampWatchDataProvider::isOlderThanLook() "isOlderThanLook()", so that a record
         that comes while the list is read is not lost
       - an error is logged once if none of the records of a look has a usable ID or date
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" raises an error if a
+      complete list of records without a date has more than 10,000 records; a provider whose IDs have a state of the
+      record can leave out new records with
+      @ref DataProvider::AbstractTimestampWatchDataProvider::isNewUndatedRecord() "isNewUndatedRecord()"
 
     @section dataprovider_v3_69 DataProvider v3.69
     - a list argument of an expression that holds only values can have up to 224 lists inside each other

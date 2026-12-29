@@ -54,10 +54,10 @@ public class UnbounceWatchLeadsDataProvider inherits UnbounceWatchDataProviderBa
         #! The page ID to poll
         *string page_id;
 
-        #! Set if the identity of the watch was returned while the page was not known
-        bool identity_without_page = False;
+        #! Set if the choice of the watch was returned while the page was not known
+        bool choice_without_page = False;
 
-        #! Protects @ref page_id and @ref identity_without_page until the watch is started
+        #! Protects @ref page_id and @ref choice_without_page until the watch is started
         Mutex page_lock();
     }
 
@@ -78,15 +78,15 @@ public class UnbounceWatchLeadsDataProvider inherits UnbounceWatchDataProviderBa
     }
 
     #! Called when observers are ready; starts polling
-    /** @throw UNBOUNCE-ERROR there is no page, or the page is only given here, after the identity of the watch was
-        returned without it: a position that is saved under that identity could be used for another page
+    /** @throw UNBOUNCE-ERROR there is no page, or the page is only given here, after the position of the watch
+        was restored without it: a position could be used for another page, or a right one not be used
     */
     observersReady() {
         {
             AutoLock al(page_lock);
-            if (identity_without_page) {
-                throw "UNBOUNCE-ERROR", "page_id must be set before the identity of the watch is read: a position "
-                    "that is saved without the page could be used for another page";
+            if (choice_without_page) {
+                throw "UNBOUNCE-ERROR", "page_id must be set before the position of the watch is restored: the "
+                    "position belongs to the page";
             }
             if (!bindPageLocked()) {
                 throw "UNBOUNCE-ERROR", "page_id is required for watching leads";
@@ -108,21 +108,19 @@ public class UnbounceWatchLeadsDataProvider inherits UnbounceWatchDataProviderBa
         return page_id.val();
     }
 
-    #! Returns the configuration that defines which scan this provider follows
+    #! Returns the values of the action that select the records of the feed
     /** A position in the leads of one page says nothing about those of another one.  A page that is given in the data
-        context is bound here at the latest; if there is none yet, the identity stays without a page, and the watch
-        cannot be started.
+        context is bound here at the latest; if there is none yet, there is no choice, and the watch cannot be started.
 
         @since %UnbounceDataProvider 1.4
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        *hash<auto> identity = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
+    private hash<auto> getWatchChoiceImpl() {
         AutoLock al(page_lock);
-        if (identity_without_page || !bindPageLocked()) {
-            identity_without_page = True;
-            return identity;
+        if (choice_without_page || !bindPageLocked()) {
+            choice_without_page = True;
+            return {};
         }
-        return identity + {"page_id": page_id};
+        return {"page_id": page_id};
     }
 
     #! Fetches leads created since the given date

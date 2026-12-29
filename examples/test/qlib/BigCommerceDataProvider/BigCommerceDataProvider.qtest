@@ -1335,6 +1335,21 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             push saved, checkpoint;
         };
         hash<auto> address = {"id": 1, "customer_id": 1, "city": "Austin", "first_name": "Jane"};
+        # there is no start date for them; one that was set on the action before is ignored
+        {
+            BigCommerceEventsDataProvider events(rest);
+            DataProviderDataContextHelper dch({"start_date": now_us() - 1D, "poll_interval": 120});
+            foreach string name in ("customer-address-created", "customer-address-updated") {
+                hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+                    BigCommerceDataProvider::AppName, name);
+                assertEq(("poll_interval",), keys action.options, name);
+                AbstractWatchDataProviderBase event = cast<AbstractWatchDataProviderBase>(
+                    events.getChildProviderEx(name));
+                assertEq({"start_date": NOTHING}, event.getWatchStreamIdentity(){"start_date",}, name);
+            }
+        }
+        # the known addresses that are missing in the list are asked for by their IDs; there are none of them
+        server.handler.setAnswer(Request, {"data": ()});
 
         foreach bool changes in ((False, True)) {
             code create = object sub () {
@@ -1381,11 +1396,13 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             server.handler.setAnswer(Request + "?page=2", {"data": (address + {"id": 2}, address + {"id": 3}),
                 "meta": {"pagination": {"total": 3, "total_pages": 2}}});
             watch.look();
-            assertEq((3,), (map $1.id, obs.records));
+            # there is an event of its own for new addresses
+            list<int> ids = changes ? () : (3,);
+            assertEq(ids, (map $1.id, obs.records));
             answer(((address,), (address + {"id": 2}, address + {"id": 3})));
             watch.look();
             watch.look();
-            assertEq((3,), (map $1.id, obs.records));
+            assertEq(ids, (map $1.id, obs.records));
 
             # a change, and the way back
             answer(((address + {"city": "Boston"},), (address + {"id": 2}, address + {"id": 3})));
@@ -1394,8 +1411,39 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             answer(((address,), (address + {"id": 2}, address + {"id": 3})));
             watch.look();
             watch.look();
-            assertEq(changes ? ("Austin", "Boston", "Austin") : ("Austin",), (map $1.city, obs.records));
+            assertEq(changes ? ("Boston", "Austin") : ("Austin",), (map $1.city, obs.records));
+            # the change of an address that was new after the first look
+            answer(((address,), (address + {"id": 2}, address + {"id": 3, "city": "Dallas"})));
+            watch.look();
+            watch.look();
+            assertEq(changes ? ("Boston", "Austin", "Dallas") : ("Austin",), (map $1.city, obs.records));
+            answer(((address,), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            # a change, and the way back in the next look
+            answer(((address + {"city": "Boston"},), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            answer(((address,), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            assertEq(changes ? ("Boston", "Austin", "Dallas", "Austin", "Boston", "Austin") : ("Austin",),
+                (map $1.city, obs.records));
             int count = obs.records.size();
+            int added = changes ? 0 : 1;
+
+            # one address is deleted and one is added while the pages are read: the number is right, but address 2 is
+            # missing; it is asked for, so that it is not forgotten
+            server.handler.setAnswer(Request + "?id:in=2", {"data": (address + {"id": 2},)});
+            answer(((address,), (address + {"id": 3},)));
+            server.handler.takeRequests();
+            watch.look();
+            assertEq("2", server.handler.takeRequests().last().query."id:in");
+            answer(((address,), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            assertEq(count, obs.records.size(), "the missing address is still known");
+            # the request for it fails: nothing changes
+            server.handler.setAnswer(Request + "?id:in=2", {"title": "bad request"}, 400);
+            answer(((address,), (address + {"id": 3},)));
+            assertThrows("REST-RESPONSE-ERROR", \watch.look());
+            server.handler.setAnswer(Request + "?id:in=2", {"data": ()});
 
             # a restart: only what came in the meantime
             object restarted = create();
@@ -1403,8 +1451,8 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             restarted.setCheckpointPersistence(saved.last(), saver);
             answer(((address, address + {"id": 2}, address + {"id": 3}, address + {"id": 4}),));
             restarted.look();
-            assertEq(count + 1, obs.records.size());
-            assertEq(4, obs.records.last().id);
+            assertEq(count + added, obs.records.size());
+            assertEq(changes ? 1 : 4, obs.records.last().id);
 
             # another store is chosen: its addresses are learned and not reported
             BigCommerceRestClient::BigCommerceRestClientIo other_rest({
@@ -1429,10 +1477,10 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             other.setCheckpointPersistence(saved.last(), saver);
             other_answer((address + {"id": 101}, address + {"id": 102}));
             other.look();
-            assertEq(count + 1, obs.records.size(), "the addresses of another store are not new");
+            assertEq(count + added, obs.records.size(), "the addresses of another store are not new");
             other_answer((address + {"id": 101}, address + {"id": 102}, address + {"id": 103}));
             other.look();
-            assertEq(103, obs.records.last().id);
+            assertEq(changes ? 1 : 103, obs.records.last().id);
 
             # a restart with the same store goes on
             other = create_other();
@@ -1441,8 +1489,8 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             other_answer((address + {"id": 101}, address + {"id": 102}, address + {"id": 103},
                 address + {"id": 104}));
             other.look();
-            assertEq(count + 3, obs.records.size());
-            assertEq(104, obs.records.last().id);
+            assertEq(count + 3 * added, obs.records.size());
+            assertEq(changes ? 1 : 104, obs.records.last().id);
 
             # the service returns an empty list by mistake
             list<auto> forty = map address + {"id": $1}, xrange(1, 41);
@@ -1450,6 +1498,8 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             WatchObserver empty_obs();
             watch.registerObserver(empty_obs);
             watch.setCheckpointPersistence(NOTHING, saver);
+            server.handler.setAnswer(Request + "?id:in=" + (foldl $1 + "," + $2, (map string($1), xrange(1, 41))),
+                {"data": forty});
             foreach list<auto> addresses in ((forty, (), forty)) {
                 answer((addresses,));
                 watch.look();
@@ -1459,7 +1509,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             answer((forty + (address + {"id": 41},),));
             watch.look();
             watch.look();
-            assertEq((41,), (map $1.id, empty_obs.records));
+            assertEq(changes ? () : (41,), (map $1.id, empty_obs.records));
 
             # more addresses than can be remembered
             answer(((address,),), 10001);

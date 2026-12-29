@@ -1481,9 +1481,8 @@ module ClickFunnelsDataProvider {
 
     @subsection clickfunnelsdataproviderv1_4 ClickFunnelsDataProvider v1.4
     - a saved position belongs to the workspace, the form or the course of the event, so that an event with another one
-      starts anew instead of skipping the records that are older than the position.  A program that creates the events
-      with these IDs itself and saves their positions sees them start anew once; without a start date, the records in
-      between are not reported
+      starts anew instead of skipping the records that are older than the position.  A position
+      that was saved by an earlier version stays valid
 
     @subsection clickfunnelsdataproviderv1_3 ClickFunnelsDataProvider v1.3
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

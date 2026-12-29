@@ -29,6 +29,9 @@ public namespace BigCommerceDataProvider {
 public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBase,
         DataProvider::AbstractTimestampWatchDataProvider {
     public {
+        #! The most addresses that are asked for by their IDs in one request
+        const MaxIdsInRequest = 50;
+
         #! Constructor options for watch providers
         const WatchConstructorOptions = BaseConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
@@ -188,6 +191,30 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
             throw "WATCH-LIST-ERROR", sprintf("BigCommerce listed %d of %d customer addresses; the next look reads "
                 "them again", ids.size(), total);
         }
+        # if one address is deleted and another one added while the pages are read, the number is right, but an address
+        # can be missing; it must not be forgotten, or it would be taken for a new one later
+        list<string> missing = map $1, keys getKnownAddresses(), !ids{$1};
+        while (missing) {
+            list<string> part = extract missing, 0, MaxIdsInRequest;
+            hash<auto> response = doGetV3("customers/addresses", {"id:in": part.join(","), "limit": MaxPageSize});
+            if (response.data.typeCode() != NT_LIST) {
+                throw "WATCH-LIST-ERROR", "BigCommerce returned no list of customer addresses for their IDs";
+            }
+            rv += response.data;
+        }
+        return rv;
+    }
+
+    #! The addresses that are missing in the list are asked for, see @ref fetchCustomerAddresses()
+    private bool isUndatedListConfirmed() {
+        return True;
+    }
+
+    #! Returns the IDs of the customer addresses that are known from earlier looks
+    private hash<string, bool> getKnownAddresses() {
+        hash<string, bool> rv = {};
+        # the ID of a record can have a part for the content after the ID of the address
+        map rv{$1.split("-")[0]} = True, getKnownUndatedIds();
         return rv;
     }
 

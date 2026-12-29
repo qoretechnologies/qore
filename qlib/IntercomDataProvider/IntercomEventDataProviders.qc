@@ -378,6 +378,9 @@ public class IntercomNewContactDataProvider inherits IntercomWatchDataProviderBa
     private {
         #! The role this subscription reports, if any
         *string role;
+
+        #! True if the role is the one of the event's action
+        bool role_from_action = False;
     }
 
     #! Creates the object
@@ -385,6 +388,7 @@ public class IntercomNewContactDataProvider inherits IntercomWatchDataProviderBa
             : IntercomWatchDataProviderBase(rest, options) {
         if (options.role.val()) {
             role = options.role;
+            role_from_action = AbstractWatchDataProviderBase::isActionValue("role", role);
         }
     }
 
@@ -460,11 +464,20 @@ public class IntercomNewContactDataProvider inherits IntercomWatchDataProviderBa
     #! Returns the configuration that defines which scan this provider follows
     /** \c role selects <b>which</b> contacts the feed returns, so it defines the scan: resuming a cursor
         taken with one role against another would silently skip every contact created before the change.
+        The role of an action is not here, because the stored positions are from the time when it did not reach the
+        event; see @ref getWatchChoiceImpl().
     */
     private *hash<auto> getWatchStreamIdentityImpl() {
         return AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl() + {
-            "role": role,
+            "role": role_from_action ? NOTHING : role,
         };
+    }
+
+    #! Returns the values of the action that select the records of the feed
+    /** @since IntercomDataProvider 1.5
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return role_from_action ? {"role": role} : {};
     }
 
     #! Fetches the contacts created since the cursor

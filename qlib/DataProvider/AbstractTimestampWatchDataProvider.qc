@@ -177,6 +177,11 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
             @since DataProvider 3.70
         */
         *date action_start_date;
+
+        #! the kind of the list that @ref undated_ids are from; see @ref getUndatedRecords()
+        /** @since DataProvider 3.70
+        */
+        *string last_undated_list;
     }
 
     private:internal {
@@ -203,6 +208,9 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
 
         #! True if @ref undated_ids has to be stored
         bool undated_changed = False;
+
+        #! the known IDs that were missing in the last look at a list of all records; see @ref WUR_FULL_LIST
+        hash<string, bool> missing_ids = {};
 
         #! True if it was logged that none of the records can be reported
         bool unusable_logged = False;
@@ -390,7 +398,10 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             undated_ids = look_ids;
             undated_changed = True;
         }
-        forgetUndatedIds(undated);
+        # an ID that has left the list can be the last state of a record whose report failed
+        if (undated != WUR_FULL_LIST || reported) {
+            forgetUndatedIds(undated);
+        }
         if (reported) {
             scan_date = look_start;
         } else if (!scan_date) {
@@ -405,9 +416,8 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
     #! Removes IDs that are not needed any more, or are too many
     private:internal forgetUndatedIds(string undated) {
-        if (undated == WUR_FULL_LIST && !look_ids) {
-            return;
-        }
+        hash<string, bool> missing_before = missing_ids;
+        missing_ids = {};
         int max_ids = undated == WUR_FULL_LIST ? 0 : MaxUndatedIds;
         int count = undated_ids.size() - max_ids;
         if (count <= 0) {
@@ -419,6 +429,11 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             forgotten_id = int(ids.last());
         } else {
             ids = (map $1, ids, !look_ids{$1});
+            if (undated == WUR_FULL_LIST && !isUndatedListConfirmed()) {
+                # a service can leave a record out once; if it were forgotten then, it would be reported again
+                map missing_ids{$1} = True, ids, !missing_before{$1};
+                ids = (map $1, ids, missing_before{$1});
+            }
             if (max_ids) {
                 splice ids, count;
                 if (ids && !forgotten_logged) {
@@ -452,6 +467,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
         if (exists undated_ids) {
             rv.undated_ids = keys undated_ids ?? ();
+            rv.undated_list = getUndatedRecords();
             if (exists forgotten_id) {
                 rv.forgotten_id = forgotten_id;
             }
@@ -507,6 +523,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
         if (exists undated) {
             undated_ids = undated;
+            if (checkpoint.undated_list.typeCode() == NT_STRING) {
+                last_undated_list = checkpoint.undated_list;
+            }
             forgotten_id = checkpoint.forgotten_id;
         }
         scan_date = checkpoint.scan_date;
@@ -551,7 +570,6 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         string ts_field = getTimestampField();
         string id_field = getIdField();
         # both are read once for the log messages below; the values themselves come from the hooks
-        string undated = getUndatedRecords();
         look_start = now_us();
         look_ids = {};
         remove look_scan_date;
@@ -560,6 +578,8 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         # the points in time of the records by their IDs, in microseconds since 1970-01-01Z
         hash<string, hash<string, bool>> seen = {};
         list<hash<auto>> records = fetchRecords(getScanDate());
+        # after the request: a provider can find out there that the list of all records is too long
+        string undated = getUndatedRecords();
         foreach hash<auto> record in (records) {
             if (isStopping()) {
                 break;
@@ -575,13 +595,22 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
                 # the first look only learns the IDs, see endWatchLook()
                 if (exists undated_ids && !undated_ids{id} && !look_ids{id}
                     && !(exists forgotten_id && isNumber(id) && int(id) <= forgotten_id)) {
-                    push items, <WatchItemInfo>{
-                        "id": id,
-                        "order_key": look_start,
-                        "data": record,
-                    };
+                    if (isNewUndatedRecord(record)) {
+                        push items, <WatchItemInfo>{
+                            "id": id,
+                            "order_key": look_start,
+                            "data": record,
+                        };
+                    } else {
+                        undated_ids{id} = True;
+                        undated_changed = True;
+                    }
                 }
                 look_ids{id} = True;
+                if (undated == WUR_FULL_LIST && look_ids.size() > MaxUndatedIds) {
+                    throw "WATCH-LIST-ERROR", sprintf("%s: the list has more than %d records without a date; new "
+                        "ones can only be found among up to that number of records", getEventName(), MaxUndatedIds);
+                }
                 continue;
             }
             if (!exists record_date) {
@@ -642,6 +671,58 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         commitCheckpoint(item.order_key, item.id);
     }
     #! @endcond
+
+    #! Returns @ref True if a record without a date is reported when its ID is new
+    /** The default is @ref True.  Override this method in a provider whose IDs have a state of the record, and that
+        only reports a new state of a record that it knows.  The ID of a record that is not reported is remembered.
+
+        @param record the record as returned by @ref fetchRecords()
+
+        @since DataProvider 3.70
+    */
+    private bool isNewUndatedRecord(hash<auto> record) {
+        return True;
+    }
+
+    #! Returns the IDs of the known records without a date
+    /** @since DataProvider 3.70
+    */
+    private list<string> getKnownUndatedIds() {
+        return keys undated_ids ?? ();
+    }
+
+    #! Returns @ref True if a look has learned the IDs of the records without a date, also if there were none
+    /** @since DataProvider 3.70
+    */
+    private bool hasKnownUndatedRecords() {
+        return exists undated_ids;
+    }
+
+    #! Forgets known records without a date, so that they are reported again when they are listed the next time
+    /** For a provider that sees in the answer of the service that a known record does not belong to the event any more
+
+        @since DataProvider 3.70
+    */
+    private forgetUndatedRecords(list<string> ids) {
+        foreach string id in (ids) {
+            if (undated_ids && undated_ids{id}) {
+                undated_ids -= id;
+                undated_changed = True;
+            }
+        }
+    }
+
+    #! Returns @ref True if a known record that is not in the list of all records is certainly gone
+    /** The default is @ref False: a record is only taken for gone if it is missing in two looks in a row.  Override
+        this method in a provider that asks the service for the known records that are missing in the list.
+
+        @see @ref WUR_FULL_LIST
+
+        @since DataProvider 3.70
+    */
+    private bool isUndatedListConfirmed() {
+        return False;
+    }
 
     #! Returns the record's stable identity
     /** The default implementation reads @ref getIdField() from the record and converts it to a

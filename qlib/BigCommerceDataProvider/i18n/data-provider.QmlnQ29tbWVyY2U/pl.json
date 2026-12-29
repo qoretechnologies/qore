@@ -3028,8 +3028,8 @@
           "message": "Wyzwól, gdy zostanie utworzony nowy adres klienta"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.desc": {
-          "source": "Fires when a new customer address is created in BigCommerce. Uses polling to detect new records.",
-          "message": "Uruchamia się po utworzeniu nowego adresu klienta w BigCommerce. Używa sondowania do wykrywania nowych rekordów."
+          "source": "Fires when a new customer address is created in BigCommerce. The addresses have no time, so each poll compares the list of all addresses with the one before: the first poll reports nothing, and only what comes after it is reported. At most 10,000 addresses can be watched.",
+          "message": "Uruchamia się po utworzeniu nowego adresu klienta w BigCommerce. Adresy nie mają daty, dlatego każde sondowanie porównuje listę wszystkich adresów z poprzednią: pierwsze sondowanie niczego nie zgłasza, a zgłaszane jest tylko to, co pojawi się później. Można obserwować najwyżej 10 000 adresów."
         },
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -3042,18 +3042,6 @@
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum 30)",
           "message": "Interwał odpytywania w sekundach (minimum 30)"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "Data rozpoczęcia"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events from this date/time on",
-          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events from this date/time on. If not provided, starts from now.",
-          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny. Jeśli nie podano, zaczyna się od teraz."
         },
         "app.QmlnQ29tbWVyY2U.action.b3JkZXItY3JlYXRlZA.display_name": {
           "source": "Watch new order",
@@ -3208,8 +3196,8 @@
           "message": "Wyzwól, gdy adres klienta zostanie zaktualizowany"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.desc": {
-          "source": "Fires when a customer address is updated in BigCommerce. Uses polling to detect changes.",
-          "message": "Uruchamia się po zaktualizowaniu adresu klienta w BigCommerce. Używa sondowania do wykrywania zmian."
+          "source": "Fires when a customer address is updated in BigCommerce. The addresses have no time, so each poll compares the list of all addresses with the one before: the first poll reports nothing, and only what changes after it is reported. At most 10,000 addresses can be watched.",
+          "message": "Uruchamia się po zaktualizowaniu adresu klienta w BigCommerce. Adresy nie mają daty, dlatego każde sondowanie porównuje listę wszystkich adresów z poprzednią: pierwsze sondowanie niczego nie zgłasza, a zgłaszane jest tylko to, co zmieni się później. Można obserwować najwyżej 10 000 adresów."
         },
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -3222,18 +3210,6 @@
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum 30)",
           "message": "Interwał odpytywania w sekundach (minimum 30)"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "Data rozpoczęcia"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events from this date/time on",
-          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events from this date/time on. If not provided, starts from now.",
-          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny. Jeśli nie podano, zaczyna się od teraz."
         },
         "app.QmlnQ29tbWVyY2U.action.b3JkZXItdXBkYXRlZA.display_name": {
           "source": "Watch updated order",

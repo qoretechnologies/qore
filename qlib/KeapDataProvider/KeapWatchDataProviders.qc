@@ -174,15 +174,13 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
     #! Returns the provider description
     *string getDesc() { return "Watch for tags applied to contacts in Keap"; }
 
-    #! Returns the configuration that defines which scan this provider follows
-    /** A position in the contacts of one tag says nothing about those of another one.  An event without a tag
-        keeps the position that it had before the tag could be set on its action.
+    #! Returns the values of the action that select the records of the feed
+    /** A position in the contacts of one tag says nothing about those of another one.
 
         @since %KeapDataProvider 1.6
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        *hash<auto> identity = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
-        return tag_id.val() ? identity + {"tag_id": tag_id} : identity;
+    private hash<auto> getWatchChoiceImpl() {
+        return tag_id.val() ? {"tag_id": tag_id} : {};
     }
 
     #! Fetches contacts with tag applied since the given date
@@ -432,14 +430,13 @@ public class KeapWatchNotesDataProvider inherits KeapWatchDataProviderBase {
     #! Returns the provider description
     *string getDesc() { return "Watch for new notes added to a contact in Keap"; }
 
-    #! Returns the configuration that defines which scan this provider follows
+    #! Returns the values of the action that select the records of the feed
     /** A position in the notes of one contact says nothing about those of another one.
 
         @since %KeapDataProvider 1.6
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        *hash<auto> identity = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
-        return contact_id.val() ? identity + {"contact_id": contact_id} : identity;
+    private hash<auto> getWatchChoiceImpl() {
+        return contact_id.val() ? {"contact_id": contact_id} : {};
     }
 
     #! Fetches new notes since the given date

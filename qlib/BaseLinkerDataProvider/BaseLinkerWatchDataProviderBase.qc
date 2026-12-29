@@ -73,6 +73,9 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         #! The configured start (inclusive), if any
         *date since;
 
+        #! @ref True if the start is the one of the event's action
+        bool since_from_action = False;
+
         #! The start in epoch seconds: older journal entries raise no event
         /** Set by the first poll and not changed after it; not set if a checkpoint without a start was restored
         */
@@ -90,7 +93,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
             : BaseLinkerDataProviderBase(rest),
               AbstractOrderedWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval,
                   MinPollInterval)) {
-        since = options.since;
+        setSince(options.since);
     }
 
     #! Creates the object with a connection
@@ -98,7 +101,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
             : BaseLinkerDataProviderBase(conn),
               AbstractOrderedWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval,
                   MinPollInterval)) {
-        since = options.since;
+        setSince(options.since);
     }
 
     #! Creates the object with options
@@ -106,7 +109,13 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
             : BaseLinkerDataProviderBase(options),
               AbstractOrderedWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval,
                   MinPollInterval)) {
-        since = options.since;
+        setSince(options.since);
+    }
+
+    #! Takes the start from the options of the constructor
+    private:internal setSince(*date value) {
+        since = value;
+        since_from_action = AbstractWatchDataProviderBase::isActionStartDate(value);
     }
 
     #! Destructor
@@ -129,17 +138,22 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
     #! Returns the configuration that defines which journal scan this provider follows
     /** The lower bound decides where the journal is entered, so changing it defines a different
         scan and must start a new cursor.  The poll interval is excluded: it changes how often the
-        same journal is read, not which entries it covers.
+        same journal is read, not which entries it covers.  The start of an action is excluded, too: it can be
+        computed at each start, and the stored positions are from the time when it did not reach the event.
 
         @since BaseLinkerDataProvider 1.0
     */
     private *hash<auto> getWatchStreamIdentityImpl() {
         return {
-            "since": since,
+            "since": since_from_action ? NOTHING : since,
         };
     }
 
     #! Restores the journal cursor and the start, if the checkpoint has one
+    /** If the action has an earlier start than the one that is stored, the journal is entered again at the new start,
+        and the dates of its entries count again.  A later one changes nothing, as it can be computed at each start,
+        unless the stored start is still to come: then the one that the action has now takes its place.
+    */
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.last_log_id.typeCode() != NT_INT || checkpoint.last_log_id < 0
@@ -147,6 +161,16 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
                 || (exists checkpoint.start_passed && checkpoint.start_passed.typeCode() != NT_BOOLEAN)) {
             throw "WATCH-CHECKPOINT-ERROR", "invalid BaseLinker watch checkpoint; expecting version 1, a "
                 "non-negative last_log_id, and an integer start_secs and a boolean start_passed, if any";
+        }
+        if (exists checkpoint.start_secs && (since_from_action || !exists since)) {
+            date stored = 1970-01-01Z + seconds(checkpoint.start_secs);
+            *date start = exists since ? 1970-01-01Z + seconds(get_epoch_seconds(since)) : NOTHING;
+            if (!AbstractWatchDataProviderBase::keepsPosition(start, stored, stored)) {
+                # nothing is restored: the first poll takes the start of the action
+                logWatchInfo("the journal is entered again: the stored start is %y, the one of the action is %y",
+                    stored, start);
+                return;
+            }
         }
         last_log_id = checkpoint.last_log_id;
         start_secs = checkpoint.start_secs;
@@ -194,6 +218,8 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         if (!restored && !exists start_secs) {
             # before the request: an entry that is made while it runs is new
             start_secs = exists since ? get_epoch_seconds(since) : look_secs;
+            # stored at once: after a restart, the entries since then must not count as older ones
+            commitCheckpoint(last_log_id);
         }
         list<auto> entries = getJournal(last_log_id);
         while (entries) {

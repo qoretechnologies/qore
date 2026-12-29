@@ -1266,11 +1266,11 @@ module BaseLinkerDataProvider {
     @subsection baselinker_dataprovider_v1_4 BaseLinkerDataProvider v1.4
     - the event actions declare the options of their events, and the values that are set on an action reach its event
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
-    - the events report the journal entries from their start on: the \c since option, or the time of the first poll
-      without it; before, an event could also report older entries of the journal, which has those of three days
-    - a new trigger without a start date starts from now, as its description says; before, its first look reported all
-      entries of BaseLinker's journal, which holds the last 3 days
-    - a trigger with a start date reports only entries from that date on; before, the date had no effect
+    - a new trigger without a start date starts from its first poll, also if that one fails; before, its
+      first look reported all entries of BaseLinker's journal, which holds the last 3 days
+    - a trigger with a start date reports only entries from that date on; before, the date had no effect.
+      The date of an action can be computed at each start: a later one skips nothing, and an earlier one enters the
+      journal again
     - a running trigger without a start date that has not reported any entry yet starts from now after the update, too
 
     @subsection baselinker_dataprovider_v1_3 BaseLinkerDataProvider v1.3

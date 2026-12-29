@@ -96,6 +96,9 @@ public class ConfluenceWatchDataProviderBase inherits DataProvider::AbstractTime
 
         #! Report only content in this space, if set
         *string space_id;
+
+        #! True if the space is the one of the event's action
+        bool space_from_action = False;
     }
 
     #! Creates the object
@@ -105,6 +108,7 @@ public class ConfluenceWatchDataProviderBase inherits DataProvider::AbstractTime
         self.rest = rest;
         if (exists options.space_id && options.space_id.toString().val()) {
             space_id = options.space_id.toString();
+            space_from_action = AbstractWatchDataProviderBase::isActionValue("space_id", space_id);
         }
     }
 
@@ -115,12 +119,20 @@ public class ConfluenceWatchDataProviderBase inherits DataProvider::AbstractTime
 
     #! Returns the configuration that defines which scan this provider follows
     /** The space scopes the feed, so watching a different one - or the whole site - is a different scan
-        and the previous cursor must not be resumed against it.
+        and the previous cursor must not be resumed against it.  The space of an action is not here, because the
+        stored positions are from the time when it did not reach the event; see @ref getWatchChoiceImpl().
     */
     private *hash<auto> getWatchStreamIdentityImpl() {
         return (AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl() ?? {}) + {
-            "space_id": space_id,
+            "space_id": space_from_action ? NOTHING : space_id,
         };
+    }
+
+    #! Returns the values of the action that select the records of the feed
+    /** @since ConfluenceDataProvider 1.5
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return space_from_action ? {"space_id": space_id} : {};
     }
 
     #! A Confluence record is positioned by when it was created

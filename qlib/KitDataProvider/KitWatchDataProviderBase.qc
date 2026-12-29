@@ -132,17 +132,41 @@ public class KitWatchDataProviderBase inherits KitDataProviderBase,
         }, limit), isOlderThanLook($1, look);
     }
 
-    #! Fetches all subscribers with the given status that changed since the given date, the last change last
-    /** @param status the status of the subscribers
-        @param since the date; Kit documents the parameter by the day
+    #! Fetches the subscribers with the given status
+    /** Kit returns no date for a status, so the list is compared with the one of the last look.  If it is too long for
+        that, only the subscribers that changed since the last look are read from then on, with any status: one that
+        has another status now is forgotten, so that it is reported again when it gets the status a second time.
     */
-    private list<hash<auto>> fetchChangedSubscribers(string status, date since) {
-        return fetchAllPages("subscribers", "subscribers", {
-            "updated_after": since.format("YYYY-MM-DD"),
-            "status": status,
+    private list<hash<auto>> fetchSubscribersByStatus(string status) {
+        if (last_undated_list != WUR_CHANGED_LIST) {
+            list<hash<auto>> rv = fetchAllPages("subscribers", "subscribers", {
+                "status": status,
+                "sort_field": "id",
+                "sort_order": "asc",
+            }, isExampleRequest() ? DefaultPageSize : MaxUndatedIds + 1);
+            if (rv.size() <= MaxUndatedIds) {
+                return rv;
+            }
+            last_undated_list = WUR_CHANGED_LIST;
+            logWatchInfo("there are more than %d subscribers with the status %y; only changed ones are read from now "
+                "on", MaxUndatedIds, status);
+        }
+        # the first look only learns who has the status already
+        bool first = !hasKnownUndatedRecords();
+        list<hash<auto>> changed = fetchAllPages("subscribers", "subscribers", {
+            # Kit documents the parameter by the day
+            "updated_after": getScanDate().format("YYYY-MM-DD"),
+            "status": first ? status : "all",
             "sort_field": "updated_at",
             "sort_order": "asc",
         }, isExampleRequest() ? DefaultPageSize : NOTHING);
+        if (first) {
+            return changed;
+        }
+        # a list that changes while its pages are read can have a subscriber twice: the last state counts
+        hash<string, string> states = map {string($1.id): $1.state ?? ""}, changed;
+        forgetUndatedRecords(map $1.key, states.pairIterator(), $1.value.val() && $1.value != status);
+        return select changed, states{string($1.id)} == status;
     }
 
     #! Fetches records since the given date

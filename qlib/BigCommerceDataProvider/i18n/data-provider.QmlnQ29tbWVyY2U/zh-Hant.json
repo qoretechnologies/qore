@@ -3028,8 +3028,8 @@
           "message": "建立新客戶地址時觸發"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.desc": {
-          "source": "Fires when a new customer address is created in BigCommerce. Uses polling to detect new records.",
-          "message": "在 BigCommerce 中建立新客戶地址時觸發。使用輪詢來偵測新記錄。"
+          "source": "Fires when a new customer address is created in BigCommerce. The addresses have no time, so each poll compares the list of all addresses with the one before: the first poll reports nothing, and only what comes after it is reported. At most 10,000 addresses can be watched.",
+          "message": "在 BigCommerce 中建立新客戶地址時觸發。地址沒有時間，因此每次輪詢都會將所有地址的清單與前一次的清單比較：第一次輪詢不會回報任何內容，只會回報之後新增的內容。最多可監看 10,000 個地址。"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -3042,18 +3042,6 @@
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum 30)",
           "message": "輪詢間隔，以秒為單位（最少 30）"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "開始日期"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events from this date/time on",
-          "message": "僅回報此日期/時間起的事件"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events from this date/time on. If not provided, starts from now.",
-          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.QmlnQ29tbWVyY2U.action.b3JkZXItY3JlYXRlZA.display_name": {
           "source": "Watch new order",
@@ -3208,8 +3196,8 @@
           "message": "更新客戶地址時觸發"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.desc": {
-          "source": "Fires when a customer address is updated in BigCommerce. Uses polling to detect changes.",
-          "message": "在 BigCommerce 中更新客戶地址時觸發。使用輪詢來偵測變更。"
+          "source": "Fires when a customer address is updated in BigCommerce. The addresses have no time, so each poll compares the list of all addresses with the one before: the first poll reports nothing, and only what changes after it is reported. At most 10,000 addresses can be watched.",
+          "message": "在 BigCommerce 中更新客戶地址時觸發。地址沒有時間，因此每次輪詢都會將所有地址的清單與前一次的清單比較：第一次輪詢不會回報任何內容，只會回報之後變更的內容。最多可監看 10,000 個地址。"
         },
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -3222,18 +3210,6 @@
         "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum 30)",
           "message": "輪詢間隔，以秒為單位（最少 30）"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "開始日期"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events from this date/time on",
-          "message": "僅回報此日期/時間起的事件"
-        },
-        "app.QmlnQ29tbWVyY2U.action.Y3VzdG9tZXItYWRkcmVzcy11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events from this date/time on. If not provided, starts from now.",
-          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.QmlnQ29tbWVyY2U.action.b3JkZXItdXBkYXRlZA.display_name": {
           "source": "Watch updated order",

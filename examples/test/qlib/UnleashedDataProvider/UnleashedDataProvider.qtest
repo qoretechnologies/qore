@@ -1093,6 +1093,11 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
             assertEq(since, position.start_date);
         }
 
+        # an earlier version could store an empty ID, for a record that had none
+        position = earlier + {"seen_ids": ("", "g1")};
+        assertEq(("g2",), start(d, (g1, g2)));
+        assertEq((), start(d, (g1, g2)), "next start");
+
         # the same or a later date changes nothing, however often the trigger is started
         position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": d};
         foreach date since in (d, d + 1D, d + 2D, 2026-04-01T13:00:00+02:00) {

@@ -797,6 +797,20 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
     }
 
+    #! Returns @ref True if an option has the value that is set on the action that the provider is made for
+    /** To be called in a constructor.  A provider whose stream identity has an option that the values of its action did
+        not reach before must leave such a value out of the identity, or its stored checkpoint is not found any more.
+
+        @param name the name of the option
+        @param value the value that the constructor got for it
+
+        @since DataProvider 3.70
+    */
+    private static bool isActionValue(string name, auto value) {
+        auto action_value = DataProviderDataContextHelper::getHash(){name};
+        return exists value && exists action_value && string(value) == string(action_value);
+    }
+
     #! Returns the configuration that defines which logical stream this provider follows
     /** A framework storing checkpoints must key them by the stream they belong to, and only the
         provider knows which of its options define that stream.  Without this, an embedder can only

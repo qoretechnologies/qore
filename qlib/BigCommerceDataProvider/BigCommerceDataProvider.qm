@@ -898,8 +898,9 @@ module BigCommerceDataProvider {
             "groups": "Triggers",
             "display_name": "Watch new customer address",
             "short_desc": "Trigger when a new customer address is created",
-            "desc": "Fires when a new customer address is created in BigCommerce. "
-                "Uses polling to detect new records.",
+            "desc": "Fires when a new customer address is created in BigCommerce. The addresses have no time, so each "
+                "poll compares the list of all addresses with the one before: the first poll reports nothing, and only "
+                "what comes after it is reported. At most 10,000 addresses can be watched.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CUSTOMER_ADDRESS_CREATED,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -983,8 +984,9 @@ module BigCommerceDataProvider {
             "groups": "Triggers",
             "display_name": "Watch updated customer address",
             "short_desc": "Trigger when a customer address is updated",
-            "desc": "Fires when a customer address is updated in BigCommerce. "
-                "Uses polling to detect changes.",
+            "desc": "Fires when a customer address is updated in BigCommerce. The addresses have no time, so each poll "
+                "compares the list of all addresses with the one before: the first poll reports nothing, and only what "
+                "changes after it is reported. At most 10,000 addresses can be watched.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CUSTOMER_ADDRESS_UPDATED,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -1076,8 +1078,9 @@ module BigCommerceDataProvider {
       out and did not report them later
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
     - the triggers use the poll interval of their form; before, they always used the default interval
-    - the triggers for customer addresses report new addresses by their ID, as an address has no date; before, they
-      reported none.  All pages of the list are read.  With another store they start anew.
+    - the triggers for customer addresses compare the complete list of addresses with the one of the last look, as an
+      address has no date; before, they reported none.  The one for updated addresses does not report new ones.  With
+      another store they start anew.  They have no start date any more, which had no effect.
       The addresses that are there at the update are not reported.  If a store has more than 10,000 addresses, the
       triggers log an error and report none
 

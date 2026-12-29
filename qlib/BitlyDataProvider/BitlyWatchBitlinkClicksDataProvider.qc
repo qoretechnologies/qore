@@ -76,16 +76,14 @@ public class BitlyWatchBitlinkClicksDataProvider inherits BitlyWatchDataProvider
             "bitlinks in a group";
     }
 
-    #! Returns the configuration that defines which scan this provider follows
-    /** A position in the links of one group says nothing about those of another one.  An event for the default
-        group keeps the position that it had before a group could be set on its action, also after the first poll has
-        looked the group up.
+    #! Returns the values of the action that select the records of the feed
+    /** A position in the links of one group says nothing about those of another one.  An event for the default group
+        has no choice, also after the first poll has looked the group up.
 
         @since %BitlyDataProvider 1.4
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        *hash<auto> identity = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
-        return configured_group_guid.val() ? identity + {"group_guid": configured_group_guid} : identity;
+    private hash<auto> getWatchChoiceImpl() {
+        return configured_group_guid.val() ? {"group_guid": configured_group_guid} : {};
     }
 
     #! Fetches recently modified bitlinks (potential click activity)

@@ -1506,41 +1506,102 @@ public class KitDataProviderTest inherits QUnit::Test {
             assertEq((), saved);
             server.handler.takeRequests();
 
-            # the first look asks for all, also for the ones that did not change since
+            # the first look asks for all; what is there is not reported
             server.handler.setAnswer(Request + "?after=c1", getSubscribers((bob + {"id": 2},)));
             watch.look();
             hash<auto> query = server.handler.takeRequests()[0].query;
             assertEq(kind.status, query.status);
+            assertEq("id", query.sort_field);
             assertNothing(query.state);
-            assertEq("1970-01-01", query.updated_after);
+            assertNothing(query.updated_after);
             assertEq((), obs.records);
 
-            # Monday: a new one
-            server.handler.setAnswer(Request, getSubscribers((bob + {"id": 3},)));
+            # a new one
+            list<hash<auto>> both = (bob, bob + {"id": 2});
+            list<hash<auto>> three = both + (bob + {"id": 3});
+            server.handler.setAnswer(Request, getSubscribers(three));
+            watch.look();
             watch.look();
             assertEq((3,), (map $1.id, obs.records));
-            assertRegex("^20[0-9]{2}-[0-9]{2}-[0-9]{2}$", server.handler.takeRequests()[0].query.updated_after);
-            # it leaves the list of changes, and comes back on Friday because of another change
-            server.handler.setAnswer(Request, getSubscribers(()));
-            watch.look();
-            server.handler.setAnswer(Request, getSubscribers((bob, bob + {"id": 3, "first_name": "Bob"})));
-            watch.look();
-            assertEq(1, obs.records.size(), "an old one that was changed is not reported");
 
-            # the same after a restart, with a new one
+            # it is missing once: the service can list it late, so that it is not new afterwards
+            foreach list<hash<auto>> subscribers in ((both, three, both, three)) {
+                server.handler.setAnswer(Request, getSubscribers(subscribers));
+                watch.look();
+            }
+            assertEq((3,), (map $1.id, obs.records));
+            # it is active for two looks, and gets the status again
+            foreach list<hash<auto>> subscribers in ((both, both, three)) {
+                server.handler.setAnswer(Request, getSubscribers(subscribers));
+                watch.look();
+            }
+            assertEq((3, 3), (map $1.id, obs.records));
+
+            # after a restart, only what came in the meantime
             object restarted = create();
             restarted.registerObserver(obs);
             restarted.setCheckpointPersistence(saved.last(), saver);
-            server.handler.setAnswer(Request, getSubscribers((bob, bob + {"id": 2}, bob + {"id": 3}, bob + {"id": 4})));
+            server.handler.setAnswer(Request, getSubscribers(three + (bob + {"id": 4})));
             restarted.look();
-            assertEq((3, 4), (map $1.id, obs.records));
+            assertEq((3, 3, 4), (map $1.id, obs.records));
 
             # a checkpoint of a version that did not report these records
             object updated = create();
             updated.registerObserver(obs);
             updated.setCheckpointPersistence({"version": 1, "last_check": now_us() - 90D, "last_ids": ()}, saver);
             updated.look();
-            assertEq(2, obs.records.size());
+            assertEq(3, obs.records.size());
+
+            # too many to compare: the changed ones are read, and there is no error
+            int max_ids = AbstractTimestampWatchDataProvider::MaxUndatedIds;
+            list<hash<auto>> many = map bob + {"id": $1}, xrange(1, max_ids + 2);
+            object large = create();
+            WatchObserver large_obs();
+            large.registerObserver(large_obs);
+            large.setCheckpointPersistence(NOTHING, saver);
+            server.handler.setAnswer(Request, getSubscribers(many));
+            server.handler.takeRequests();
+            large.look();
+            list<auto> first_requests = server.handler.takeRequests();
+            assertEq((NOTHING, "1970-01-01"), (map $1.query.updated_after, first_requests));
+            assertEq((kind.status, kind.status), (map $1.query.status, first_requests));
+            assertEq(WUR_CHANGED_LIST, saved.last().undated_list);
+            # the ones of the look itself are never forgotten
+            assertEq(max_ids + 1, saved.last().undated_ids.size());
+            server.handler.setAnswer(Request, getSubscribers((bob + {"id": max_ids + 9},)));
+            large.look();
+            assertEq((max_ids + 9,), (map $1.id, large_obs.records));
+            assertEq(max_ids, saved.last().undated_ids.size());
+            list<auto> requests = server.handler.takeRequests();
+            assertEq(1, requests.size(), "the long list is not read again");
+            assertEq("all", requests[0].query.status);
+            assertRegex("^20[0-9]{2}-[0-9]{2}-[0-9]{2}$", requests[0].query.updated_after);
+            # another change of the subscriber is not a new event; one with another status is none, and is forgotten
+            large.look();
+            assertEq(1, large_obs.records.size());
+            server.handler.setAnswer(Request, getSubscribers((bob + {"id": max_ids + 9, "state": "active"},
+                bob + {"id": max_ids + 10, "state": "active"})));
+            large.look();
+            assertEq(1, large_obs.records.size());
+            assertEq(False, inlist(string(max_ids + 9), saved.last().undated_ids));
+            # the second time
+            server.handler.setAnswer(Request, getSubscribers((bob + {"id": max_ids + 9},)));
+            large.look();
+            assertEq((max_ids + 9, max_ids + 9), (map $1.id, large_obs.records));
+            # a subscriber that is listed twice counts with its last state
+            server.handler.setAnswer(Request, getSubscribers((bob + {"id": max_ids + 11},
+                bob + {"id": max_ids + 11, "state": "active"})));
+            large.look();
+            assertEq(2, large_obs.records.size());
+            server.handler.setAnswer(Request, getSubscribers((bob + {"id": max_ids + 9},)));
+            server.handler.takeRequests();
+            # and it stays so after a restart, as not all IDs are known
+            object large2 = create();
+            large2.registerObserver(large_obs);
+            large2.setCheckpointPersistence(saved.last(), saver);
+            large2.look();
+            assertEq(2, large_obs.records.size());
+            assertRegex("^20[0-9]{2}-", server.handler.takeRequests()[0].query.updated_after);
         }
 
         # an unsubscribe has a date
@@ -1549,22 +1610,25 @@ public class KitDataProviderTest inherits QUnit::Test {
         watch.registerObserver(obs);
         server.handler.takeRequests();
         server.handler.setAnswer(Request, getSubscribers((
-            {"id": 1, "state": "cancelled", "canceled_at": "2026-04-05T09:00:00Z"},
             {"id": 2, "state": "cancelled", "canceled_at": "2026-04-05T11:00:00Z"},
+            {"id": 3, "state": "cancelled", "canceled_at": NOTHING},
+            {"id": 4, "state": "cancelled", "canceled_at": "2026-04-05T10:00:00Z"},
+            {"id": 1, "state": "cancelled", "canceled_at": "2026-04-05T09:00:00Z"},
         )));
         watch.look();
         watch.look();
-        assertEq((2,), (map $1.id, obs.records));
+        assertEq((4, 2), (map $1.id, obs.records), "from the start on, the oldest one first");
         hash<auto> query = server.handler.takeRequests()[0].query;
         assertEq("cancelled", query.status);
         assertEq("canceled_at", query.include);
-        assertEq("2026-04-03", query.updated_after);
+        # read from the last one back
+        assertEq(("canceled_at", "desc"), (query.sort_field, query.sort_order));
         # the same subscriber comes back and unsubscribes again
         server.handler.setAnswer(Request, getSubscribers((
             {"id": 2, "state": "cancelled", "canceled_at": "2026-04-07T11:00:00Z"},
         )));
         watch.look();
-        assertEq((2, 2), (map $1.id, obs.records));
+        assertEq((4, 2, 2), (map $1.id, obs.records));
 
         # Kit can list a subscriber up to five minutes late, and a later one is there already
         foreach hash<auto> kind in ((
