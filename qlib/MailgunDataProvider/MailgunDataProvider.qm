@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.71
 %requires(reexport) MailgunRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -40,7 +40,7 @@
 module MailgunDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "User module providing a data provider API for Mailgun email services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -633,6 +633,14 @@ printf("Sent: %s\n", result.id);
     @endcode
 
     @section mailgundataproviderrelnotes Release Notes
+
+    @subsection mailgundataproviderv1_10 MailgunDataProvider v1.10
+    - a trigger takes the signed token of a delivery once: the same delivery is ignored if it comes again, and another
+      event with the token is refused; an event whose signed time is more than 9 hours away is refused as well
+    - the log has a warning for each event that is refused, as it is lost; it names the webhook signing key of the
+      connection as the likely cause if the signature is wrong
+    - with an infrastructure that has a queue for deliveries, an event is stored before it is processed (see
+      @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()")
 
     @subsection mailgundataproviderv1_9 MailgunDataProvider v1.9
     - the debugging messages of searches, of the actions for one member of a mailing list and of the validation of an
