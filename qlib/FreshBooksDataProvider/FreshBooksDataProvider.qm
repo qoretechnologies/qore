@@ -1951,7 +1951,9 @@ module FreshBooksDataProvider {
       Those that are there at the update are not reported.  All pages of the list are read, and a record with a date is
       reported a minute after it was created at the earliest
     - the start date of the triggers is compared with the dates of FreshBooks in New York time; before, records from the
-      first hours after the start were not reported.  The host needs the time zone data for New York
+      first hours after the start were not reported.  The host needs the time zone data for New York.  When summer time
+      ends there, an hour comes twice, and FreshBooks' dates do not tell which one is meant: a record of the second one
+      is not reported if a later time of the first one was reported before
 
     @subsection freshbooksdataproviderv1_6 FreshBooksDataProvider v1.6
     - the types of the replies accept fields that they do not name, in nested records as well, as the service can add

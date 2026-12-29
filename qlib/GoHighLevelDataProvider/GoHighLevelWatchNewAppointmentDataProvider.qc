@@ -155,6 +155,8 @@ public class GoHighLevelWatchNewAppointmentDataProvider inherits GoHighLevelWatc
         Of a series of recurring appointments only the first one in the range is returned.
     */
     private list<hash<auto>> fetchRecords(date since) {
+        # an appointment that is added while the calendars are read is left to the next look
+        date look = now_us();
         int start = getEpochMilliseconds(since - days(DaysBack));
         int end = getEpochMilliseconds(now_us() + days(DaysAhead));
         # the first appointment of each series, and all others, by their IDs
@@ -179,7 +181,7 @@ public class GoHighLevelWatchNewAppointmentDataProvider inherits GoHighLevelWatc
                 found{id} = record;
             }
         }
-        return map $1, found.iterator();
+        return map $1, found.iterator(), isOlderThanLook($1, look);
     }
 
     #! Returns the configuration that defines the feed, with a version

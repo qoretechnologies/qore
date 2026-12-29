@@ -166,6 +166,8 @@ public class GoHighLevelWatchNewMessageDataProvider inherits GoHighLevelWatchDat
         conversation, so that all new messages of a conversation are returned
     */
     private list<hash<auto>> fetchRecords(date since) {
+        # a message that is received while the conversations are read is left to the next look
+        date look = now_us();
         list<hash<auto>> rv = ();
         foreach string id in (fetchConversations(since)) {
             hash<auto!> params = {"limit": DefaultPageSize};
@@ -183,7 +185,7 @@ public class GoHighLevelWatchNewMessageDataProvider inherits GoHighLevelWatchDat
                 params.lastMessageId = page_info.lastMessageId;
             }
         }
-        return rv;
+        return select rv, isOlderThanLook($1, look);
     }
 
     #! Returns a page of the messages of a conversation
