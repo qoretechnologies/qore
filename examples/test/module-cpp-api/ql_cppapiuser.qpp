@@ -2408,6 +2408,56 @@ int cpp_api_fork_and_call(code c) [dom=PROCESS] {
     return rc;
 }
 
+//! returns the signals that the calling thread has blocked, and sets its signal mask, as native code can do
+/** @param signals the signals to block from now on, all others are unblocked; if not present, the mask stays
+
+    @return the signals that the thread had blocked, in ascending order
+
+    @throw SIGNAL-MASK-ERROR a signal number is not valid
+*/
+list<int> cpp_api_signal_mask(*softlist<softint> signals) [dom=THREAD_CONTROL] {
+    sigset_t set, old;
+    sigemptyset(&set);
+    if (signals) {
+        ConstListIterator i(signals);
+        while (i.next()) {
+            int sig = static_cast<int>(i.getValue().getAsBigInt());
+            // sigaddset() is no check of the number: on macOS it accepts any
+            if (sig <= 0 || sig >= NSIG || sigaddset(&set, sig)) {
+                return xsink->raiseException("SIGNAL-MASK-ERROR", "%d is not a valid signal", sig);
+            }
+        }
+    }
+    int rc = pthread_sigmask(SIG_SETMASK, signals ? &set : nullptr, &old);
+    if (rc) {
+        return xsink->raiseErrnoException("SIGNAL-MASK-ERROR", rc, "pthread_sigmask() failed");
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+    for (int sig = 1; sig < NSIG; ++sig) {
+        if (sigismember(&old, sig) == 1) {
+            rv->push(sig, xsink);
+        }
+    }
+    return rv.release();
+}
+
+//! lets this module manage a signal, or gives it back to Qore
+/** @param sig the signal
+    @param manage if @ref True, the module takes the signal over; otherwise it releases it
+
+    @throw SIGNAL-MASK-ERROR the signal cannot be taken over
+*/
+nothing cpp_api_manage_signal(int sig, bool manage) [dom=PROCESS] {
+    if (manage) {
+        SimpleRefHolder<QoreStringNode> err(qore_reassign_signal(static_cast<int>(sig), "cppapiuser"));
+        if (err) {
+            xsink->raiseException("SIGNAL-MASK-ERROR", err.release());
+        }
+    } else {
+        qore_release_signal(static_cast<int>(sig), "cppapiuser");
+    }
+}
+
 //! waits for a child process created with the Qore fork() function
 /** @param pid the PID of the child process
 

@@ -188,6 +188,8 @@ typedef std::map<int, std::string> sig_map_t;
 #ifdef DEBUG
 //! a test hook called by a thread that starts waiting for a fork() block to be lifted, with the mutex held
 DLLLOCAL extern std::atomic<void (*)()> qore_qsm_block_wait_hook;
+//! the number of the next starts of the signal thread that fail as if the system had no more threads (for tests)
+DLLLOCAL extern std::atomic<int> qore_qsm_fail_thread_starts;
 #endif
 
 class QoreSignalManager {
@@ -240,6 +242,21 @@ private:
    DLLLOCAL void wake_signal_thread_unlocked();
    DLLLOCAL void stop_signal_thread_unlocked();
    DLLLOCAL int start_signal_thread(ExceptionSink* xsink);
+   //! starts the signal thread for a handler, if it does not run; the mutex must be held
+   /** It does not run in a child that native code created with fork() (see forkChild()).  Such code can also empty the
+       signal mask of the child, so the calling thread blocks the signals of the library's threads first.
+
+       @return 0 for OK, or not 0 if the thread cannot be started: an exception is raised, and the signal mask of the
+       calling thread is as before
+   */
+   DLLLOCAL int startSignalThreadForHandlerUnlocked(ExceptionSink* xsink);
+   //! blocks the signals that the threads of the library have blocked in the calling thread
+   /** Signals that a module manages are left as they are, and so are other signals that the thread has blocked.  The
+       mutex must be held.
+
+       @param old receives the mask that the thread had, if not nullptr
+   */
+   DLLLOCAL void blockThreadSignals(sigset_t* old) const;
    DLLLOCAL void stop_signal_thread();
    DLLLOCAL void wait_signal_thread_stopped();
    DLLLOCAL void setMask(sigset_t& mask);
