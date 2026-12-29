@@ -60,8 +60,7 @@ class DataFrameMissingValuesTest inherits QUnit::Test {
             # a missing value in each place, as both of the values that stand for one
             foreach int row in (xrange(0, 3)) {
                 foreach auto value in ((NOTHING, NULL)) {
-                    list<auto> values = i.value;
-                    values[row] = value;
+                    list<auto> values = map $# == row ? value : $1, i.value;
                     check(True, new DataFrame::DataFrame({"v": values}), "v",
                         sprintf("%s, %s in row %d", i.key, value.type(), row));
                 }
