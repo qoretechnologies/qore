@@ -421,9 +421,9 @@ class ODataMutationPagesTest inherits QUnit::Test {
             "orderby_desc": True});
         assertTrue(handler.last_path.find("$apply=groupby((name,state))") >= 0);
         assertTrue(handler.last_path.find("$orderby=name desc,state desc") >= 0);
-        map $1, p.searchRecords(Open, {"groupby": ("name",)});
-        assertTrue(handler.last_path.find("$apply=filter(") >= 0);
-        assertTrue(handler.last_path.find(")/groupby((name))") >= 0);
+        map $1, p.searchRecords({"name": "O'Brien"}, {"groupby": ("name",)});
+        assertTrue(handler.last_path.find("$apply=filter(name eq 'O''Brien')/groupby((name))") >= 0,
+            handler.last_path);
         assertEq(-1, handler.last_path.find("$filter="));
     }
 %endif

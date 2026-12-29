@@ -69,6 +69,8 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
         int offset;
         *int total;
         bool more;
+        *list<auto> previous_rows;
+        bool repeated_single;
         hash<string, bool> previous_ids = {};
         bool hide_id;
         const PageSize = 1000;
@@ -138,10 +140,9 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
                     ids{row.sys_id} = True;
                 }
             }
-            if (ids) {
-                previous_ids = ids;
-            }
+            previous_ids = ids;
             int next_offset = offset + rows.size();
+            *list<auto> anonymous_rows;
             *string link = resp.headers.link;
             if (link && link =~ /rel\s*=\s*"?next\b/i) {
                 # Use only the offset, never send credentials to a URL supplied in a header.
@@ -158,7 +159,21 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
                 }
             } else {
                 # With no page metadata even a short page can reflect a server-side cap.
+                # Without IDs or pagination metadata, compare whole raw pages. Two
+                # singleton pages can legitimately project the same value.
+                if (rows && !getLimit() && !ids) {
+                    bool repeated = rows == previous_rows;
+                    if (repeated && (rows.size() > 1 || repeated_single)) {
+                        throw "SEARCH-ERROR", "repeated ServiceNow page without sys_id or pagination metadata";
+                    }
+                    repeated_single = repeated;
+                    anonymous_rows = rows;
+                }
                 more = rows.size() > 0;
+            }
+            previous_rows = anonymous_rows;
+            if (!previous_rows) {
+                repeated_single = False;
             }
             offset = next_offset;
             i = new ListHashIterator(rows);

@@ -229,7 +229,18 @@ class StrictGuideServiceNowHandler inherits AbstractHttpRequestHandler {
         }
 
         hash<auto> extra_hdr = {};
-        if (fault_mode == "page_link" && !params.sysparm_offset.toInt()) {
+        if (fault_mode == "page_blind" || fault_mode == "page_equal") {
+            rows = params.sysparm_offset.toInt() >= 4 ? () : ({"category": "same"}, {"category": "same"});
+            if (fault_mode == "page_equal") {
+                extra_hdr."X-Total-Count" = "4";
+            }
+        } else if (fault_mode == "page_overlap") {
+            int off = params.sysparm_offset.toInt();
+            rows = off >= 4 ? () : ({"category": "same"}, {"category": off ? "other" : "same"});
+        } else if (fault_mode == "page_single" || fault_mode == "page_single_stuck") {
+            rows = params.sysparm_offset.toInt() >= (fault_mode == "page_single" ? 2 : 3)
+                ? () : ({"category": "same"},);
+        } else if (fault_mode == "page_link" && !params.sysparm_offset.toInt()) {
             # Access controls can leave no visible row in the first page.
             rows = ();
             extra_hdr."Link" = "<http://127.0.0.1:1/untrusted?sysparm_offset=2&sysparm_limit=2>; rel=\"next\"";
@@ -1200,6 +1211,24 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
         assertEq(2, handler.requests.size());
         handler.resetRecords(makeDataset(), "page_link");
         assertEq((ID3, ID4, ID5, ID6), (map $1.sys_id, tbl.searchRecords()));
+        handler.resetRecords(makeDataset(), "page_equal");
+        assertEq(("same", "same", "same", "same"), (map $1.category, tbl.searchRecords()));
+        assertEq(2, handler.requests.size());
+        handler.resetRecords(makeDataset(), "page_blind");
+        assertEq(("same", "same", "same", "same"), (map $1.category, tbl.searchRecords(NOTHING, {"limit": 4})));
+        handler.resetRecords(makeDataset(), "page_blind");
+        rows = tbl.searchRecords();
+        assertTrue(rows.next());
+        assertTrue(rows.next());
+        assertThrows("SEARCH-ERROR", sub () { rows.next(); });
+        assertEq(2, handler.requests.size());
+        handler.resetRecords(makeDataset(), "page_overlap");
+        assertEq(("same", "same", "same", "other"), (map $1.category, tbl.searchRecords()));
+        handler.resetRecords(makeDataset(), "page_single");
+        assertEq(("same", "same"), (map $1.category, tbl.searchRecords()));
+        handler.resetRecords(makeDataset(), "page_single_stuck");
+        assertThrows("SEARCH-ERROR", sub () { map $1, tbl.searchRecords(); });
+        assertEq(3, handler.requests.size());
         handler.resetRecords(makeDataset(), "page_stuck");
         assertThrows("SEARCH-ERROR", sub () { map $1, tbl.searchRecords(); });
         handler.resetRecords(makeDataset(), "page_cap");

@@ -49,13 +49,23 @@ class SearchPagesHandler inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{"code": 500};
         }
         int start = 2 * page++;
+        if (fault.equalPartial("repeat") && page == 2) {
+            start = 0;
+        }
         list<hash<auto>> hits = ();
         for (int j = start; j < start + 2 && j < snapshot.size(); ++j) {
-            hits += {"_id": snapshot[j], "_source": {"a": snapshot[j]}};
+            hits += {"_index": fault == "indices" ? "index" + page : "idx",
+                "_id": snapshot[j], "_source": {"a": snapshot[j]}};
+        }
+        if (fault == "repeat_reversed" && page == 2) {
+            hits = (hits[1], hits[0]);
         }
         hash<auto!> res = {"_scroll_id": "cursor" + page,
             "hits": {"total": {"value": snapshot.size(), "relation": "eq"}, "hits": hits}};
-        if (fault == "lower_bound") {
+        if (fault == "repeat_unknown") {
+            remove res.hits.total;
+        }
+        if (fault == "lower_bound" || fault == "repeat_gte") {
             res.hits.total = {"value": 2, "relation": "gte"};
         }
         if (page == 2) {
@@ -127,6 +137,19 @@ class SearchPagesTest inherits QUnit::Test {
         assertTrue(capped.next());
         assertThrows("MAX-RECORDS-EXCEEDED", sub () { capped.next(); });
         assertEq(("cursor2",), handler.cleared);
+        handler.reset("indices");
+        handler.docs = ("a", "b", "a", "b");
+        assertEq(handler.docs, (map $1.a, table.searchRecords()));
+        foreach string mode in (("repeat", "repeat_unknown", "repeat_gte", "repeat_reversed")) {
+            handler.reset(mode);
+            handler.docs = ("a", "b", "c", "d");
+            it = table.searchRecords();
+            assertTrue(it.next());
+            assertTrue(it.next());
+            assertThrows("SEARCH-ERROR", sub () { it.next(); });
+            assertEq(2, handler.page);
+            assertEq(("cursor2",), handler.cleared);
+        }
         handler.reset("lower_bound");
         assertEq(handler.docs, (map $1.a, table.searchRecords()));
         assertEq(("cursor4",), handler.cleared);

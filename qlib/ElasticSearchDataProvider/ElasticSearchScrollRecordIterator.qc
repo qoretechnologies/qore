@@ -67,6 +67,8 @@ public class ElasticSearchScrollRecordIterator inherits DataProvider::AbstractDa
         *int total;
         int minimum;
         int received;
+        # Only the preceding page is needed to detect a stalled scroll.
+        hash<string, bool> previous_hits = {};
 
         #! Query match options
         const MatchOptions = ("operator",);
@@ -295,6 +297,19 @@ public class ElasticSearchScrollRecordIterator inherits DataProvider::AbstractDa
             total = hit_count;
         }
         list<hash<auto>> hits = response.hits.hits;
+        hash<string, bool> ids = {};
+        foreach hash<auto> hit in (hits) {
+            if (hit._id.typeCode() != NT_STRING) {
+                throw "SEARCH-ERROR", "missing hit ID in scroll response";
+            }
+            # The length prefix separates the index and ID even when either contains a colon.
+            string idx = hit._index ?? name;
+            ids{sprintf("%d:%s%s", idx.size(), idx, hit._id)} = True;
+        }
+        if (ids && ids == previous_hits) {
+            throw "SEARCH-ERROR", "repeated scroll page";
+        }
+        previous_hits = ids;
         received += hits.size();
         if ((!hits && received < minimum)
                 || (exists total && (received > total || total < minimum || (!hits && received < total)))) {

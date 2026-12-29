@@ -75,7 +75,9 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
                     "display_name": "Limit",
                     "short_desc": "The maximum number of records to return",
                     "type": AbstractDataProviderTypeMap."int",
-                    "desc": "The maximum number of records to return",
+                    "desc": "Searches read all pages by default in requests of up to 1000 rows. Set `limit` to cap "
+                        "the number of records. Changes between requests can affect results because the table "
+                        "has no snapshot. The `groupby` option has been removed. Group results in the caller.",
                 },
                 "offset": <DataProviderOptionInfo>{
                     "display_name": "Offset",
