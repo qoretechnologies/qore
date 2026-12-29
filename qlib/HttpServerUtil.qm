@@ -10390,9 +10390,9 @@ public class AbstractHttpRequestHandler {
 
         Whose stream serves a request is known only when a method has returned it.  On the thread of a session, a stream
         of an owner that is neither the handler's nor one of the session is refused then: no method of the stream is
-        called, and the client gets a \c 503 response which says that a part of the request was executed, so that the
-        client does not send it again unseen.  The session continues, unless the request has a body that was not read:
-        then the connection is closed after the response.
+        called, and the client gets a \c 409 response which says that a part of the request was executed: a client can
+        send a request again after a \c 503 response, but not after this one.  The session continues, unless the
+        request has a body that was not read: then the connection is closed after the response.
 
         @par Persistence That Is Not Granted
         Only the handler for which the session was made can have the session of its connection, also between its

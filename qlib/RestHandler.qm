@@ -1854,7 +1854,7 @@ public namespace RestHandler {
         }
         rest_session_call.handler.logInfo("the request is refused: the code that would serve it is not that of the "
             "persistent session of the connection");
-        return rest_make_session_refusal("the request was not executed; send it again on another connection");
+        return rest_make_session_refusal(503, "the request was not executed; send it again on another connection");
     }
 
     #! Returns the response that refuses the outermost request on the thread if a stream cannot serve it, if so
@@ -1883,13 +1883,13 @@ public namespace RestHandler {
         }
         rest_session_call.handler.logInfo("the request is refused: the stream handler that would serve it is not of an "
             "owner of the persistent session of the connection");
-        return rest_make_session_refusal("the request was refused after a part of it was executed");
+        return rest_make_session_refusal(409, "the request was refused after a part of it was executed");
     }
 
     #! Returns the response to a request that the thread of a persistent session does not serve
-    hash<HttpServer::HttpHandlerResponseInfo> sub rest_make_session_refusal(string text) {
+    hash<HttpServer::HttpHandlerResponseInfo> sub rest_make_session_refusal(int code, string text) {
         return <HttpServer::HttpHandlerResponseInfo>{
-            "code": 503,
+            "code": code,
             "hdr": {"Content-Type": MimeTypeText},
             "body": text,
             "raw_response": True,

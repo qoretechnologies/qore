@@ -542,7 +542,9 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
     }
 
     private checkText(hash<Answer> r, string text, string label) {
-        assertEq((503, True), (r.status, r.body.find(text) != -1), label + ": the request is refused");
+        # a client can send a request again after status 503, so it is not used if a part of the request was executed
+        assertEq((text == StreamRefusedText ? 409 : 503, True), (r.status, r.body.find(text) != -1),
+            label + ": the request is refused");
     }
 
     #! checks that a stream handler is refused on the thread of the session, and that no method of it was called
