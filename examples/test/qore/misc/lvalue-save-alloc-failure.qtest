@@ -151,6 +151,40 @@ hash<auto> sub input_released_after_lock() {
     gl = (1, 2);
     return run(sub () { gl = (new LockReader(),); }) + {\"sizes\": gh.sizes, \"size\": gl.size()};
 }
+
+# returns what another thread reads from a list that a weak reference designates; the time is only there to end the
+# program if the thread cannot read it
+string sub read_in_other_thread() {
+    list<auto> other = (1, 2, 3);
+    auto other_ref := other;
+    Queue q();
+    background sub () {
+        q.push(other_ref.size() + other_ref[1]);
+    }();
+    try {
+        return \"read \" + q.get(20s);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the allocation of the storage for the new element fails while the path of the store is resolved: the lock of the
+# changes through weak references is released, and other threads can read (qore#9670)
+hash<auto> sub weak_path() {
+    hash<auto> h = {\"l\": (1, \"x\")};
+    auto w := h;
+    *string err;
+    # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+    call_function(\"dbg_fail_allocation\", 1, 4000);
+    try {
+        w.l[5000] = 1;
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+    call_function(\"dbg_fail_allocation\", 0, 4000);
+    return {\"err\": err, \"size\": h.l.size(), \"other\": read_in_other_thread()};
+}
 ";
 
 #! the result of each function of the code: every saved value released once, after the lock, and no exception
@@ -169,6 +203,8 @@ const Expected = {
     "weak_assign_source": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1},
     # the member is taken from the hash before it is saved, also by native code: released after the lock
     "self_member_minus": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "keys": ("b",)},
+    # nothing is stored, and the lock is not left behind
+    "weak_path": {"err": "MEMORY-ALLOCATION-ERROR", "size": 2, "other": "read 5"},
 };
 
 public class LvalueSaveAllocFailureTest inherits QUnit::Test {

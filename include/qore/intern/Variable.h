@@ -2370,8 +2370,7 @@ public:
             try {
                 doLValue(exp, for_remove);
             } catch (...) {
-                // the lvalue can be reached through references, whose Programs the destructor leaves; it does not run
-                ref_pgms.release(nullptr);
+                constructionFailed();
                 throw;
             }
         }
@@ -3107,6 +3106,10 @@ public:
 
     //! releases the lock of lockWeakWrite(), which the helper holds
     DLLLOCAL __attribute__((cold)) void releaseWeakWriteLocked() noexcept;
+
+    //! releases what a constructor that ends with a C++ exception (std::bad_alloc) holds, as no destructor runs then:
+    //! the lock of lockWeakWrite(), before the lock of the lvalue, and the Programs of the references of the path
+    DLLLOCAL __attribute__((cold)) void constructionFailed() noexcept;
 
     //! releases the lock of lockWeakWrite(), if the helper holds it, before the thread waits for another lock in the
     //! destructor of the helper, after the operation (markRegisteredWrite(), markRegisteredCellWrite())

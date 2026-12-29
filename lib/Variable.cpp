@@ -1057,6 +1057,11 @@ void LValueHelper::writeWeakPathChanges(const AbstractQoreNode* leaf) {
     }
 }
 
+void LValueHelper::constructionFailed() noexcept {
+    releaseWeakWrite();
+    ref_pgms.release(nullptr);
+}
+
 LValueHelper::LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, bool for_remove,
         bool for_assignment)
         : vl(xsink), assignment_only(for_assignment) {
@@ -1070,8 +1075,7 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, bool 
             adoptReferenceProgram(rh.takeProgramEntry());
         }
     } catch (...) {
-        // the destructor, which leaves the Programs entered, does not run
-        ref_pgms.release(nullptr);
+        constructionFailed();
         throw;
     }
 }
@@ -1086,7 +1090,7 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, WeakS
             adoptReferenceProgram(rh.takeProgramEntry());
         }
     } catch (...) {
-        ref_pgms.release(nullptr);
+        constructionFailed();
         throw;
     }
 }
@@ -1104,7 +1108,7 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, RuntimeConfig& rc, Exceptio
             adoptReferenceProgram(rh.takeProgramEntry());
         }
     } catch (...) {
-        ref_pgms.release(nullptr);
+        constructionFailed();
         throw;
     }
 }
@@ -1115,9 +1119,14 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, RuntimeConfig& rc, Exceptio
     // element or key reads as no value and is not created (a list past its end is not extended; qore#6435)
     read_value_only = true;
     read_only_resolution = true;
-    RuntimeReferenceHelper rh(ref, xsink);
-    if (!*xsink) {
-        doLValue(lvalue_ref::get(&ref)->vexp, rc, false);
+    try {
+        RuntimeReferenceHelper rh(ref, xsink);
+        if (!*xsink) {
+            doLValue(lvalue_ref::get(&ref)->vexp, rc, false);
+        }
+    } catch (...) {
+        constructionFailed();
+        throw;
     }
 }
 
@@ -1126,9 +1135,14 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, ReadA
     if (for_remove) {
         startRemovalPath();
     }
-    RuntimeReferenceHelper rh(ref, xsink);
-    if (!*xsink) {
-        doLValue(lvalue_ref::get(&ref)->vexp, for_remove);
+    try {
+        RuntimeReferenceHelper rh(ref, xsink);
+        if (!*xsink) {
+            doLValue(lvalue_ref::get(&ref)->vexp, for_remove);
+        }
+    } catch (...) {
+        constructionFailed();
+        throw;
     }
 }
 
@@ -1143,8 +1157,7 @@ LValueHelper::LValueHelper(const QoreValue& exp, ExceptionSink* xsink, WeakSourc
         try {
             doLValue(exp, true);
         } catch (...) {
-            // the lvalue can be reached through references, whose Programs the destructor leaves; it does not run
-            ref_pgms.release(nullptr);
+            constructionFailed();
             throw;
         }
     }
@@ -1160,7 +1173,7 @@ LValueHelper::LValueHelper(const QoreValue& exp, ExceptionSink* xsink, bool for_
         try {
             doLValue(exp, for_remove);
         } catch (...) {
-            ref_pgms.release(nullptr);
+            constructionFailed();
             throw;
         }
     }
@@ -1180,7 +1193,7 @@ LValueHelper::LValueHelper(const QoreValue& exp, RuntimeConfig& rc, ExceptionSin
         try {
             doLValue(exp, rc, for_remove);
         } catch (...) {
-            ref_pgms.release(nullptr);
+            constructionFailed();
             throw;
         }
     }
