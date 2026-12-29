@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.22";
+    version = "1.23";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -210,6 +210,13 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_23 DataStreamClient v1.23
+    - the constructor keeps the default headers that
+      @ref RestClient::RestClient::constructor() "RestClient::constructor()" adds from options (such as
+      \c Authorization from \c token, the \c token_api_key_header header, and \c Accept-Encoding from
+      \c content_encoding), while DataStream's own defaults still override @ref RestClient::RestClient "RestClient"'s
+      defaults and explicit caller \c headers still take precedence
 
     @subsection datastreamclient_v1_22 DataStreamClient v1.22
     - Connect streams require HTTP 200. The client reports errors from refusal bodies and DataStream error end records.
@@ -424,7 +431,19 @@ DataStreamClient ds({"url": "http://localhost:8001/rest"});
         } else {
             dh{DataStreamAcceptEncoding} = "gzip,bzip2,deflate";
         }
-        headers = dh + local_opts.headers;
+        # Preserve headers added by RestClient::constructor() (such as Authorization from token,
+        # token_api_key_header, and Accept-Encoding from content_encoding), let DataStream's own defaults override
+        # RestClient's defaults, and let explicit caller headers override DataStream's defaults without re-adding
+        # keys that RestClient::setupAuth() canonicalized (e.g. lowercase authorization with token)
+        hash<auto!> merged = headers + dh;
+        if (local_opts.headers) {
+            foreach hash<auto> i in (local_opts.headers.pairIterator()) {
+                if (dh.hasKey(i.key)) {
+                    merged{i.key} = i.value;
+                }
+            }
+        }
+        headers = merged;
         effective_http_version = local_opts.http_version ?? "auto";
 
         # Set protocol preference from options
