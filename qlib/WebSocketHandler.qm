@@ -29,7 +29,7 @@
 %requires WebSocketUtil >= 1.7
 %requires Util
 %requires AsyncSocketIo >= 3.10
-%requires AsyncApi >= 1.0
+%requires AsyncApi >= 1.9
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.12
 
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.25";
+    version = "2.26";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,17 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_26 Version 2.26
+    - added the \c asyncapi_perspective option (and optional perspective parameter on
+      @ref WebSocketHandler::WebSocketConnection::setAsyncApiValidator() "WebSocketConnection::setAsyncApiValidator()")
+      and honored the AsyncAPI document's \c x-qore-perspective mark so schemas generated from \c \@WEBSOCKET comments
+      work directly on servers (see @ref asyncapi_perspective;
+      <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - WebSocket text frames are parsed with \c json_peer_parse_options() when validated against JSON AsyncAPI message
+      schemas while preserving the original wire text for \c gotMessage() and \c send(), and HTTP/2 and HTTP/3 streams
+      drop invalid incoming frames without closing the stream, matching HTTP/1.1
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @section websockethandler_v2_25 Version 2.25
     - the messages of HTTP/2 and HTTP/3 connections are processed on the threads of the server's handler pool, as those
@@ -631,6 +642,9 @@ public class WebSocketConnection {
 
         #! AsyncAPI channel name for validation
         *string asyncapi_channel;
+
+        #! Optional explicit AsyncAPI perspective override
+        *enum<AsyncApi::AsyncApiPerspective> asyncapi_perspective;
 
         #! Active WebSocket extensions for this connection
         /** @since WebSocketHandler 2.3
@@ -1772,7 +1786,7 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         }
         if (asyncapi_validator && asyncapi_channel) {
             hash<auto> headers;
-            asyncapi_validator.validateOutgoingMessage(asyncapi_channel, \msg, \headers);
+            validateOutgoingMessage(\msg, \headers);
         }
         sendFrame(sendWithExtensions(msg));
     }
@@ -1790,7 +1804,7 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         }
         if (asyncapi_validator && asyncapi_channel) {
             hash<auto> headers;
-            asyncapi_validator.validateOutgoingMessage(asyncapi_channel, \msg, \headers);
+            validateOutgoingMessage(\msg, \headers);
         }
         sendFrame(sendWithExtensions(msg, op, fin));
     }
@@ -2672,14 +2686,23 @@ conn.stop(4001, "login expired");
     #! Sets an AsyncAPI validator for message validation
     /** @param validator the AsyncAPI schema validator
         @param channel the channel name to use for validation
+        @param perspective optional explicit perspective (\c "client" or \c "server", see
+        @ref asyncapi_perspective); if not given, the schema's \c x-qore-perspective mark or \c "server" is used
 
         When set, messages can be validated against the AsyncAPI schema for the specified channel.
 
-        @since WebSocketHandler 2.2
+        @throw WEBSOCKETHANDLER-OPTION-ERROR invalid \a perspective value
+
+        @since WebSocketHandler 2.2 (\a perspective parameter added in WebSocketHandler 2.26)
     */
-    setAsyncApiValidator(AsyncApi::AsyncApi3Schema validator, string channel) {
+    setAsyncApiValidator(AsyncApi::AsyncApi3Schema validator, string channel, *string perspective) {
+        *enum<AsyncApi::AsyncApiPerspective> parsed_perspective = exists perspective
+            ? AsyncApi::AsyncApi3Schema::parsePerspective(perspective, "WEBSOCKETHANDLER-OPTION-ERROR",
+                "asyncapi_perspective")
+            : NOTHING;
         asyncapi_validator = validator;
         asyncapi_channel = channel;
+        asyncapi_perspective = parsed_perspective;
     }
 
     #! Returns the current AsyncAPI validator, if any
@@ -2700,16 +2723,26 @@ conn.stop(4001, "login expired");
         return asyncapi_channel;
     }
 
+    #! Returns the explicit AsyncAPI perspective override, if set
+    /** @return the explicit @ref AsyncApi::AsyncApiPerspective "AsyncApiPerspective", or @ref nothing if not set
+
+        @since WebSocketHandler 2.26
+    */
+    *enum<AsyncApi::AsyncApiPerspective> getAsyncApiPerspective() {
+        return asyncapi_perspective;
+    }
+
     #! Clears the AsyncAPI validator
     /** @since WebSocketHandler 2.2
     */
     clearAsyncApiValidator() {
         delete asyncapi_validator;
         delete asyncapi_channel;
+        delete asyncapi_perspective;
     }
 
     #! Validates an incoming message against the AsyncAPI schema
-    /** @param msg the message to validate (reference, may be modified)
+    /** @param msg the message to validate (reference; wire string text frames are preserved unchanged)
         @param headers optional headers hash for validation
 
         @note If validation fails, the exception propagates to the caller. Override this method to implement
@@ -2721,12 +2754,13 @@ conn.stop(4001, "login expired");
     */
     validateIncomingMessage(reference<auto> msg, hash<auto> headers = {}) {
         if (asyncapi_validator && asyncapi_channel) {
-            asyncapi_validator.validateIncomingMessage(asyncapi_channel, \msg, headers);
+            asyncapi_validator.validateServerIncomingMessage(asyncapi_channel, \msg, headers, asyncapi_perspective,
+                True);
         }
     }
 
     #! Validates an outgoing message against the AsyncAPI schema
-    /** @param msg the message to validate
+    /** @param msg the message to validate (wire string text frames are preserved unchanged)
         @param headers reference to headers (may be modified)
 
         @throws SCHEMA-VALIDATION-ERROR if the message fails validation
@@ -2735,7 +2769,8 @@ conn.stop(4001, "login expired");
     */
     validateOutgoingMessage(reference<auto> msg, reference<hash<auto>> headers) {
         if (asyncapi_validator && asyncapi_channel) {
-            asyncapi_validator.validateOutgoingMessage(asyncapi_channel, \msg, \headers);
+            asyncapi_validator.validateServerOutgoingMessage(asyncapi_channel, \msg, \headers, asyncapi_perspective,
+                True);
         }
     }
 
@@ -3789,7 +3824,16 @@ class WebSocketStreamProcessor {
                         wsc.startStreamCloseNow(fail.code, fail.reason);
                         return;
                     }
-                    wsc.validateIncomingMessage(\msg);
+                    try {
+                        wsc.validateIncomingMessage(\msg);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
+                            return;
+                        }
+                        logError("H2/H3 WebSocket incoming message validation error: %s",
+                            log_get_masked_exception_summary(ex));
+                        continue;
+                    }
                     # Wrap user-code dispatch in the handler's thread-local
                     # save/restore so any framework context (e.g., Qorus
                     # service-context tld) is initialized on this worker
@@ -4464,6 +4508,7 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             "max_message_size",
             "asyncapi",
             "asyncapi_channel",
+            "asyncapi_perspective",
             "validator",
             "max_queue_size",
             "max_queue_bytes",
@@ -4591,6 +4636,11 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         /** @since WebSocketHandler 2.8
         */
         *string asyncapi_channel;
+
+        #! Optional explicit AsyncAPI perspective assigned to new connections
+        /** @since WebSocketHandler 2.26
+        */
+        *enum<AsyncApi::AsyncApiPerspective> asyncapi_perspective;
     }
 
     private:internal {
@@ -4675,6 +4725,9 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
           validation on all new connections; this takes precedence over \c asyncapi (since WebSocketHandler 2.8)
         - \c asyncapi_channel: the AsyncAPI channel name to use with \c asyncapi or \c validator; required when
           either validation option is configured (since WebSocketHandler 2.8)
+        - \c asyncapi_perspective: optional AsyncAPI perspective (\c "client" or \c "server", see
+          @ref asyncapi_perspective); overrides the document's \c x-qore-perspective mark when set (since
+          WebSocketHandler 2.26)
 
         @throw WEBSOCKETHANDLER-OPTION-ERROR unknown or invalid option
     */
@@ -4849,6 +4902,11 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                     asyncapi_channel = h.value;
                     break;
                 }
+                case "asyncapi_perspective": {
+                    asyncapi_perspective = AsyncApi::AsyncApi3Schema::parsePerspective(h.value,
+                        "WEBSOCKETHANDLER-OPTION-ERROR", h.key);
+                    break;
+                }
                 default:
                     throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %s is unknown; known options: %y",
                         DataProvider::AbstractDataProvider::getErrorName(h.key), Options);
@@ -4863,6 +4921,10 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         }
         if (!asyncapi_validator && asyncapi_channel) {
             throw "WEBSOCKETHANDLER-OPTION-ERROR", "Option \"asyncapi_channel\" requires \"asyncapi\" or "
+                "\"validator\"";
+        }
+        if (!asyncapi_validator && exists asyncapi_perspective) {
+            throw "WEBSOCKETHANDLER-OPTION-ERROR", "Option \"asyncapi_perspective\" requires \"asyncapi\" or "
                 "\"validator\"";
         }
     }
@@ -6573,7 +6635,7 @@ handler.setCloseTimeout(2s);
         WebSocketConnection rv = getConnectionImpl(cx, hdr, cid);
 
         if (asyncapi_validator && asyncapi_channel && !rv.getAsyncApiValidator()) {
-            rv.setAsyncApiValidator(asyncapi_validator, asyncapi_channel);
+            rv.setAsyncApiValidator(asyncapi_validator, asyncapi_channel, asyncapi_perspective);
         }
 
         # add connection object to hash

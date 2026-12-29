@@ -60,6 +60,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             "data",
             "asyncapi",
             "asyncapi_channel",
+            "asyncapi_perspective",
             "validator",
             "max_queue_size",
             "sse_max_buffer_size",
@@ -121,6 +122,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         #! Default AsyncAPI channel assigned to new connections
         *string asyncapi_channel;
+
+        #! Optional explicit AsyncAPI perspective assigned to new connections
+        *enum<AsyncApi::AsyncApiPerspective> asyncapi_perspective;
     }
 
     private:internal {
@@ -149,6 +153,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
           validation on all new connections; this takes precedence over \c asyncapi
         - \c asyncapi_channel: the AsyncAPI channel name to use with \c asyncapi or \c validator; required when
           either validation option is configured
+        - \c asyncapi_perspective: optional AsyncAPI perspective (\c "client" or \c "server", see
+          @ref asyncapi_perspective); overrides the document's \c x-qore-perspective mark when set (since
+          %ServerSentEventHandler 1.9)
         - \c max_queue_size: the maximum number of events queued for a connection by this handler before the client
           is dropped; \c 0 (the default) means no limit (see @ref setMaxQueueSize()); has no effect on HTTP/2, where
           the events are bounded in bytes only (see \c sse_max_buffer_size)
@@ -549,7 +556,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     */
     private registerAndInvokeHooks(ServerSentEventConnection conn, string cid, hash<auto> hdr) {
         if (asyncapi_validator && asyncapi_channel && !conn.getAsyncApiValidator()) {
-            conn.setAsyncApiValidator(asyncapi_validator, asyncapi_channel);
+            conn.setAsyncApiValidator(asyncapi_validator, asyncapi_channel, asyncapi_perspective);
         }
 
         {
@@ -986,6 +993,11 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                     asyncapi_channel = h.value;
                     break;
                 }
+                case "asyncapi_perspective": {
+                    asyncapi_perspective = AsyncApi::AsyncApi3Schema::parsePerspective(h.value,
+                        "SERVERSENTEVENTHANDLER-OPTION-ERROR", h.key);
+                    break;
+                }
                 case "max_queue_size": {
                     if (!h.value.intp() || h.value.toInt() < 0) {
                         throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %s is not a "
@@ -1018,6 +1030,10 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         }
         if (!asyncapi_validator && asyncapi_channel) {
             throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", "option \"asyncapi_channel\" requires \"asyncapi\" or "
+                "\"validator\"";
+        }
+        if (!asyncapi_validator && exists asyncapi_perspective) {
+            throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", "option \"asyncapi_perspective\" requires \"asyncapi\" or "
                 "\"validator\"";
         }
         if (!serializer) {

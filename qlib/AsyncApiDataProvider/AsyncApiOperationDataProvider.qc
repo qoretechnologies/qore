@@ -178,8 +178,24 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         return desc;
     }
 
+    #! Returns True if this operation represents a client-to-server send under the document's perspective
+    private bool isClientSend() {
+        return schema.resolveClientPerspective() == AsyncApi::AsyncApiPerspective::Server
+            ? op.action == "receive"
+            : op.action == "send";
+    }
+
+    #! Returns True if this operation represents a server-to-client receive under the document's perspective
+    private bool isClientReceive() {
+        return schema.resolveClientPerspective() == AsyncApi::AsyncApiPerspective::Server
+            ? op.action == "send"
+            : op.action == "receive";
+    }
+
     #! Returns data provider static info
     private hash<DataProviderInfo> getStaticInfoImpl() {
+        bool can_send = isClientSend();
+        bool can_recv = isClientReceive();
         return <DataProviderInfo>{
             "type": "AsyncApiOperationDataProvider",
             "supports_read": False,
@@ -191,10 +207,10 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
             "supports_bulk_create": False,
             "supports_bulk_upsert": False,
             "supports_children": False,
-            "supports_request": op.action == "send",
-            "supports_messages": op.action == "send" ? DataProvider::MSG_Async : DataProvider::MSG_None,
-            "send_message_options": op.action == "send" ? SendMessageOptions : NOTHING,
-            "supports_observable": op.action == "receive",
+            "supports_request": can_send,
+            "supports_messages": can_send ? DataProvider::MSG_Async : DataProvider::MSG_None,
+            "send_message_options": can_send ? SendMessageOptions : NOTHING,
+            "supports_observable": can_recv,
             "transaction_management": False,
             "children_can_support_apis": False,
             "children_can_support_records": False,
@@ -206,7 +222,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         reconnects the transport while keeping the existing subscription handle.
     */
     observersReady() {
-        if (op.action != "receive") {
+        if (!isClientReceive()) {
             return;
         }
         if (!transport) {
@@ -235,7 +251,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
 
     #! Returns True while the receive operation has an active subscription on a connected transport
     bool isActive() {
-        if (op.action != "receive" || !subscription) {
+        if (!isClientReceive() || !subscription) {
             return False;
         }
         return transport ? transport.isConnected() : False;
@@ -244,7 +260,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     # process-wide registry getter (qore#8245)
     #! Returns the description of a request message, if any
     private *AbstractDataProviderType getRequestTypeImpl() {
-        if (op.action != "send") {
+        if (!isClientSend()) {
             return;
         }
         if (message_type) {
@@ -364,7 +380,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     #! Returns a hash of all supported observable events
     private hash<string, hash<DataProviderMessageInfo>> getEventTypesImpl() {
         hash<string, hash<DataProviderMessageInfo>> rv = {};
-        if (op.action == "receive" && op.messages) {
+        if (isClientReceive() && op.messages) {
             foreach AsyncApi::MessageObject msg in (op.messages) {
                 string msg_name = msg.name ?? operation_id;
                 *AbstractDataProviderType msg_type;
@@ -413,7 +429,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     #! Returns a hash of all supported outbound messages
     private hash<string, hash<DataProviderMessageInfo>> getMessageTypesImpl() {
         hash<string, hash<DataProviderMessageInfo>> rv = {};
-        if (op.action == "send" && op.messages) {
+        if (isClientSend() && op.messages) {
             foreach AsyncApi::MessageObject msg in (op.messages) {
                 string msg_name = msg.name ?? operation_id;
                 *AbstractDataProviderType msg_type;
@@ -439,9 +455,9 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         @throw TRANSPORT-ERROR if no transport is configured
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        if (op.action != "send") {
-            throw "INVALID-OPERATION", sprintf("Operation %y is a 'receive' operation and does not support "
-                "sending messages", operation_id);
+        if (!isClientSend()) {
+            throw "INVALID-OPERATION", sprintf("Operation %y (%s) does not support sending messages from the client",
+                operation_id, op.action);
         }
 
         sendOperationMessage(req, request_options);
@@ -472,7 +488,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
 
         # validate the message
         hash<auto> headers = options ? options : {};
-        schema.validateOutgoingMessage(channel_name, \msg, \headers);
+        schema.validateClientOutgoingMessage(channel_name, \msg, \headers);
 
         # send via transport
         transport.send(channel_name, msg, headers);

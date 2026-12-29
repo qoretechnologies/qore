@@ -269,6 +269,8 @@ class SseObservableTest inherits Test {
             \testAsyncApiIncomingCheckLimit());
         addTestCase("SSE AsyncAPI option and outbound validation",
             \testAsyncApiOptionsAndOutboundValidation());
+        addTestCase("SSE single-operation shared AsyncAPI schema with perspective",
+            \testAsyncApiSingleOpSharedSchema());
         addTestCase("SseObservable reports an event that exceeds the maximum size", \testEventTooLarge());
         set_return_value(main());
     }
@@ -1035,5 +1037,79 @@ class SseObservableTest inherits Test {
                 },
             });
         });
+    }
+
+    testAsyncApiSingleOpSharedSchema() {
+        # Single-operation schema marked with x-qore-perspective works on both server and client without duplicating
+        # operations
+        foreach hash<auto> tc in ((
+            {"perspective": "client", "action": "receive"},
+            {"perspective": "server", "action": "send"},
+        )) {
+            AsyncApi::AsyncApi3Schema schema("", {
+                "asyncapi": "3.0.0",
+                "x-qore-perspective": tc.perspective,
+                "info": {"title": "Single-Op SSE Test API", "version": "1.0.0"},
+                "channels": {
+                    "events": {
+                        "address": "/sse",
+                        "messages": {
+                            "eventMessage": {"$ref": "#/components/messages/EventMessage"},
+                        },
+                    },
+                },
+                "operations": {
+                    "streamEvent": {
+                        "action": tc.action,
+                        "channel": {"$ref": "#/channels/events"},
+                        "messages": ({"$ref": "#/channels/events/messages/eventMessage"},),
+                    },
+                },
+                "components": {
+                    "messages": {
+                        "EventMessage": {
+                            "contentType": "application/json",
+                            "payload": {
+                                "type": "object",
+                                "required": ("message",),
+                                "properties": {"message": {"type": "string"}},
+                            },
+                        },
+                    },
+                },
+            });
+
+            JsonSseHandler async_handler(schema);
+            HttpServer async_server(<HttpServerOptionInfo>{
+                "logger": new Logger("asyncapi-sse-single-op", LoggerLevel::getLevelInfo()),
+                "debug": True,
+            });
+            on_exit async_server.stop();
+            async_server.setDefaultHandler("sse", async_handler);
+            int async_port = async_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+            string url = sprintf("http://127.0.0.1:%d/sse", async_port);
+            HttpClientIo::HttpClientConnectionManager mgr();
+            HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse", NOTHING, NOTHING, {
+                "serialization": "json",
+                "validator": schema,
+                "asyncapi_channel": "events",
+            });
+
+            TestObserver observer(2);
+            obs.registerObserver(observer);
+            obs.observersReady();
+
+            assertTrue(observer.waitForEvents(10s),
+                sprintf("perspective %y: received connected + validated event", tc.perspective));
+            list<hash<auto>> data_events = (
+                select observer.events,
+                $1.event_id == HttpClientStreamingIo::EVENT_SSE_DATA
+            );
+            assertEq(1, data_events.size(), sprintf("perspective %y: one data event", tc.perspective));
+            assertEq("hello", data_events[0].data.data.message);
+
+            obs.stopEvents();
+        }
     }
 }
