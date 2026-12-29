@@ -925,6 +925,17 @@ class RestSessionCall {
 
 thread_local *RestSessionCall rest_session_call;
 
+#! The calls that the handlers of the requests on the thread have noted, the innermost last
+/** Not public: no code outside of the module gets such an object; an outermost request has no value in the list
+    (see AbstractHttpRequestHandler::enterSessionCall())
+*/
+thread_local *list<*object> rest_session_calls;
+
+#! Returns the innermost of these calls; nothing if there is none, or for an outermost request
+*object sub rest_get_noted_call() {
+    return rest_session_calls ? rest_session_calls[rest_session_calls.size() - 1] : NOTHING;
+}
+
 #! Notes that an object is to be chosen for the outermost request on the thread, or that one was chosen
 nothing sub rest_note_session_choice(bool chosen) {
     if (rest_request_depth == 1 && rest_session_call) {
@@ -1833,7 +1844,7 @@ public namespace RestHandler {
             bool registered = False) {
         if (rest_request_depth != 1 || !rest_session_call) {
             if (cls) {
-                HttpServer::AbstractHttpRequestHandler::noteSessionCall((cls,));
+                HttpServer::AbstractHttpRequestHandler::noteSessionCall(rest_get_noted_call(), (cls,));
             }
             return;
         }
@@ -1870,7 +1881,7 @@ public namespace RestHandler {
     *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_stream(AbstractRestClass cls,
             AbstractRestStreamRequestHandler stream) {
         if (rest_request_depth != 1 || !rest_session_call) {
-            HttpServer::AbstractHttpRequestHandler::noteSessionCall((stream,));
+            HttpServer::AbstractHttpRequestHandler::noteSessionCall(rest_get_noted_call(), (stream,));
             return;
         }
         if (!rest_session_call.open_choices
@@ -2936,7 +2947,7 @@ public namespace RestHandler {
                 # restricted code of the handler or of its schema validator serves the call as the classes do
                 foreach *object obj in ((self, validator)) {
                     if (exists obj && AbstractHttpRequestHandler::objectIsRestricted(obj)) {
-                        AbstractHttpRequestHandler::noteSessionCall((obj,));
+                        AbstractHttpRequestHandler::noteSessionCall(rv, (obj,));
                     }
                 }
             }
@@ -2974,7 +2985,11 @@ public namespace RestHandler {
             rest_request_depth += 2;
             on_exit rest_request_depth -= 2;
             *object session_call = beginNestedRequest();
-            on_exit delete session_call;
+            push rest_session_calls, session_call;
+            on_exit {
+                pop rest_session_calls;
+                delete session_call;
+            }
 
             if (!Methods{method}) {
                 throw "UNKNOWN-REST-METHOD", sprintf("unsupported HTTP method %y given in REST call %y; known "
@@ -3110,7 +3125,7 @@ public namespace RestHandler {
                 }
                 rcls = c;
                 # noted before any code of the class runs
-                AbstractHttpRequestHandler::noteSessionCall((c,));
+                AbstractHttpRequestHandler::noteSessionCall(session_call, (c,));
             }
 
             # dummy HttpListenerInterface object
@@ -3164,7 +3179,11 @@ public namespace RestHandler {
             ++rest_request_depth;
             on_exit --rest_request_depth;
             *object session_call = outermost ? NOTHING : beginNestedRequest();
-            on_exit delete session_call;
+            push rest_session_calls, session_call;
+            on_exit {
+                pop rest_session_calls;
+                delete session_call;
+            }
             if (outermost) {
                 rest_session_call = new RestSessionCall(self,
                     AbstractHttpRequestHandler::objectIsRestricted(validator) ? validator : NOTHING);

@@ -8763,12 +8763,8 @@ class HttpSessionCodeRecord {
         return id;
     }
 
-    #! notes the owners of objects that serve the last one of the requests that code of the request makes
-    noteCall(list<auto> objects) {
-        *string id = (keys calls).last();
-        if (!exists id) {
-            return;
-        }
+    #! notes the owners of objects that serve a request that code of the request makes
+    noteCall(string id, list<auto> objects) {
         hash<string, bool> marks;
         try {
             marks = HttpSessionCodeRecord::getMarks(handler, objects);
@@ -8794,6 +8790,11 @@ class HttpSessionCodeRecord {
     #! returns @ref True if an object of another owner runs in a call, and has not set the persistence of the handler
     bool isOtherSession(object handler) {
         return handler === self.handler && !set_by_other && isCallOfOther();
+    }
+
+    #! returns @ref True if the persistence that the handler has now was set by an object of another owner in a call
+    bool isSetByOther() {
+        return set_by_other;
     }
 
     #! returns @ref True if a call that is being served has an object of an owner that the request does not have
@@ -8899,6 +8900,11 @@ class HttpSessionCall {
     constructor(HttpSessionCodeRecord record) {
         self.record = record;
         id = record.enterCall();
+    }
+
+    #! notes objects that serve this request
+    note(list<auto> objects) {
+        record.noteCall(id, objects);
     }
 
     destructor() {
@@ -10218,6 +10224,12 @@ public class AbstractHttpRequestHandler {
         HttpSessionCodeRecord record(handler, key);
         http_session_code_record = record;
         on_exit http_session_code_record = NOTHING;
+        # the code of the session ended the persistence, and code of another owner set it again in a call: the session
+        # ends with this request, also after an error
+        on_exit if (exists key && record.isSetByOther() && handler.isPersistent()) {
+            on_exit handler.clearPersistentThread();
+            handler.persistentClosed();
+        }
         auto response = handler.handleRequest(listener, s, cx, hdr, body);
         return {
             "response": response,
@@ -10281,8 +10293,8 @@ public class AbstractHttpRequestHandler {
         Persistence that is set during the call opens a session only if the objects that serve the call are of the
         owners of the request.  As with allowSessionCode(), a caller can only lose the persistence of the request.
 
-        @return an object to be deleted when the call has ended; nothing if there is no record of a request on this
-        thread
+        @return an object for noteSessionCall(), to be deleted when the call has ended, and given to no other code;
+        nothing if there is no record of a request on this thread
 
         @since HttpServerUtil 1.28
     */
@@ -10290,15 +10302,16 @@ public class AbstractHttpRequestHandler {
         return http_session_code_record ? new HttpSessionCall(http_session_code_record) : NOTHING;
     }
 
-    #! Internal: notes objects that serve the call noted last (see enterSessionCall()), before any code of them runs
+    #! Internal: notes objects that serve a call, before any code of them runs
     /** @internal
+        @param call the return value of enterSessionCall() for the call
         @param objects the objects
 
         @since HttpServerUtil 1.28
     */
-    static noteSessionCall(list<auto> objects) {
-        if (http_session_code_record) {
-            http_session_code_record.noteCall(objects);
+    static noteSessionCall(*object call, list<auto> objects) {
+        if (call instanceof HttpSessionCall) {
+            cast<HttpSessionCall>(call).note(objects);
         }
     }
 
@@ -10386,7 +10399,8 @@ public class AbstractHttpRequestHandler {
         @ref RestHandler::RestHandler::handleExternalRequest() "RestHandler::handleExternalRequest()".  This is a part
         of the request: it opens a session only if the objects that serve it, and its stream, are of the owners that
         the request has without it.  The persistence that a stream or a method of another owner sets there is not
-        granted, and a stream of another owner does not end the session of the request.
+        granted, and a stream of another owner does not end the session of the request.  If the session's own code has
+        ended the persistence before, the session ends with the request, although such code has set it again.
 
         Whose stream serves a request is known only when a method has returned it.  On the thread of a session, a stream
         of an owner that is neither the handler's nor one of the session is refused then: no method of the stream is

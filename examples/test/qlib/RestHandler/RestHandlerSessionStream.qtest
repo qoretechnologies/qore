@@ -378,6 +378,9 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
                 whose);
         }
         addTestCase("a call for a stream of another owner does not end the session", \callEndTest());
+        foreach string way in ("stream", "method", "own") {
+            addTestCase("persistence is set again in a call in a session: " + way, \callAgainTest(), (way,));
+        }
         addTestCase("HTTP/2: the streams of two owners on one connection", \h2Test());
 
         # the threads of a server can still release objects of the owners' classes when its test case has ended, and no
@@ -1134,6 +1137,30 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
         assertEq((200, "stream", tid), (r.status, r.name, r.tid), "the host's stream answers the call");
         assertFalse(get(s, "tx").persistent, "the session has ended");
         assertEq(0, env.api.closed.size(), "without the close notification");
+    }
+
+    #! the session goes on only if code of its own owner has set the persistence again
+    callAgainTest(string way) {
+        hash<StreamSetup> env = startCalling("host");
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = get(s, "tx?action=begin").tid;
+        code again = calling(env.handler, way == "stream" ? "other?action=stream;owner=b"
+            : (way == "method" ? "b?action=begin" : "h?action=begin"));
+        RestHandler handler = env.handler;
+        env.api.inner = auto sub (hash<auto> cx, *hash<auto> ah) {
+            handler.setPersistent(False);
+            return again(cx, ah);
+        };
+        hash<Answer> r = get(s, "calling?action=inner");
+        assertEq((200, tid, True), (r.status, r.tid, r.persistent), "the call is served and sets persistence");
+        if (way == "own") {
+            checkThread(s, "h", "h", tid, True);
+            checkEnd(s, env, tid);
+        } else {
+            checkNotGranted(s, env, tid);
+        }
     }
 
     #! a session on a multiplexed connection only lasts for its request: nothing is refused
