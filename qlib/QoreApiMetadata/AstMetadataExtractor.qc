@@ -53,18 +53,6 @@ hashdecl AstSourceInfo {
     hash<string, hash<auto>> comments = {};
 }
 
-#! Returns the description of a namespace that is declared more than once
-/** As in the generated documentation, the texts are joined, and the same text is used only once.
-*/
-string sub join_descriptions(*string first, string second) {
-    if (!first) {
-        return second;
-    }
-    return ("\n\n" + first + "\n\n").find("\n\n" + second + "\n\n") >= 0
-        ? first
-        : first + "\n\n" + second;
-}
-
 #! Extracts structured metadata from Qore source files using the astparser module
 /** The description of a declaration comes from the documentation comments before it (<tt>#!</tt> lines and
     <tt>/&#42;&#42;</tt> blocks), for all kinds of declarations: classes, methods, members, class constants, hashdecls
@@ -85,6 +73,13 @@ public class AstMetadataExtractor {
         @return NamespaceInfo tree
     */
     static hash<NamespaceInfo> extractFromFile(string path, *hash<auto> options) {
+        hash<string, hash<string, bool>> ns_texts = {};
+        return AstMetadataExtractor::extractFile(path, options, \ns_texts);
+    }
+
+    #! Extract metadata from a source file; see extractFromTree() for the arguments
+    private static hash<NamespaceInfo> extractFile(string path, *hash<auto> options,
+            reference<hash<string, hash<string, bool>>> ns_texts) {
         AstParser parser();
         AstMetadataExtractor::applyOptions(parser, options);
         *AstTree tree = parser.parseFile(path);
@@ -93,7 +88,7 @@ public class AstMetadataExtractor {
         }
         string source_text = ReadOnlyFile::readTextFile(path);
         return AstMetadataExtractor::extractFromTree(parser, tree, path, options,
-            AstMetadataExtractor::getSourceInfo(tree, source_text));
+            AstMetadataExtractor::getSourceInfo(tree, source_text), \ns_texts);
     }
 
     #! Extract metadata from a source string
@@ -111,8 +106,9 @@ public class AstMetadataExtractor {
             return AstMetadataExtractor::emptyRoot();
         }
         string uri = options.uri ?? "string.q";
+        hash<string, hash<string, bool>> ns_texts = {};
         return AstMetadataExtractor::extractFromTree(parser, tree, uri, options,
-            AstMetadataExtractor::getSourceInfo(tree, source));
+            AstMetadataExtractor::getSourceInfo(tree, source), \ns_texts);
     }
 
     #! Apply options to the parser
@@ -125,8 +121,18 @@ public class AstMetadataExtractor {
     }
 
     #! Extract metadata from a parsed tree
+    /** @param parser the parser
+        @param tree the parsed tree
+        @param uri the URI of the source
+        @param options the options of the caller
+        @param src the source of the tree
+        @param ns_texts the different comment texts of each namespace, by its qualified name, in the order of the
+        declarations; the texts of this source are added, and the descriptions of the namespaces in the result have all
+        of them, also those of sources extracted before with the same hash
+    */
     private static hash<NamespaceInfo> extractFromTree(AstParser parser, AstTree tree,
-            string uri, *hash<auto> options, hash<AstSourceInfo> src) {
+            string uri, *hash<auto> options, hash<AstSourceInfo> src,
+            reference<hash<string, hash<string, bool>>> ns_texts) {
         AstTreeSearcher searcher();
 
         # get all symbols
@@ -141,7 +147,6 @@ public class AstMetadataExtractor {
         hash<string, list<hash<ConstantInfo>>> ns_constants;
         hash<string, list<hash<HashdeclInfo>>> ns_hashdecls;
         hash<string, list<hash<EnumInfo>>> ns_enums;
-        hash<string, string> ns_descriptions = {};
 
         *string src_file;
         if (exists options.source_file) {
@@ -198,9 +203,9 @@ public class AstMetadataExtractor {
 
             switch (kind) {
                 case ASYK_Namespace: {
-                    # a namespace can be declared more than once
+                    # a namespace can be declared more than once; the same text is used only once
                     if (*string desc = parsed_doc.description) {
-                        ns_descriptions{name} = join_descriptions(ns_descriptions{name}, desc);
+                        ns_texts{name}{desc} = True;
                     }
                     break;
                 }
@@ -273,7 +278,8 @@ public class AstMetadataExtractor {
 
         # build namespace tree from flat buckets
         return AstMetadataExtractor::buildNamespaceTree(
-            ns_classes, ns_functions, ns_constants, ns_hashdecls, ns_enums, ns_descriptions);
+            ns_classes, ns_functions, ns_constants, ns_hashdecls, ns_enums,
+            map {$1.key: (keys $1.value).join("\n\n")}, ns_texts.pairIterator());
     }
 
     #! Build namespace tree from flat namespace-keyed collections
@@ -1158,6 +1164,19 @@ public class AstMetadataExtractor {
     #! Source variants are named-callable unless they are varargs-only
     private static bool isNamedCallable(list<hash<ParameterInfo>> params) {
         return params.size() != 1 || (params[0].type_name != "..." && params[0].name != "...");
+    }
+}
+
+#! Extracts the metadata of several source files that is merged afterwards
+class AstFilesExtractor inherits AstMetadataExtractor {
+    #! Extract metadata from the next source file
+    /** @param path the path of the file
+        @param ns_texts the comment texts of the namespaces in the files up to now; empty before the first file
+
+        @return the metadata of the file; the descriptions of its namespaces have the texts of all files up to now
+    */
+    static hash<NamespaceInfo> extractNext(string path, reference<hash<string, hash<string, bool>>> ns_texts) {
+        return AstMetadataExtractor::extractFile(path, NOTHING, \ns_texts);
     }
 }
 

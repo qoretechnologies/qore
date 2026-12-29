@@ -111,9 +111,10 @@ public class QoreApiMetadata {
         *hash<NamespaceInfo> ast_meta;
         if (exists source_paths && source_paths.size()) {
             # merge all source files into one namespace tree
+            hash<string, hash<string, bool>> ns_texts = {};
             foreach string path in (source_paths) {
                 hash<NamespaceInfo> file_meta =
-                    AstMetadataExtractor::extractFromFile(path);
+                    AstFilesExtractor::extractNext(path, \ns_texts);
                 if (!exists ast_meta) {
                     ast_meta = file_meta;
                 } else {
@@ -243,8 +244,9 @@ public class QoreApiMetadata {
     private static mergeNamespaceInto(
             reference<hash<NamespaceInfo>> target,
             hash<NamespaceInfo> source) {
+        # the description of the source has the texts of the target as well; see AstFilesExtractor
         if (source.description) {
-            target.description = join_descriptions(target.description, source.description);
+            target.description = source.description;
         }
 
         # build sets of existing full_names for O(n) dedup

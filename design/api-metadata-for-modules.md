@@ -472,8 +472,10 @@ text:
 A comment above a namespace is the description of the namespace, never of the first declaration in it; put the comment
 of a class directly above the class. With several openings under one comment, the outermost namespace has it, and the
 comment of `namespace P::Q {` describes `Q`. The different texts of a namespace that is declared more than once, in one
-file or in several, are joined in the order of the declarations, as Doxygen also uses all of them. The namespace tree
-contains all enclosing namespaces of a namespace, whether they have descriptions and declarations of their own or not.
+file or in several, are joined in the order of the declarations, as Doxygen also uses all of them. Texts are compared as
+a whole, so a paragraph that is in two different texts stays in both; `AstFilesExtractor` keeps the texts for the files
+that `fromRuntimeWithDocs()` merges. The namespace tree contains all enclosing namespaces of a namespace, whether they
+have descriptions and declarations of their own or not.
 
 `source_line` is zero-based for functions and methods. `SymbolMerger` sets it on a method from reflection only when the
 method has one variant in the source.

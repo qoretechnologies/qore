@@ -52,6 +52,7 @@ class MemberDocumentationTest inherits QUnit::Test {
         addTestCase("namespaces declared more than once", \namespaceJoinTest());
         addTestCase("namespace tree", \namespaceTreeTest());
         addTestCase("namespace descriptions in merged and serialized metadata", \namespaceMergeTest());
+        addTestCase("namespace descriptions of several files", \namespaceFilesTest());
         addTestCase("class constants and destructors are returned once", \classScopeTest());
         addTestCase("values of enum values", \enumValueValueTest());
         addTestCase("documentation commands with @", \atCommandTest());
@@ -572,6 +573,52 @@ const D = 1;
         ) {
             assertEq("one", ns.description);
         }
+    }
+
+    #! The texts of all files are joined in their order, each text once
+    namespaceFilesTest() {
+        assertEq("A\n\nB\n\nC", describeFiles((("#! A", "#! B"), ("#! B", "#! C"))));
+        # the order is that of the files and of the declarations
+        assertEq("C\n\nB\n\nA", describeFiles((("#! C", "#! B"), ("#! A", "#! C"), ("#! B",))));
+        # a file without a comment
+        assertEq("A\n\nB", describeFiles((("#! A",), ("# none",), ("#! B", "#! A"))));
+        assertEq("A", describeFiles((("#! A",), ("# none",))));
+        assertNothing(describeFiles((("# none",), ("# none",))));
+        # the same file twice
+        assertEq("A\n\nB", describeFiles((("#! A", "#! B"), ("#! A", "#! B")), True));
+
+        # a text with a blank line is one text
+        string ab = "/** A\n\n    B\n*/";
+        assertEq("A\n\nB", describeFiles(((ab,), (ab,))));
+        assertEq("A\n\nB", describeFiles(((ab,), (ab,)), True));
+        assertEq("A\n\nB\n\nC", describeFiles(((ab, "#! C"), ("#! C", ab))));
+        # the texts share a paragraph, which stays in both
+        string bc = "/** B\n\n    C\n*/";
+        assertEq("A\n\nB\n\nB\n\nC", describeFiles(((ab,), (bc,))));
+        assertEq("A\n\nB\n\nB\n\nC", describeFiles(((ab, bc), (bc, ab))));
+        assertEq("A\n\nB\n\nB", describeFiles(((ab,), ("#! B",))));
+        # ... also in one file
+        assertEq({"namespace N": "A\n\nB\n\nB\n\nC\n\nB"},
+            allDescriptions(ab + "\nnamespace N;\n" + bc + "\nnamespace N;\n#! B\nnamespace N;\n" + ab
+                + "\nnamespace N;\n"));
+    }
+
+    #! Returns the description of a namespace from files with a namespace declaration after each of the comments
+    /** @param files the comments in each file
+        @param same_file use the first file for each of them
+    */
+    private static *string describeFiles(list<list<string>> files, bool same_file = False) {
+        TmpDir tmp();
+        list<string> paths = ();
+        foreach list<string> comments in (files) {
+            string path = tmp.path + "/" + (same_file ? 0 : $#) + ".qc";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write((map $1 + "\nnamespace QoreApiMetadata {}\n", comments).join("\n"));
+            f.close();
+            paths += path;
+        }
+        return QoreApiMetadata::QoreApiMetadata::fromRuntimeWithDocs("QoreApiMetadata", paths).description;
     }
 
     #! Class constants and destructors are only in their classes
