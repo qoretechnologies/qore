@@ -10,6 +10,7 @@
 # receives, keep their text (qoretechnologies/qore#9181)
 
 %modern
+%allow-weak-references
 %no-child-restrictions
 %enable-all-warnings
 
@@ -37,6 +38,10 @@ sub host_raise_interrupted(string path, auto arg) {
         interrupted_sm.requestInterrupt();
     }
     throw "HOST-FUNCTION-ERROR", "host cannot open " + path, arg;
+}
+
+#! an object that is referenced weakly
+class HostPathScrubObject {
 }
 
 #! a function of the host that raises two errors, one chained to the other; it interrupts as the one above
@@ -450,6 +455,9 @@ sub escape(string path) {
         addTestCase("the depth of arguments", \depthTest());
         addTestCase("values that are held more than once", \sharedTest());
         addTestCase("a limit of the receiver ends a long scrub", \limitTest());
+        addTestCase("weak references to lists and hashes", \weakReferenceTest());
+        addTestCase("lists and hashes that weak references designate", \designatedTest());
+        addTestCase("an object that the host replaces meanwhile", \replacedTest());
         addTestCase("a limit of the receiver and a chain of errors", \chainLimitTest());
         addTestCase("a memory limit of the receiver ends a long scrub", \memoryLimitTest());
         addTestCase("the limits of the code that raises an error for another receiver", \otherReceiverTest());
@@ -1180,6 +1188,117 @@ sub catch_chain(string path, auto arg, auto next_arg) {
                 assertEq((map "secret.dat", xrange(1000)), error.arg, l);
             }
         }
+    }
+
+    #! INVARIANT: a weak reference to a list or hash gives restricted code no value, with or without a path in it
+    weakReferenceTest() {
+        hash<auto> target = {"path": host_file, "n": 1};
+        list<auto> ltarget = (host_file, 2);
+        hash<auto> clean = {"n": 3};
+        hash<auto> weak = {"n": 0, "h": {}, "l": (), "clean": {}, "list": ({}, 4)};
+        weak.h := target;
+        weak.l := ltarget;
+        weak.clean := clean;
+        weak.list[0] := target;
+        HostPathScrubObject obj();
+        hash<auto!> with_object = {"path": host_file, "o": NOTHING};
+        with_object.o := obj;
+        # a hash with weak references to itself
+        hash<auto> self_ref = {"path": host_file, "a": {}, "b": {}};
+        self_ref.a := self_ref;
+        self_ref.b := self_ref;
+
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_text", "x", weak);
+            assertEq({"n": 0, "h": NOTHING, "l": NOTHING, "clean": NOTHING, "list": (NOTHING, 4)}, ex.arg, m.key);
+            ex = p.callFunction("catch_text", "x", self_ref);
+            assertEq({"path": "secret.dat", "a": NOTHING, "b": NOTHING}, ex.arg, m.key);
+            # a weak reference to an object stays
+            ex = p.callFunction("catch_text", "x", with_object);
+            assertEq("secret.dat", ex.arg.path, m.key);
+            assertEq(get_object_unique_hash(obj), get_object_unique_hash(ex.arg.o), m.key);
+            # the host's values are not changed
+            assertEq(host_file, weak.h.path, m.key);
+            assertEq(host_file, weak.l[0], m.key);
+            assertEq(3, weak.clean.n, m.key);
+            assertEq(host_file, self_ref.a.path, m.key);
+        }
+    }
+
+    #! INVARIANT: a list or hash that a weak reference designates is given as a copy, with or without a path in it
+    designatedTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            foreach bool with_path in (False, True) {
+                string l = sprintf("%s %y", m.key, with_path);
+                hash<auto!> h = {"n": 1};
+                hash<auto!> in_list = {"n": 2};
+                list<auto!> list0 = (in_list, 3);
+                hash<string, int> typed = {"n": 4};
+                hash<auto!> arg = {"again": NOTHING};
+                arg.h = h;
+                arg.l = list0;
+                arg.typed = typed;
+                arg.again = h;
+                if (with_path) {
+                    h.path = host_file;
+                    arg.h = arg.again = h;
+                    arg.other = host_file;
+                }
+                hash<auto!> weak = {};
+                weak.h := arg.h;
+                weak.l := arg.l;
+                weak.in_list := arg.l[0];
+                weak.typed := arg.typed;
+
+                hash<auto!> xh = {"n": 1};
+                if (with_path) {
+                    xh.path = "secret.dat";
+                }
+                hash<auto!> expected = {"again": xh, "h": xh, "l": ({"n": 2}, 3), "typed": {"n": 4}};
+                if (with_path) {
+                    expected.other = "secret.dat";
+                }
+                Program p = borrower(m.value);
+                hash<ExceptionInfo> ex = p.callFunction("catch_text", "x", arg);
+                assertEq(expected, ex.arg, l);
+                assertEq(Type::Hash, ex.arg.typed.type(), l);
+                assertEq("hash<string, int>", ex.arg.typed.fullType(), l);
+
+                # what the host puts there later is seen by the host only
+                weak.h.later = host_file;
+                push weak.l, host_file;
+                weak.in_list.later = host_file;
+                weak.typed.later = 5;
+                assertEq(expected, ex.arg, l);
+                assertEq(host_file, arg.h.later, l);
+                assertEq(host_file, arg.l[2], l);
+                assertEq(host_file, arg.l[0].later, l);
+                assertEq(5, arg.typed.later, l);
+            }
+        }
+    }
+
+    #! INVARIANT: the last reference to an object can be released with a copy that is not given
+    /** A child, as the errors of the destructors are given on stderr
+    */
+    replacedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_host_path_scrub_hold() exists only in a debug build");
+        }
+        string dir = get_script_dir() + "exception-host-path-scrub";
+        string out = backquote(sprintf("'%s' -b '%s' '%s' '%s' 2>&1", TestInterpreter::qore_interpreter(),
+            dir + DirSep + "ReplacedChild.q", root, host_file));
+        list<string> lines = (map $1, out.split("\n"), $1 =~ /\t/);
+        list<string> expected = ();
+        foreach string mode in (keys Modes) {
+            push expected, mode + "\tinterrupt\tPROGRAM-INTERRUPTED\tn/a\tTrue";
+            push expected, mode + "\tlate interrupt\tPROGRAM-INTERRUPTED\tn/a\tTrue";
+            push expected, mode + "\tevent\tHOST-ERROR\tnothing\tTrue";
+        }
+        assertEq(expected, lines, out.substr(-2000));
+        # the error of each destructor is reported
+        assertEq(expected.size(), (map $1, out.split("\n"), $1 =~ /DESTRUCTOR-ERROR: raised by the destructor/).size());
     }
 
     #! INVARIANT: the work does not grow with the number of ways to the parts of a value, only with its size in memory
