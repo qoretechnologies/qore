@@ -5052,6 +5052,9 @@ DLLLOCAL QoreObject* qore_get_async_io_controller_obj(ExceptionSink* xsink);
 //! Returns the global async I/O controller with a reference, or nullptr if none has been created; never creates one
 DLLLOCAL AsyncIoControllerPriv* qore_get_async_io_controller_if_exists();
 
+//! Returns the AsyncIoControllerPriv driving the calling I/O thread, or nullptr when not on an I/O thread
+DLLLOCAL AsyncIoControllerPriv* qore_current_async_io_controller();
+
 //! Cleans up the global AsyncIoController singleton (called from qore_cleanup())
 DLLLOCAL void qore_async_io_controller_cleanup();
 

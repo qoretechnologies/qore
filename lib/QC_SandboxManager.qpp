@@ -2487,6 +2487,8 @@ hash<NetworkSecurityConfigInfo> SandboxManager::getNetworkConfiguration() {
     @note Objects that the code inside the call creates from data that the caller gave (deserialization, for example)
     are objects of classes that the caller chose, whose code then runs with the lent access: trusted code
     deserializes such data outside the call
+    @note The return value, an exception and anything that the operation writes into its arguments reach the caller
+    unchecked; such an operation returns plain data, not objects of the classes of a language runtime
 
     @note Object and callback provenance remains enforced through this barrier. A reference created while
     serving a sandboxed caller retains that caller's policy. Trusted infrastructure needing access beyond that
@@ -2754,6 +2756,8 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
     before the capability runs, including the member initializers of a @ref hashdecl "hashdecl" that the conversion
     runs (see @ref sandbox_hashdecl_initializers).  The default values of the parameters are a part of the fixed
     operation: they are evaluated with the system policy when the caller leaves out the argument
+    @note The return value, an exception and anything that the operation writes into its arguments reach the caller
+    unchecked; such an operation returns plain data, not objects of the classes of a language runtime
     @note This is the mechanism for a method that a sandboxed Program's subclass inherits from a trusted class. An
     object that a sandboxed Program creates carries its sandbox (its provenance), so every method of the object runs
     under it, including one inherited from a trusted class and called by trusted code with no sandbox on its stack:

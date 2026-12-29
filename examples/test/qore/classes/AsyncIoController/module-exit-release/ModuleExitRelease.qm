@@ -36,8 +36,16 @@ module ModuleExitRelease {
 public namespace ModuleExitRelease {
 #! an object whose destructor is code of this module
 public class Resource {
+    public {
+        #! a static variable, which another Program reads
+        static string value = "module value";
+    }
+
     #! a method that keeps the variable of the object in a closure that calls it
     use() {
+        # module code, as below
+        printf("resource used\n");
+        flush();
     }
 
     destructor() {
@@ -45,6 +53,21 @@ public class Resource {
         printf("resource destroyed\n");
         flush();
     }
+}
+
+#! a class with a member whose initializer is code of this module
+public class Initialized {
+    public {
+        string value = module_value();
+    }
+}
+
+#! returns the value of a member
+public string sub module_value() {
+    # module code, as above
+    printf("member initialized\n");
+    flush();
+    return "value";
 }
 
 #! a function of this module, which another Program calls

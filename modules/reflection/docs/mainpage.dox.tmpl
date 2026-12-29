@@ -163,11 +163,14 @@
     the elements of a class through reflection as it could use them in source code: a \c private element only from the
     class that declares it and the classes in its hierarchy, and a @ref private_members "private:internal" element only
     from the class that declares it, the class context being the one of the code that calls the reflection API.  The
-    rule applies when reading or writing a member or a static member, reading a constant or a member's default value,
-    and calling a method, a method variant, a constructor, a copy method, a destructor or a pseudo-method; a call that
-    selects a method's variant for its arguments requires every variant of the method to be accessible.  Otherwise
-    \c REFLECTION-ACCESS-ERROR is raised.  Inspecting declarations, such as listing members and methods with their
-    access, is not affected.
+    same applies to trusted code while it runs for code of a sandbox that refuses uncontrolled APIs, and to the threads,
+    closures and objects that it creates then, except for work created inside a policy barrier or a system-policy
+    capability (see @ref sandbox_uncontrolled_api); parse options alone restrict only the code of their own %Program.
+    The rule applies when reading or writing a member or a static member, reading a constant or a member's default
+    value, and calling a method, a method variant, a constructor, a copy method, a destructor or a pseudo-method; a
+    call that selects a method's variant for its arguments requires every variant of the method to be accessible.
+    Otherwise \c REFLECTION-ACCESS-ERROR is raised.  Inspecting declarations, such as listing members and methods with
+    their access, is not affected.
 
     Code restricted only by functional-domain parse options without a restricting @ref Qore::SandboxManager
     "SandboxManager" (for example @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM") may read members and constants and

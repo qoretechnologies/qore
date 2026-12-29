@@ -2853,7 +2853,7 @@ bool Http2Session::isStreamEndStreamReceived(int32_t stream_id) const {
 bool Http2Session::isStreamReset(int32_t stream_id) const {
     std::lock_guard<std::recursive_mutex> lg(m);
     auto it = streams.find(stream_id);
-    return it != streams.end() && it->second->reset;
+    return (it != streams.end() && it->second->reset) || bound_ended_streams.count(stream_id);
 }
 
 void Http2Session::cleanupStream(int32_t stream_id) {
@@ -2919,6 +2919,7 @@ void Http2Session::cleanupStream(int32_t stream_id) {
     // a tunnel, which is still served: its next send reports the reset, also if the stream closed before this
     if (std::find(tunnel_resets.begin(), tunnel_resets.end(), stream_id) == tunnel_resets.end()) {
         peer_reset_streams.erase(stream_id);
+        bound_ended_streams.erase(stream_id);
     }
     // a tunnel whose stream closed before its request was handed over
     ws_close_records->remove(stream_id);
@@ -2964,18 +2965,21 @@ void Http2Session::releaseTunnelConsumer(int32_t stream_id) {
 }
 
 void Http2Session::boundTunnelResetLocked(int32_t stream_id) {
-    if (!peer_reset_streams.count(stream_id)) {
+    if (!peer_reset_streams.count(stream_id) && !bound_ended_streams.count(stream_id)) {
         return;
     }
     try {
         tunnel_resets.push_back(stream_id);
     } catch (const std::bad_alloc&) {
         peer_reset_streams.erase(stream_id);
+        bound_ended_streams.erase(stream_id);
         return;
     }
     if (tunnel_resets.size() > MaxTunnelResets) {
         // no effect if a send has reported the reset and removed its record
-        peer_reset_streams.erase(tunnel_resets.front());
+        int32_t oldest = tunnel_resets.front();
+        peer_reset_streams.erase(oldest);
+        bound_ended_streams.erase(oldest);
         tunnel_resets.pop_front();
     }
 }
@@ -2983,6 +2987,7 @@ void Http2Session::boundTunnelResetLocked(int32_t stream_id) {
 void Http2Session::releaseStream(int32_t stream_id) {
     std::lock_guard<std::recursive_mutex> lg(m);
     peer_reset_streams.erase(stream_id);
+    bound_ended_streams.erase(stream_id);
     // a reset of a stream that is still open is not recorded when it arrives (onStreamCloseCallback())
     Http2StreamInfo* stream = getStream(stream_id);
     if (stream) {
@@ -3955,19 +3960,22 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
         stream->state = Http2StreamState::Closed;
         stream->error_code = error_code;
         if (error_code != 0) {
-            stream->reset = true;
-            // Record the peer-initiated reset in a standalone map so that
-            // sendStreamData() can still surface HTTP2-STREAM-RESET after
-            // the stream is erased from `streams` below (mirrors
-            // QuicSession::peer_reset_streams_); not for a stream that the
-            // application has released or whose handler is done, which nothing
-            // sends on any more after its record is removed below
-            if (!stream->released && !stream->handler_done) {
-                h2->peer_reset_streams[stream_id] = error_code;
+            if (!h2->bound_ended_streams.count(stream_id)) {
+                stream->reset = true;
+                // Record the peer-initiated reset in a standalone map so that
+                // sendStreamData() can still surface HTTP2-STREAM-RESET after
+                // the stream is erased from `streams` below (mirrors
+                // QuicSession::peer_reset_streams_); not for a stream that the
+                // application has released or whose handler is done, which nothing
+                // sends on any more after its record is removed below
+                if (!stream->released && !stream->handler_done) {
+                    h2->peer_reset_streams[stream_id] = error_code;
+                }
             }
             // One-shot report so the H2 server poll operation can tear down a
             // persistent dedicated handler thread bound to this connection when
-            // the client abandons a stream.  Runs under m (held during mem_recv).
+            // the stream ends (either by peer reset or by a server send bound).
+            // Runs under m (held during mem_recv / send).
             // Only a server's poll operation drains the reports.
             if (h2->is_server) {
                 h2->pending_peer_reset_reports.push_back(stream_id);
@@ -4006,6 +4014,7 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
                             h2->boundTunnelResetLocked(stream_id);
                         } else {
                             h2->peer_reset_streams.erase(stream_id);
+                            h2->bound_ended_streams.erase(stream_id);
                         }
                     }
                     // the dispatch of a tunnel has returned; for one that was not dispatched, cleanupStream() does this
@@ -4544,6 +4553,16 @@ int Http2Session::sendStreamData(int32_t stream_id, const void* data, size_t len
         fflush(stderr);
     }
     printd(5, "sendStreamData() stream_id=%d len=%zu end_stream=%d isServer=%d\n", stream_id, len, end_stream, is_server);
+    // a stream ended by the server's own send bound (minimum rate or stall timeout) reports STREAM-SEND-TIMEOUT
+    // rather than HTTP2-STREAM-RESET ("reset by peer"), even if the handler was not yet registered in
+    // send_rate_waiters when endBoundBody() reset the stream
+    {
+        auto bit = bound_ended_streams.find(stream_id);
+        if (bit != bound_ended_streams.end()) {
+            xsink->raiseException("STREAM-SEND-TIMEOUT", "%s", bit->second.c_str());
+            return -1;
+        }
+    }
     // a stream that the application has reset is closed for its sends, also before its RST_STREAM is sent
     // (releaseResetStream()): a stream that it tracks reports the reset, as it does after the stream closes, and
     // another reports a closed stream
@@ -4783,6 +4802,7 @@ QoreHashNode* Http2Session::dbgGetStreamRecordCounts() const {
     set("streams", streams.size());
     set("stream_data_holds", stream_data_holds.load(std::memory_order_acquire));
     set("peer_reset_streams", peer_reset_streams.size());
+    set("bound_ended_streams", bound_ended_streams.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports.size());
     set("response_send_watches", response_send_watches.size());
     set("response_send_results", response_send_results.size());
@@ -5936,7 +5956,8 @@ int Http2Session::getInputStreamPollTimeoutMs() const {
     return rv < 1 ? 1 : (rv > INT_MAX ? INT_MAX : static_cast<int>(rv));
 }
 
-void Http2Session::endBoundBody(int32_t stream_id, const char* reason, ExceptionSink* xsink) {
+void Http2Session::endBoundBody(int32_t stream_id, const char* reason, ExceptionSink* xsink,
+        const char* send_timeout_desc) {
     auto i = bound_bodies.find(stream_id);
     if (i == bound_bodies.end()) {
         return;
@@ -5950,6 +5971,18 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
         if (iit != stream_input_streams_.end()) {
             iit->second.eof = true;
         }
+        // Record the server-initiated send-bound termination reason under m before submitRstStream() so
+        // onStreamCloseCallback() does not treat the CANCEL as a peer reset and sendStreamData() raises
+        // STREAM-SEND-TIMEOUT instead of HTTP2-STREAM-RESET.
+        Http2StreamInfo* stream = getStream(stream_id);
+        if (!stream || (!stream->released && !stream->handler_done)) {
+            if (send_timeout_desc) {
+                bound_ended_streams[stream_id] = send_timeout_desc;
+            } else {
+                QoreStringMaker desc("HTTP/2 stream %d: %s", stream_id, reason);
+                bound_ended_streams[stream_id] = desc.c_str();
+            }
+        }
         bool rst_failed;
 #ifdef DEBUG
         // tests simulate a reset that nghttp2 cannot submit (out of memory)
@@ -5958,6 +5991,7 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
         rst_failed = submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr);
 #endif
         if (rst_failed) {
+            bound_ended_streams.erase(stream_id);
             // without the reset, the data provider would end the body without its data: the connection is ended
             bound_bodies.erase(stream_id);
             updateActiveInputStreams();
@@ -6015,7 +6049,9 @@ void Http2Session::endRateEndedBodiesWithoutBufferedEnd() {
             continue;
         }
         ExceptionSink end_xsink;
-        endBoundBody(stream_id, reason.c_str(), &end_xsink);
+        QoreStringMaker timeout_desc("HTTP/2 stream %d: the peer took less than the minimum rate of %lld bytes/s on "
+            "its connection", stream_id, (long long)pump_send_rate.getMinRate());
+        endBoundBody(stream_id, reason.c_str(), &end_xsink, timeout_desc.c_str());
         if (end_xsink) {
             // the RST_STREAM could not be submitted: the connection's operation ends the connection
             QoreStringValueHelper desc(end_xsink.getExceptionDesc());
@@ -6106,8 +6142,14 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
     }
     int64_t now = sendRateNowMs();
     uint64_t written = send_buffer_base + send_offset;
-    // the bodies that a bound ends, with the reason, which are ended after the iterations
-    std::vector<std::pair<int32_t, std::string>> ended;
+    // the bodies that a bound ends, with both the log reason and the STREAM-SEND-TIMEOUT description,
+    // which are ended after the iterations
+    struct BoundEnd {
+        int32_t stream_id;
+        std::string reason;
+        std::string send_timeout_desc;
+    };
+    std::vector<BoundEnd> ended;
     // the no-progress bound of each body
     for (auto& [stream_id, b] : bound_bodies) {
         if (!isBoundBodyWaiting(stream_id)) {
@@ -6138,7 +6180,8 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
         }
         if (now - b.bound_progress_ms >= pump_stall_ms) {
             QoreStringMaker reason("the client took no data for %lld ms", (long long)(now - b.bound_progress_ms));
-            ended.emplace_back(stream_id, reason.c_str());
+            QoreStringMaker timeout_desc("HTTP/2 stream %d: %s", stream_id, reason.c_str());
+            ended.push_back({stream_id, reason.c_str(), timeout_desc.c_str()});
         }
     }
     // the minimum rate of the connection, across its streams, while a body or a send of a handler thread waits for
@@ -6152,18 +6195,20 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
         for (int32_t stream_id : rate_ended) {
             bool found = false;
             for (auto& e : ended) {
-                if (e.first == stream_id) {
+                if (e.stream_id == stream_id) {
                     found = true;
                     break;
                 }
             }
             if (!found && bound_bodies.count(stream_id)) {
-                ended.emplace_back(stream_id, reason.c_str());
+                QoreStringMaker timeout_desc("HTTP/2 stream %d: the peer took less than the minimum rate of %lld "
+                    "bytes/s on its connection", stream_id, (long long)pump_send_rate.getMinRate());
+                ended.push_back({stream_id, reason.c_str(), timeout_desc.c_str()});
             }
         }
     }
     for (auto& e : ended) {
-        endBoundBody(e.first, e.second.c_str(), xsink);
+        endBoundBody(e.stream_id, e.reason.c_str(), xsink, e.send_timeout_desc.c_str());
     }
 #ifdef DEBUG
     qore_dbg_http2_bound_checked();

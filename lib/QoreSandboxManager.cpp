@@ -5690,6 +5690,28 @@ int64 qore_sandbox_uncontrolled_api_state(QoreSandboxManagerHelper::Purpose purp
     return state;
 }
 
+std::vector<uint64_t> qore_sandbox_member_ids() {
+    std::vector<uint64_t> rv;
+    QoreSandboxManagerHelper sm(QoreSandboxManagerHelper::All);
+    if (!sm) {
+        return rv;
+    }
+    // a combination is new for each lookup: its members are the sandboxes (they are never combinations themselves)
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm.get())) {
+        rv.reserve(members->size());
+        for (const QoreSandboxManager* i : *members) {
+            assert(!QoreSandboxComposition::members(i));
+            rv.push_back(QoreSandboxComposition::getManagerId(i));
+        }
+        std::sort(rv.begin(), rv.end());
+        rv.erase(std::unique(rv.begin(), rv.end()), rv.end());
+    } else {
+        rv.push_back(QoreSandboxComposition::getManagerId(sm.get()));
+    }
+    assert(rv.front());
+    return rv;
+}
+
 bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose) {
     // resolved as qore_sandbox_allows_uncontrolled_apis() resolves the governing managers (qore#8320)
     assert(purpose == QoreSandboxManagerHelper::Policy || purpose == QoreSandboxManagerHelper::All);
