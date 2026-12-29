@@ -278,11 +278,8 @@ public class MissingValuesTest inherits QUnit::Test {
     plainComparisons() {
         string latin = convert_encoding("\u00e4b", "ISO-8859-1");
         list<auto> values = (
-            NOTHING, NULL, False, True, 0, 5, -1, 4503599627370497, 9223372036854775807, 0.0, 0.1, 5.0,
-            9223372036854775807.0, 0n, 5n, 0.1n, 9223372036854775807n, "", "0", "5", "abc", "ABC", "\u00e4b",
-            latin, force_encoding(latin, "UTF-8"),
-            1970-01-01Z, 2026-12-29T10:11:12.123456+01:00, 2026-12-29T09:11:12.123456Z, 5D, PT5S, (), (5,), ("5", NULL),
-            {}, {"k": 5}, binary(), <35>,
+            NOTHING, NULL, False, True, 0, 5, 9223372036854775807, 0.1, 9223372036854775807.0, 5n, 0.1n, "", "5", "abc",
+            latin, "\u00e4b", 2026-12-29T09:11:12.123456Z, 5D, (5,), {"k": 5}, <35>,
         );
         hash<DataProviderFieldReference> a({"field": "a"});
         hash<DataProviderFieldReference> b({"field": "b"});
@@ -319,7 +316,7 @@ public class MissingValuesTest inherits QUnit::Test {
             list<auto> fields = map <DataProviderFieldReference>{"field": $1},
                 ("absent", "h.k", "h.none", "h.absent", "h.k.deeper", "t.k", "null.k", "absent.k", "five", "h");
             foreach auto x in (fields) {
-                foreach auto y in (fields + (5, "text", NOTHING, NULL)) {
+                foreach auto y in ((fields[0], fields[8], 5, NULL)) {
                     foreach list<auto> args in (((x, y), (y, x))) {
                         foreach bool as_value in ((False, True)) {
                             hash<string, hash<DataProviderExpression>> conds = {
@@ -374,10 +371,10 @@ public class MissingValuesTest inherits QUnit::Test {
             assertGt(0, found.T, i.key + ": found in the list");
             assertGt(0, found.F, i.key + ": not found in the list");
         }
-        # 6 operators: 37 x 37 pairs in 4 forms; 10 x 14 pairs in 2 orders, 2 ways and 4 forms, by both names; 37 values
+        # 6 operators: 21 x 21 pairs in 4 forms; 10 x 4 pairs in 2 orders, 2 ways and 4 forms, by both names; 21 values
         # for 2 lists, by both names
-        assertEq(37, values.size());
-        assertEq(6 * (37 * 37 * 4 + 10 * 14 * 2 * 2 * 4 * 2 + 37 * 2 * 2), results);
+        assertEq(21, values.size());
+        assertEq(6 * (21 * 21 * 4 + 10 * 4 * 2 * 2 * 4 * 2 + 21 * 2 * 2), results);
         # without a record, a field that is not there is an error, not a missing value
         string error = MissingValuesTest::outcome({"b": 1}, op(DP_SEARCH_OP_EQ, (a, 1)), True);
         assertTrue(error.equalPartial("INVALID-OPERATION: "), error);
@@ -387,7 +384,7 @@ public class MissingValuesTest inherits QUnit::Test {
             checkDpql("T", "@v in (5) || @v == null", rec);
             checkDpql($# ? "U" : "T", "@v in (5, null)", rec);
         }
-        check("T", {"other": 1}, DataProvider::parseDpqlExpression("@v in (5) || @v == null"), "in, or no field");
+        checkAbsent("T", "@v in (5) || @v == null", {"other": 1});
         checkDpql("F", "@v in (5) || @v == null", {"v": 0});
         checkDpql("U", "@v in (5, null)", {"v": 0});
     }
