@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%allow-debugger
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires reflection
+%requires Util
+%exec-class QdbgDisconnectOrderTest
+
+#! Fail on the disconnect log so that the callback cannot finish any waits after logging.
+class ReceiveLogger inherits LoggerWrapper {
+    # qdbg-remote logs through a LoggerWrapper, the adapter calls the logger directly.
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        debug(message);
+    }
+
+    debug(string message, ...) {
+        if (message == "received: %y") {
+            throw "RECEIVE-LOG-ERROR", "cannot log the disconnect";
+        }
+    }
+}
+
+public class QdbgDisconnectOrderTest inherits QUnit::Test {
+    constructor() : Test("QdbgDisconnectOrder", "1.0", \ARGV) {
+        addTestCase("qdbg-remote ends waits before logging", \receiveTest(), (False,));
+        addTestCase("qdbg-vsc-adapter ends waits before logging", \receiveTest(), (True,));
+        set_return_value(main());
+    }
+
+    receiveTest(bool adapter) {
+        # Parse the actual client without starting its command loop or opening a connection.
+        Program p(PO_MODERN | PO_ALLOW_DEBUGGER | PO_NO_DEBUGGING);
+        string file = normalize_dir(get_script_dir() + "/../../../../bin/qdbg-" + (adapter ? "vsc-adapter" : "remote"));
+        if (!adapter) {
+            # Inspect the stop wait without waiting for a timeout or starting a second thread.
+            p.parsePending("class StopProbe inherits DebugCommandLineRemote {"
+                " constructor(hash<auto> opts) : DebugCommandLineRemote(opts) {}"
+                " bool isWaitingForStop() { return stopPending; }"
+                "}", "StopProbe");
+        }
+        p.parse(ReadOnlyFile::readTextFile(file), file);
+        Class cls = Class::forName(p, adapter ? "VscDebugAdapterRemote" : "StopProbe");
+        ReceiveLogger probe();
+        hash<auto!> opts = {"url": "ws://127.0.0.1:1/"};
+        auto client = adapter ? cls.newObject(opts, probe) : cls.newObject(opts);
+        client.setLogger(probe);
+        client.connecting = True;
+        client.sync.prepare();
+        if (!adapter) {
+            client.expectStop();
+            assertTrue(client.isWaitingForStop());
+        }
+        assertThrows("RECEIVE-LOG-ERROR", \client.wscEvent(), (NOTHING,));
+        assertTrue(client.sync.isClosed());
+        assertFalse(client.sync.isPending());
+        if (!adapter) {
+            assertFalse(client.isWaitingForStop());
+        }
+    }
+}

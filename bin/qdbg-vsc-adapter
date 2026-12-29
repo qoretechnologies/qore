@@ -189,16 +189,18 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
     }
 
     public wscEvent(*data msg) {
-        logger.debug("received: %y", msg);
         if (!exists msg) {
+            # End the waits before logging the disconnect: the logger can block or throw.
             # the debug server closed the connection: the session ends, and a wait for an answer ends at once, and so
             # does every later one
             sync.close();
             if (!connecting && !closing) {
                 serverClosed(sprintf("the connection to the debug server at %s was closed", displayUrl));
             }
+            logger.debug("received: %y", msg);
             return;
         }
+        logger.debug("received: %y", msg);
         try {
             auto d = parse_yaml(msg, yaml_peer_parse_options(msg.size()));
             if (d.typeCode() != NT_HASH) {
