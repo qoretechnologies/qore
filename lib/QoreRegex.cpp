@@ -125,6 +125,7 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit
             eo, pattern, buffer);
         return;
     }
+    saveSource(pattern, pat_len, compile_opts, can_jit);
     if (!can_jit) {
         return;
     }
@@ -174,7 +175,7 @@ bool QoreRegex::exec(const char* str, size_t len, ExceptionSink* xsink) const {
     pcre2_match_data* md = pcre2_match_data_create_from_pattern(p, nullptr);
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
-    int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(str), len, 0, 0, md);
+    int rc = qore_regex_match(*this, reinterpret_cast<PCRE2_SPTR8>(str), len, 0, 0, md, nullptr, xsink);
     // rc == 0 means the ovector was not large enough, which should not happen when using
     // pcre2_match_data_create_from_pattern()
     assert(rc);
@@ -209,7 +210,8 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     // the matches as PCRE2's global match loop finds them, also at the end of the subject (qore#8957)
-    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(*this, subject, subject_len, md);
+    matches.setOneCall();
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression match")) {
@@ -277,7 +279,8 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
     // the separators are the matches as PCRE2's global match loop finds them (qore#8957); the first match checks
     // the subject for valid UTF-8, and the others do not check it again; a short one-shot split that deferred JIT
     // compilation passes itself as fallback so resource-limit errors retry with JIT (qore#9534)
-    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md, jit_deferred ? this : nullptr);
+    QoreRegexGlobalMatch matches(*this, t->c_str(), t->size(), md, jit_deferred ? this : nullptr);
+    matches.setOneCall();
     while (true) {
         if (qore_check_cancel(xsink, "regular expression split")) {
             return nullptr;
@@ -316,7 +319,8 @@ int64 QoreRegex::countMatches(const QoreString* target, ExceptionSink* xsink) co
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     // the matches as PCRE2's global match loop finds them (qore#8957)
-    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md);
+    QoreRegexGlobalMatch matches(*this, t->c_str(), t->size(), md);
+    matches.setOneCall();
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression match count")) {
@@ -369,7 +373,8 @@ QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink*
     ReferenceHolder<QoreListNode> result_list(xsink);  // for global mode
 
     // the matches as PCRE2's global match loop finds them (qore#8957)
-    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(*this, subject, subject_len, md);
+    matches.setOneCall();
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression named group match")) {
@@ -451,7 +456,8 @@ QoreListNode* QoreRegex::extractDetailed(const QoreString* target, ExceptionSink
     ReferenceHolder<QoreListNode> result_list(xsink);
 
     // the matches as PCRE2's global match loop finds them (qore#8957)
-    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(*this, subject, subject_len, md);
+    matches.setOneCall();
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression detailed match")) {

@@ -1,0 +1,248 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class RegexSandboxLimitsTest
+
+#! A match in a call that a sandbox governs stops at a limit, and gives the same results otherwise
+/** Such a match runs on a part of the start offsets at a time, and with another form of the pattern if one attempt
+    needs many steps (QoreRegexBase::matchLimited()).
+*/
+class RegexSandboxLimitsTest inherits QUnit::Test {
+    private {
+        #! the time limits in milliseconds: one that is reached, and one that is not
+        const ShortMs = 100;
+        const LongMs = 1800000;
+
+        #! everything that Qore does with a pattern
+        const Source = "
+            hash<auto> sub all(string pattern, string text, int opts) {
+                hash<auto> rv = {};
+                Regex r(pattern, opts | RE_Global);
+                rv.match = regex(text, pattern, opts);
+                rv.first = regex_extract(text, pattern, opts);
+                rv.global = regex_extract(text, pattern, opts | RE_Global);
+                rv.count = r.count(text);
+                rv.named = r.extractNamedGroups(text);
+                rv.detail = r.extractDetailed(text);
+                rv.split = text.splitRegex(pattern, opts);
+                rv.split_with = text.splitRegex(pattern, opts, True);
+                rv.subst = regex_subst(text, pattern, '<$1>', opts);
+                rv.subst_global = regex_subst(text, pattern, '<$1>', opts | RE_Global);
+                rv.subst_call = regex_subst(text, pattern, string sub (hash<RegexMatchInfo> i) {
+                    return i.match + '!';
+                }, opts | RE_Global);
+                RegexMatchIterator i = r.matchIterator(text);
+                rv.iterator = map $1, i;
+                return rv;
+            }
+            bool sub match(string pattern, string text) {
+                return regex(text, pattern);
+            }
+            *list<auto> sub find_all(string pattern, string text) {
+                return regex_extract(text, pattern, RE_Global);
+            }
+            string sub subst(string pattern, string text) {
+                return regex_subst(text, pattern, 'x', RE_Global);
+            }
+            list<string> sub split_all(string pattern, string text) {
+                return text.splitRegex(pattern);
+            }
+            int sub iterate(string pattern, string text) {
+                Regex r(pattern);
+                return foldl $1 + $2, (map 1, r.matchIterator(text));
+            }
+            list<bool> sub pipeline(string pattern, string text) {
+                Socket sock();
+                PollPipeline p(sock);
+                p.addSetContextValue('text', text);
+                p.addSetContextBinary('bin', binary(text));
+                p.addCheckRegex('text', pattern, 'found');
+                p.addCheckRegex('bin', pattern, 'found_bin');
+                while (!p.goalReached()) {
+                    p.continuePoll();
+                }
+                hash<auto> extra = p.getResult().extra;
+                return (extra.found, extra.found_bin);
+            }
+        ";
+
+        #! patterns that match at, before and after the borders of the parts, and those that need another way
+        const Patterns = (
+            "b", "a", "ab", "(b)", "(a+)b", "a*", "(a*)", "(|a)", "(a*?)", "(a+?)", "$", "^", "^a+", "(a+)$",
+            "(?m)^(a)", "\\b(\\w)", "\\B(a)", "(?<=a)b", "(?<=b)a", "(?<!a)b", "(?<!b)(a)", "(?=b)", "a(?=b)",
+            "(a)(?!a)", "a\\Kb", "(\\w+)\\s+\\1", "(.)\\1{3}", "(?s).", ".+", "(.*)b", "(.*?)b(.*)", "(a|b)+",
+            "(?:a|b)*c", "[^a]", "([^a]+)", "\\Ga", "\\G(a?)", "x|\\Ga", "[^a\u00e4]", "[^a\u00e4]+", "([^a\u00e4])", "(a)|(b)",
+            "(?<x>a)(?<y>b)", "(?>a+)b", "a++b", "(?<=b)",
+            "a*+a", "(a(?:b|$))", "\u00e4", "(\u00e4+)", "(?i)(A+B)", "\\R", "(\\s+)", "\\s+$", "(a(*SKIP)b|b)",
+            "a(*COMMIT)b", "(*CRLF)(\\n?)", "(*LIMIT_MATCH=50)(a+)b", "(a+)(a+)b", "x", "(x)?", "(?:(a)|b)*",
+            "(a{3,5})", "((a)(?1)?)", "\\d+", "(\\d+)-(\\d+)",
+            # PCRE2 cannot skip the bytes inside a character for this one: an attempt there would match
+            "(?![a\u00e4])(?s).",
+        );
+
+        #! patterns with texts for which PCRE2 has no result for a long time, and what each one is for
+        const Endless = {
+            "many start offsets": ("a(?=a*c)", "a", 1000000),
+            "many start offsets with a group": ("(a)(?=a*c)", "a", 1000000),
+            "many steps of one attempt": ("^a*[ab]*a*[ab]*a*[bc]", "a", 30000),
+            "many steps of each attempt": ("a*[ab]*a*[ab]*a*[bc]", "a", 30000),
+            "a short text": ("(.*)(.*)(.*)(.*)(.*)(.*)(.*)(.*)[xy]", "a", 200),
+            "a start offset with a meaning": ("\\Ga(?=a*c)|a(?=a*c)", "a", 1000000),
+            "a verb": ("(a(*THEN)(?=a*c))", "a", 1000000),
+        };
+    }
+
+    constructor() : QUnit::Test("RegexSandboxLimitsTest", "1.0", \ARGV) {
+        addTestCase("a sandboxed match gives the same results", \sameTest());
+        addTestCase("a match without an end stops at the limit", \stopTest());
+        addTestCase("a call after a stopped one matches as before", \afterTest());
+        addTestCase("a pattern that is too large for the check gives up", \largeTest());
+        addTestCase("host code called by a sandbox stops as well", \hostTest());
+        addTestCase("the check of a poll pipeline stops at the limit", \pipelineTest());
+        set_return_value(main());
+    }
+
+    #! texts whose size and content put the interesting places at and around the borders of the parts
+    private list<string> getTexts() {
+        list<string> rv = ("", "a", "b", "aab", "a b\r\nc\nab  ab 12-34", strmul("a", 255) + "b",
+            strmul("a", 256) + "b");
+        # one character other than the rest at each side of the borders at 100 and 200, and at the end
+        foreach int pos in (98, 99, 100, 101, 199, 200, 201, 398, 399) {
+            rv += strmul("a", pos) + "b" + strmul("a", 399 - pos);
+            rv += strmul("a", pos) + "\u00e4\u00e4b" + strmul("a", 399 - pos);
+        }
+        rv += strmul("ab", 200);
+        rv += strmul("a\r\n", 150);
+        rv += strmul("aab ab aaaa 12-345\n", 30);
+        rv += strmul("\u00e4", 300) + "b";
+        # the borders are in the middle of a character
+        rv += "a" + strmul("\u00e4", 300);
+        rv += strmul(" ", 400) + "a";
+        # an empty match after each "b" is at the border of the search that starts at the one before it
+        rv += strmul(strmul("a", 99) + "b", 5);
+        return rv;
+    }
+
+    private Program getProgram(*int ms) {
+        Program p(PO_NEW_STYLE);
+        if (ms) {
+            SandboxManager sm();
+            sm.setCPUTimeLimit(ms);
+            p.setSandboxManager(sm);
+        }
+        p.parse(Source, "source");
+        return p;
+    }
+
+    private auto call(Program p, string func, string pattern, string text, *int opts) {
+        try {
+            return exists opts ? p.callFunction(func, pattern, text, opts) : p.callFunction(func, pattern, text);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    sameTest() {
+        Program host = getProgram();
+        Program sandbox = getProgram(LongMs);
+        list<string> texts = getTexts();
+        # the differences are collected, so that a failure shows all of them
+        list<string> different = ();
+        int called = 0;
+        foreach string pattern in (Patterns) {
+            foreach string text in (texts) {
+                foreach int opts in ((0, RE_Caseless)) {
+                    auto expected = call(host, "all", pattern, text, opts);
+                    auto result = call(sandbox, "all", pattern, text, opts);
+                    if (expected.typeCode() == NT_HASH) {
+                        ++called;
+                    }
+                    if (expected !== result) {
+                        different += sprintf("%y with %d on %y (%d characters)", pattern, opts, text.substr(0, 20),
+                            text.length());
+                    }
+                }
+            }
+        }
+        assertEq((), different);
+        # every call gave its results and not the same error twice
+        assertEq(Patterns.size() * texts.size() * 2, called);
+    }
+
+    stopTest() {
+        Program sandbox = getProgram(ShortMs);
+        foreach hash<auto> i in (Endless.pairIterator()) {
+            string text = strmul(i.value[1], i.value[2]);
+            foreach string func in (("match", "find_all", "subst", "split_all", "iterate")) {
+                assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, func, i.value[0], text), i.key + ": " + func);
+            }
+        }
+    }
+
+    afterTest() {
+        Program sandbox = getProgram(ShortMs);
+        hash<auto> row = {"text": strmul("a", 1000000)};
+        assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, "match", "a(?=a*c)", row.text));
+        assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, "match", "^a*[ab]*a*[ab]*a*[bc]", strmul("a", 30000)));
+        # neither the lower limit nor the check is left behind for the thread, in the sandbox or in host code
+        string text = strmul("ab,", 20000);
+        assertTrue(call(sandbox, "match", "^(?:(?:a|b)+,)*$", text));
+        assertTrue(regex(text, "^(?:(?:a|b)+,)*$"));
+        assertEq(20000, text.splitRegex(",").size());
+        # many steps, but not without an end, in host code
+        assertFalse(regex(strmul("a", 300), "^a*[ab]*a*[bc]"));
+    }
+
+    largeTest() {
+        Program sandbox = getProgram(LongMs);
+        # more items than PCRE2 can compile with a check for each of them
+        string pattern = "^a*[ab]*a*[bc]" + strmul("(?:a|b)?", 3000);
+        assertRegex("^REGEX-ERROR: ", call(sandbox, "match", pattern, strmul("a", 3000)));
+        # a match that needs few steps has its result
+        assertTrue(call(sandbox, "match", pattern, "aab"));
+        assertFalse(call(sandbox, "match", pattern, "xxx"));
+    }
+
+    hostTest() {
+        # a trusted function that looks for a pattern in a text of the sandbox; the limit is the sandbox's
+        Program host = getProgram();
+        SandboxManager sm();
+        sm.setCPUTimeLimit(ShortMs);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(sm);
+        sandbox.parse("auto sub run(code f) { return f(); }", "sandbox");
+        code<auto()> endless = auto sub () {
+            return host.callFunction("match", "a(?=a*c)", strmul("a", 1000000));
+        };
+        assertThrows("SANDBOX-TIMEOUT", \sandbox.callFunction(), ("run", endless));
+        # host code that ends after the limit was reached can still look at a short text
+        bool found = False;
+        string text = strmul("a", 1000) + "b";
+        code<auto()> cleanup = auto sub () {
+            on_exit {
+                found = regex(text, "(a+)b$");
+            }
+            return host.callFunction("match", "a(?=a*c)", strmul("a", 1000000));
+        };
+        assertThrows("SANDBOX-TIMEOUT", \sandbox.callFunction(), ("run", cleanup));
+        assertTrue(found);
+    }
+
+    pipelineTest() {
+        Program sandbox = getProgram(ShortMs);
+        string text = strmul("a", 1000) + "b";
+        assertEq((True, True), call(sandbox, "pipeline", "(a+)b$", text));
+        assertEq((False, False), call(sandbox, "pipeline", "(a+)c$", text));
+        assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, "pipeline", "a(?=a*c)", strmul("a", 1000000)));
+        assertRegex("^SANDBOX-TIMEOUT: ",
+            call(sandbox, "pipeline", "^a*[ab]*a*[ab]*a*[bc]", strmul("a", 30000)));
+    }
+}

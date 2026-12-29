@@ -47,6 +47,10 @@ AstHighlighter* highlighter = nullptr;
 QoreNeverDestroyed<std::string> highlighterError_storage;
 std::string& highlighterError = highlighterError_storage.value;
 
+// the exception sink of the search in progress in this thread, and the state of its checks
+thread_local ExceptionSink* regex_xsink = nullptr;
+thread_local QoreRegexSearchState regex_state;
+
 // Owns a tree-sitter query cursor
 class QueryCursorHolder {
 public:
@@ -101,6 +105,33 @@ const char* get_query_error_name(TSQueryError error) {
         default: return "error";
     }
 }
+}
+
+AstHighlighterRegexCheck::Helper::Helper(ExceptionSink* xsink) : old(regex_xsink) {
+    regex_xsink = xsink;
+}
+
+AstHighlighterRegexCheck::Helper::~Helper() {
+    regex_xsink = old;
+}
+
+QoreRegexSearchState& AstHighlighterRegexCheck::state() {
+    return regex_state;
+}
+
+// the stack is that of the thread, so it is checked also when no sandbox governs the call
+void AstHighlighterRegexCheck::stack(size_t bytes) {
+    assert(regex_xsink);
+    if (qore_regex_check_stack(bytes, regex_xsink)) {
+        throw Abort();
+    }
+}
+
+void AstHighlighterRegexCheck::cancel() {
+    assert(regex_xsink);
+    if (qore_check_cancel(regex_xsink, "highlighting source code")) {
+        throw Abort();
+    }
 }
 
 const AstHighlighter* AstHighlighter::get(std::string& err) {
@@ -222,8 +253,9 @@ bool AstHighlighter::initPredicates(uint32_t pattern, std::string& err) {
                 pred.values.push_back(stringValue(i + 2));
             } else {
                 try {
-                    pred.regex = std::make_shared<std::regex>(stringValue(i + 2), std::regex::ECMAScript);
-                } catch (const std::regex_error& e) {
+                    const std::string regex = stringValue(i + 2);
+                    pred.regex = std::make_shared<const Regex>(regex.data(), regex.size());
+                } catch (const std::exception& e) {
                     return fail("#" + name + ": invalid regular expression: " + e.what());
                 }
             }
@@ -241,7 +273,8 @@ bool AstHighlighter::initPredicates(uint32_t pattern, std::string& err) {
     return true;
 }
 
-bool AstHighlighter::matchesPredicates(const TSQueryMatch& match, const std::string& source) const {
+bool AstHighlighter::matchesPredicates(const TSQueryMatch& match, const std::string& source,
+        CSTCancelCheck& cancel) const {
     const std::vector<Predicate>& preds = patternPredicates[match.pattern_index];
     if (preds.empty()) {
         return true;
@@ -286,7 +319,12 @@ bool AstHighlighter::matchesPredicates(const TSQueryMatch& match, const std::str
                     result = std::find(pred.values.begin(), pred.values.end(), text) != pred.values.end();
                     break;
                 case PredicateKind::Match:
-                    result = std::regex_search(text, *pred.regex);
+                    try {
+                        AstHighlighterRegexCheck::Helper helper(cancel.getSink());
+                        result = pred.regex->search(text.data(), text.size());
+                    } catch (const AstHighlighterRegexCheck::Abort&) {
+                        return false;
+                    }
                     break;
                 default:
                     result = false;
@@ -312,7 +350,10 @@ bool AstHighlighter::highlight(const AstParseResult& result, CSTCancelCheck& can
         if (cancel()) {
             return false;
         }
-        if (!matchesPredicates(match, source)) {
+        if (!matchesPredicates(match, source, cancel)) {
+            if (cancel.failed()) {
+                return false;
+            }
             continue;
         }
         for (uint16_t i = 0; i < match.capture_count; ++i) {

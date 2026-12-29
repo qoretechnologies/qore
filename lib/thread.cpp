@@ -2606,6 +2606,14 @@ public:
     //! exception sink; written and read by the thread only (see qore_cancel_stopped())
     unsigned cancel_found_count = 0;
 
+    //! the nested containers that code without a check of its own went into since a limit of the thread's sandbox is
+    //! pending; written and read by the thread only (see qore_check_walk_limits())
+    unsigned walk_past_limit = 0;
+
+    //! counts the containers that walks over nested values enter; written and read by the thread only (see
+    //! q_check_stack())
+    unsigned walk_count = 0;
+
     //! true if the thread is a foreign thread
     /** Read by other threads (over the list of threads, for the module programs' uncounted entries), so it is not a
         bit-field: the thread writes its bit-fields (finalizing, for example), which writes the memory location of each
@@ -6145,12 +6153,25 @@ size_t QoreElidedStackHelper::getStackUsedSince(size_t outer_pos) {
 #endif
 }
 
+//! a walk over a nested value checks the limits of the sandbox at each of this number of containers (a power of 2)
+/** The check at each container was 3% of the comparison of small hashes
+*/
+#define QORE_WALK_CHECK_INTERVAL 16
+
+//! the containers that code of the host goes into after a limit of the sandbox that governs it was reached
+#define QORE_WALK_PAST_LIMIT 100000
+
+static bool qore_check_walk_limits_intern(ThreadData* td, ExceptionSink* xsink, const char* operation, size_t parts);
+
 int q_check_stack(ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
 #ifdef QORE_MANAGE_STACK
-    return check_stack(xsink);
-#else
-    return 0;
+    if (check_stack_intern(xsink, td)) {
+        return -1;
+    }
 #endif
+    return td && !(++td->walk_count % QORE_WALK_CHECK_INTERVAL)
+        && qore_check_walk_limits_intern(td, xsink, "nested value", QORE_WALK_CHECK_INTERVAL) ? -1 : 0;
 }
 
 void inc_active_exceptions(int diff) {
@@ -32658,6 +32679,70 @@ bool qore_check_element_limits(ExceptionSink* xsink, const char* operation) {
         return false;
     }
     return qore_check_element_limits_pending(td, bits, xsink, operation);
+}
+
+//! the check of qore_check_walk_limits() when a limit or an interrupt may be pending: out of line, as its frame is not
+//! needed by the check that finds none
+static QORE_INTERN_NOINLINE bool qore_check_walk_limits_pending(ThreadData* td, unsigned bits, ExceptionSink* xsink,
+        const char* operation, size_t parts) {
+    // a cleanup critical section completes, as for every other cancellation point
+    if (td->cancel_defer_count) {
+        return false;
+    }
+    // the sandbox's own code stops at once, as at the elements of an operator; other code first gets the parts that
+    // it can need to end properly
+    const QoreProgram* owner = qore_foreign_calling_code_program();
+    if (!qore_program_is_restricted(owner ? owner : td->current_pgm) && td->walk_past_limit < QORE_WALK_PAST_LIMIT) {
+        td->walk_past_limit += std::min<size_t>(parts, QORE_WALK_PAST_LIMIT);
+        return false;
+    }
+    if (!((bits & QCR_SANDBOX_LIMIT) && qore_check_sandbox_limits(td, td->tid, xsink, operation))
+            && !(qore_sandbox_interrupt_count.load(std::memory_order_seq_cst)
+                && qore_check_program_interrupt(xsink, operation))) {
+        return false;
+    }
+    td->walk_past_limit = 0;
+    // counted as qore_check_cancel_pending() counts it
+    ++td->cancel_found_count;
+    ++td->cancel_raise_count;
+    return true;
+}
+
+//! Checks the limits of the sandbox that governs the thread for each list, hash or object that a walk enters
+/** Every walk over a value (a comparison, a conversion to a text) calls q_check_stack() for each container that it
+    enters, so the check is made there, for the walks in modules as well: at one of QORE_WALK_CHECK_INTERVAL of them,
+    whichever walks they belong to, so that many walks over small values are stopped too.
+
+    It raises SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT and PROGRAM-INTERRUPTED only, never THREAD-CANCELLED.  Code of the
+    host and of trusted modules stops only after QORE_WALK_PAST_LIMIT containers, so its cleanup can still compare or
+    show its values.
+
+    @return true if an exception was raised
+*/
+static bool qore_check_walk_limits_intern(ThreadData* td, ExceptionSink* xsink, const char* operation, size_t parts) {
+    if (!td) {
+        return false;
+    }
+    unsigned bits = thread_list.getCancelBits(td->tid);
+    if (!(bits & QCR_SANDBOX_LIMIT) && !qore_sandbox_interrupt_count.load(std::memory_order_seq_cst)) {
+        if (td->walk_past_limit) [[unlikely]] {
+            td->walk_past_limit = 0;
+        }
+        return false;
+    }
+    return qore_check_walk_limits_pending(td, bits, xsink, operation, parts);
+}
+
+// documented in qore_thread_intern.h
+bool qore_check_walk_limits(ExceptionSink* xsink, const char* operation, size_t parts) {
+    return qore_check_walk_limits_intern(thread_data.get(), xsink, operation, parts);
+}
+
+// documented in qore_thread_intern.h
+bool qore_sandbox_governs_call() {
+    ThreadData* td = thread_data.get();
+    // a sandbox without limits can still be asked to interrupt its code
+    return td && (!td->sandbox_budgets.empty() || (td->current_pgm && qore_program_is_sandboxed(td->current_pgm)));
 }
 
 // the inline poll of native code reads the words with 32-bit atomic loads (see "Inline polls of native code" in

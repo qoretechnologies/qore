@@ -30,6 +30,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreSharedCopies.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreClosureNode.h"
@@ -1029,13 +1030,21 @@ static QoreValue copy_value_and_resolve_lvar_refs_impl(RuntimeConfig& rc, const 
     }
 
     switch (n.getType()) {
+        // a list or hash that is a value, such as that of a constant, has nothing to resolve and is passed on as the
+        // value of a variable is, without a copy
         case NT_LIST:
+            if (n.getInternalNode()->is_value()) {
+                break;
+            }
             return crlr_list_copy(rc, n.get<const QoreListNode>(), xsink);
 
         case NT_PARSE_LIST:
             return crlr_list_copy(rc, n.get<const QoreParseListNode>(), xsink);
 
         case NT_HASH:
+            if (n.getInternalNode()->is_value()) {
+                break;
+            }
             return crlr_hash_copy(rc, n.get<const QoreHashNode>(), xsink);
 
         case NT_PARSE_HASH:
@@ -2399,7 +2408,7 @@ using CopyStripNodeHolder = std::unique_ptr<AbstractQoreNode, CopyStripNodeDeref
 //! a container that a copy without recursion is copying: its source, its copy and the position in the source
 class CopyStripFrame {
 public:
-    explicit CopyStripFrame(const AbstractQoreNode* src) {
+    explicit CopyStripFrame(const AbstractQoreNode* src) : src(src) {
         if (get_node_type(src) == NT_LIST) {
             src_list = static_cast<const QoreListNode*>(src);
             dst.reset(new QoreListNode);
@@ -2441,7 +2450,13 @@ public:
         return dst.release();
     }
 
+    //! returns the container that is copied
+    const AbstractQoreNode* source() const {
+        return src;
+    }
+
 private:
+    const AbstractQoreNode* src;
     const QoreListNode* src_list = nullptr;
     size_t list_pos = 0;
     std::unique_ptr<ConstHashIterator> hash_iter;
@@ -2449,12 +2464,19 @@ private:
 };
 }
 
+//! returns the number of elements of a list or hash
+static size_t copy_strip_size(const AbstractQoreNode* n) {
+    return get_node_type(n) == NT_LIST ? static_cast<const QoreListNode*>(n)->size()
+        : static_cast<const QoreHashNode*>(n)->size();
+}
+
 //! copies a value that needs a new container, stripping complex types, without recursion (qore#6117)
 /** each container is added to the copy of the container it is in only once it is complete, as the container that it
     is added to accounts for what it holds when it is added
 */
 // cold and not inlined: it must not change how the recursive copy, which copies the values met in practice, is compiled
-__attribute__((cold, noinline)) static AbstractQoreNode* copy_strip_without_recursion(const AbstractQoreNode* n) {
+__attribute__((cold, noinline)) static AbstractQoreNode* copy_strip_without_recursion(const AbstractQoreNode* n,
+        QoreSharedCopies& shared) {
     assert(copy_strip_needs_container(n));
     std::vector<CopyStripFrame> stack;
     stack.emplace_back(n);
@@ -2463,6 +2485,11 @@ __attribute__((cold, noinline)) static AbstractQoreNode* copy_strip_without_recu
         while (stack.back().next()) {
             QoreValue v = stack.back().current();
             if (v.hasNode() && copy_strip_needs_container(v.getInternalNode())) {
+                const AbstractQoreNode* c = v.getInternalNode();
+                if (AbstractQoreNode* copy = shared.find(c, copy_strip_size(c))) {
+                    stack.back().add(QoreValue(copy));
+                    continue;
+                }
                 stack.emplace_back(v.getInternalNode());
                 descended = true;
                 break;
@@ -2472,7 +2499,9 @@ __attribute__((cold, noinline)) static AbstractQoreNode* copy_strip_without_recu
         if (descended) {
             continue;
         }
+        const AbstractQoreNode* src = stack.back().source();
         CopyStripNodeHolder done(stack.back().release());
+        shared.add(src, done.get());
         stack.pop_back();
         if (stack.empty()) {
             return done.release();
@@ -2481,43 +2510,37 @@ __attribute__((cold, noinline)) static AbstractQoreNode* copy_strip_without_recu
     }
 }
 
-static AbstractQoreNode* copy_strip_intern(const AbstractQoreNode* n, unsigned depth);
+static AbstractQoreNode* copy_strip_intern(const AbstractQoreNode* n, unsigned depth, QoreSharedCopies& shared);
 
-static QoreValue copy_strip_intern(const QoreValue& n, unsigned depth) {
+static QoreValue copy_strip_intern(const QoreValue& n, unsigned depth, QoreSharedCopies& shared) {
     if (!n.hasNode()) {
         return n.refSelf();
     }
-    return QoreValue(copy_strip_intern(n.getInternalNode(), depth));
+    return QoreValue(copy_strip_intern(n.getInternalNode(), depth, shared));
 }
 
-static QoreHashNode* do_copy_strip(const QoreHashNode* h, unsigned depth) {
-    // issue #2791: do not strip types from a plain hash; no complex types can be stored there anyway
-    if (h->getTypeInfo() == hashTypeInfo) {
-        return h->hashRefSelf();
-    }
+static QoreHashNode* do_copy_strip(const QoreHashNode* h, unsigned depth, QoreSharedCopies& shared) {
+    assert(copy_strip_needs_container(h));
     ReferenceHolder<QoreHashNode> nh(new QoreHashNode, nullptr);
     qore_hash_private* nhp = qore_hash_private::get(**nh);
     ConstHashIterator i(h);
     while (i.next()) {
-        nhp->setKeyValueIntern(i.getKey(), copy_strip_intern(i.get(), depth + 1));
+        nhp->setKeyValueIntern(i.getKey(), copy_strip_intern(i.get(), depth + 1, shared));
     }
     return nh.release();
 }
 
-static QoreListNode* do_copy_strip(const QoreListNode* l, unsigned depth) {
-    // issue #2791: do not strip types from a plain list; no complex types can be stored there anyway
-    if (l->getTypeInfo() == listTypeInfo) {
-        return l->listRefSelf();
-    }
+static QoreListNode* do_copy_strip(const QoreListNode* l, unsigned depth, QoreSharedCopies& shared) {
+    assert(copy_strip_needs_container(l));
     ReferenceHolder<QoreListNode> nl(new QoreListNode, nullptr);
     ConstListIterator i(l);
     while (i.next()) {
-        nl->push(copy_strip_intern(i.getValue(), depth + 1), nullptr);
+        nl->push(copy_strip_intern(i.getValue(), depth + 1, shared), nullptr);
     }
     return nl.release();
 }
 
-static AbstractQoreNode* copy_strip_intern(const AbstractQoreNode* n, unsigned depth) {
+static AbstractQoreNode* copy_strip_intern(const AbstractQoreNode* n, unsigned depth, QoreSharedCopies& shared) {
     if (!n) {
         return nullptr;
     }
@@ -2526,14 +2549,23 @@ static AbstractQoreNode* copy_strip_intern(const AbstractQoreNode* n, unsigned d
     }
     switch (get_node_type(n)) {
         case NT_LIST:
-        case NT_HASH:
-            // a deeply nested value is copied without recursion, so that it cannot overflow the stack (qore#6117)
-            if (depth >= QORE_COPY_STRIP_RECURSION_LIMIT && copy_strip_needs_container(n)) {
-                return copy_strip_without_recursion(n);
+        case NT_HASH: {
+            if (!copy_strip_needs_container(n)) {
+                return n->refSelf();
             }
-            return get_node_type(n) == NT_LIST
-                ? static_cast<AbstractQoreNode*>(do_copy_strip(static_cast<const QoreListNode*>(n), depth))
-                : static_cast<AbstractQoreNode*>(do_copy_strip(static_cast<const QoreHashNode*>(n), depth));
+            if (AbstractQoreNode* copy = shared.find(n, copy_strip_size(n))) {
+                return copy;
+            }
+            // a deeply nested value is copied without recursion, so that it cannot overflow the stack (qore#6117)
+            CopyStripNodeHolder copy(depth >= QORE_COPY_STRIP_RECURSION_LIMIT
+                ? copy_strip_without_recursion(n, shared)
+                : get_node_type(n) == NT_LIST
+                    ? static_cast<AbstractQoreNode*>(do_copy_strip(static_cast<const QoreListNode*>(n), depth, shared))
+                    : static_cast<AbstractQoreNode*>(do_copy_strip(static_cast<const QoreHashNode*>(n), depth,
+                        shared)));
+            shared.add(n, copy.get());
+            return copy.release();
+        }
         default:
             break;
     }
@@ -2541,7 +2573,8 @@ static AbstractQoreNode* copy_strip_intern(const AbstractQoreNode* n, unsigned d
 }
 
 AbstractQoreNode* copy_strip_complex_types(const AbstractQoreNode* n) {
-    return copy_strip_intern(n, 0);
+    QoreSharedCopies shared;
+    return copy_strip_intern(n, 0, shared);
 }
 
 DLLLOCAL QoreValue copy_strip_complex_types(const QoreValue& n) {

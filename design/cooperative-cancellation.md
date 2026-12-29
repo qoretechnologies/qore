@@ -842,6 +842,48 @@ Every execution mode checks at the same elements, but for the native folds:
 Code compiled by `qcc` in a module is trusted (a sandbox loads native code only where the host allows it), so its checks
 do not raise; they do for compiled code that a C++ host registers in a restricted Program (`qore_aot_script_register()`).
 
+#### Walk limits: long operations on one value
+
+Comparisons, conversions, searches and matches can do much work in one operation on one value.  Such operations call
+`qore_check_walk_limits(xsink, operation, parts)`, with the work done since the last call.  `q_check_stack()` makes the
+same check for one container in 16 (`QORE_WALK_CHECK_INTERVAL`, counted for the thread, over all walks), so every
+recursive function that has it for its stack (comparison, conversion to a complex type, serialization, JSON, YAML,
+CBOR) is covered.  A list of indexes or a range that selects characters of a string counts the characters walked over,
+as each one is found from the start of the string (`QoreSquareBracketsOperatorNode::checkStringIndexLimits()`).
+
+The check raises what the element limits raise, with two differences:
+
+- **code of the host and of trusted modules stops here too**, after `QORE_WALK_PAST_LIMIT` (100000) parts past the
+  limit.  Up to there, its cleanup can look at its values;
+- it is not limited to the operators, so the exception names the operation, or `"nested value"` for `q_check_stack()`.
+
+A deferral of the cancellation suppresses it as well.
+
+Conversions that copy a value (`copy_strip_complex_types()`, `auto_cast()` and others) use `QoreSharedCopies`: after
+100000 copied elements, a container that is in the value more than
+once is copied once, and the copy is shared as the source is.
+
+**Regular expressions.**  A match in a call that a sandbox governs (`qore_sandbox_governs_call()`) goes through
+`QoreRegexBase::matchLimited()`; any other match is unchanged.  PCRE2 can be stopped only by a callout, and callouts
+before each item make a match several times slower, so there are two steps:
+
+1. the JIT code runs over a range of start offsets at a time, with a lowered match limit; the check is made between the
+   ranges.  The match limit of JIT code counts for each start offset, and a step can read the whole subject, so the
+   limit falls with the size of the subject;
+2. a match that reaches the lowered limit is made again from the same start offset with code compiled with
+   `PCRE2_AUTO_CALLOUT`, whose callout makes the check.
+
+The results are those of an unlimited match.  A pattern with `\G` or a backtracking verb goes to the second step
+directly, as its result can depend on where the search starts.  The code of both steps is compiled when it is first
+needed, and kept with the pattern.
+
+**Compression** gives the libraries at most 1 MiB at a time (64 KiB for Brotli, whose highest quality is the slowest),
+with a cancellation point between the steps.
+
+`examples/test/qore/security/sandbox-long-operations.qtest` calls every function, pseudo-method and operator that a
+sandbox allows, with shared values, long texts and nested lists.  A new function that goes on past the limit makes it
+fail, and so does a new class that has neither a row nor a decision that it needs none.
+
 #### Loop statements in the IR and in native code
 
 The IR interpreter, native (JIT and tiered) code and AOT code follow the same rule (issue #5641): the IR lowering

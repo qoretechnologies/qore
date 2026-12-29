@@ -592,7 +592,8 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
                         }
 
                         QoreValue index_value(j);
-                        if (doString(ret, l, index_value, false, string_index_char, negative_offsets, xsink)) {
+                        if (checkStringIndexLimits(j, cancel_check, xsink)
+                            || doString(ret, l, index_value, false, string_index_char, negative_offsets, xsink)) {
                             return QoreValue();
                         }
                         if (j == stop) {
@@ -656,6 +657,12 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
             break;
     }
     return QoreValue();
+}
+
+bool QoreSquareBracketsOperatorNode::checkStringIndexLimitsIntern(int64 offset, ExceptionSink* xsink) {
+    // the characters walked over since the last check; no more are counted than end the grace of trusted code
+    return qore_check_walk_limits(xsink, "list of string indexes",
+        offset < 0 ? 1000000 : std::max<size_t>(static_cast<size_t>(offset), 1000));
 }
 
 int QoreSquareBracketsOperatorNode::doString(SimpleRefHolder<QoreStringNode>& ret, const QoreValue l,
@@ -749,8 +756,10 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBrackets(const QoreValue l, co
             case NT_STRING: {
                 SimpleRefHolder<QoreStringNode> ret(new QoreStringNode);
                 while (it.next()) {
-                    if (doString(ret, l, it.getValue(), false, string_index_char, negative_offsets, xsink))
+                    if (checkStringIndexLimits(it.getValue().getAsBigInt(), it.index(), xsink)
+                        || doString(ret, l, it.getValue(), false, string_index_char, negative_offsets, xsink)) {
                         return QoreValue();
+                    }
                 }
                 return ret.release();
             }

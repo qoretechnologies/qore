@@ -121,6 +121,7 @@ int QoreRegexSubst::parseRT(const char* pstr, size_t len, ExceptionSink* xsink) 
             eo, pstr, buffer);
         return -1;
     }
+    saveSource(pstr, len, compile_opts, can_jit);
     if (can_jit) {
         compileJitNow();
     }
@@ -383,7 +384,8 @@ QoreStringNode* QoreRegexSubst::exec(const QoreString* target, const QoreString*
     // substitution also replaces empty matches, also at the end of the subject (qore#8957); the first match checks
     // the subject for valid UTF-8 (a subject that is not is not given back unchanged as if nothing matched,
     // qore#6553), and the others do not check it again
-    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(*this, subject, subject_len, md);
+    matches.setOneCall();
     while (true) {
         // a global substitution over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression substitution")) {
@@ -472,7 +474,8 @@ QoreStringNode* QoreRegexSubst::execWithCallback(const QoreString* target,
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     // the matches as in exec(): PCRE2's global match loop (qore#8957)
-    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
+    QoreRegexGlobalMatch matches(*this, subject, subject_len, md);
+    matches.setOneCall();
     while (true) {
         // a global substitution over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression substitution with callback")) {

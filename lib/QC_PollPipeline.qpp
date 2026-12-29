@@ -994,36 +994,49 @@ int PollPipelinePriv::addRequireContextKey(const char* key, const char* err_code
     });
 }
 
-int PollPipelinePriv::addCheckRegex(const char* source_key, const char* pattern, size_t pattern_len,
-        const char* result_key, ExceptionSink* xsink) {
-    auto compile = [&] (uint32_t opts) -> std::shared_ptr<pcre2_code> {
+namespace {
+// The pattern of a step, whose matches stop at the limits of the sandbox of the operation (see qore_regex_match())
+class PollPipelineRegex : public QoreRegexBase {
+public:
+    // Compiles the pattern; returns -1 if an exception was raised
+    int compile(const char* pattern, size_t pattern_len, uint32_t opts, ExceptionSink* xsink) {
         int errorcode;
         PCRE2_SIZE eo;
         // the pattern has no JIT code: PCRE2's interpreter matches it, which the offset limit keeps linear on a large
         // subject (see QorePcre2SubjectScan, qore#8508)
-        pcre2_code* code = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), pattern_len,
-            opts | PCRE2_USE_OFFSET_LIMIT, &errorcode, &eo, nullptr);
-        if (!code) {
+        opts |= PCRE2_USE_OFFSET_LIMIT;
+        p = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), pattern_len, opts, &errorcode, &eo, nullptr);
+        if (!p) {
             PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];
             pcre2_get_error_message(errorcode, buffer, sizeof(buffer));
             xsink->raiseException("REGEX-COMPILATION-ERROR", "Regular expression compilation failed at %lu ('%s'): %s",
                 static_cast<unsigned long>(eo), pattern, reinterpret_cast<const char*>(buffer));
-            return std::shared_ptr<pcre2_code>();
+            return -1;
         }
-        return std::shared_ptr<pcre2_code>(code, pcre2_code_free);
+        saveSource(pattern, pattern_len, opts, false);
+        return 0;
+    }
+};
+}
+
+int PollPipelinePriv::addCheckRegex(const char* source_key, const char* pattern, size_t pattern_len,
+        const char* result_key, ExceptionSink* xsink) {
+    auto compile = [&] (uint32_t opts) -> std::shared_ptr<PollPipelineRegex> {
+        std::shared_ptr<PollPipelineRegex> rv = std::make_shared<PollPipelineRegex>();
+        return rv->compile(pattern, pattern_len, opts, xsink) ? nullptr : rv;
     };
     // a string is text in its encoding: one that is not valid in it raises INVALID-ENCODING, as every regular
     // expression match does (qore#6554)
-    std::shared_ptr<pcre2_code> re = compile(PCRE2_UTF | PCRE2_NEVER_BACKSLASH_C);
+    std::shared_ptr<PollPipelineRegex> re = compile(PCRE2_UTF | PCRE2_NEVER_BACKSLASH_C);
     if (!re) {
         return -1;
     }
     // binary data has no encoding: it is matched as UTF-8 with its invalid byte sequences never part of a match;
     // without PCRE2_MATCH_INVALID_UTF (PCRE2 before 10.34) it is matched bytewise
 #ifdef PCRE2_MATCH_INVALID_UTF
-    std::shared_ptr<pcre2_code> re_bin = compile(PCRE2_UTF | PCRE2_MATCH_INVALID_UTF);
+    std::shared_ptr<PollPipelineRegex> re_bin = compile(PCRE2_UTF | PCRE2_MATCH_INVALID_UTF);
 #else
-    std::shared_ptr<pcre2_code> re_bin = compile(0);
+    std::shared_ptr<PollPipelineRegex> re_bin = compile(0);
 #endif
     if (!re_bin) {
         return -1;
@@ -1037,7 +1050,7 @@ int PollPipelinePriv::addCheckRegex(const char* source_key, const char* pattern,
         QoreValue v = ctx.extra->getKeyValue(src.c_str());
         const char* subject = nullptr;
         size_t len = 0;
-        const pcre2_code* code = re.get();
+        const PollPipelineRegex* regex = re.get();
         // a string in another encoding is matched in UTF-8
         TempEncodingHelper str;
         // the value can be an inline short string, which has no node (issue #7038)
@@ -1058,13 +1071,13 @@ int PollPipelinePriv::addCheckRegex(const char* source_key, const char* pattern,
             const BinaryNode* b = v.get<const BinaryNode>();
             subject = static_cast<const char*>(b->getPtr());
             len = b->size();
-            code = re_bin.get();
+            regex = re_bin.get();
         }
         bool found = false;
         if (subject) {
-            pcre2_match_data* md = pcre2_match_data_create_from_pattern(code, nullptr);
+            pcre2_match_data* md = pcre2_match_data_create_from_pattern(regex->getCode(), nullptr);
             ON_BLOCK_EXIT(pcre2_match_data_free, md);
-            int rc = qore_pcre2_match(code, reinterpret_cast<PCRE2_SPTR8>(subject), len, 0, 0, md);
+            int rc = qore_regex_match(*regex, reinterpret_cast<PCRE2_SPTR8>(subject), len, 0, 0, md, nullptr, xsink);
             if (rc > 0) {
                 found = true;
             } else if (qore_pcre2_check_match_error(rc, xsink, subject, len)) {

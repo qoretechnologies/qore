@@ -30,11 +30,14 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <numeric>
+#include <vector>
 
 class Templist {
 public:
@@ -51,8 +54,13 @@ struct node_row_list_s {
 
 #define ROW_BLOCK 40
 
-static int in_list(QoreValue val, node_row_list_s* nlist, int max, int row, ExceptionSink* xsink) {
+static int in_list(QoreValue val, node_row_list_s* nlist, int max, int row, QoreWalkWork& work,
+        ExceptionSink* xsink) {
     for (int i = 0; i < max; ++i) {
+        // each row is compared with each group; a text is counted with its size, as it can be long
+        if (work.add(val.getType() == NT_STRING ? val.get<const QoreStringNode>()->size() : 0, xsink, "summarize")) {
+            return 0;
+        }
         bool equal = val.isEqualSoft(nlist[i].val, xsink);
         if (*xsink) {
             return 0;
@@ -230,6 +238,7 @@ Context::Context(char* nme, ExceptionSink* xsink, QoreValue exp, QoreValue cond,
         master_row_list = row_list;
         allocated = 0;
         // find unique values in summary node
+        QoreWalkWork work;
         for (pos = 0; pos < master_max_pos; pos++) {
             printd(5, "Context::Context() summary value %d/%d\n", pos, master_max_pos);
             ValueEvalOptimizedRefHolder val(summary, xsink);
@@ -237,7 +246,7 @@ Context::Context(char* nme, ExceptionSink* xsink, QoreValue exp, QoreValue cond,
                 break;
             }
             if (in_list(*val, group_values, max_group_pos,
-                        master_row_list[pos], xsink)) {
+                        master_row_list[pos], work, xsink)) {
                 if (*xsink) {
                     break;
                 }
@@ -396,19 +405,27 @@ QoreHashNode* Context::getRow(ExceptionSink *xsink) {
     return h.release();
 }
 
-// to sort non-existing values last
-static int compare_templist(Templist t1, Templist t2) {
-    //printd(5, "t1.node: %p pos: %d t2.node: %p pos: %d\n", t1.node, t1.pos, t2.node, t2.pos);
+namespace {
+// thrown through std::sort() when a comparison has raised an exception
+struct ContextSortAbort {
+};
+}
 
+// to sort non-existing values last
+static bool compare_templist(const Templist& t1, const Templist& t2, ExceptionSink* xsink) {
     if (t1.val.isNothing()) {
-        return 0;
+        return false;
     }
     if (t2.val.isNothing()) {
-        return 1;
+        return true;
     }
 
-    ExceptionSink xsink;
-    return QoreLogicalLessThanOperatorNode::doLessThan(t1.val, t2.val, &xsink);
+    bool rv = !qore_check_walk_limits(xsink, "context sort", 1)
+        && QoreLogicalLessThanOperatorNode::doLessThan(t1.val, t2.val, xsink);
+    if (*xsink) {
+        throw ContextSortAbort();
+    }
+    return rv;
 }
 
 void Context::Sort(QoreValue snode, int sort_type) {
@@ -438,8 +455,20 @@ void Context::Sort(QoreValue snode, int sort_type) {
         list[pos].pos = row_list[pos];
     }
 
-    // sort the list with STL sort
-    std::sort(list, list + max_pos, compare_templist);
+    // the positions are sorted and not the entries, so that no value is lost when a comparison raises an exception
+    std::vector<int> order(max_pos);
+    std::iota(order.begin(), order.end(), 0);
+    try {
+        std::sort(order.begin(), order.end(), [this, list](int l, int r) {
+            return compare_templist(list[l], list[r], sort_xsink);
+        });
+    } catch (const ContextSortAbort&) {
+        for (int i = 0; i < max_pos; ++i) {
+            list[i].val.discard(sort_xsink);
+        }
+        delete [] list;
+        return;
+    }
 
     int i;
     // assign sorted row list and delete temporary results
@@ -450,10 +479,10 @@ void Context::Sort(QoreValue snode, int sort_type) {
     else
         i = 0;
     for (pos = 0; pos < max_pos; pos++) {
-        row_list[pos] = list[i].pos;
+        row_list[pos] = list[order[i]].pos;
         printd(5, "Context::Sort() deref(): max: %d list[%d].val = '%s'\n",
-                max_pos, i, list[i].val.getTypeName());
-        list[i].val.discard(sort_xsink);
+                max_pos, i, list[order[i]].val.getTypeName());
+        list[order[i]].val.discard(sort_xsink);
         i += sense;
     }
 

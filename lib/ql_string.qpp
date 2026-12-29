@@ -40,6 +40,7 @@
 #include "qore/intern/InputStreamLineIterator.h"
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/StringReaderHelper.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #include <cctype>
 #include <cerrno>
@@ -299,7 +300,11 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
         if (const char* p = qore_string_private::memmem_aligned(cstr, size - (cstr - str->c_str()),
                 pattern, plen, align, cstr - str->c_str())) {
             replaced_at_start = (p == str->c_str());
+            QoreWalkWork work;
             do {
+                if (work.add(static_cast<size_t>(p - cstr) + t2->size(), xsink, "replace")) {
+                    return nullptr;
+                }
                 //printd(5, "str: %p p: %p '%s' '%s'->'%s'\n", cstr, p, cstr, pattern, t2->c_str());
                 if (p != cstr) {
                     nstr->concat(cstr, p - cstr);
@@ -337,48 +342,7 @@ static const char* memstr(const char* str, const char* pattern, size_t pl, size_
     if (!pl) {
         return nullptr;
     }
-    if (b.charlen) {
-        return qore_string_private::memmem_boundary(str, len, pattern, pl, b.charlen);
-    }
-    const unsigned align = b.align;
-    const char* ostr = str;
-    while (true) {
-        const char* p = (const char*)memchr(str, pattern[0], len);
-        if (!p)
-            return nullptr;
-
-        // in encodings that are not self-synchronizing (UTF-16*) a byte-oriented match can start in
-        // the middle of a character; skip those matches
-        if (align > 1 && ((base + (p - ostr)) % align)) {
-            len -= (p - str + 1);
-            str = p + 1;
-            continue;
-        }
-
-        //printd(5, "memstr() pattern: %s str: %p p: %p len: %d pl: %d remaining: %d (%c %c %c)\n", pattern, str, p,
-        //  len, pl, len-(p-str), p[1], p[2], p[3]);
-
-        // if there is not enough string left for the pattern, then return
-        if ((len - (p - str)) < pl)
-            return nullptr;
-
-        bool found = true;
-        for (size_t i = 1; i < pl; ++i) {
-            if (pattern[i] != p[i]) {
-                len -= (p - str + 1);
-                str = p + 1;
-                found = false;
-                break;
-            }
-        }
-        if (!found)
-            continue;
-
-        // found
-        //printd(5, "memstr() got it! p: %p\n", p);
-        return p;
-    }
-    return nullptr;
+    return qore_string_private::memmem_aligned(str, len, pattern, pl, b, base);
 }
 
 static void split_add_element(QoreListNode* l, const char* str, unsigned len, const QoreEncoding* enc) {
@@ -827,6 +791,10 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
     const size_t sep_len = p0->size() - bom.bom_len;
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(sep_enc));
 
+    // the limits are checked after so much text or so many elements
+    static constexpr size_t CheckBytes = 65536;
+    static constexpr unsigned CheckElements = 4096;
+    size_t check_at = CheckBytes;
     for (unsigned i = offset; i < l->size(); i++) {
         QoreValue p = l->retrieveEntry(i);
         if (!p.isNothing()) {
@@ -838,6 +806,13 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
             if (t->size()) {
                 str->concat(t->c_str(), t->size());
             }
+        }
+        // the separator and an element that is in the list many times can be large
+        if (str->size() >= check_at || i % CheckElements == CheckElements - 1) {
+            if (qore_check_walk_limits(xsink, "join", CheckElements)) {
+                return nullptr;
+            }
+            check_at = str->size() + CheckBytes;
         }
         if (i < (l->size() - 1) && sep_len) {
             str->concat(sep_ptr, sep_len);

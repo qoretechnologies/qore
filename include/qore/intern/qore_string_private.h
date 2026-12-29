@@ -89,6 +89,26 @@ struct qore_char_boundary {
     }
 };
 
+//! decides if an occurrence of a sequence is taken; returns false to go on with the search
+typedef bool (*qore_match_accept_t)(void* ctx, const char* match);
+
+//! finds the first or the last occurrence of a sequence that is accepted
+/** The time only depends on the sum of both lengths, also when many occurrences are not accepted.  memmem(3) is faster
+    for the first occurrence, but it reads the whole sequence anew in each call.
+
+    @param big the data to search
+    @param big_len the length of the data
+    @param little the sequence to find
+    @param little_len the length of the sequence; must not be 0
+    @param reverse true: search from the end of the data
+    @param accept called with each occurrence in the order of the search; nullptr takes the first one
+    @param ctx the first argument of \a accept
+
+    @return the occurrence, or nullptr
+*/
+DLLLOCAL const char* qore_find_sequence(const char* big, size_t big_len, const char* little, size_t little_len,
+        bool reverse, qore_match_accept_t accept = nullptr, void* ctx = nullptr);
+
 #ifdef DEBUG
 //! the number of bytes that the character offset functions of UTF-8 strings have walked or scanned in this thread
 //! (debug builds)
@@ -1145,24 +1165,54 @@ public:
         }
         const unsigned align = b.align;
         if (align < 2 || !nlen) {
-            return static_cast<const char*>(q_memmem(haystack, hlen, needle, nlen));
+            // the common separator of one byte: without the overhead of a search for a sequence
+            return static_cast<const char*>(nlen == 1 ? memchr(haystack, *needle, hlen)
+                : q_memmem(haystack, hlen, needle, nlen));
         }
-        const char* p = haystack;
-        size_t left = hlen;
-        while (left >= nlen) {
-            const char* m = static_cast<const char*>(q_memmem(p, left, needle, nlen));
-            if (!m) {
-                return nullptr;
-            }
-            if (!((base + (m - haystack)) % align)) {
-                return m;
-            }
-            // the match does not start at a character boundary; resume at the next byte
-            left -= (m - p) + 1;
-            p = m + 1;
+        const char* m = static_cast<const char*>(q_memmem(haystack, hlen, needle, nlen));
+        if (!m || !((base + (m - haystack)) % align)) {
+            return m;
         }
-        return nullptr;
+        // the match does not start at a character boundary; resume at the next byte
+        AlignedMatch ctx{haystack - base, align};
+        return qore_find_sequence(m + 1, hlen - (m - haystack) - 1, needle, nlen, false, AlignedMatch::accept, &ctx);
     }
+
+    //! accepts the matches at a multiple of the character width
+    struct AlignedMatch {
+        const char* start;
+        unsigned align;
+
+        DLLLOCAL static bool accept(void* ctx, const char* m) {
+            const AlignedMatch* self = static_cast<const AlignedMatch*>(ctx);
+            return !((m - self->start) % self->align);
+        }
+    };
+
+    //! accepts the matches at the start of a character; the characters are walked once, from the start of the data
+    struct BoundaryMatch {
+        //! the next character boundary
+        const char* c;
+        const char* end;
+        mbcs_charlen_t charlen;
+        //! if set: go on after a match, as the last one is needed
+        bool find_last;
+        const char* last = nullptr;
+
+        DLLLOCAL static bool accept(void* ctx, const char* m) {
+            BoundaryMatch* self = static_cast<BoundaryMatch*>(ctx);
+            while (self->c < m) {
+                qore_offset_t l = self->charlen(self->c, self->end - self->c);
+                // an invalid or incomplete character is skipped one byte at a time
+                self->c += l > 0 ? l : 1;
+            }
+            if (self->c != m) {
+                return false;
+            }
+            self->last = m;
+            return !self->find_last;
+        }
+    };
 
     //! finds the last occurrence of the needle in the haystack at a character boundary
     /** @param haystack the data to search
@@ -1180,33 +1230,19 @@ public:
             size_t nlen, const qore_char_boundary& b = qore_char_boundary()) {
         if (b.charlen && nlen) {
             // the characters can only be found from the start; the last match found searching forwards is taken
-            const char* last = nullptr;
-            const char* p = haystack;
-            const char* end = haystack + hlen;
-            while (const char* m = memmem_boundary(p, end - p, needle, nlen, b.charlen)) {
-                last = m;
-                qore_offset_t l = b.charlen(m, end - m);
-                p = m + (l > 0 ? l : 1);
-            }
-            return last;
+            return find_boundary(haystack, hlen, needle, nlen, b.charlen, true);
         }
         const unsigned align = b.align;
         if (align < 2 || !nlen) {
             return static_cast<const char*>(q_memrmem(haystack, hlen, needle, nlen));
         }
-        size_t left = hlen;
-        while (left >= nlen) {
-            const char* m = static_cast<const char*>(q_memrmem(haystack, left, needle, nlen));
-            if (!m) {
-                return nullptr;
-            }
-            if (!((m - haystack) % align)) {
-                return m;
-            }
-            // the match does not start at a character boundary; search again ending before it
-            left = (m - haystack) + nlen - 1;
+        const char* m = static_cast<const char*>(q_memrmem(haystack, hlen, needle, nlen));
+        if (!m || !((m - haystack) % align)) {
+            return m;
         }
-        return nullptr;
+        // the match does not start at a character boundary; search again ending before it
+        AlignedMatch ctx{haystack, align};
+        return qore_find_sequence(haystack, (m - haystack) + nlen - 1, needle, nlen, true, AlignedMatch::accept, &ctx);
     }
 
     //! finds the first occurrence of the needle that starts at a character boundary in a variable-width encoding
@@ -1220,28 +1256,23 @@ public:
      */
     DLLLOCAL static const char* memmem_boundary(const char* haystack, size_t hlen, const char* needle, size_t nlen,
             mbcs_charlen_t charlen) {
+        return find_boundary(haystack, hlen, needle, nlen, charlen, false);
+    }
+
+    //! finds the first or the last occurrence of the needle that starts at a character boundary
+    DLLLOCAL static const char* find_boundary(const char* haystack, size_t hlen, const char* needle, size_t nlen,
+            mbcs_charlen_t charlen, bool find_last) {
         assert(nlen);
-        const char* end = haystack + hlen;
-        // the next character boundary
-        const char* c = haystack;
-        const char* p = haystack;
-        while (static_cast<size_t>(end - p) >= nlen) {
-            const char* m = static_cast<const char*>(q_memmem(p, end - p, needle, nlen));
-            if (!m) {
-                return nullptr;
-            }
-            while (c < m) {
-                qore_offset_t l = charlen(c, end - c);
-                // an invalid or incomplete character is skipped one byte at a time
-                c += l > 0 ? l : 1;
-            }
-            if (c == m) {
-                return m;
-            }
-            // the match starts inside a character; search again from the next character
-            p = c;
+        const char* m = static_cast<const char*>(q_memmem(haystack, hlen, needle, nlen));
+        if (!m) {
+            return nullptr;
         }
-        return nullptr;
+        const char* end = haystack + hlen;
+        BoundaryMatch ctx{haystack, end, charlen, find_last};
+        if (!BoundaryMatch::accept(&ctx, m)) {
+            qore_find_sequence(m + 1, end - m - 1, needle, nlen, false, BoundaryMatch::accept, &ctx);
+        }
+        return ctx.last;
     }
 
     DLLLOCAL static qore_offset_t index_simple(const char* haystack, size_t hlen, const char* needle, size_t nlen,

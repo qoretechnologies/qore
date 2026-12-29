@@ -34,6 +34,7 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_date_private.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #include <algorithm>
 #include <charconv>
@@ -1053,12 +1054,30 @@ int qore_number_private::formatNumberStringIntern(QoreString& num, int prec, con
     }
 
     if (!tsep.empty()) {
-        // now insert thousands separator
-        // work backwards from the decimal point
-        qore_offset_t i = dp - 3;
-        while (i > ds) {
-            num.replace(i, 0, tsep.c_str());
-            i -= 3;
+        // now insert the thousands separators
+        qore_offset_t separators = (dp - ds - 1) / 3;
+        if (separators <= 16) {
+            // work backwards from the decimal point
+            for (qore_offset_t i = dp - 3; i > ds; i -= 3) {
+                num.replace(i, 0, tsep.c_str());
+            }
+        } else {
+            // the text is made anew in one pass, as an insertion would move the rest of the text for each separator
+            // the first group has one to three digits
+            qore_offset_t i = dp - separators * 3;
+            QoreString text(num.getEncoding());
+            text.concat(num.c_str(), i);
+            QoreWalkWork work;
+            for (; i < dp; i += 3) {
+                if (work.add(tsep.size(), xsink, "number formatting")) {
+                    return -1;
+                }
+                text.concat(tsep.c_str(), tsep.size());
+                text.concat(num.c_str() + i, 3);
+            }
+            text.concat(num.c_str() + dp, num.size() - dp);
+            size_t size = text.size();
+            num.takeAndTerminate(text.giveBuffer(), size);
         }
     }
 

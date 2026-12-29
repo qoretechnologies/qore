@@ -1490,11 +1490,15 @@ DLLEXPORT size_t q_thread_stack_remaining();
 DLLEXPORT size_t q_thread_stack_used();
 
 //! Checks if the current thread's stack has exceeded its limit
-/** @param xsink if the stack limit has been exceeded, a \c STACK-LIMIT-EXCEEDED exception is raised here
+/** Code that calls itself for each list, hash or object in a value must call this function for each of them: it also
+    checks if a limit of the sandbox that governs the thread has been reached.  No other check is needed for that.
 
-    @return 0 if OK, -1 if the stack limit has been exceeded (exception raised)
+    @param xsink the exception is raised here: \c STACK-LIMIT-EXCEEDED, or that of the limit (\c SANDBOX-TIMEOUT,
+    \c SANDBOX-MEMORY-LIMIT, \c PROGRAM-INTERRUPTED)
 
-    @note this function does nothing if the Qore library was not compiled with stack management support
+    @return 0 if OK, -1 if an exception was raised
+
+    @note the stack is not checked if the Qore library was not compiled with stack management support
 
     @since %Qore 3.0
 */

@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Swagger
+%requires OpenApi3
+
+%exec-class SchemaPatternLimitsTest
+
+#! The patterns of an API schema stop at the limits of the program that checks a message with them
+class SchemaPatternLimitsTest inherits QUnit::Test {
+    private {
+        #! a pattern whose search in a text of the same letters ends far after the limit
+        const Pattern = "a(?=a*c)";
+
+        #! the time limits in milliseconds: one that is reached, and one that is not
+        const ShortMs = 100;
+        const LongMs = 1800000;
+
+        const Documents = {
+            "swagger": "swagger: '2.0'
+info: {title: t, version: '1'}
+consumes: [application/json]
+produces: [application/json]
+paths:
+  /items:
+    post:
+      parameters:
+        - {name: q, in: query, type: string, pattern: '" + Pattern + "'}
+        - {name: body, in: body, schema: {type: object, properties: {n: {type: string, pattern: '" + Pattern + "'}}}}
+      responses: {'200': {description: ok}}
+",
+            "openapi": "openapi: 3.0.0
+info: {title: t, version: '1'}
+paths:
+  /items:
+    post:
+      parameters:
+        - {name: q, in: query, schema: {type: string, pattern: '" + Pattern + "'}}
+      requestBody:
+        content:
+          application/json: {schema: {type: object, properties: {n: {type: string, pattern: '" + Pattern + "'}}}}
+      responses: {'200': {description: ok}}
+",
+        };
+    }
+
+    constructor() : Test("Schema pattern limits", "1.0", \ARGV) {
+        addTestCase("the pattern of a parameter and of a body stop at the limit", \limitTest());
+        set_return_value(main());
+    }
+
+    #! Returns how a check of a request ends in a sandbox: "ok" or the error's code
+    private string check(AbstractRestSchemaValidator schema, int ms, string place, string text) {
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires json
+        string sub run(object schema, string path, hash<auto> body) {
+            hash<auto> hdr = {'content-type': 'application/json'};
+            schema.parseRequest('POST', path, make_json(body), \\hdr);
+            return 'ok';
+        }", "service");
+        SandboxManager sm();
+        sm.setCPUTimeLimit(ms);
+        p.setSandboxManager(sm);
+        try {
+            return place == "query"
+                ? p.callFunction("run", schema, "/items?q=" + text, {})
+                : p.callFunction("run", schema, "/items", {"n": text});
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    limitTest() {
+        string text = strmul("a", 1000000);
+        foreach hash<auto> i in (Documents.pairIterator()) {
+            AbstractRestSchemaValidator schema = i.key == "swagger"
+                ? SwaggerLoader::fromString(i.value)
+                : OpenApi3Loader::fromString(i.value);
+            foreach string place in (("query", "body")) {
+                string label = i.key + ": " + place;
+                assertEq("SANDBOX-TIMEOUT", check(schema, ShortMs, place, text), label);
+                # the next message is checked with the same pattern
+                assertEq("ok", check(schema, LongMs, place, "aac"), label);
+                assertEq("SCHEMA-VALIDATION-ERROR", check(schema, LongMs, place, "aab"), label);
+            }
+        }
+    }
+}

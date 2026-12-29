@@ -127,7 +127,7 @@ bool RegexMatchIterator::next(ExceptionSink* xsink) {
     }
 
     if (!matches) {
-        matches = std::make_unique<QoreRegexGlobalMatch>(regex->getPattern(), subject->c_str(), subject->size(), md);
+        matches = std::make_unique<QoreRegexGlobalMatch>(*regex, subject->c_str(), subject->size(), md);
     }
     int rc = matches->next(xsink);
     if (rc < 1) {
