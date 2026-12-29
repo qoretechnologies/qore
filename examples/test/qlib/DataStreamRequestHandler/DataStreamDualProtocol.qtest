@@ -150,7 +150,7 @@ class DataStreamDualProtocolTest inherits QUnit::Test {
         assertThrows("RUNTIME-CAST-ERROR", sub () { DataStreamProtocol p = cast<enum<DataStreamProtocol>>("invalid"); remove p; });
     }
 
-    # ---- Test: Connect error format from ADSRH ----
+    # ---- Test: a unary Connect error retains its HTTP error status ----
 
     testConnectErrorFormat() {
         # Make a Connect-style request to ConnectHandler's Fail method
@@ -178,7 +178,7 @@ class DataStreamDualProtocolTest inherits QUnit::Test {
                 resp_body = ex.arg.body;
             }
         }
-        assertEq(500, status_code, "Connect error: status 500");
+        assertEq(500, status_code, "Connect unary error: status 500");
         # Body should contain "simulated handler error" or Connect error JSON
         assertTrue(resp_body.val(), "Connect error: body present");
     }
@@ -262,7 +262,7 @@ class DataStreamDualProtocolTest inherits QUnit::Test {
                 resp_body = ex.arg.body;
             }
         }
-        assertEq(500, status_code, "Connect error: status 500");
+        assertEq(500, status_code, "Connect unary error: status 500");
         assertTrue(resp_body.val(), "Connect error: body present");
 
         # Response should be JSON error format

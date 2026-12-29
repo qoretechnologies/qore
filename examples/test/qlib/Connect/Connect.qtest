@@ -376,9 +376,9 @@ class ConnectTest inherits QUnit::Test {
             "unknown error code -> 500");
 
         # HTTP status -> error code mapping
-        assertEq(Connect::CONNECT_ERROR_NOT_FOUND,
+        assertEq(Connect::CONNECT_ERROR_UNIMPLEMENTED,
             Connect::ConnectError::errorForHttpStatus(404));
-        assertEq(Connect::CONNECT_ERROR_INTERNAL,
+        assertEq(Connect::CONNECT_ERROR_UNKNOWN,
             Connect::ConnectError::errorForHttpStatus(500));
         assertEq(Connect::CONNECT_ERROR_UNKNOWN,
             Connect::ConnectError::errorForHttpStatus(999), "unknown status -> unknown");

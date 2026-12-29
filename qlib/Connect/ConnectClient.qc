@@ -261,7 +261,10 @@ public class ConnectClient {
         @param request the request data
         @param opts optional call options (timeout, metadata)
 
-        @return the deserialized response
+        @return the deserialized response (HTTP 200 only). An empty protobuf message has zero bytes.
+
+        For any other status the error code comes from a valid Connect error body, or from
+        @ref Connect::ConnectError::errorForHttpStatus if none is available.
 
         @throw CONNECT-ERROR if the server returns an error
         @throw CONNECT-MESSAGE-SIZE-ERROR the response exceeds the maximum message size (\c max_message_size)
@@ -294,7 +297,7 @@ public class ConnectClient {
 
         # Check HTTP status
         int status = response.status_code ?? 200;
-        if (status >= 400) {
+        if (status != 200) {
             # Try to parse JSON error body
             *hash<ConnectErrorInfo> err;
             try {
@@ -306,6 +309,9 @@ public class ConnectClient {
                         body_str = response.body;
                     }
                     err = ConnectError::parseError(body_str);
+                    if (!ConnectErrorToHttpStatus.hasKey(err.code)) {
+                        err = NOTHING;
+                    }
                 }
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
@@ -339,7 +345,8 @@ public class ConnectClient {
                 return m_codec.deserialize(body_bin);
             }
         }
-        return NOTHING;
+        # A protobuf message with no fields has a valid zero-byte encoding.
+        return m_codec.name() == "proto" ? m_codec.deserialize(binary()) : NOTHING;
     }
 
     #! Server streaming: single request, stream of responses

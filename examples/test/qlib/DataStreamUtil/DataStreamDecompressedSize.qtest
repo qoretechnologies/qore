@@ -368,10 +368,15 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
                 stream.recv({"data": make(MaxSize + 1), "chunked": True});
                 assertEq(1, stream.getReceived().size(), label + " not delivered");
                 *hash<auto> response = stream.getErrorResponse();
-                assertEq(413, response.code, label + " status");
-                auto body = connect ? response.body : parse_yaml(response.body);
-                assertEq("DATASTREAM-RECORD-SIZE-ERROR", body.err,
-                    label + " error");
+                assertEq(connect ? 200 : 413, response.code, label + " status");
+                if (connect) {
+                    assertEq(CONNECT_FLAG_END_STREAM, response.body[0]);
+                    assertThrows("DATASTREAM-RECORD-SIZE-ERROR", sub () {
+                        connect_get_end_error(response.body.substr(5), True);
+                    });
+                } else {
+                    assertEq("DATASTREAM-RECORD-SIZE-ERROR", parse_yaml(response.body).err, label + " error");
+                }
             }
 
             # a message in several buffers: nothing of it is delivered and the end of the data is reported as an error
@@ -446,7 +451,7 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
                 # DataStreamClientIo raises an error with only the status if a send fails before the body of the
                 # response has arrived, as the server ends the request at the first message
                 assertRegex(protocol == "connect"
-                    ? "DATASTREAM-RECORD-SIZE-ERROR|^CONNECT-HTTP-ERROR: HTTP status code 413 "
+                    ? "DATASTREAM-RECORD-SIZE-ERROR"
                     : "DATASTREAM-RECORD-SIZE-ERROR|^DATASTREAM-CLIENT-RECEIVE-ERROR: HTTP status code 413 ",
                     error, label + " request one byte over the maximum");
                 assertEq((record(MaxSize),), run(100, MaxSize), label + " response at the maximum");
@@ -559,7 +564,7 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
         # stream, which is not required by default
         foreach hash<auto> i in (
             {"name": "ds_get_recv", "rest": ()},
-            {"name": "connect_get_recv", "rest": (False,)},
+            {"name": "connect_get_recv", "rest": (False, NOTHING)},
         ) {
             list<auto> args = Function::forName("DataStreamUtil::" + i.name).getVariants()[0].getDefaultArgs();
             list<auto> expected = (DataStreamDefaultMaxDecodedSize, 0) + i.rest;
