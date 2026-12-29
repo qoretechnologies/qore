@@ -8586,11 +8586,11 @@ string sql = table.getSelectSql(sh, \args);
                                 getName(), $# + 1, info.query_hash.columns.lsize(), ex.desc), ex.arg;
                         }
                         if (info.query_hash.superquery && cv.cop == COP_AS && cv.arg) {
-                            subquery_column_map{cv.arg} = True;
+                            subquery_column_map{cv.arg} = False;
                             # an alias given as a delimited identifier (issue #2163) is also known by its name
                             *string name = getDelimitedAliasName(cv.arg);
                             if (exists name) {
-                                subquery_column_map{name} = True;
+                                subquery_column_map{name} = False;
                             }
                         }
                     }
@@ -10523,6 +10523,8 @@ string sql = table.getSelectSql(sh, \args);
         *string table_prefix = (column_name =~ x/(\w+)\..+/)[0];
         # the table or alias of the column for SQL
         *string table_prefix_sql;
+        # the table whose column SQL name map governs this column (qore#10444)
+        AbstractTable col_table = self;
         if (table_prefix) {
             if (!info.join_map{table_prefix}) {
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown alias %y in %y; known aliases in this "
@@ -10531,17 +10533,18 @@ string sql = table.getSelectSql(sh, \args);
                         ? DataProvider::AbstractDataProvider::getErrorNames(keys info.join_map)
                         : "null");
             }
+            col_table = info.join_map{table_prefix};
             # remove table alias from column name
             splice column_name, 0, table_prefix.length() + 1;
             # the alias is an identifier in SQL, as in the join
             table_prefix_sql = getSqlIdentifier(table_prefix);
 
-            if (column_name != "*" && !info.join_map{table_prefix}.describeIntern().hasKey(column_name)
+            if (column_name != "*" && !col_table.describeIntern().hasKey(column_name)
                 && !info.pseudo_column_map{column_name})
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown column \"%s.%s\" (%y is aliased to "
                     "table %y); known columns: %y", getDesc(), table_prefix, column_name, table_prefix,
-                    info.join_map{table_prefix}.getMessageName(),
-                    keys info.join_map{table_prefix}.describeIntern());
+                    col_table.getMessageName(),
+                    keys col_table.describeIntern());
         } else if (info.pseudo_column_map{column_name} && !(prefer_column && columns.hasKey(column_name))) {
             if (info.pseudo_column_map{column_name}.typeCode() == NT_STRING) {
                 # substitute aliases with their actual definition
@@ -10560,7 +10563,7 @@ string sql = table.getSelectSql(sh, \args);
             # issue #4214: use table prefixes in a join for pseudocolumns
             return use_prefix ? sprintf("%s.%s", getSqlName(), column_name) : column_name;
         } else if (info.subquery_column_map) {
-            if (!info.subquery_column_map{column_name} && !info.pseudo_column_map{column_name}) {
+            if (!info.subquery_column_map.hasKey(column_name) && !info.pseudo_column_map{column_name}) {
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown column %y; known columns from subquery: "
                     "%y", getDesc(), column_name, keys info.subquery_column_map);
             }
@@ -10578,7 +10581,12 @@ string sql = table.getSelectSql(sh, \args);
 
         # ensure that reserved words and names that are not ordinary names are properly quoted
         if (column_name != "*") {
-            column_name = getColumnSqlName(column_name);
+            if (!table_prefix && info.subquery_column_map && info.subquery_column_map.hasKey(column_name)
+                    && !info.subquery_column_map{column_name}) {
+                column_name = getAliasSqlName(column_name);
+            } else {
+                column_name = col_table.getColumnSqlName(column_name);
+            }
         }
 
         return use_prefix ? sprintf("%s.%s", table_prefix_sql, column_name) : column_name;
@@ -17707,6 +17715,9 @@ string sql = table.getAlignSqlString(table2);
         @since %SqlUtil 3.2.0
     */
     bool bulkLoadBegin(hash<auto> data, *hash<auto> options) {
+        if (!columns) {
+            describeIntern();
+        }
         return ds.bulkLoadBegin(getSqlName(), cast<list<string>>(getColumnSqlNames(keys data)), options);
     }
 

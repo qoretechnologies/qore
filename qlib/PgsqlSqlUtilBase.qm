@@ -342,6 +342,10 @@ $function$
       against the catalog (exact match first, ASCII-lowercase fallback for unquoted names with capital letters) and
       quoted mixed-case catalog names in generated SQL so statements always target the described object
       (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - quoted PostgreSQL column names containing capital letters from the table's catalog description across DML,
+      DDL, joins, subqueries, upserts, bulk/COPY operations, and @ref PgsqlSqlUtilBase::PgsqlTable::getRecordType()
+      "getRecordType()" while preserving unquoted SQL for all-lowercase tables and aliases
+      (<a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
 
     @section pgsqlsqlutilbasev1_34 PgsqlSqlUtilBase v1.34
     - startsWith, endsWith and contains now match literal text in values and columns
@@ -8220,6 +8224,12 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         bool name_resolved = False;
         #! True if the table description was supplied by the program via setupTable() rather than read from the catalog (qore#10432)
         bool described_from_program = False;
+        #! Map of described catalog column names -> SQL identifier (qore#10444)
+        *hash<string, string> column_sql_name_map;
+        #! True if any described catalog column requires quoting for case (qore#10444)
+        bool has_mixed_case_columns = False;
+        #! True if columns were added or renamed in the current transaction (cleared on commit/rollback/clear; qore#10444)
+        bool columns_mutated = False;
     }
 
     #! Creates the object from the arguments
@@ -8369,34 +8379,41 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         name_resolved = False;
     }
 
-    #! Rolls back the transaction and marks catalog name resolution open (qore#10432)
-    /** For catalog-described unquoted foldable mixed-case names, clears cached metadata so the next call re-reads
-        the table (name, columns, constraints, and inDb) against the catalog; program-described tables keep their
-        columns and inDb state while leaving the catalog name open for re-resolution.
+    #! Commits the transaction and clears pending column-mutation tracking (qore#10444)
+    commit() {
+        AbstractTable::commit();
+        columns_mutated = False;
+    }
+
+    #! Rolls back the transaction and marks catalog name resolution open (qore#10432, qore#10444)
+    /** For catalog-described unquoted foldable mixed-case names or tables with mixed-case/mutated columns, clears
+        cached metadata so the next call re-reads the table (name, columns, constraints, and inDb) against the
+        catalog; program-described tables keep their columns and inDb state while leaving the catalog name open for
+        re-resolution.
     */
     rollback() {
         AbstractTable::rollback();
-        if (hasFoldableUpper() && !described_from_program) {
+        if ((hasFoldableUpper() || has_mixed_case_columns || columns_mutated) && !described_from_program) {
             clear();
         } else {
             resetResolvedName();
         }
     }
 
-    #! Drops the table and marks catalog name resolution open (qore#10432)
+    #! Drops the table and marks catalog name resolution open (qore#10432, qore#10444)
     drop(*hash<auto> opt) {
         AbstractTable::drop(opt);
-        if (hasFoldableUpper() && !described_from_program) {
+        if ((hasFoldableUpper() || has_mixed_case_columns || columns_mutated) && !described_from_program) {
             clear();
         } else {
             resetResolvedName();
         }
     }
 
-    #! Drops and commits the table and marks catalog name resolution open (qore#10432)
+    #! Drops and commits the table and marks catalog name resolution open (qore#10432, qore#10444)
     dropCommit(*hash<auto> opt) {
         AbstractTable::dropCommit(opt);
-        if (hasFoldableUpper() && !described_from_program) {
+        if ((hasFoldableUpper() || has_mixed_case_columns || columns_mutated) && !described_from_program) {
             clear();
         } else {
             resetResolvedName();
@@ -9641,6 +9658,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         @throw DBI:PGSQL:COPY-ERROR if an error occurs during the COPY operation
     */
     int copyInsert(hash<auto> data) {
+        if (!columns) {
+            describeForLibrary();
+        }
         string sql = sprintf("COPY %s (%s) FROM STDIN",
             getSqlName(),
             (foldl $1 + "," + $2, getColumnSqlNames(data.keys())));
@@ -9692,20 +9712,85 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return rows == -1 ? 0 : rows;
     }
 
-    #! returns the column name for use in SQL strings, as getSqlIdentifier() returns it
-    /** @since PgsqlSqlUtilBase 1.19 a name that is not an ordinary name is quoted and escaped; before, only a
+    #! returns the column name for use in SQL strings
+    /** Catalog columns whose exact name contains uppercase ASCII letters are double-quoted so PostgreSQL does not
+        fold them to lower case (qore#10444); names that match only after folding (for example \c "FEE" for column
+        \c fee) or unknown names are returned via \c pgsql_get_sql_identifier() as before.  An already-quoted
+        identifier whose unquoted name is an exact column of this table is returned as given; any other input goes
+        through \c pgsql_get_sql_identifier().
+
+        @since PgsqlSqlUtilBase 1.19 a name that is not an ordinary name is quoted and escaped; before, only a
         reserved word was quoted
     */
     string getColumnSqlName(string col) {
+        if (column_sql_name_map && col.find("\0") < 0) {
+            if (*string mapped = column_sql_name_map{col}) {
+                return mapped;
+            }
+            if (col[0] == "\"" && pgsql_is_quoted_identifier(col)) {
+                string unq = pgsql_unquote_identifier(col);
+                if (columns && columns.hasKey(unq)) {
+                    return col;
+                }
+            }
+        }
         return pgsql_get_sql_identifier(col);
     }
 
-    #! returns a list of column names for use in SQL strings, as getSqlIdentifier() returns them
+    #! returns a list of column names for use in SQL strings, as getColumnSqlName() returns them
     /** @since PgsqlSqlUtilBase 1.19 a name that is not an ordinary name is quoted and escaped; before, only a
         reserved word was quoted
     */
     list<auto> getColumnSqlNames(softlist<auto> cols) {
-        return map pgsql_get_sql_identifier($1), cols;
+        return map getColumnSqlName($1), cols;
+    }
+
+    #! returns a column alias for SQL without consulting the table's column-case map (qore#10444)
+    string getAliasSqlName(string alias) {
+        *string aname = getDelimitedAliasName(alias);
+        if (exists aname) {
+            pgsql_get_sql_identifier(aname);
+            return alias;
+        }
+        return pgsql_get_sql_identifier(alias);
+    }
+
+    #! returns a record description for the table preserving exact PostgreSQL catalog column case (qore#10444)
+    *hash<string, AbstractDataField> getRecordType() {
+        return map {
+            $1.name: getColumnDataField($1),
+        }, describeForLibrary().iterator();
+    }
+
+    private:internal updateColumnSqlNameMapEntry(string col_name, string ddl_name) {
+        column_sql_name_map{col_name} = ddl_name;
+        if (ddl_name != pgsql_get_sql_identifier(col_name)) {
+            has_mixed_case_columns = True;
+        }
+    }
+
+    private addColumnToTableUnlocked(AbstractColumn c) {
+        # preserve the catalog DDL name when modifying an existing mixed-case column (qore#10444)
+        if (columns && columns.hasKey(c.name) && column_sql_name_map{c.name}) {
+            c.ddl_name = column_sql_name_map{c.name};
+        }
+        AbstractTable::addColumnToTableUnlocked(c);
+        updateColumnSqlNameMapEntry(c.name, c.ddl_name);
+        columns_mutated = True;
+    }
+
+    private AbstractColumn renameColumnIntern(AbstractColumn c, string new_name) {
+        string old_name = c.name;
+        AbstractColumn rv = AbstractTable::renameColumnIntern(c, new_name);
+        if (column_sql_name_map) {
+            remove column_sql_name_map{old_name};
+            if (!column_sql_name_map.size()) {
+                delete column_sql_name_map;
+            }
+        }
+        updateColumnSqlNameMapEntry(new_name, c.ddl_name);
+        columns_mutated = True;
+        return rv;
     }
 
     #! returns a closure for performing upserts
@@ -10460,6 +10545,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             throw "TABLE-ERROR", sprintf("cannot retrieve table information for table %y in %y", name, dsdesc);
 
         hash<auto> rv;
+        *hash<string, string> new_col_sql_map;
+        bool found_mixed_case = False;
         foreach hash<auto> row in (qh.contextIterator()) {
             *hash<auto> th = PgsqlTypeMap.(row.data_type);
             # handle USER-DEFINED types (extension types like pgvector)
@@ -10533,9 +10620,17 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 c.setIdentity("pgsql", row.identity_start, row.identity_increment,
                     row.identity_generation.val() ? row.identity_generation.lwr() : "by default");
             }
+            string quoted_col = pgsql_quote_identifier(row.column_name);
+            c.ddl_name = quoted_col;
+            new_col_sql_map{row.column_name} = quoted_col;
+            if (quoted_col != pgsql_get_sql_identifier(row.column_name)) {
+                found_mixed_case = True;
+            }
             rv{row.column_name} = c;
         }
 
+        column_sql_name_map = new_col_sql_map;
+        has_mixed_case_columns = found_mixed_case;
         return new Columns(rv);
     }
 
@@ -12885,6 +12980,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     private clearImpl() {
         resetResolvedName();
         described_from_program = False;
+        delete column_sql_name_map;
+        has_mixed_case_columns = False;
+        columns_mutated = False;
         delete triggerFunctions;
         clonedTriggers = {};
         clonedTriggerParents = {};
@@ -13048,6 +13146,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! db-specific copy actions
     private copyImpl(AbstractTable old) {
         pg_state = new Mutex();
+        PgsqlTable pold = cast<PgsqlTable>(old);
+        column_sql_name_map = pold.column_sql_name_map;
+        has_mixed_case_columns = pold.has_mixed_case_columns;
+        columns_mutated = pold.columns_mutated;
         if (triggerFunctions)
             triggerFunctions = triggerFunctions.copy();
         if (clonedTriggers) {
