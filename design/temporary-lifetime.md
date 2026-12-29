@@ -291,14 +291,18 @@ after the read, which destroys the value in the AST interpreter (qore#5712):
 - a read that is a call argument is released when the call returns (`read_needs_release_at_return()` in the IR
   interpreter's `buildValueUseCounts()`);
 - a read whose uses are all later in its block and only take values from it - an element of a list or hash literal
-  (`MakeList`, `MakeHash`, `MakeHashConstKeys`), the receiver of a member read (`HashKeyAccess`) and an operand of
-  `AddAny` - is released after its last use when the statement can write the local later, in the read's block or in a
+  (`MakeList`, `MakeHash`, `MakeHashConstKeys`), an operand of an access to an element or a member
+  (`qore_ir_opcode_reads_element()`: `HashKeyAccess` and its typed forms, `HashDerefDynamic`, `ListIndexAccess`,
+  `ListIndexDynamic`) and an operand of `AddAny` - is released after its last use when the statement can write the local later, in the read's block or in a
   block that the statement continues in (a `try` block, `&&`, `||` and `?:` split a statement into blocks):
   `QoreIRFunction::releasePlainLocalReadsBeforeWrites()`, which runs after `computeIROnlyLocals()`, inserts
   `ReleaseOwnedTemp`; a read whose local is declared with, or whose value facts give, a type that holds no other
   values (an int, a float, a bool, a string, a date, a binary or a number) is skipped, as its release cannot be
   observed (`qore_ir_value_may_be_observable()`).  So `f((o,)) + (o = NOTHING) + mark()` and
-  `o.n + (o = NOTHING) + mark()` destroy the object before `mark()` runs.  A slice is not such a use: as the source of
+  `o.n + (o = NOTHING) + mark()` destroy the object before `mark()` runs, and `l[0].m() + (l = ()) + mark()` destroys
+  the elements of the list that nothing else uses (qore#10130): the element read has a reference of its own.  The reads
+  that give an element borrowed from its container (`ListGetValueNoRef`, `ListGetValueNoRefUnchecked`) are not such
+  uses; they are made only in loops that do not change the container.  A slice is not such a use: as the source of
   a functional operator, the AST interpreter iterates the sequence itself (`map $1, l[0..(l = ()).size()]`).
 - an operator whose value holds no reference to its operands (`qore_ir_operator_keeps_no_operand()`: a conversion to
   bool, `!`, `exists`, `elements`, `instanceof`, a comparison that cannot dispatch to a plugin) is such a use too, so
@@ -306,7 +310,7 @@ after the read, which destroys the value in the AST interpreter (qore#5712):
   before `mark()` runs in every mode and on every tier, as the AST interpreter evaluates the guard on the value
   borrowed from the variable (qore#8998); native code borrows such a read, and the IR interpreter releases it, so that
   the first call of a function with JIT execution, which runs on the IR tier, gives the order of the later calls.  In
-  a `try` block, such an operator is an `Invoke` that ends its block, and the read is released at the start of the
+  a `try` block, such an operator or an access to an element is an `Invoke` that ends its block, and the read is released at the start of the
   block that the statement continues in, as after a method call.
 - a read that is an incoming value of the Phi of `??`, `?*` or `?:` (`(o ?? x) && o.m() && !(o = NOTHING) && mark()`,
   `(c ? o : p).m() + (o = NOTHING) + mark()`) is released with the Phi after the Phi's last use, when the Phi forwards

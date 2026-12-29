@@ -22801,6 +22801,25 @@ private:
 };
 }
 
+//! returns true for an access to an element of a list, a hash or an object, or to a slice of one, whose result has a
+//! reference of its own: the operation keeps nothing of its operands
+/** Not the reads that give an element borrowed from its container (ListGetValueNoRef, ListGetValueNoRefUnchecked)
+*/
+static bool qore_ir_opcode_reads_element(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::HashKeyAccess:
+        case QoreIROpcode::HashKeyAccessInt:
+        case QoreIROpcode::HashKeyAccessHash:
+        case QoreIROpcode::HashKeyAccessHashGuarded:
+        case QoreIROpcode::HashDerefDynamic:
+        case QoreIROpcode::ListIndexAccess:
+        case QoreIROpcode::ListIndexDynamic:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // documented in QoreIR.h
 void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
     if (detectCreatesReference()) {
@@ -22853,12 +22872,16 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         }
     }
     auto takes_value = [](const QoreIRInstruction* use) -> bool {
+        // an element access: the element has a reference of its own, so the container is released after it, as the AST
+        // interpreter, which borrows it from the variable, releases it at the write (qore#10130)
+        if (qore_ir_opcode_reads_element(use->opcode)) {
+            return true;
+        }
         switch (use->opcode) {
             case QoreIROpcode::ToBool:
             case QoreIROpcode::MakeList:
             case QoreIROpcode::MakeHash:
             case QoreIROpcode::MakeHashConstKeys:
-            case QoreIROpcode::HashKeyAccess:
             case QoreIROpcode::AddAny:
             // hash - key and a list or hash cast take the values of their operand as well (qore#5801)
             case QoreIROpcode::SubAny:
@@ -22899,13 +22922,14 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
     };
     // the block that the statement continues in after a method call made as an Invoke (in a try block, the call ends
     // its block) whose receiver the value is and nothing else, or nullptr; the read is released at its start
-    // an operator that keeps no reference to its operands, made as an Invoke, is such a last use as well, with the
-    // value as any of its operands (exists o, o === x in a try block; qore#8998)
+    // an operator that keeps no reference to its operands and an element access, made as an Invoke, are such last uses
+    // as well, with the value as any of their operands (exists o, o === x, l[0] in a try block; qore#8998, qore#10130)
     auto invoke_continuation = [](const QoreIRInstruction* use, QoreIRValue value,
             size_t occurrences) -> QoreIRBasicBlock* {
         if (use->opcode == QoreIROpcode::Invoke) {
             const auto* invoke = static_cast<const QoreIRInvokeInstruction*>(use);
-            if (qore_ir_operator_keeps_no_operand(invoke->invoke_opcode)) {
+            if (qore_ir_operator_keeps_no_operand(invoke->invoke_opcode)
+                    || qore_ir_opcode_reads_element(invoke->invoke_opcode)) {
                 return invoke->normal_target;
             }
         }

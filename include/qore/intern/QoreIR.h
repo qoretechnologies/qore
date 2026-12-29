@@ -6418,7 +6418,8 @@ public:
         writes the variable after the read, which then destroys
         the value in the AST interpreter: f((o,)) + (o = NOTHING) + mark(), o.n + (o = NOTHING) + mark().  For such
         a read whose uses are all later in its block and only take values from it (MakeList, MakeHash,
-        MakeHashConstKeys, HashKeyAccess, AddAny; not a slice, which the AST interpreter iterates from the
+        MakeHashConstKeys, AddAny, and an access to an element or a member, whose result has a reference of its own,
+        qore#10130; not a slice, which the AST interpreter iterates from the
         sequence as the source of a functional operator), ReleaseOwnedTemp is inserted after its last use when the
         statement can write the local later, in the read's block or in a block the statement continues in (a try
         block, &&, || and ?: split a statement into blocks); a read used as a call argument is
