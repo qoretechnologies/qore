@@ -819,26 +819,36 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         assertEq((), api.read);
         assertEq(2, (log.text =~ x/(the trigger was stopped)/g).size(), log.text);
 
-        # a start that fails while a delivery is read
-        *hash<ExceptionInfo> error;
+        # a start that fails while a delivery is read, which came before the answer to the registration
+        Queue reading();
+        Queue failed();
+        Queue done();
         api.answer = hash<auto> sub (string path) {
-            api.on_post = sub () {};
-            try {
-                provider.observersReady();
-            } catch (hash<ExceptionInfo> ex) {
-                error = ex;
-            }
-            remove api.answer;
+            reading.push(True);
+            failed.get(30s);
             return getAnswer((1,), 1, 1, 1);
         };
-        provider.observersReady();
-        webhook.config.callback(delivery);
+        api.on_post = sub () {
+            code receive = webhook.config.callback;
+            background sub () {
+                on_exit done.push(True);
+                receive(delivery);
+            }();
+            reading.get(30s);
+        };
+        *hash<ExceptionInfo> error;
+        try {
+            provider.observersReady();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        failed.push(True);
+        assertEq(True, done.get(30s));
         assertTrue(exists error);
-        assertNothing(api.on_post);
+        remove api.answer;
         assertEq((), getIds());
 
         # a trigger that is started again has events
-        provider.stopEvents();
         provider.observersReady();
         webhook.config.callback(delivery);
         assertEq(1, getIds().size());

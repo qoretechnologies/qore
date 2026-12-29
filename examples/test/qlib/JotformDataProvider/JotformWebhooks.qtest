@@ -30,6 +30,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         list<string> requests = ();
         #! True if the webhooks are returned as a hash, as they are while there are gaps in the list
         bool as_hash = True;
+        #! called once before a webhook is registered
+        *code on_register;
         #! called once after the answer with the list of the webhooks was made
         *code after_list;
         #! the addresses of the webhooks of the second form
@@ -76,6 +78,9 @@ class ApiHandler inherits AbstractHttpRequestHandler {
                     : NOTHING;
                 if (!address) {
                     return makeReply(400, "webhookURL is required");
+                }
+                if (*code call = remove on_register) {
+                    call();
                 }
                 hooks += address;
             }
@@ -219,6 +224,7 @@ class JotformWebhooksTest inherits QUnit::Test {
         addTestCase("a submission that cannot be read for a moment", \temporaryErrorTest());
         addTestCase("a thread that is cancelled", \cancelTest());
         addTestCase("a trigger that is stopped", \stopTest());
+        addTestCase("a trigger that is stopped during its start", \stopDuringStartTest());
         addTestCase("the payment of a submission", \paymentTest());
         set_return_value(main());
     }
@@ -589,7 +595,7 @@ class JotformWebhooksTest inherits QUnit::Test {
         }
     }
 
-    #! The caller gets the cancellation
+    #! A stopped trigger has no event, also for a delivery that is being read
     stopTest() {
         makeTrigger(EVENT_NEW_SUBMISSION);
         hash<auto> delivery = {"submissionID": Submission};
@@ -622,30 +628,67 @@ class JotformWebhooksTest inherits QUnit::Test {
         assertEq((), (select api.requests, $1 =~ /submission/));
         assertEq(2, (log.text =~ x/(the trigger was stopped)/g).size(), log.text);
 
-        # a start that fails while a delivery is read, and a delivery after it
-        *hash<ExceptionInfo> error;
+        # a start that fails while a delivery is read, which came before the answer to the registration
+        Queue reading();
+        Queue failed();
+        Queue done();
         api.on_read = sub () {
-            api.on_form = sub () { throw "TEST-ERROR", "invented"; };
-            try {
-                provider.observersReady();
-            } catch (hash<ExceptionInfo> ex) {
-                error = ex;
-            }
+            reading.push(True);
+            failed.get(30s);
         };
-        provider.observersReady();
-        callback = webhook.config.callback;
-        callback(delivery);
+        api.on_form = sub () {
+            callback = webhook.config.callback;
+            background sub () {
+                on_exit done.push(True);
+                callback(delivery);
+            }();
+            reading.get(30s);
+            throw "TEST-ERROR", "invented";
+        };
+        *hash<ExceptionInfo> error;
+        try {
+            provider.observersReady();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        failed.push(True);
+        assertEq(True, done.get(30s));
         assertTrue(exists error);
-        assertNothing(api.on_form);
+        assertEq(0, observer.events.size());
+        # a delivery after it
         callback(delivery);
         assertEq(0, observer.events.size());
 
-        provider.stopEvents();
         provider.observersReady();
         webhook.config.callback(delivery);
         assertEq(1, observer.events.size());
     }
 
+    #! The stop does not know the webhook that is being registered; the start deletes it
+    stopDuringStartTest() {
+        api.on_register = sub () {
+            provider.stopEvents();
+            assertNothing(webhook.config);
+        };
+        list<string> before = (OtherAddress,);
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        assertEq(before, api.hooks);
+        assertNothing(webhook.config);
+        provider.stopEvents();
+        assertEq(before, api.hooks);
+        # the trigger can be started again
+        provider.observersReady();
+        assertEq(before + Address, api.hooks);
+        assertEq(True, exists webhook.config);
+        # another start of a trigger that is active does nothing
+        provider.observersReady();
+        assertEq(before + Address, api.hooks);
+        provider.stopEvents();
+        assertEq(before, api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! The caller gets the cancellation
     cancelTest() {
         makeTrigger(EVENT_NEW_SUBMISSION);
         Queue tids();

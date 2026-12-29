@@ -1093,7 +1093,8 @@ printf("Created order: %d\n", result.orderId);
       of an import with several orders had an event
     - if the orders or shipments of a delivery cannot be read for a moment, there is no event, and ShipStation gets an
       error instead of a success, so that it can send the delivery again
-    - a delivery that comes while the trigger is stopped has no event
+    - a delivery that comes while the trigger is stopped has no event, and a trigger that is stopped during its start
+      leaves no webhook at ShipStation
     - a redirect of the API is not followed when the data of an event are read
     - a trigger for one store drops the orders and shipments of any other store, and the events have the number of the
       store; an order or shipment for which ShipStation gives no store has an event

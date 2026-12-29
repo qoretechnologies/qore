@@ -2573,6 +2573,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       the ID of a new webhook from the answer of the service whether it is a number or text
     - added @ref DataProvider::WebhookDelivery::isTemporaryError() "WebhookDelivery::isTemporaryError()", which tells if
       the callback of a webhook should raise an error when it cannot read the data of a delivery
+    - added the class @ref DataProvider::WebhookTriggerState "WebhookTriggerState" for triggers that can be stopped or
+      started again while their start still registers the webhook
     - added the class @ref DataProvider::WebhookDelivery "WebhookDelivery", which checks the signature of a webhook
       delivery over its bytes and then parses it
 

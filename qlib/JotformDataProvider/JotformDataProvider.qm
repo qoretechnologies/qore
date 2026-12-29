@@ -446,6 +446,8 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     - the triggers take only the number of the submission from a delivery, and read the submission with the JotForm API;
       a delivery for a submission of another form is refused and logged; if the submission cannot be read for a moment,
       JotForm gets an error instead of a success for the delivery
+    - a delivery that comes while the trigger is stopped has no event, and a trigger that is stopped during its start
+      leaves no webhook at JotForm
     - \c answers and \c rawRequest of an event have the form of the API: the answers with their names and types, and the
       whole submission; an event for a payment has no currency if JotForm does not give it (before, it was \c "USD"),
       and no status without a transaction

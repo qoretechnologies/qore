@@ -375,6 +375,159 @@ hash<string, list<string>> parts = WebhookSignature::parseKeyValueHeader(hdr);
     }
 }
 
+#! The state of a trigger that has a webhook at a service
+/** A trigger can be stopped, and started again, by another thread or by the processing of a delivery while its start
+    still waits for the answer of the service.  This class makes each change of the state in one step, so that each
+    webhook is deleted by exactly one of them.
+
+    An object can also be deleted during its start; its members and methods cannot be used then.  A trigger that must
+    not leave a webhook behind in this case keeps this object, and what registers and deletes the webhook at the
+    service, in local variables, and calls stop(True) in its destructor.
+
+    @par Example:
+    @code{.py}
+observersReady() {
+    *int start = state.start();
+    if (!exists start) {
+        # started already
+        return;
+    }
+    hash<auto> info;
+    try {
+        # the callback drops a delivery if isCurrent(start) is False: it came for an earlier webhook, or too late
+        info = DataProviderWebhook::createWebhook({
+            "method": "POST",
+            "callback": auto sub (auto payload) { handleDelivery(payload, start); },
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        state.fail(start);
+        rethrow;
+    }
+    if (!state.setWebhook(start, info)) {
+        # stopped meanwhile
+        DataProviderWebhook::deleteWebhook(info);
+        return;
+    }
+    string id;
+    try {
+        id = register(info.url);
+    } catch (hash<ExceptionInfo> ex) {
+        WebhookDelivery::rethrowRegistrationError(ex, (info.url,), state.fail(start));
+    }
+    if (!state.setRegistration(start, id)) {
+        # stopped meanwhile: the stop could not know the ID
+        unregister(id);
+    }
+}
+    @endcode
+
+    @since %DataProvider 3.71
+*/
+public class WebhookTriggerState {
+    private:internal {
+        #! The number of the last start or stop
+        int number = 0;
+
+        #! True from a start until the trigger is stopped or the start fails
+        bool started = False;
+
+        #! True if the trigger cannot be started again
+        bool ended = False;
+
+        #! The webhook of the infrastructure
+        *hash<auto> webhook_info;
+
+        #! What finds the webhook at the service, such as its ID
+        *string registration;
+    }
+
+    #! Starts the trigger
+    /** @return the number of the start, or @ref nothing if the trigger is started already, also if that start has not
+        ended yet, or if it was stopped for the last time
+    */
+    synchronized *int start() {
+        if (started || ended) {
+            return;
+        }
+        started = True;
+        return ++number;
+    }
+
+    #! Keeps the webhook of the infrastructure that a start made, so that a stop deletes it
+    /** @param start the number of the start
+        @param info the webhook
+
+        @return @ref False if the trigger was stopped since the start; the caller must delete the webhook then
+    */
+    synchronized bool setWebhook(int start, hash<auto> info) {
+        if (!isCurrent(start)) {
+            return False;
+        }
+        webhook_info = info;
+        return True;
+    }
+
+    #! Keeps what finds the webhook at the service, so that a stop deletes it there
+    /** @param start the number of the start
+        @param registration the ID of the webhook, or another value that finds it
+
+        @return @ref False if the trigger was stopped since the start; the caller must delete the webhook at the service
+        then
+    */
+    synchronized bool setRegistration(int start, string registration) {
+        if (!isCurrent(start)) {
+            return False;
+        }
+        self.registration = registration;
+        return True;
+    }
+
+    #! Ends a start that failed
+    /** A start has succeeded when setRegistration() returned @ref True; it cannot fail afterwards, and this method does
+        nothing then.
+
+        @param start the number of the start
+
+        @return the webhook of the infrastructure, which the caller must delete, or @ref nothing if there is none or if
+        a stop deletes it
+    */
+    synchronized *hash<auto> fail(int start) {
+        if (!isCurrent(start) || exists registration) {
+            return;
+        }
+        started = False;
+        ++number;
+        return remove webhook_info;
+    }
+
+    #! Stops the trigger
+    /** @param last @ref True in a destructor: the trigger cannot be started again
+
+        @return what the caller must delete: \c registration, the webhook at the service, and \c webhook_info, the one
+        of the infrastructure, each only if there is one
+    */
+    synchronized hash<auto> stop(bool last = False) {
+        started = False;
+        if (last) {
+            ended = True;
+        }
+        ++number;
+        hash<auto> rv = {};
+        if (exists registration) {
+            rv.registration = remove registration;
+        }
+        if (webhook_info) {
+            rv.webhook_info = remove webhook_info;
+        }
+        return rv;
+    }
+
+    #! Returns @ref True if the trigger was not stopped since the given start
+    synchronized bool isCurrent(int start) {
+        return started && number == start;
+    }
+}
+
 #! Reads the deliveries of a webhook that is created with \c signature_headers
 /** A webhook endpoint gets whatever is sent to its address, so a trigger uses a delivery only after its signature has
     been checked over the bytes that arrived.  This class has the steps that are the same for the services that sign

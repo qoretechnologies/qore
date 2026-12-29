@@ -246,7 +246,7 @@ class TestItemOrderNotifyEventDataProvider
     }
 
     receive(hash<auto> payload) {
-        handleWebhookEvent(payload);
+        handleWebhookEvent(payload, state.start() ?? 1);
     }
 }
 

@@ -40,34 +40,13 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         #! Form ID to watch
         *string formID;
 
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
+        #! The webhook, and if the trigger is started
+        /** The registration is the address of the webhook, which finds it at JotForm
+        */
+        DataProvider::WebhookTriggerState state();
 
         #! The title of the form when the trigger was started
         *string form_title;
-
-        #! True if JotForm has the webhook
-        bool registered;
-
-        #! True from the stop of the trigger, or from a start that failed, until it is started again
-        bool stopped = False;
-
-        #! The number of times that the trigger was stopped; a delivery that is being processed ends when it changes
-        int stop_count = 0;
-    }
-
-    private:internal {
-        #! For each form with a trigger that deletes its webhook: the lock, and the number of its users
-        /** Used only in static synchronized methods: a cancelled thread can still remove its entry there, while it
-            could not lock a @ref Qore::Thread::Mutex "Mutex" any more
-        */
-        static hash<string, JotformFormLock> form_locks = {};
-
-        #! The time to wait for the lock of a form
-        const DeletionLockTimeout = 60s;
-
-        #! How often the deletion is tried if another client changes the webhooks of the form at the same time
-        const DeletionTries = 3;
     }
 
     #! Creates the object from constructor options
@@ -80,11 +59,34 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Called when all observers have been added to the object
     observersReady() {
+        # the trigger can be deleted while it starts, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        *int start = started.start();
+        if (!exists start) {
+            # another webhook would replace the first one, which nothing would delete
+            return;
+        }
+        try {
+            startWebhook(started, start);
+        } catch (hash<ExceptionInfo> ex) {
+            if (*hash<auto> webhook_info = started.fail(start)) {
+                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
+            }
+            rethrow;
+        }
+    }
+
+    #! Makes the webhook of the trigger and registers it with the service
+    /** @param started the state of the trigger, which is still there if the trigger is deleted meanwhile
+        @param start the number of the start
+    */
+    private startWebhook(DataProvider::WebhookTriggerState started, int start) {
         # Get formID from context if not provided in constructor
         if (!formID) {
             *hash<auto> ctx = DataProvider::DataProviderDataContextHelper::getHash();
@@ -96,32 +98,40 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             throw "JOTFORM-ERROR", sprintf("formID is required for the %y trigger", getName());
         }
 
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
+        # this one is still there if the trigger is deleted meanwhile
+        JotformFormWebhooks webhooks = getFormWebhooks();
 
+        # Create local webhook endpoint
+        hash<auto> webhook_info = DataProvider::DataProviderWebhook::createWebhook({
+            "method": "POST",
+            # a delivery to the webhook of an earlier start has no event
+            "callback": auto sub (auto payload) { handleWebhookEvent(payload, start); },
+        });
         # a delivery can come before the answer to the registration
-        stopped = False;
+        if (!started.setWebhook(start, webhook_info)) {
+            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
+            return;
+        }
 
         # Register webhook with JotForm
+        string url = webhook_info.url;
+
         try {
-            form_title = getText(doGet("/form/" + formID).content.title);
+            *string title = getText(webhooks.getForm().title);
+            if (!started.isCurrent(start)) {
+                # the stop deleted the webhook, which is not registered yet
+                return;
+            }
 
-            # the API takes the address as a form field
-            doPostFormEncoded(sprintf("/form/%s/webhooks", formID), {
-                "webhookURL": webhook_info.url,
-            });
-            registered = True;
-
-            log(LoggerLevel::INFO, "%s: registered webhook %y for form %s", self.className(),
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), formID);
+            form_title = title;
+            webhooks.registerWebhook(url);
         } catch (hash<ExceptionInfo> ex) {
-            stopped = True;
-            ++stop_count;
-            list<auto> hidden = (webhook_info.url,);
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, (url,), started.fail(start));
+        }
+
+        if (!started.setRegistration(start, url)) {
+            # stopped while the webhook was registered, so the stop did not know of it
+            webhooks.deleteWebhook(url);
         }
     }
 
@@ -141,10 +151,11 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
     private abstract *hash<auto> getEventFields(hash<auto> submission);
 
     #! Handles a delivery of the webhook, which can come from anybody who knows its address
-    private handleWebhookEvent(auto payload) {
-        # read before the flag: a stop and a new start after it are seen, too
-        int stops = stop_count;
-        if (stopped) {
+    /** @param payload the body of the delivery
+        @param start the number of the start that made the webhook
+    */
+    private handleWebhookEvent(auto payload, int start) {
+        if (!state.isCurrent(start)) {
             log(LoggerLevel::INFO, "%s: dropping a delivery for form %s: the trigger was stopped", self.className(),
                 formID);
             return;
@@ -193,7 +204,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             return;
         }
 
-        if (stop_count != stops) {
+        if (!state.isCurrent(start)) {
             log(LoggerLevel::INFO, "%s: dropping a delivery for form %s: the trigger was stopped while submission %s "
                 "was read", self.className(), formID, id);
             return;
@@ -254,27 +265,101 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         }
     }
 
+    #! Returns the object that deletes the webhook at the service
+    private JotformFormWebhooks getFormWebhooks() {
+        return new JotformFormWebhooks(rest, formID, self.className(), getLogger());
+    }
+
     #! Stops the webhook and cleans up
-    private stopEventsIntern() {
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
         # first of all, as deliveries can come until the webhook is deleted
-        stopped = True;
-        ++stop_count;
+        hash<auto> stopped = state.stop(last);
 
         # Delete webhook from JotForm first
-        if (registered) {
-            try {
-                deleteJotformWebhook();
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "%s: error deleting JotForm webhook: %s", self.className(),
-                    http_get_masked_exception_string(ex));
-            }
-            registered = False;
+        if (exists stopped.registration) {
+            getFormWebhooks().deleteWebhook(stopped.registration);
         }
 
         # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
+        if (stopped.webhook_info) {
+            DataProvider::DataProviderWebhook::deleteWebhook(stopped.webhook_info);
+        }
+    }
+
+}
+
+#! Registers and deletes the webhook of a trigger at JotForm
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+
+    @since JotformDataProvider 1.7
+*/
+public class JotformFormWebhooks inherits Logger::LoggerWrapper {
+    private:internal {
+        #! The REST client
+        JotformRestClient::JotformRestClientIo rest;
+
+        #! The number of the form
+        string form;
+
+        #! The name of the class of the trigger, for the log
+        string owner;
+    }
+
+    private:internal {
+        #! For each form with a trigger that deletes its webhook: the lock, and the number of its users
+        /** Used only in static synchronized methods: a cancelled thread can still remove its entry there, while it
+            could not lock a @ref Qore::Thread::Mutex "Mutex" any more
+        */
+        static hash<string, JotformFormLock> form_locks = {};
+
+        #! The time to wait for the lock of a form
+        const DeletionLockTimeout = 60s;
+
+        #! How often the deletion is tried if another client changes the webhooks of the form at the same time
+        const DeletionTries = 3;
+    }
+
+    #! Creates the object
+    /** @param rest the REST client
+        @param form the number of the form
+        @param owner the name of the class of the trigger
+        @param logger the logger of the trigger
+    */
+    constructor(JotformRestClient::JotformRestClientIo rest, string form, string owner, *LoggerInterface logger) {
+        self.rest = rest;
+        self.form = form;
+        self.owner = owner;
+        # not with setLogger(): this object is made for its trigger, also if a sandbox calls the trigger, and
+        # setLogger() allows no logger of the host then
+        self.logger = logger;
+    }
+
+    #! Returns the form
+    *hash<auto> getForm() {
+        auto content = checkResponse(rest.restGet("/form/" + form)).content;
+        return content.typeCode() == NT_HASH ? content : NOTHING;
+    }
+
+    #! Registers a webhook with JotForm
+    /** @param url the address of the webhook
+    */
+    registerWebhook(string url) {
+        # the API takes the address as a form field
+        checkResponse(rest.restDoRawRequest("POST", sprintf("/form/%s/webhooks", form),
+            "webhookURL=" + encode_url(url, True), {"Content-Type": "application/x-www-form-urlencoded"}));
+        log(LoggerLevel::INFO, "%s: registered webhook %y for form %s", owner, DataProviderWebhook::getMaskedUrl(url),
+            form);
+    }
+
+    #! Deletes the webhook at JotForm; an error is only logged
+    deleteWebhook(string url) {
+        try {
+            deleteWebhookIntern(url);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "%s: error deleting JotForm webhook: %s", owner,
+                http_get_masked_exception_string(ex));
         }
     }
 
@@ -283,25 +368,27 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         triggers of this process delete the webhooks of a form one after the other.  JotForm has no way to delete a
         webhook by its address, so a change of another client at the same time cannot be excluded: the lists before and
         after the deletion are compared, and it is an error in the log if the form lost any other webhook.
+
+        @param url the address of the webhook
     */
-    private deleteJotformWebhook() {
-        JotformFormLock form_lock = getFormLock(formID);
-        on_exit releaseFormLock(formID);
+    private deleteWebhookIntern(string url) {
+        JotformFormLock form_lock = getFormLock(form);
+        on_exit releaseFormLock(form);
         if (form_lock.lock(DeletionLockTimeout)) {
             throw "JOTFORM-WEBHOOK-ERROR", "timeout waiting for other triggers that delete their webhooks";
         }
         on_exit form_lock.unlock();
 
         hash<auto> hooks = getWebhooks() ?? {};
-        *string id = getWebhookId(hooks);
+        *string id = getWebhookId(hooks, url);
         if (!exists id) {
-            log(LoggerLevel::WARN, "%s: JotForm no longer has the webhook for form %s", self.className(), formID);
+            log(LoggerLevel::WARN, "%s: JotForm no longer has the webhook for form %s", owner, form);
             return;
         }
         *hash<ExceptionInfo> error;
         for (int i = 0; i < DeletionTries; ++i) {
             try {
-                doDelete(sprintf("/form/%s/webhooks/%s", formID, id));
+                checkResponse(rest.restDel(sprintf("/form/%s/webhooks/%s", form, id), NOTHING));
             } catch (hash<ExceptionInfo> ex) {
                 # the webhook can have been deleted all the same, if only the answer was lost
                 error = ex;
@@ -320,16 +407,16 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
                     break;
                 }
             }
-            if (*list<auto> lost = getLostWebhooks(hooks, left)) {
+            if (*list<auto> lost = getLostWebhooks(hooks, left, url)) {
                 log(LoggerLevel::ERROR, "%s: form %s lost webhooks that are not the trigger's own while the trigger "
                     "deleted its webhook: %y; another client changed the webhooks at the same time, or the request was "
-                    "sent twice; check the webhooks in the settings of the form", self.className(), formID,
+                    "sent twice; check the webhooks in the settings of the form", owner, form,
                     (map $1.typeCode() == NT_STRING ? DataProviderWebhook::getMaskedUrl($1) : $1.type(), lost));
             }
-            id = getWebhookId(left);
+            id = getWebhookId(left, url);
             # "0" is an ID
             if (!exists id) {
-                log(LoggerLevel::INFO, "%s: deleted the JotForm webhook for form %s", self.className(), formID);
+                log(LoggerLevel::INFO, "%s: deleted the JotForm webhook for form %s", owner, form);
                 return;
             }
             # the request was refused, or can take effect later: another one could then delete another webhook
@@ -339,8 +426,8 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             hooks = left;
         }
         log(LoggerLevel::ERROR, "%s: JotForm still has the webhook for form %s, or did not confirm its deletion; its "
-            "address is no longer valid: delete it in the settings of the form if it is there%s", self.className(),
-            formID,
+            "address is no longer valid: delete it in the settings of the form if it is there%s", owner,
+            form,
             error ? ": " + http_get_masked_exception_string(error) : "");
     }
 
@@ -350,7 +437,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         @return the addresses, or @ref nothing if the answer has neither a list nor a hash
     */
     private *hash<auto> getWebhooks() {
-        auto hooks = doGet(sprintf("/form/%s/webhooks", formID)).content;
+        auto hooks = checkResponse(rest.restGet(sprintf("/form/%s/webhooks", form))).content;
         switch (hooks.typeCode()) {
             case NT_LIST:
                 return map {$#.toString(): $1}, hooks;
@@ -360,20 +447,20 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
     }
 
     #! Returns the ID of the trigger's webhook, or @ref nothing if it is not there
-    private *string getWebhookId(hash<auto> hooks) {
+    private *string getWebhookId(hash<auto> hooks, string url) {
         foreach hash<auto> i in (hooks.pairIterator()) {
-            if (i.value === webhook_info.url) {
+            if (i.value === url) {
                 return i.key;
             }
         }
     }
 
     #! Returns the addresses other than the trigger's own that are missing in the second one of two lists
-    private *list<auto> getLostWebhooks(hash<auto> before, hash<auto> after) {
+    private *list<auto> getLostWebhooks(hash<auto> before, hash<auto> after, string url) {
         list<auto> left = after.values();
         list<auto> rv = new list<auto>();
         foreach auto address in (before.values()) {
-            if (address === webhook_info.url) {
+            if (address === url) {
                 continue;
             }
             bool found = False;
@@ -407,12 +494,32 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             remove form_locks{form};
         }
     }
+
+    #! Returns the body of an answer, and raises an exception if it has an error
+    private static hash<auto> checkResponse(hash<auto> response) {
+        auto body = response.body;
+        # the API gives the status in the body, too; a client can also return an answer that is an error
+        if (body.typeCode() != NT_HASH || response.status_code >= 300
+            || (body.responseCode.val() && body.responseCode != 200)) {
+            *string message = body.typeCode() == NT_HASH && body.message.typeCode() == NT_STRING
+                ? body.message
+                : NOTHING;
+            throw "JOTFORM-API-ERROR", message ?? "Unknown JotForm API error", {
+                "status_code": body.typeCode() == NT_HASH && body.responseCode.typeCode() == NT_INT
+                        && body.responseCode != 200
+                    ? body.responseCode
+                    : response.status_code,
+                "body": body,
+            };
+        }
+        return body;
+    }
 }
 
 #! The lock of a form for the deletion of webhooks
 class JotformFormLock inherits Mutex {
     public {
-        #! The number of threads that use or wait for the lock; protected by JotformWebhookEventDataProvider
+        #! The number of threads that use or wait for the lock; protected by JotformFormWebhooks
         int users = 0;
     }
 }

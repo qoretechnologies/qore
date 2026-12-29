@@ -80,17 +80,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         #! Store ID to filter events (optional)
         *int store_id;
 
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! ShipStation webhook ID (returned when subscribing)
-        *string webhook_id;
-
-        #! True from the stop of the trigger, or from a start that failed, until it is started again
-        bool stopped = False;
-
-        #! The number of times that the trigger was stopped; a delivery that is being processed ends when it changes
-        int stop_count = 0;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object with a REST client
@@ -104,7 +95,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the event type that this provider handles
@@ -121,6 +113,28 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
     #! Called when all observers have been added to the object
     observersReady() {
+        # the trigger can be deleted while it starts, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        *int start = started.start();
+        if (!exists start) {
+            # another webhook would replace the first one, which nothing would delete
+            return;
+        }
+        try {
+            startWebhook(started, start);
+        } catch (hash<ExceptionInfo> ex) {
+            if (*hash<auto> webhook_info = started.fail(start)) {
+                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
+            }
+            rethrow;
+        }
+    }
+
+    #! Makes the webhook of the trigger and registers it with the service
+    /** @param started the state of the trigger, which is still there if the trigger is deleted meanwhile
+        @param start the number of the start
+    */
+    private startWebhook(DataProvider::WebhookTriggerState started, int start) {
         # Get store_id from context if not provided
         if (!exists store_id) {
             *hash<auto> ctx = DataProvider::DataProviderDataContextHelper::getHash();
@@ -129,16 +143,23 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             }
         }
 
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
+        # this one is still there if the trigger is deleted meanwhile
+        ShipStationWebhooks webhooks(rest, getLogger());
 
+        # Create local webhook endpoint
+        hash<auto> webhook_info = DataProvider::DataProviderWebhook::createWebhook({
+            "method": "POST",
+            # a delivery to the webhook of an earlier start has no event
+            "callback": auto sub (auto payload) { handleWebhookEvent(payload, start); },
+        });
         # a delivery can come before the answer to the registration
-        stopped = False;
+        if (!started.setWebhook(start, webhook_info)) {
+            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
+            return;
+        }
 
         # Register webhook with ShipStation
+        string webhook_id;
         try {
             hash<auto!> body = {
                 "target_url": webhook_info.url,
@@ -151,19 +172,14 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 body.store_id = store_id;
             }
 
-            hash<auto> response = rest.restPost("/webhooks/subscribe", body);
-            checkResponse(response);
-
-            # ShipStation returns the webhook ID
-            webhook_id = DataProvider::WebhookDelivery::getRegistrationId(response.body);
-
-            log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
+            webhook_id = webhooks.registerWebhook(body);
         } catch (hash<ExceptionInfo> ex) {
-            stopped = True;
-            ++stop_count;
-            list<auto> hidden = (webhook_info.url,);
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, (webhook_info.url,), started.fail(start));
+        }
+
+        if (!started.setRegistration(start, webhook_id)) {
+            # stopped while the webhook was registered, so the stop did not know of it
+            webhooks.deleteWebhook(webhook_id);
         }
     }
 
@@ -198,36 +214,30 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     }
 
     #! Stops the webhook and cleans up
-    private stopEventsIntern() {
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
         # first of all, as deliveries can come until the webhook is deleted
-        stopped = True;
-        ++stop_count;
+        hash<auto> stopped = state.stop(last);
 
         # Delete webhook from ShipStation first
-        if (exists webhook_id) {
-            try {
-                doDelete(sprintf("/webhooks/%s", encode_url(webhook_id, True)));
-                log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %s",
-                    webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook: %s",
-                    http_get_masked_exception_string(ex));
-            }
-            remove webhook_id;
+        if (exists stopped.registration) {
+            new ShipStationWebhooks(rest, getLogger()).deleteWebhook(stopped.registration);
         }
 
         # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
+        if (stopped.webhook_info) {
+            DataProvider::DataProviderWebhook::deleteWebhook(stopped.webhook_info);
         }
     }
 
     #! Handle incoming webhook events from ShipStation
-    private handleWebhookEvent(auto payload) {
-        int stops = stop_count;
+    /** @param payload the body of the delivery
+        @param start the number of the start that made the webhook
+    */
+    private handleWebhookEvent(auto payload, int start) {
         string event_type = getEventType();
-        if (stopped) {
+        if (!state.isCurrent(start)) {
             log(LoggerLevel::INFO, "handleWebhookEvent: dropping a delivery for %s events: the trigger was stopped",
                 event_type);
             return;
@@ -263,7 +273,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         # all pages are read before the first event: if a page cannot be read for a moment, there is no event, and
         # ShipStation can send the whole delivery again
         string resource = getResourceName();
-        *list<auto> records = readRecords(path, stops);
+        *list<auto> records = readRecords(path, start);
         if (!exists records) {
             return;
         }
@@ -274,7 +284,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         # the first errors of events that could not be processed
         list<hash<ExceptionInfo>> errors();
         foreach hash<auto> record in (records) {
-            if (stop_count != stops) {
+            if (!state.isCurrent(start)) {
                 log(LoggerLevel::WARN, "handleWebhookEvent: the trigger was stopped during a delivery; the last %d of "
                     "the %d %s have no %s event", records.size() - $#, records.size(), resource, event_type);
                 break;
@@ -311,14 +321,14 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
     #! Reads all orders or shipments of a delivery
     /** @param path the path and the query, from getResourcePath()
-        @param stops the number of stops when the delivery came
+        @param start the number of the start of the trigger when the delivery came
 
         @return the orders or shipments, each one once, or @ref nothing if the trigger was stopped meanwhile; what is
         missing is in the log
 
         @throw SHIPSTATION-WEBHOOK-ERROR a page could not be read, but can be there later
     */
-    private *list<auto> readRecords(string path, int stops) {
+    private *list<auto> readRecords(string path, int start) {
         string event_type = getEventType();
         string resource = getResourceName();
         string id_key = resource == "orders" ? "orderId" : "shipmentId";
@@ -347,7 +357,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 }
                 break;
             }
-            if (stop_count != stops) {
+            if (!state.isCurrent(start)) {
                 log(LoggerLevel::WARN, "readRecords: the trigger was stopped while the %s of a delivery were read; "
                     "they have no %s event", resource, event_type);
                 return;
@@ -699,6 +709,75 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 "units": "inches",
             },
         };
+    }
+}
+
+#! Registers and deletes the webhook of a trigger at ShipStation
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class ShipStationWebhooks inherits Logger::LoggerWrapper {
+    private:internal {
+        #! The REST client
+        ShipStationRestClient::ShipStationRestClientIo rest;
+    }
+
+    #! Creates the object
+    /** @param rest the REST client
+        @param logger the logger of the trigger
+    */
+    constructor(ShipStationRestClient::ShipStationRestClientIo rest, *LoggerInterface logger) {
+        self.rest = rest;
+        # not with setLogger(): this object is made for its trigger, also if a sandbox calls the trigger, and
+        # setLogger() allows no logger of the host then
+        self.logger = logger;
+    }
+
+    #! Registers a webhook with ShipStation
+    /** @param body the body of the request
+
+        @return the ID of the webhook
+    */
+    string registerWebhook(hash<auto> body) {
+        string id = DataProvider::WebhookDelivery::getRegistrationId(
+            checkResponse(rest.restPost("/webhooks/subscribe", body)));
+        log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %s) for %s",
+            DataProviderWebhook::getMaskedUrl(body.target_url), id, body.event);
+        return id;
+    }
+
+    #! Deletes a webhook; an error is only logged
+    /** @param id the ID of the webhook
+    */
+    deleteWebhook(string id) {
+        try {
+            checkResponse(rest.restDel("/webhooks/" + encode_url(id, True), NOTHING));
+            log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %s", id);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook: %s",
+                http_get_masked_exception_string(ex));
+        }
+    }
+
+    #! Returns the body of an answer, and raises an exception if the answer is an error, which a client can return, too
+    private static auto checkResponse(hash<auto> response) {
+        auto body = response.body;
+        if (response.status_code >= 300) {
+            *string message;
+            if (body.typeCode() == NT_HASH) {
+                foreach string key in (("Message", "message", "ExceptionMessage")) {
+                    if (body{key}.typeCode() == NT_STRING && body{key}.val()) {
+                        message = body{key};
+                        break;
+                    }
+                }
+            }
+            throw "SHIPSTATION-API-ERROR",
+                message ?? sprintf("ShipStation API error (HTTP %d)", response.status_code), {
+                    "status_code": response.status_code,
+                    "body": body,
+                };
+        }
+        return body;
     }
 }
 
