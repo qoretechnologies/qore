@@ -17,6 +17,16 @@ class TestMcpServerHandler inherits McpServerHandler {
     constructor() : McpServerHandler(new PermissiveAuthenticator()) {
     }
 
+    public {
+        int descriptions = 0;
+    }
+
+    private *hash<auto> getTypeInfoDescriptionIntern(string name, hash<auto> info, *AbstractDataProvider prov,
+            reference<hash<string, hash<auto!>>> memo) {
+        ++descriptions;
+        return McpServerHandler::getTypeInfoDescriptionIntern(name, info, prov, \memo);
+    }
+
     *hash<auto> getInput(string name) {
         return tmap{name}.input;
     }
@@ -85,6 +95,7 @@ class CustomerProvider inherits AbstractDataProvider {
 
 public class McpServerHandlerTypeInfoTest inherits QUnit::Test {
     constructor() : Test("McpServerHandler tools from type descriptions", "1.0") {
+        addTestCase("one description per list level", \nestedListTest());
         addTestCase("a type description gives the schema of its type", \equivalenceTest());
         addTestCase("constraints are published as JSON schema keywords", \constraintTest());
         addTestCase("reference data is described, never listed or read for a schema", \referenceDataTest());
@@ -120,6 +131,26 @@ public class McpServerHandlerTypeInfoTest inherits QUnit::Test {
             "inner": {"name": "inner", "type": inner},
         });
         return type;
+    }
+
+    nestedListTest() {
+        TestMcpServerHandler handler();
+        hash<DataTypeInfo> item = AbstractDataProviderTypeMap."int".getInfo();
+        for (int i = 0; i < 10; ++i) {
+            hash<DataTypeInfo> outer = (new ListDataType(AbstractDataProviderTypeMap."int")).getInfo();
+            outer.unique_key = "";
+            outer.element_type = item;
+            item = outer;
+        }
+        handler.registerToolWithTypeInfo("nested", "nested lists", item, sub (auto v) {});
+        assertEq(11, handler.descriptions);
+        hash<auto> schema = handler.getInput("nested").properties.data;
+        for (int i = 0; i < 10; ++i) {
+            assertEq("array", schema.type);
+            schema = schema.items;
+            assertEq("array items", schema.description);
+        }
+        assertEq("integer", schema.type);
     }
 
     equivalenceTest() {

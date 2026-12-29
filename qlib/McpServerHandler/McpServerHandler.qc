@@ -4121,10 +4121,11 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             };
         }
         if (info.base_type == "list" && info.element_type
-            && exists (*hash<auto> h = getTypeInfoDescriptionIntern("items", info.element_type, prov, \memo))) {
+            && exists (*hash<auto> h = getTypeInfoDescription("items", "array items", info.element_type,
+                prov, \memo))) {
             return McpServerHandler::addConstraints({
                 "type": "array",
-                "items": getTypeInfoDescription("items", "array items", info.element_type, prov, \memo),
+                "items": h,
             }, info.constraints);
         }
 
