@@ -91,12 +91,17 @@ class AsyncApiNotTest inherits QUnit::Test {
         AsyncApi3Schema api = load(NotSchemaRows::Schemas + {"link": {"$ref": "#/components/schemas/text"}} + (map
             {"r" + $#: $1[1]}, rows));
         hash<string, SchemaObject> schemas = map {make_json($1[1]): api.components.schemas{"r" + $#}}, rows;
+        # a wrong row does not hide those after it
+        list<string> wrong = ();
         NotSchemaRows::run(rows, sub (string label, hash<auto> desc, auto value, string expected) {
             foreach bool send in (True, False) {
-                assertEq(inlist(label, OtherVersion) ? NotSchemaRows::Invalid : expected,
-                    check(schemas{make_json(desc)}, send, value), label + (send ? ", sent" : ""));
+                string result = check(schemas{make_json(desc)}, send, value);
+                if (result != (inlist(label, OtherVersion) ? NotSchemaRows::Invalid : expected)) {
+                    push wrong, sprintf("%s, %s: %s", label, send ? "sent" : "received", result);
+                }
             }
         });
+        assertEq((), wrong);
     }
 
     private valueTest() {

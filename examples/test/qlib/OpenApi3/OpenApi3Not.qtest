@@ -103,12 +103,17 @@ class OpenApi3NotTest inherits QUnit::Test {
     private checkRows(list<auto> rows) {
         OpenApi3Schema doc = load(NotSchemaRows::Schemas + (map {"r" + $#: $1[1]}, rows));
         hash<string, SchemaObject> schemas = map {make_json($1[1]): doc.components.schemas{"r" + $#}}, rows;
+        # a wrong row does not hide those after it
+        list<string> wrong = ();
         NotSchemaRows::run(rows, sub (string label, hash<auto> desc, auto value, string expected) {
             foreach bool request in (True, False) {
-                assertEq(expected, check(schemas{make_json(desc)}, request, value),
-                    label + (request ? " in a request" : " in a response"));
+                string result = check(schemas{make_json(desc)}, request, value);
+                if (result != expected) {
+                    push wrong, sprintf("%s in a %s: %s", label, request ? "request" : "response", result);
+                }
             }
         });
+        assertEq((), wrong);
     }
 
     private valueTest() {

@@ -2786,8 +2786,8 @@ public namespace RestSchemaValidator {
                 return Undecided;
             }
             try {
-                # "$" also matches before a line break at the end, unlike in the standard
-                return regex(value, pattern) && (value !~ /\n\z/ || regex(value + "\n", pattern)) ? Yes : No;
+                # in the standard, "$" does not match before a line break at the end
+                return regex(value, pattern, RE_DollarEndOnly) ? Yes : No;
             } catch (hash<ExceptionInfo> ex) {
                 return getFailure(ex);
             }
@@ -2800,6 +2800,13 @@ public namespace RestSchemaValidator {
             }
             reason = reason ?? sprintf("%s: %s", ex.err, ex.desc);
             return Undecided;
+        }
+
+        #! Returns the decimal value of a number
+        /** A float converted directly to a number carries its binary rounding error, and toString() rounds it
+        */
+        private:internal static number getDecimal(auto value) {
+            return number(value.typeCode() == NT_FLOAT ? value.toStringRoundTrip() : value);
         }
 
         private:internal int evaluateNumber(hash<auto> schema, string key, auto arg, auto value) {
@@ -2829,10 +2836,21 @@ public namespace RestSchemaValidator {
                     if (arg <= 0) {
                         return Undecided;
                     }
-                    # as the data types: a float converted directly to a number carries its binary rounding error, and
-                    # the division of decimal values is not exact
-                    number q = number(value.toString()) / number(arg.toString());
-                    return abs(q - floor(q + 0.5n)) <= 0.000000001n * max(abs(q), 1n) ? Yes : No;
+                    number n = getDecimal(value);
+                    # a larger number may not be held exactly
+                    if (abs(n) >= 1e30n) {
+                        return Undecided;
+                    }
+                    number divisor = getDecimal(arg);
+                    number q = n / divisor;
+                    number nearest = floor(q + 0.5n);
+                    # whole numbers are compared exactly
+                    if (n == floor(n) && divisor == floor(divisor)) {
+                        return n - nearest * divisor == 0 ? Yes : No;
+                    }
+                    # the division of decimal values is not exact; the tolerance stays far below the distance of a
+                    # large value that is not a multiple
+                    return abs(q - nearest) <= 0.000000001n * min(max(abs(q), 1n), 1000n) ? Yes : No;
                 }
             }
             return Undecided;
