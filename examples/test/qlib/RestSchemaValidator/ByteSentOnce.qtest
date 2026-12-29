@@ -75,6 +75,7 @@ class ByteSentOnceTest inherits QUnit::Test {
         addTestCase("lists of objects", sub () { bothTest(\objectListTest()); });
         addTestCase("lists of objects with a not", sub () { bothTest(\objectListNotTest()); });
         addTestCase("schemas without components", \inlineTest());
+        addTestCase("schemas that refer back to each other", \cycleTest());
         set_return_value(main());
     }
 
@@ -246,5 +247,22 @@ class ByteSentOnceTest inherits QUnit::Test {
         }), True);
         SchemaObject schema = doc.paths.match("/a").getOperation("post", "/a").body.schema;
         assertEq("YWJj", check(schema, True, "abc"));
+    }
+
+    #! A schema that is read before all its parts are complete checks its parts like any other schema
+    private cycleTest() {
+        hash<auto> member = {"type": "object", "properties": {"node": {"$ref": "#/components/schemas/node"}}};
+        hash<auto> node = {"type": "object", "properties": {"holder": {"$ref": "#/components/schemas/holder"},
+            "b": Byte}};
+        hash<auto> holder = {"allOf": (member, member)};
+        # the schema that is read first differs
+        foreach hash<auto> schemas in (({"node": node, "holder": holder}, {"holder": holder, "node": node})) {
+            hash<auto> loaded = load("AsyncApi", schemas);
+            string label = (keys schemas)[0] + " first";
+            assertEq({"node": {"b": "YWJj"}}, check(loaded.holder, True, {"node": {"b": "abc"}}), label);
+            assertEq({"b": "YWJj", "holder": {"node": {"b": "YWJj"}}},
+                check(loaded.node, True, {"b": "abc", "holder": {"node": {"b": "abc"}}}), label);
+        }
+        documents = ();
     }
 }
