@@ -2046,6 +2046,16 @@ public class DataProviderActionCatalog {
         */
         static hash<string, bool> unlocked_mutations = {};
 
+        #! The applications whose deferred registrations a thread runs while another thread initializes them:
+        #! TID -> app -> @ref True
+        /** A thread that must not wait for the thread in @ref init_owners runs what is still pending itself (see
+            enterInit()).  Only hasOpenRegistrations() reads these entries: no thread waits for them, and the cycle
+            check does not follow them.  An entry is added under @ref init_lck, before the thread takes a registration
+            out of its table, and removed without a lock once the registrations have ended.  Only the thread itself
+            writes the entries under its TID
+        */
+        static hash<string, hash<string, bool>> init_guests = {};
+
         #! Serializes taking an initialization and the cycle check; never held while an initialization runs
         static Mutex init_lck();
 
@@ -2911,6 +2921,124 @@ class MyProvider {
     */
     static bool hasLazyAppActions(string app) {
         return exists lazyactionmap{app};
+    }
+
+    #! Returns @ref True if a deferred registration of the application is pending or running
+    /** The deferred registrations of an application are the application itself (registerPendingApp()), its actions
+        (registerPendingAppAction()) and its lazy actions (registerLazyAppActions()).  While one of them is open,
+        @ref getActionsNoInit() can return the actions in part.
+
+        A registration stays open until it has ended, so what it registers is in the catalog before it is no longer
+        open.  A caller that gets @ref False and reads the registered actions after that reads everything that the
+        deferred registrations that were open before have registered:
+        - a registration that has to run again counts: one that has to wait for another thread
+          (\c SANDBOX-REGISTRATION-BUSY), or that a stop of its thread ended
+        - a registration that failed does not count, as it does not run again; see @ref getInitializationFailures()
+        - a pending application or action of a module whose initialization failed does not count, as it never runs
+
+        No registration is run or waited for, and no module is loaded.
+
+        @param app the application
+
+        @return @ref True if a deferred registration of the application is pending or running in any thread;
+        @ref False if there is none, also if nothing is known of the application
+
+        @par Example
+        @code{.py}
+# find an action without initializing its application
+hash<DataProviderActionInfo> sub find_action(string app, string action) {
+    # asked first: what the registrations have registered is read after that
+    bool open = DataProviderActionCatalog::hasOpenRegistrations(app);
+    foreach hash<DataProviderActionInfo> info in (DataProviderActionCatalog::getActionsNoInit(app)) {
+        if (info.action == action) {
+            return info;
+        }
+    }
+    if (open) {
+        throw "ACTION-NOT-KNOWN-YET", sprintf("%s/%s can still be registered", app, action);
+    }
+    throw "UNKNOWN-ACTION", sprintf("%s/%s does not exist", app, action);
+}
+        @endcode
+
+        @note
+        - the result is that of the moment of the call: registrations can be added, run and end in other threads
+          at any time
+        - only registrations that were deferred in the catalog are known: @ref False does not say that a module that
+          registers its application and then its actions itself has registered all of them, nor that the generic API
+          action that the catalog adds to an application is there
+        - in the child of a fork(), a registration of an application or of a single action that another thread was
+          running in the parent does not run again and does not count
+        - the call does not wait until a module that another thread is loading is parsed and initialized
+
+        @see
+        - @ref getAppNamesNoInit()
+        - @ref hasLazyAppActions()
+
+        @since %DataProvider 3.75
+    */
+    static bool hasOpenRegistrations(string app) {
+        DataProviderActionCatalog::checkFork();
+        hash<string, bool> failed = {};
+        # each round but the last finds a module that has failed since the one before
+        while (exists (*hash<string, bool> found = DataProviderActionCatalog::findPendingModules(app, failed))) {
+            if (!found) {
+                return False;
+            }
+            # asked without the locks taken there; it takes only the lock of the module manager, which no load holds
+            # while the module is parsed and initialized.  The failure of a module is final, so one that has not failed
+            # now had not failed when its registration was found
+            hash<string, hash<auto>> modules = get_module_hash();
+            if (map True, keys found, !modules{$1}.init_failed) {
+                return True;
+            }
+            # another registration can have been made meanwhile
+            failed += found;
+        }
+        return True;
+    }
+
+    #! Returns the modules on which the answer of hasOpenRegistrations() depends
+    /** @param app the application
+        @param failed modules whose initialization is known to have failed
+
+        @return the modules, without those in \a failed, that made the pending registrations of the application;
+        empty if there is none, so that no registration is open; @ref nothing if one is open whatever the modules did
+    */
+    private:internal static *hash<string, bool> findPendingModules(string app, hash<string, bool> failed) {
+        # a registration takes what it replaces out of a table and stores it in another in one section of lck
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        # nothing is changed here, so there is nothing to deliver, which would call listeners
+        on_exit if (needs_lock) {
+            lck.unlock();
+        }
+        # with init_lck held, no thread begins to run registrations.  One that ends has restored what has to run again
+        # before it removes its entry, so the threads are read first and then the tables
+        AutoLock al(init_lck);
+        if (init_owners{app} || (map True, init_guests.iterator(), $1{app}) || lazyactionmap{app}) {
+            return NOTHING;
+        }
+        list<hash<auto>> pending = ();
+        if (initmap{app}) {
+            pending += initmap{app};
+        }
+        if (initactionmap{app}) {
+            pending += initactionmap{app}.values();
+        }
+        hash<string, bool> rv = {};
+        foreach hash<auto> h in (pending) {
+            *string name = h.registrant.firstValue();
+            if (!name.val()) {
+                return NOTHING;
+            }
+            if (!failed{name}) {
+                rv{name} = True;
+            }
+        }
+        return rv;
     }
 
     #! Retains a structured application or action initialization failure
@@ -10602,10 +10730,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!DataProviderActionCatalog::isInitPending(app, what, action)) {
             return;
         }
-        *Counter done = DataProviderActionCatalog::enterInit(app, what);
+        bool guest = False;
+        *Counter done = DataProviderActionCatalog::enterInit(app, what, \guest);
         # ending the initialization cannot fail
         on_exit if (done) {
             DataProviderActionCatalog::exitInit(app, done);
+        }
+        # set if this thread runs what is pending while another thread initializes the app; see init_guests
+        on_exit if (guest) {
+            DataProviderActionCatalog::exitInitGuest(app);
         }
         # the cycle check of a lazy value that the initialization reads (see readLazyValue()); exitInit() removes it
         if (done) {
@@ -12042,6 +12175,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 unlocked_mutations = unlocked_mutations{tkey} ? {tkey: True} : {};
                 ++catalog_revision;
             }
+            init_guests = map {$1.key: $1.value}, init_guests.pairIterator(), $1.key == gettid().toString();
             # only this thread runs here
             value_reads = map {$1.key: $1.value}, value_reads.pairIterator(), $1.key == gettid().toString();
             # the parent's worker does not run here; the first sandboxed reader starts one (see startLazyWorker())
@@ -12097,9 +12231,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         An exception, as when the thread is interrupted while it waits, leaves the initialization to the thread
         running it, and this thread owns nothing
 
+        @param app the app
+        @param what what is run
+        @param guest set to @ref True if this thread does not wait for the other thread that initializes the app, and
+        was entered in @ref init_guests; the caller then calls exitInitGuest()
+
         @throw SHARED-INIT-CYCLE another thread initializes the app, and this thread holds the lock of a schema object
     */
-    private:internal static *Counter enterInit(string app, int what) {
+    private:internal static *Counter enterInit(string app, int what, reference<bool> guest) {
         int tid = gettid();
         string tkey = tid.toString();
         while (True) {
@@ -12114,6 +12253,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
                 if (owner.tid == tid || get_module_context_path()
                         || DataProviderActionCatalog::initWaitCycle(app, tid)) {
+                    # not in a nested run of the same thread, whose outer run ends later
+                    if (owner.tid != tid && !init_guests{tkey}{app}) {
+                        guest = True;
+                        init_guests{tkey}{app} = True;
+                    }
                     return;
                 }
                 if (DataProvider::holdsSchemaLock()) {
@@ -12206,6 +12350,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         done.dec();
         DataProviderActionCatalog::popFrame("a:" + app);
+    }
+
+    #! Removes the entry of this thread in @ref init_guests; takes no lock and raises no exception, as exitInit()
+    private:internal static exitInitGuest(string app) {
+        string tkey = gettid().toString();
+        remove init_guests{tkey}{app};
+        if (!init_guests{tkey}) {
+            remove init_guests{tkey};
+        }
     }
 
     #! Returns the code that runs a deferred registration in the context of the module that makes it
