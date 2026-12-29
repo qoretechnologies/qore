@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.24";
+    version = "1.27";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -569,6 +569,12 @@ Content-Length: 16
 */
 /** @page resthandler_relnotes RestHandler Release Notes
 
+    @section rh_1_27 RestHandler v1.27
+    - the header parameters of a request whose body is read after the dispatch, such as a chunked HTTP/1.1 body, are
+      validated with the body as they were received: a header parameter whose value is a document, such as a JSON
+      document in an OpenAPI 3 \c content declaration, was refused with status 400 (Bad Request) or had another value
+      in the validation
+
     @section rh_1_24 RestHandler v1.24
     - added @ref RestHandler::RestHandler::usesActionArgument() "RestHandler::usesActionArgument()": a handler whose
       messages have their own meaning of the field \c action, such as the messages of a webhook, reimplements it to
@@ -875,6 +881,9 @@ thread_local *list<*hash<auto>> rest_stream_body_info;
     RestHandler::handleExternalRequest() from its \c path argument), so that getRestClassArgs() decides where an
     argument came from with the query that the arguments were parsed from, never with a request context, which can
     be filtered already or come from another request
+
+    RestHandler::handleRequest() also records the header of the request as received (\c received_hdr) and with the
+    values of the schema validator (\c parsed_hdr), for RestHandler::processRequestBody()
 */
 thread_local *list<hash<auto>> rest_query_args;
 
@@ -2951,6 +2960,8 @@ public namespace RestHandler {
             bool encoded_path = exists cx.raw_path;
             string path = getRequestPath(cx);
 
+            # the schema validator replaces the text of header parameters with their values in "hdr"
+            hash<auto> received_hdr = hdr;
             hash<RestRequestServerInfo> req;
             try {
                 if (body && isLogDebugEnabled()) {
@@ -3117,7 +3128,12 @@ public namespace RestHandler {
                 # @ref rest_request_credentials), and so do all of them if the handler asks for it; the HTTP
                 # server's dispatch makes the raw request current
                 # the names of the arguments parsed from the query of the request target (qore#9161)
-                push rest_query_args, {"handler": self, "names": RestHandler::getQueryNames(ah.params)};
+                push rest_query_args, {
+                    "handler": self,
+                    "names": RestHandler::getQueryNames(ah.params),
+                    "received_hdr": received_hdr,
+                    "parsed_hdr": hdr,
+                };
                 on_exit pop rest_query_args;
                 push rest_masked_args_cache, {"handler": self, "valid": False};
                 on_exit pop rest_masked_args_cache;
@@ -3538,7 +3554,7 @@ public namespace RestHandler {
             @since RestHandler 1.6.7
         */
         *hash<HttpHandlerResponseInfo> processRequestBody(reference<hash<auto>> cx, data body) {
-            hash<auto> hdr = cx.hdr;
+            hash<auto> hdr = getHeaderToParse(cx.hdr);
             try {
                 cx.body = runInValidatorView(hash<RestRequestServerInfo> sub () {
                     return parseRequestWithValidator(cx, hdr.method, getRequestPath(cx), body, \hdr);
@@ -3554,6 +3570,54 @@ public namespace RestHandler {
                 rethrow;
             }
             cx."orig-request-body" = body;
+        }
+
+        #! Returns the header of the request that is dispatched on the thread for the schema validator, which parses it
+        #! a second time with a body that was read after the dispatch
+        /** The fields that the first parse changed are given as received: a value cannot be parsed again.  A field that
+            other code changed after that is given as it is.
+
+            private:internal, so that it cannot clash with a method of a subclass
+
+            @param hdr the header in the request context
+
+            @return the header to parse
+        */
+        private:internal hash<auto> getHeaderToParse(hash<auto> hdr) {
+            for (int i = rest_query_args.size() - 1; i >= 0; --i) {
+                if (rest_query_args[i].handler === self) {
+                    # an internal call (handleExternalRequest()) has no received header
+                    if (!rest_query_args[i].received_hdr) {
+                        return hdr;
+                    }
+                    return RestHandler::restoreFields(hdr, rest_query_args[i].parsed_hdr,
+                        rest_query_args[i].received_hdr);
+                }
+            }
+            return hdr;
+        }
+
+        #! Returns header fields with those as received that still have the value that the schema validator gave them
+        /** The fields under \c "headers" are restored in the same way; a field that the validator added is removed
+
+            @param current the fields to return
+            @param parsed the fields after the first parse
+            @param received the fields before it
+
+            @return the fields of \a current with the received values
+        */
+        private:internal static hash<auto> restoreFields(hash<auto> current, hash<auto> parsed, hash<auto> received) {
+            hash<auto!> rv = {};
+            foreach hash<auto> i in (current.pairIterator()) {
+                if (i.key == "headers" && i.value.typeCode() == NT_HASH && parsed.headers.typeCode() == NT_HASH) {
+                    rv{i.key} = RestHandler::restoreFields(i.value, parsed.headers, received.headers ?? {});
+                } else if (!parsed.hasKey(i.key) || parsed{i.key} !== i.value) {
+                    rv{i.key} = i.value;
+                } else if (received.hasKey(i.key)) {
+                    rv{i.key} = received{i.key};
+                }
+            }
+            return rv;
         }
 
         #! Returns @ref True "True" if the given error code is an error processing a request body or query
