@@ -267,8 +267,7 @@ class AppWriteRedirectTest inherits QUnit::Test {
 
     private observableWrite() {
         StripeRestClient::StripeRestClientIo client = writeClient();
-        HttpClientStreamingIo::SseObservable obs = client.restObserveSse("POST", "change", "sample", NOTHING,
-            {"serialization": "none"});
+        HttpClientStreamingIo::SseObservable obs = client.restObserveSse("POST", "change", {"name": "sample"});
         RedirectObserver observer();
         obs.registerObserver(observer);
         obs.observersReady();
