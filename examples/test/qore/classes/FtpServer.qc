@@ -153,6 +153,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         #! the text before each name in the answers to NLST (see setNlstPrefix())
         string nlst_prefix = "";
         const PollInterval = 250ms;
+
+        #! the number of bytes that are read at once from a device
+        const DeviceBlockSize = 16384;
     }
 
     private bool isSocketDisconnectError(hash<ExceptionInfo> ex, string io_err) {
@@ -713,6 +716,13 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     if (send_path) {
                         if (offset) {
                             data.send(ReadOnlyFile::readBinaryFile(send_path).substr(offset));
+                        } else if (hstat(send_path).type == "CHARACTER-DEVICE") {
+                            # a device such as /dev/zero has no end: its data are sent until the client closes the
+                            # connection.  They are read with waiting reads, as poll(2) refuses devices on macOS
+                            ReadOnlyFile f(send_path);
+                            while (True) {
+                                data.send(f.readBinary(DeviceBlockSize));
+                            }
                         } else {
                             data.sendFromInputStream(new FileInputStream(send_path));
                         }
@@ -726,10 +736,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                         }
                     }
                 } catch (hash<ExceptionInfo> ex) {
-                    # the client closed the data connection, as a client that aborts a transfer does
-                    if (verbose > 1) {
-                        printf("RETR aborted: %s: %s\n", ex.err, ex.desc);
-                    }
+                    # the client closed the data connection, as a client that aborts a transfer does, or the file could
+                    # not be read; the message tells which one it was
+                    printf("RETR aborted: %s: %s\n", ex.err, ex.desc);
                     data.close();
                     ftpSend(ns, 426, "Connection closed; transfer aborted.");
                     continue;
