@@ -736,6 +736,17 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
         hash<DataTypeInfo> outer_info = outer_with_map.getInfo();
         assertTrue(outer_info.fields.m.type.default_field_type_info.recursive);
 
+        # getConfigInfo() clears thread-local info caches on exit so subsequent edits to the default field type
+        # are immediately visible in both getInfo() and getConfigInfo()
+        HashDataType cfg_inner("inner");
+        HashDataType cfg_map("map");
+        cfg_map.setDefaultOtherFieldType(cfg_inner);
+        cfg_map.getConfigInfo();
+        cfg_inner.addField(new QoreDataField("added", "added", new QoreStringDataType()));
+        assertEq(("added",), keys cfg_inner.getInfo().fields);
+        cfg_inner.addField(new QoreDataField("added2", "added2", new QoreStringDataType()));
+        assertEq(("added", "added2"), keys cfg_map.getConfigInfo().default_field_type_info.fields);
+
         # Shared component referenced by multiple properties gets the component's own name (not first property)
         AbstractDataProvider shared_op = ch_dp.getChildProviderEx("sendShared");
         *AbstractDataProviderType shared_type = shared_op.getRequestType();

@@ -1044,6 +1044,11 @@ response.setFieldList((id_field, name_field));
         hash<DataTypeInfo> rv = QoreDataType::getConfigInfo();
         if (!fields && default_other_field_type) {
             string uh = Priv::get_described_identity(self);
+            bool toplevel = !rimap;
+            on_exit if (toplevel) {
+                remove imap;
+                remove itrunc;
+            }
             bool added = !exists rimap{uh};
             if (added) {
                 rimap{uh} = get_object_unique_hash(self);

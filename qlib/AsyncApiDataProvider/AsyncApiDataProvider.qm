@@ -163,8 +163,9 @@ AsyncApiDataProvider provider({
       client observations when the document is marked <tt>"server"</tt> (see @ref asyncapi_perspective;
       <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
     - component schemas that refer to themselves or to each other through \c properties, \c items, or
-      \c additionalProperties are supported when building operation data provider types, and schema
-      \c additionalProperties constraints (\c false or a schema) are reflected on the resulting hash data type
+      \c additionalProperties are supported when building operation data provider types, properties referencing a
+      component schema use the component's own name (instead of the property name), and schema \c additionalProperties
+      constraints (\c false or a schema) are reflected on the resulting hash data type
       (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @subsection asyncapidataprovider_v1_6 AsyncApiDataProvider v1.6
