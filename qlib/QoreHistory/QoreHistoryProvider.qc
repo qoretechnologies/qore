@@ -22,6 +22,7 @@
     DEALINGS IN THE SOFTWARE.
 */
 
+public namespace QoreHistory {
 #! @brief Adapter bridging QoreHistory::History to Linenoise::AbstractHistoryProvider
 /**
     Implements the @ref Qore::Linenoise::AbstractHistoryProvider interface by delegating
@@ -51,7 +52,6 @@ while (True) {
 hist.save(history_path);
     @endcode
 */
-public namespace QoreHistory {
 public class QoreHistoryProvider inherits Linenoise::AbstractHistoryProvider {
     private {
         #! The QoreHistory instance to delegate to
