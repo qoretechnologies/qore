@@ -57,6 +57,7 @@ class QoreApiMetadataTest inherits QUnit::Test {
         addTestCase("doc comment: multiple see also", \testMultipleSeeAlso());
         addTestCase("doc comment: star-prefixed lines", \testStarPrefixedLines());
         addTestCase("ast: class extraction", \testAstClassExtraction());
+        addTestCase("ast: copy methods and members outside a group", \testAstCopyMethodsAndSingleMembers());
         addTestCase("ast: const method metadata", \testAstConstMethodMetadata());
         addTestCase("ast: function extraction", \testAstFunctionExtraction());
         addTestCase("ast: named argument metadata", \testAstNamedArgumentMetadata());
@@ -560,6 +561,25 @@ class QoreApiMetadataTest inherits QUnit::Test {
             }
         }
         assertTrue(found_static);
+    }
+
+    # issue #10448: copy methods and members outside a public or private group were missing
+    testAstCopyMethodsAndSingleMembers() {
+        hash<QoreApiMetadata::NamespaceInfo> result = QoreApiMetadata::AstMetadataExtractor::extractFromString("
+class C {
+    private int a;
+    static string b;
+    public {
+        int c;
+    }
+    copy(C old) {}
+}
+");
+        hash<QoreApiMetadata::ClassInfo> ci = result.classes[0];
+        assertEq(("a: int private False", "b: string public True", "c: int public False"),
+            (map sprintf("%s: %s %s %y", $1.name, $1.type_name, $1.access, $1.is_static), ci.members));
+        assertEq(("copy",), (map $1.name, ci.instance_methods));
+        assertEq(("old: C",), (map $1.name + ": " + $1.type_name, ci.instance_methods[0].params));
     }
 
     testAstConstMethodMetadata() {
