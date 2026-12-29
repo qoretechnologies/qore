@@ -4037,42 +4037,118 @@ bool QoreSandboxManager::isInterruptRequested() const {
     return interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED;
 }
 
+//! The registrations of cancel callbacks at the sandboxes that enclose the governing one
+/** By the context of the callback, which is unique; the governing sandbox is no part of the key, as a composition of
+    several sandboxes can be another object when the callback is removed.  Process-wide, as the sandbox's public class
+    has no room for them
+*/
+struct QoreEnclosingCancelCallbacks {
+    std::mutex lck;
+    std::map<void*, QoreEnclosingSandboxes> map;
+    //! the number of entries, so that no lock is needed while there are none
+    std::atomic<size_t> count{0};
+};
+
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreEnclosingCancelCallbacks> enclosing_cancel_callbacks;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> enclosing_cancel_callbacks_fork_handler(
+    enclosing_cancel_callbacks.value.lck, QFLR_SANDBOX_ENCLOSING_CANCEL, "sandbox_enclosing_cancel_callbacks");
+
 void QoreSandboxManager::registerCancelCallback(void* context, cancel_callback_t callback) {
-    if (const auto* managers = QoreSandboxComposition::members(this)) {
+    // an interrupt of a sandbox that encloses the governing one ends the operation as well
+    QoreEnclosingSandboxes enclosing;
+    qore_get_enclosing_sandboxes(enclosing, this, nullptr, false);
+    if (enclosing.empty()) {
+        QoreSandboxComposition::addCancelCallback(*this, context, std::move(callback));
+        return;
+    }
+    auto invoked = std::make_shared<std::atomic<bool>>(false);
+    cancel_callback_t once = [invoked, callback = std::move(callback)]() {
+        return !invoked->exchange(true) && callback();
+    };
+    QoreEnclosingCancelCallbacks& ecc = enclosing_cancel_callbacks.value;
+    try {
+        {
+            std::lock_guard<std::mutex> lock(ecc.lck);
+            // the same context can be registered more than once; all are removed together
+            auto i = ecc.map.try_emplace(context).first;
+            ecc.count.store(ecc.map.size(), std::memory_order_release);
+            for (QoreSandboxManager* sm : enclosing.get()) {
+                i->second.add(sm, nullptr, nullptr);
+            }
+        }
+        QoreSandboxComposition::addCancelCallback(*this, context, once);
+        for (QoreSandboxManager* sm : enclosing.get()) {
+            QoreSandboxComposition::addCancelCallback(*sm, context, once);
+        }
+    } catch (...) {
+        unregisterCancelCallback(context);
+        throw;
+    }
+}
+
+void QoreSandboxComposition::addCancelCallback(QoreSandboxManager& sm, void* context,
+        QoreSandboxManager::cancel_callback_t callback) {
+    if (const auto* managers = members(sm)) {
         auto invoked = std::make_shared<std::atomic<bool>>(false);
-        cancel_callback_t once = [invoked, callback = std::move(callback)]() {
+        QoreSandboxManager::cancel_callback_t once = [invoked, callback = std::move(callback)]() {
             return !invoked->exchange(true) && callback();
         };
         size_t registered = 0;
         try {
             for (auto* manager : *managers) {
-                manager->registerCancelCallback(context, once);
+                addCancelCallback(*manager, context, once);
                 ++registered;
             }
         } catch (...) {
             while (registered) {
-                (*managers)[--registered]->unregisterCancelCallback(context);
+                removeCancelCallback(*(*managers)[--registered], context);
             }
             throw;
         }
         return;
     }
-    std::lock_guard<std::mutex> lock(cancel_mutex);
-    cancel_callbacks.emplace_back(context, std::move(callback));
+    std::lock_guard<std::mutex> lock(sm.cancel_mutex);
+    sm.cancel_callbacks.emplace_back(context, std::move(callback));
 }
 
-void QoreSandboxManager::unregisterCancelCallback(void* context) {
-    if (const auto* managers = QoreSandboxComposition::members(this)) {
+void QoreSandboxComposition::removeCancelCallback(QoreSandboxManager& sm, void* context) {
+    if (const auto* managers = members(sm)) {
         for (auto* manager : *managers) {
-            manager->unregisterCancelCallback(context);
+            removeCancelCallback(*manager, context);
         }
         return;
     }
-    std::lock_guard<std::mutex> lock(cancel_mutex);
-    cancel_callbacks.erase(
-        std::remove_if(cancel_callbacks.begin(), cancel_callbacks.end(),
+    std::lock_guard<std::mutex> lock(sm.cancel_mutex);
+    sm.cancel_callbacks.erase(
+        std::remove_if(sm.cancel_callbacks.begin(), sm.cancel_callbacks.end(),
             [context](const auto& pair) { return pair.first == context; }),
-        cancel_callbacks.end());
+        sm.cancel_callbacks.end());
+}
+
+void QoreSandboxManager::unregisterCancelCallback(void* context) {
+    QoreSandboxComposition::removeCancelCallback(*this, context);
+    QoreEnclosingCancelCallbacks& ecc = enclosing_cancel_callbacks.value;
+    // the thread that registered the callback removes it, or one that it handed the operation over to
+    if (!ecc.count.load(std::memory_order_acquire)) {
+        return;
+    }
+    QoreEnclosingSandboxes enclosing;
+    {
+        std::lock_guard<std::mutex> lock(ecc.lck);
+        auto i = ecc.map.find(context);
+        if (i == ecc.map.end()) {
+            return;
+        }
+        enclosing = std::move(i->second);
+        ecc.map.erase(i);
+        ecc.count.store(ecc.map.size(), std::memory_order_release);
+    }
+    // outside of the lock, as the last reference to a sandbox can be released here
+    for (QoreSandboxManager* sm : enclosing.get()) {
+        QoreSandboxComposition::removeCancelCallback(*sm, context);
+    }
 }
 
 bool QoreSandboxManager::checkIOInterrupt(ExceptionSink* xsink, const char* operation) const {
