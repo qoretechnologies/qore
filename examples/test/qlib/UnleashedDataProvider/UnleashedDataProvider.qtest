@@ -1210,6 +1210,19 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
             watch.setCheckpointPersistence(NOTHING, saver);
             watch.look();
             assertEq(3, obs.take().size(), i.key + ": a new trigger with a start date");
+            # the service lists the whole day: what was changed before the start date is not reported, a later change is
+            hash<auto> no_time = record("g4", 1) + {"LastModifiedOn": "/Date(unknown)/"};
+            answer(record("g1", 1), record("g2", 2), record("g3", 3), no_time);
+            watch = i.value.watch({"since": 2026-04-01T10:00:02Z});
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            watch.look();
+            assertEq((record("g2", 2), record("g3", 3), no_time), obs.take(), i.key + ": start inside a day");
+            watch.look();
+            assertEq((), obs.take(), i.key + ": start inside a day, second look");
+            answer(record("g1", 4), record("g2", 2), record("g3", 3), no_time);
+            watch.look();
+            assertEq((record("g1", 4),), obs.take(), i.key + ": change after the start");
 
             # the day is sent in UTC: the same time written in three time zones
             foreach date time in (2026-03-31T23:30:15Z, 2026-04-01T01:30:15+02:00, 2026-03-31T12:30:15-11:00) {

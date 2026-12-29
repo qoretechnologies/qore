@@ -241,7 +241,7 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
             string change = getRecordChange(record);
             *string last = delivered{id};
             # the change that an ID of an earlier version was delivered with is not known
-            if (!exists last || (last != change && (last || !learning))) {
+            if ((!exists last || (last != change && (last || !learning))) && !isBeforeStart(record)) {
                 notifyObservers(getEventName(), record);
             }
             # moved to the end: the first IDs are the ones that commitCheckpoint() drops
@@ -250,6 +250,21 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         }
         boundary = poll_start;
         learning = False;
+    }
+
+    #! Returns @ref True if the last change of the record was before the start date of the provider
+    /** The service takes a day and not a time, so that a list has all changes of the day of the start date
+
+        @param record the record
+
+        @return @ref False if there is no start date or no time of the last change
+
+        @since UnleashedDataProvider 1.4
+    */
+    private bool isBeforeStart(hash<auto> record) {
+        # the service gives the time as "/Date(milliseconds)/", in UTC
+        *string ms = (record.LastModifiedOn.toString() =~ x/^\/Date\((-?[0-9]+)/)[0];
+        return exists configured_since && exists ms && 1970-01-01Z + milliseconds(int(ms)) < configured_since;
     }
 
     #! Called when a polling error occurs

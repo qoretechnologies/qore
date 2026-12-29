@@ -581,6 +581,8 @@ printf("Created customer: %s\n", new_customer.CustomerCode);
       reported with its first poll that succeeds: a change that such a record had before this poll is not reported
     - a new trigger without a start date starts from now, as its description says: from its first poll that succeeds;
       before, its first look reported all records that were changed on the same day
+    - a trigger with a start date does not report the changes made before this time on the same day; before, it reported
+      all changes of the day
     - a trigger that is stopped while it reports records does not report the same records again when it is started
     - the triggers ask for the changes of the day in UTC; before, a change made between midnight on a server with a time
       zone ahead of UTC and midnight in UTC could be missed
