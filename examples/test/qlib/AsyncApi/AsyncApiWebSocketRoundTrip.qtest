@@ -230,6 +230,30 @@ class DummyTransport inherits AsyncApiDataProvider::AbstractAsyncApiTransport {
     }
 }
 
+#! Subclass of MessageObject that counts schema acceptance visits (for C1 memoization/caching verification)
+class CountingMessageObject inherits AsyncApi::MessageObject {
+    public {
+        int total_calls = 0;
+        int uncached_visits = 0;
+    }
+
+    constructor(hash<auto> oh, AsyncApi::AsyncApi3Schema schema) : AsyncApi::MessageObject(oh, schema) {
+    }
+
+    int recomputeTextFrameMode() {
+        return computeTextFrameMode();
+    }
+
+    private int collectTextFrameAcceptance(AsyncApi::SchemaObject s, reference<hash<string, int>> memo,
+            reference<hash<string, bool>> visiting) {
+        ++total_calls;
+        if (!memo.hasKey(get_object_unique_hash(s)) && !visiting{get_object_unique_hash(s)}) {
+            ++uncached_visits;
+        }
+        return AsyncApi::MessageObject::collectTextFrameAcceptance(s, \memo, \visiting);
+    }
+}
+
 class AsyncApiWebSocketRoundTripTest inherits Test {
     private {
         const PublishOnlyWsDoc = "/** @WEBSOCKET /orders
@@ -288,6 +312,8 @@ class AsyncApiWebSocketRoundTripTest inherits Test {
         addTestCase("generator emits required lists for non-optional fields", \testGeneratorRequiredFields());
         addTestCase("perspective parsing, serialization, options, and matrix", \testPerspectiveMatrix());
         addTestCase("text-frame JSON validation rules and zero peer-text leak", \testTextFrameValidationRules());
+        addTestCase("text-frame mode memoization, caching, empty/whitespace, D1 scalars, and defaultContentType",
+            \testTextFrameReviewConditions());
         addTestCase("WebSocket generated-schema round trip over H1.1, H2, and H3", \testWebSocketRoundTripH1H2H3());
         addTestCase("SSE single-op shared schema across server and clients", \testSseSharedSchema());
         addTestCase("AsyncApiDataProvider server-perspective swap", \testAsyncApiDataProviderPerspective());
@@ -890,6 +916,209 @@ class AsyncApiWebSocketRoundTripTest inherits Test {
                 assertEq("SCHEMA-VALIDATION-ERROR", ex.err);
                 assertFalse(ex.desc.find(canary) >= 0, "const mismatch must not leak peer value: " + ex.desc);
             }
+        }
+    }
+
+    testTextFrameReviewConditions() {
+        OrderWsHandler h();
+        WebSocketConnection c = h.getConnectionImpl({}, {}, "rc");
+
+        # C1: 20-level diamond DAG of anyOf with two $ref edges per level visits each SchemaObject once at construction
+        # and zero times per validated message (mode cached once per MessageObject)
+        {
+            hash<auto> comp_schemas = {};
+            for (int i = 0; i < 20; ++i) {
+                string next_ref = sprintf("#/components/schemas/L%d", i + 1);
+                comp_schemas{sprintf("L%d", i)} = {
+                    "anyOf": ({"$ref": next_ref}, {"$ref": next_ref}),
+                };
+            }
+            comp_schemas.L20 = {
+                "type": "object",
+                "required": ("a",),
+                "properties": {"a": {"type": "integer"}},
+            };
+            AsyncApi::AsyncApi3Schema dag_schema("", {
+                "asyncapi": "3.0.0",
+                "info": {"title": "DAG Test", "version": "1.0.0"},
+                "components": {"schemas": comp_schemas},
+            });
+            CountingMessageObject cm({"payload": {"$ref": "#/components/schemas/L0"}}, dag_schema);
+            assertEq(21, cm.uncached_visits, "20-level diamond DAG visits each of the 21 SchemaObjects once");
+            assertEq(41, cm.total_calls, "20-level diamond DAG makes 2*20+1 memoized calls, not 2^20");
+            # Validating messages uses the cached mode with zero further schema walks
+            cm.validateTextFramePayload("ws", "recv", '{"a": 1}');
+            cm.validateTextFramePayload("ws", "recv", '{"a": 2}');
+            assertEq(41, cm.total_calls, "cached mode performs zero extra schema walks per message");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                cm.validateTextFramePayload("ws", "recv", "not-json");
+            });
+
+            # Also verify a cycle in SchemaObject graph terminates without depth cap (counts as accepts both)
+            AsyncApi::SchemaObject cyc("cyc", {"type": "any"}, dag_schema);
+            cyc.anyOf = (cyc,);
+            CountingMessageObject cyc_cm({}, dag_schema);
+            cyc_cm.payload = cyc;
+            assertEq(2, cyc_cm.recomputeTextFrameMode(),
+                "cyclic schema counts as accepts both (mode 2) and terminates");
+            assertEq(1, cyc_cm.uncached_visits, "cyclic schema visits self once");
+
+            # Directly exercise validateTextFramePayload through a real 40-level linear chain (exceeds old cap of 32)
+            hash<auto> deep_schemas = {};
+            for (int i = 0; i < 40; ++i) {
+                deep_schemas{sprintf("D%d", i)} = {
+                    "anyOf": ({"$ref": sprintf("#/components/schemas/D%d", i + 1)},),
+                };
+            }
+            deep_schemas.D40 = {"type": "object", "required": ("x",), "properties": {"x": {"type": "integer"}}};
+            AsyncApi::AsyncApi3Schema deep_schema("", {
+                "asyncapi": "3.0.0",
+                "info": {"title": "Deep Chain", "version": "1.0.0"},
+                "components": {"schemas": deep_schemas},
+            });
+            CountingMessageObject deep_cm({"payload": {"$ref": "#/components/schemas/D0"}}, deep_schema);
+            assertEq(41, deep_cm.uncached_visits, "40-level chain resolves past old depth limit of 32");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                deep_cm.validateTextFramePayload("ws", "recv", "bare text");
+            });
+        }
+
+        # C2: Empty and whitespace-only text
+        {
+            # With schema accepting strings and objects (no contentType): raw text -> passes!
+            c.setAsyncApiValidator(makeTextFrameSchema(NOTHING, {
+                "oneOf": (
+                    {"type": "object", "required": ("id",), "properties": {"id": {"type": "integer"}}},
+                    {"type": "string"},
+                ),
+            }), "ws");
+            foreach string ws_text in (("", "   ", "\t\r\n")) {
+                auto v = ws_text;
+                c.validateIncomingMessage(\v);
+                assertEq(ws_text, v, "empty/whitespace text passes as raw text where strings are accepted");
+            }
+
+            # With JSON contentType: empty/whitespace text -> refused as "is not valid JSON"!
+            c.setAsyncApiValidator(makeTextFrameSchema("application/json", {"type": "string"}), "ws");
+            foreach string ws_text in (("", "   ", "\t\r\n")) {
+                try {
+                    auto v = ws_text;
+                    c.validateIncomingMessage(\v);
+                    fail("empty/whitespace text must be refused with JSON contentType");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("SCHEMA-VALIDATION-ERROR", ex.err);
+                    assertRegex("is not valid JSON", ex.desc);
+                }
+            }
+        }
+
+        # D1: Mixed schema (object + string), no contentType:
+        # 42, true, null pass as strings; non-matching JSON object or array stays refused
+        {
+            c.setAsyncApiValidator(makeTextFrameSchema(NOTHING, {
+                "oneOf": (
+                    {"type": "object", "required": ("id",), "properties": {"id": {"type": "integer"}}},
+                    {"type": "string"},
+                ),
+            }), "ws");
+            foreach string scalar_text in (("42", "true", "false", "null")) {
+                auto v = scalar_text;
+                c.validateIncomingMessage(\v);
+                assertEq(scalar_text, v, sprintf("D1 scalar %y passes as raw string on object|string schema", scalar_text));
+            }
+            # Non-matching JSON object stays refused
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                auto v = '{"wrong": 1}';
+                c.validateIncomingMessage(\v);
+            });
+            # Non-matching JSON array stays refused
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                auto v = "[1]";
+                c.validateIncomingMessage(\v);
+            });
+        }
+
+        # L1: Document defaultContentType applies to messages without a contentType of their own
+        {
+            AsyncApi::AsyncApi3Schema def_json_schema("", {
+                "asyncapi": "3.0.0",
+                "defaultContentType": "application/json",
+                "info": {"title": "Default CT JSON", "version": "1.0.0"},
+                "channels": {
+                    "ws": {
+                        "address": "/ws",
+                        "messages": {
+                            "strMsg": {"$ref": "#/components/messages/StrMsg"},
+                            "plainOverride": {"$ref": "#/components/messages/PlainOverride"},
+                        },
+                    },
+                },
+                "operations": {
+                    "recvStr": {
+                        "action": "receive",
+                        "channel": {"$ref": "#/channels/ws"},
+                        "messages": ({"$ref": "#/channels/ws/messages/strMsg"},),
+                    },
+                    "sendPlain": {
+                        "action": "send",
+                        "channel": {"$ref": "#/channels/ws"},
+                        "messages": ({"$ref": "#/channels/ws/messages/plainOverride"},),
+                    },
+                },
+                "components": {
+                    "messages": {
+                        "StrMsg": {
+                            # No contentType: inherits document defaultContentType (application/json)
+                            "payload": {"type": "string"},
+                        },
+                        "PlainOverride": {
+                            # Own non-JSON contentType overrides document defaultContentType
+                            "contentType": "text/plain",
+                            "payload": {"type": "string"},
+                        },
+                    },
+                },
+            });
+            assertEq("application/json", def_json_schema.getDeclaredDefaultContentType());
+            c.setAsyncApiValidator(def_json_schema, "ws");
+            auto quoted = '"hello"';
+            c.validateIncomingMessage(\quoted);
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                auto bare = "hello";
+                c.validateIncomingMessage(\bare);
+            });
+            # Message with its own text/plain contentType overrides document defaultContentType
+            hash<auto> hdrs = {};
+            auto plain = "bare text";
+            c.validateOutgoingMessage(\plain, \hdrs);
+
+            # Document with defaultContentType: text/plain validates raw text even on untyped/string messages
+            AsyncApi::AsyncApi3Schema def_plain_schema("", {
+                "asyncapi": "3.0.0",
+                "defaultContentType": "text/plain",
+                "info": {"title": "Default CT Plain", "version": "1.0.0"},
+                "channels": {
+                    "ws": {
+                        "address": "/ws",
+                        "messages": {"m": {"$ref": "#/components/messages/M"}},
+                    },
+                },
+                "operations": {
+                    "recv": {
+                        "action": "receive",
+                        "channel": {"$ref": "#/channels/ws"},
+                        "messages": ({"$ref": "#/channels/ws/messages/m"},),
+                    },
+                },
+                "components": {
+                    "messages": {
+                        "M": {"payload": {"type": "string"}},
+                    },
+                },
+            });
+            c.setAsyncApiValidator(def_plain_schema, "ws");
+            auto raw_plain = "bare text";
+            c.validateIncomingMessage(\raw_plain);
         }
     }
 

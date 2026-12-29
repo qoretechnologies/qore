@@ -99,13 +99,20 @@ module AsyncApi {
       \c subscribeToEvents and \c receiveEvents operations and their generic component messages/schemas when a channel
       defines no messages of its own, so generated schemas always have resolvable \c $ref targets; also marks generated
       documents with <tt>"x-qore-perspective": "client"</tt> and populates \c required for non-optional fields in
-      message and \c \@info schemas
+      message and \c \@info schemas (validators created from regenerated schemas now refuse messages missing those
+      fields, whereas previously they were accepted)
       (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
     - added @ref AsyncApi::AsyncApiPerspective "AsyncApiPerspective", the \c x-qore-perspective document extension
       (@ref AsyncApi::AsyncApi3Schema::getPerspective() "getPerspective()"), and perspective-aware server/client
       validation helpers including JSON text-frame validation with \c json_peer_parse_options()
       (see @ref asyncapi_perspective;
       <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - on raw WebSocket text frames, a \c string payload schema with a JSON content type (\c application/json,
+      \c *+json, or a document \c defaultContentType of JSON) now requires a JSON-encoded string in quotes (bare text
+      is refused); when a message has no content type and its schema accepts both strings and non-strings, a text that
+      parses as a JSON object or JSON array that does not match the schema is refused (while non-matching JSON scalars
+      such as \c 42, \c true, \c null, or empty/whitespace text fall back to raw text)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @section asyncapi_1_7 AsyncApi v1.7
     - JSON messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -220,14 +227,18 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     marked <tt>"x-qore-perspective": "server"</tt>, in which case they swap \c send and \c receive so a single schema
     can validate both sides.
 
-    When validating raw WebSocket text frames, if the candidate message declares a JSON \c contentType
+    When validating raw WebSocket text frames, the effective content type is the candidate message's \c contentType,
+    falling back to the document's declared \c defaultContentType if present.  If the effective content type is JSON
     (\c application/json or \c *+json), the frame is always parsed with \c json_peer_parse_options() (at most 224
-    nesting levels) before schema validation.  Otherwise, if the payload schema accepts only strings, the raw text is
-    validated directly; if it accepts no strings (e.g. \c object, \c array, \c integer, \c number, \c boolean, or a
-    composition of non-strings), it is always parsed as JSON; if it accepts both (e.g. \c oneOf / \c anyOf with string
-    and object, or an untyped schema), it is parsed as JSON and falls back to raw text only if the text is not valid
-    JSON.  Invalid or over-nested JSON is refused with \c SCHEMA-VALIDATION-ERROR without including peer text in the
-    error message, and the original wire text is preserved for message handlers and sends.
+    nesting levels) before schema validation; empty or whitespace-only text is not valid JSON and is refused.  If the
+    effective content type is non-JSON, the raw text is validated directly.  When neither the message nor the document
+    declares a content type, a payload schema that accepts only strings validates the raw text directly; a schema that
+    accepts no strings (e.g. \c object, \c array, \c integer, \c number, \c boolean, or a composition of non-strings)
+    always parses the frame as JSON; a schema that accepts both (e.g. \c oneOf / \c anyOf with string and object, or an
+    untyped schema) parses the frame as JSON and falls back to raw text if the text is empty/whitespace, is not valid
+    JSON, or parses to a non-matching JSON scalar (neither a hash nor a list) — a JSON object or array that fails the
+    schema stays refused.  Invalid or over-nested JSON is refused with \c SCHEMA-VALIDATION-ERROR without including
+    peer text in the error message, and the original wire text is preserved for message handlers and sends.
 
     @section asyncapi_check_limit Limit of the Checks of a Value
 
@@ -960,6 +971,9 @@ public class MessageObject inherits ObjectBase {
     private {
         #! Reference to parent schema for $ref resolution
         AsyncApi3Schema asyncapi;
+
+        #! Cached text-frame handling mode computed once at construction (0 = raw text, 1 = always JSON, 2 = JSON with raw-text fallback)
+        *int text_frame_mode;
     }
 
     #! Constructor
@@ -998,6 +1012,8 @@ public class MessageObject inherits ObjectBase {
                 }
             }
         }
+
+        text_frame_mode = computeTextFrameMode();
     }
 
     #! Returns True if the given content type is JSON (\c application/json or \c *+json)
@@ -1020,77 +1036,96 @@ public class MessageObject inherits ObjectBase {
         }
     }
 
+    #! Computes the text-frame handling mode once for this message
+    /** @return 0 = raw text, 1 = always parse JSON, 2 = parse JSON with raw-text fallback
+    */
+    private int computeTextFrameMode() {
+        *string effective_ct = contentType.val() ? contentType : asyncapi.getDeclaredDefaultContentType();
+        if (effective_ct.val()) {
+            return isJsonContentType(effective_ct) ? 1 : 0;
+        }
+        if (!payload) {
+            return 2;
+        }
+        hash<string, int> memo = {};
+        hash<string, bool> visiting = {};
+        int mask = collectTextFrameAcceptance(payload, \memo, \visiting);
+        if (mask == 0x1) {
+            return 0;
+        }
+        if (!(mask & 0x1)) {
+            return 1;
+        }
+        return 2;
+    }
+
     #! Returns a bitmask describing whether the given schema accepts string and/or non-string values
     /** Bit 0x1: accepts string values; Bit 0x2: accepts non-string values.
+        Memoizes each visited @ref SchemaObject by object identity so DAGs with shared \c $ref nodes are visited
+        linearly; a schema currently being visited (cycle) conservatively counts as accepting both (0x3).
     */
-    private:internal static int getTextFrameAcceptance(SchemaObject s, int depth = 0) {
-        if (depth > 32) {
+    private int collectTextFrameAcceptance(SchemaObject s, reference<hash<string, int>> memo,
+            reference<hash<string, bool>> visiting) {
+        string key = get_object_unique_hash(s);
+        if (memo.hasKey(key)) {
+            return memo{key};
+        }
+        if (visiting{key}) {
             return 0x3;
         }
-        if (exists s.constValue) {
-            return s.constValue.typeCode() == NT_STRING ? 0x1 : 0x2;
-        }
+        visiting{key} = True;
+        on_exit remove visiting{key};
+
         int mask;
-        if (s.type == "string") {
-            mask = 0x1;
-        } else if (s.type == "any") {
-            mask = 0x3;
+        if (exists s.constValue) {
+            mask = s.constValue.typeCode() == NT_STRING ? 0x1 : 0x2;
         } else {
-            mask = 0x2;
-        }
-        if (s.allOf) {
-            foreach SchemaObject sub_schema in (s.allOf) {
-                mask &= MessageObject::getTextFrameAcceptance(sub_schema, depth + 1);
+            if (s.type == "string") {
+                mask = 0x1;
+            } else if (s.type == "any") {
+                mask = 0x3;
+            } else {
+                mask = 0x2;
+            }
+            if (s.allOf) {
+                foreach SchemaObject sub_schema in (s.allOf) {
+                    mask &= collectTextFrameAcceptance(sub_schema, \memo, \visiting);
+                }
+            }
+            if (s.oneOf) {
+                int union_mask = 0;
+                foreach SchemaObject sub_schema in (s.oneOf) {
+                    union_mask |= collectTextFrameAcceptance(sub_schema, \memo, \visiting);
+                }
+                mask &= union_mask;
+            }
+            if (s.anyOf) {
+                int union_mask = 0;
+                foreach SchemaObject sub_schema in (s.anyOf) {
+                    union_mask |= collectTextFrameAcceptance(sub_schema, \memo, \visiting);
+                }
+                mask &= union_mask;
+            }
+            if (s.notSchema && s.notSchema.type == "string" && !s.notSchema.minLength && !s.notSchema.maxLength
+                    && !s.notSchema.pattern && !s.notSchema.enumValues && !exists s.notSchema.constValue
+                    && !s.notSchema.format && !s.notSchema.allOf && !s.notSchema.oneOf && !s.notSchema.anyOf
+                    && !s.notSchema.notSchema) {
+                mask &= ~0x1;
             }
         }
-        if (s.oneOf) {
-            int union_mask = 0;
-            foreach SchemaObject sub_schema in (s.oneOf) {
-                union_mask |= MessageObject::getTextFrameAcceptance(sub_schema, depth + 1);
-            }
-            mask &= union_mask;
-        }
-        if (s.anyOf) {
-            int union_mask = 0;
-            foreach SchemaObject sub_schema in (s.anyOf) {
-                union_mask |= MessageObject::getTextFrameAcceptance(sub_schema, depth + 1);
-            }
-            mask &= union_mask;
-        }
-        if (s.notSchema && s.notSchema.type == "string" && !s.notSchema.minLength && !s.notSchema.maxLength
-                && !s.notSchema.pattern && !s.notSchema.enumValues && !exists s.notSchema.constValue
-                && !s.notSchema.format && !s.notSchema.allOf && !s.notSchema.oneOf && !s.notSchema.anyOf
-                && !s.notSchema.notSchema) {
-            mask &= ~0x1;
-        }
+        memo{key} = mask;
         return mask;
     }
 
     #! Validates a raw text-frame message payload against this schema without modifying the wire text
-    /** Applies JSON parsing with \c json_peer_parse_options() according to the message's \c contentType and payload
-        schema string acceptance.  Invalid or over-nested JSON is refused with \c SCHEMA-VALIDATION-ERROR without
-        echoing peer text in the error message.
+    /** Applies JSON parsing with \c json_peer_parse_options() according to the message's effective content type and
+        payload schema string acceptance.  Invalid or over-nested JSON is refused with \c SCHEMA-VALIDATION-ERROR
+        without echoing peer text in the error message.
 
         @since AsyncApi 1.9
     */
     validateTextFramePayload(string channel, string operation, string msg) {
-        # Determine text-frame handling mode:
-        # 0 = raw text, 1 = always parse JSON, 2 = parse JSON and fall back to raw text on parse failure
-        int mode;
-        if (contentType.val()) {
-            mode = isJsonContentType(contentType) ? 1 : 0;
-        } else if (!payload) {
-            mode = 2;
-        } else {
-            int mask = MessageObject::getTextFrameAcceptance(payload);
-            if (mask == 0x1) {
-                mode = 0;
-            } else if (!(mask & 0x1)) {
-                mode = 1;
-            } else {
-                mode = 2;
-            }
-        }
+        int mode = text_frame_mode ?? computeTextFrameMode();
 
         if (mode == 0) {
             auto val = msg;
@@ -1098,11 +1133,24 @@ public class MessageObject inherits ObjectBase {
             return;
         }
 
+        # Empty or whitespace-only text is not valid JSON (parse_json("") returns NOTHING without throwing)
+        if (msg =~ /^[ \t\r\n]*$/) {
+            if (mode == 1) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Message payload for channel %y and operation %y is not "
+                    "valid JSON", channel, operation);
+            }
+            auto raw_val = msg;
+            validatePayload(channel, operation, \raw_val);
+            return;
+        }
+
         auto parsed;
+        bool parsed_ok = False;
         try {
             parsed = parse_json(msg, json_peer_parse_options());
+            parsed_ok = True;
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "THREAD-CANCELLED") {
+            if (ex.err != "JSON-PARSE-ERROR") {
                 rethrow;
             }
             if (mode == 1) {
@@ -1110,16 +1158,36 @@ public class MessageObject inherits ObjectBase {
                     "valid JSON", channel, operation);
             }
             # In fallback mode, still refuse JSON nesting depth limit violations rather than falling back to raw text
-            if (ex.desc =~ /nesting depth/i) {
+            if (ex.desc =~ /^maximum nesting depth /) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Message payload for channel %y and operation %y exceeds "
                     "the maximum JSON nesting depth", channel, operation);
             }
+        }
+
+        if (!parsed_ok) {
             auto raw_val = msg;
             validatePayload(channel, operation, \raw_val);
             return;
         }
 
-        validatePayload(channel, operation, \parsed);
+        if (mode == 1) {
+            validatePayload(channel, operation, \parsed);
+            return;
+        }
+
+        try {
+            validatePayload(channel, operation, \parsed);
+            return;
+        } catch (hash<ExceptionInfo> ex) {
+            # If the text parsed as a non-matching JSON scalar (neither hash nor list), also check raw text;
+            # a JSON object or array that fails the schema stays refused, and non-validation errors are rethrown
+            if (ex.err != "SCHEMA-VALIDATION-ERROR"
+                    || parsed.typeCode() == NT_HASH || parsed.typeCode() == NT_LIST) {
+                rethrow;
+            }
+        }
+        auto raw_val = msg;
+        validatePayload(channel, operation, \raw_val);
     }
 
     #! Validates message headers against this schema
@@ -1919,6 +1987,9 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
         #! Document perspective from top-level x-qore-perspective, if declared
         *enum<AsyncApiPerspective> perspective;
+
+        #! Top-level defaultContentType if explicitly declared in the document
+        *string declared_default_content_type;
     }
 
     #! Constructor
@@ -1977,7 +2048,9 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         info = new InfoObject(infoObj);
 
         # Parse default content type
-        optional_field(obj_type, oh, "defaultContentType", NT_STRING, \defaultContentType);
+        if (optional_field(obj_type, oh, "defaultContentType", NT_STRING, \defaultContentType)) {
+            declared_default_content_type = defaultContentType;
+        }
 
         # Parse optional top-level perspective mark (x-qore-perspective)
         if (oh.hasKey(AsyncApiPerspectiveExtension)) {
@@ -2147,6 +2220,13 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             }
         }
         return NOTHING;
+    }
+
+    #! Returns the \c defaultContentType declared in the document, or @ref nothing if omitted
+    /** @since AsyncApi 1.9
+    */
+    *string getDeclaredDefaultContentType() {
+        return declared_default_content_type;
     }
 
     #! Validates and parses a perspective option value (\c "client" or \c "server")
