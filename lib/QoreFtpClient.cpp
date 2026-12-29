@@ -70,6 +70,7 @@
 
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/qore_url_authority.h"
 
 #define FTPDEBUG 5
@@ -1124,6 +1125,13 @@ struct qore_ftp_private {
         Locker al(*this);
         QoreSocketObject* sock = getAsyncControlSocketUnlocked();
         return sock ? sock->verifyPeerCertificate() : control.verifyPeerCertificate();
+    }
+
+    DLLLOCAL long verifyPeerCertificate(ExceptionSink* xsink) const {
+        Locker al(*this);
+        QoreSocketObject* sock = getAsyncControlSocketUnlocked();
+        return sock ? qore_socket_object_private(sock).verifyPeerCertificate(xsink)
+            : qore_socket_ops(control).verifyPeerCertificate(xsink);
     }
 
     DLLLOCAL bool isControlConnectedUnlocked() const {
@@ -3220,6 +3228,10 @@ const char* QoreFtpClient::getSSLCipherVersion() const {
 
 long QoreFtpClient::verifyPeerCertificate() const {
     return priv->verifyPeerCertificate();
+}
+
+long qore_ftp_client_ops::verifyPeerCertificateImpl(QoreFtpClient* b, ExceptionSink* xsink) {
+    return b->priv->verifyPeerCertificate(xsink);
 }
 
 void QoreFtpClient::setModeAuto() {

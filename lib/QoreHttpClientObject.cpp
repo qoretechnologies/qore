@@ -6460,6 +6460,13 @@ static int qore_http_client_set_bool_option(const QoreHashNode* opts, const char
     return n.isNothing() ? 0 : qore_http_client_get_bool_option(n, key, var, xsink);
 }
 
+//! Sets the TLS verification mode of a new client's socket, which no other thread uses yet
+/** @return 0 for OK, -1 if the mode was not set (exception raised): the client must not be used then
+*/
+static int qore_http_client_set_verify_mode(QoreSocket& sock, int mode, ExceptionSink* xsink) {
+    return qore_socket_private::get(sock)->setSslVerifyMode(mode, xsink);
+}
+
 int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xsink) {
     // process new protocols
     QoreValue n = opts->getKeyValue("protocols");
@@ -6882,7 +6889,9 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
             return -1;
         }
         have_verify_cert = true;
-        priv->socket->setSslVerifyMode(verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        if (qore_http_client_set_verify_mode(*priv->socket, verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, xsink)) {
+            return -1;
+        }
     }
 
     // ssl_pinned_cert: the certificate pinned for the server, as an SSLCertificate object, in PEM format or as DER
@@ -6987,7 +6996,9 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
     // CA certificates, in any form, verify the server's certificate: they imply verification unless ssl_verify_cert is
     // given as False, so that they are not ignored with the process-wide mode TlsVerifyMode::Tolerant
     if (have_ca && !have_verify_cert) {
-        priv->socket->setSslVerifyMode(SSL_VERIFY_PEER);
+        if (qore_http_client_set_verify_mode(*priv->socket, SSL_VERIFY_PEER, xsink)) {
+            return -1;
+        }
     }
 
     if (qore_http_client_set_bool_option(opts, "error_passthru", http_priv->error_passthru, xsink)) {
