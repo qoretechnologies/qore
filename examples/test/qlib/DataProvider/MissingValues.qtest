@@ -1044,9 +1044,11 @@ public class MissingValuesTest inherits QUnit::Test {
             return {"a": {"b": {"c": 5}}};
         });
         on_exit DataProvider::clearTemplateCallbacks();
-        auto arg = <DataProviderTemplateReference>{"tmpl_context": "local", "tmpl_value": "x", "raw": "$local:x"};
-        map arg = <DataProviderExpression>{"exp": DP_FUNC_KEY, "args": (arg, $1)}, ("a", "b", "c");
-        assertEq("T", tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_SEARCH_OP_EQ, (arg, 5)))));
+        hash<DataProviderTemplateReference> ref({"tmpl_context": "local", "tmpl_value": "x", "raw": "$local:x"});
+        hash<DataProviderExpression> key_a = op(DP_FUNC_KEY, (ref, "a"));
+        hash<DataProviderExpression> key_b = op(DP_FUNC_KEY, (key_a, "b"));
+        hash<DataProviderExpression> key_c = op(DP_FUNC_KEY, (key_b, "c"));
+        assertEq("T", tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_SEARCH_OP_EQ, (key_c, 5)))));
         assertEq(1, calls_made);
         # an expression that is not a condition gives the value that it gave, or needs one
         foreach hash<auto> i in ({
