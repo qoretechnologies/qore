@@ -215,6 +215,11 @@ class ProbeWebSocketClientHcioPollOp inherits WebSocketClientHcioPollOp {
 }
 
 class StubWsStreamContext inherits AsyncSocketIo::AbstractStreamContext {
+    public {
+        #! Decremented when the server ends the stream
+        Counter ended(1);
+    }
+
     private {
         Socket sock();
     }
@@ -236,6 +241,9 @@ class StubWsStreamContext inherits AsyncSocketIo::AbstractStreamContext {
     }
 
     sendData(binary data, bool end_stream = False) {
+        if (end_stream) {
+            ended.dec();
+        }
     }
 
     *binary readData(int max_bytes = 0) {
@@ -243,16 +251,35 @@ class StubWsStreamContext inherits AsyncSocketIo::AbstractStreamContext {
     }
 }
 
-#! Raises an exception when the close timer of a WebSocket stream has logged its message
-/** The exception of the logger must not hinder the end of the stream; the one of the connection, which the timer asks
-    for its stream context next, must be reported.
+#! Raises an exception when the close timer of a WebSocket stream logs its message
+/** The exception must not hinder the end of the stream
 */
 class ThrowingCloseTimerLogger inherits LoggerWrapper {
+    private {
+        Counter logged;
+    }
+
+    constructor(Counter logged) {
+        self.logged = logged;
+    }
+
+    logArgs(int level, string message, *softlist<auto> format_args) {
+        # the handler can pass the finished text as the argument of a "%s" format
+        if (vsprintf(message, format_args).find("did not answer the close frame") >= 0) {
+            logged.dec();
+            throw "PROBE-WSH-LOG-ERROR", "the log of the close timer fails";
+        }
+    }
+}
+
+#! Raises an exception once when the close timer of a WebSocket stream asks the connection for its stream context
+/** The exception must be reported, wherever the timer asks
+*/
+class CloseTimerContextProbe {
     private {
         Counter done;
         bool raise_other_oad;
         bool armed = True;
-        bool logged;
     }
 
     constructor(Counter done, bool raise_other_oad) {
@@ -260,21 +287,12 @@ class ThrowingCloseTimerLogger inherits LoggerWrapper {
         self.raise_other_oad = raise_other_oad;
     }
 
-    logArgs(int level, string message, *softlist<auto> format_args) {
-        # the handler can pass the finished text as the argument of a "%s" format
-        if (armed && vsprintf(message, format_args).find("did not answer the close frame") >= 0) {
-            armed = False;
-            logged = True;
-            throw "PROBE-WSH-LOG-ERROR", "the log of the close timer fails";
-        }
-    }
-
-    #! Called by the connection for its stream context; raises an exception once in the close timer
+    #! Called by the connection for its stream context; the close timer is the only callback that asks for it
     checkContext() {
-        if (!logged) {
+        if (!armed || !AsyncIoController::inCallback()) {
             return;
         }
-        logged = False;
+        armed = False;
         on_exit done.dec();
         if (raise_other_oad) {
             DummyDeletedTarget d();
@@ -289,10 +307,10 @@ class ThrowingCloseTimerLogger inherits LoggerWrapper {
 #! A connection whose stream context can be refused in the close timer
 class ProbeWsConnection inherits WebSocketConnection {
     private {
-        ThrowingCloseTimerLogger probe;
+        CloseTimerContextProbe probe;
     }
 
-    constructor(WebSocketHandler handler, ThrowingCloseTimerLogger probe) : WebSocketConnection(handler) {
+    constructor(WebSocketHandler handler, CloseTimerContextProbe probe) : WebSocketConnection(handler) {
         self.probe = probe;
     }
 
@@ -306,13 +324,12 @@ class ProbeWsHandler inherits WebSocketHandler {
     public {
         *WebSocketConnection last_wsc;
         StubWsStreamContext stub_ctx();
-        *ThrowingCloseTimerLogger probe;
+        *CloseTimerContextProbe probe;
     }
 
-    constructor(*ThrowingCloseTimerLogger probe) : WebSocketHandler() {
+    constructor(*CloseTimerContextProbe probe) : WebSocketHandler() {
         if (probe) {
             self.probe = probe;
-            setLogger(probe);
         }
         # Disable the default 20s heartbeat timer so startImpl() arms no stray timer alongside wildcard hold tests
         heartbeat = 0;
@@ -1849,7 +1866,7 @@ auto sub cancel_bg(int id) {
         # 3a. WebSocketStreamProcessor::startClose() post-entry custom exception
         {
             Counter done(1);
-            ProbeWsHandler handler(new ThrowingCloseTimerLogger(done, False));
+            ProbeWsHandler handler(new CloseTimerContextProbe(done, False));
             hash<auto> st = startStubH2WebSocketStream(handler);
             WebSocketConnection wsc = st.wsc;
             object proc = st.proc;
@@ -1870,7 +1887,7 @@ auto sub cancel_bg(int id) {
         # 3b. WebSocketStreamProcessor::startClose() post-entry OBJECT-ALREADY-DELETED
         {
             Counter done(1);
-            ProbeWsHandler handler(new ThrowingCloseTimerLogger(done, True));
+            ProbeWsHandler handler(new CloseTimerContextProbe(done, True));
             hash<auto> st = startStubH2WebSocketStream(handler);
             WebSocketConnection wsc = st.wsc;
             object proc = st.proc;
@@ -1887,6 +1904,28 @@ auto sub cancel_bg(int id) {
             assertEq(1, errs.size(), sprintf("expected 1 WebSocketStreamProcessor post-entry OAD error, got: %y",
                 errs));
             assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 3c. WebSocketStreamProcessor::startClose(): an exception of the log does not hinder the end of the stream
+        {
+            Counter logged(1);
+            ProbeWsHandler handler();
+            handler.setLogger(new ThrowingCloseTimerLogger(logged));
+            hash<auto> st = startStubH2WebSocketStream(handler);
+            WebSocketConnection wsc = st.wsc;
+            object proc = st.proc;
+            on_exit {
+                wsc.setStreamProcessor();
+                proc.forceClose();
+                AsyncIoController::flushCallbacks();
+            }
+            wsc.startStreamClose(WSCC_NormalClosure, "test");
+            assertEq(0, handler.stub_ctx.ended.waitForZero(HangGuard), "the close timer ends the stream");
+            assertEq(0, logged.getCount(), "premise: the log of the close timer raised an exception");
+            AsyncIoController::flushCallbacks();
+            assertTrue(proc.isClosed(), "the stream is closed");
+            list<string> errs = logger.takeErrors();
+            assertEq(0, errs.size(), sprintf("expected no error, got: %y", errs));
         }
     }
 }

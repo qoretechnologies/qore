@@ -145,7 +145,7 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         mkdir(mod_dir);
         # Startup qlib modules required by bin/qdp; update this list if bin/qdp adds a new %requires dependency
         foreach string entry in ((
-            "AsyncSocketIo", "BulkSqlUtil", "ConnectionProvider", "DataProvider",
+            "AsyncSocketIo", "BulkSqlUtil", "CommandLineValues.qm", "ConnectionProvider", "DataProvider",
             "DatasourceProvider.qm", "DbDataProvider", "FileLocationHandler", "FtpClientIo",
             "HttpClientIo", "HttpServer.qm", "HttpServerAsyncIo", "HttpServerUtil.qm",
             "HttpUtil.qm", "Logger.qm", "Mapper.qm", "MapperUtil.qm", "Mime.qm",
