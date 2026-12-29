@@ -854,7 +854,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
             try {
                 rv.setDefaultValue(default_value);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                if (DataProvider::WebhookDelivery::isStop(ex)) {
                     rethrow;
                 }
                 # a documented default that the field cannot have is left out; see getDefaultFromSchemaInfo()

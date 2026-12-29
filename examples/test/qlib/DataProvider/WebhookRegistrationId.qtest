@@ -83,6 +83,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         int registered = 0;
         #! called while a registration is processed
         *code on_register;
+        #! the status of the answer to a deletion, if it is refused
+        *int delete_status;
         #! called while a webhook is deleted
         *code on_delete;
         #! the ID of each webhook that was deleted, as it is in the request
@@ -117,6 +119,11 @@ class ApiHandler inherits AbstractHttpRequestHandler {
                 sprintf("%y", parse_json(text)),
             )});
             reply.code = 400;
+            return reply;
+        }
+        if (hdr.method == "DELETE" && delete_status) {
+            hash<HttpResponseInfo> reply = makeReply({"message": "the service says no"});
+            reply.code = delete_status;
             return reply;
         }
         if (hdr.method == "DELETE") {
@@ -271,6 +278,7 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             addTestCase(service + ": a stop while a registration is refused", \refusedTest(), (service, True));
             addTestCase(service + ": a service that repeats the login", \loginTest(), (service,));
             addTestCase(service + ": a registration that is refused with a plain text", \plainTest(), (service,));
+            addTestCase(service + ": a webhook that the service does not delete", \deletionStatusTest(), (service,));
             addTestCase(service + ": a stop during the start", \stopTest(), (service,));
             addTestCase(service + ": a stop before there is a webhook", \earlyStopTest(), (service,));
             addTestCase(service + ": a trigger that is deleted during its start", \deletedTest(), (service,));
@@ -584,6 +592,34 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         assertEq(("Basic ???",), get(options));
         options.headers = {"Authorization": "Bearer  a-token"};
         assertEq(sort(("Bearer  a-token", "a-token")), get(options));
+    }
+
+    #! A webhook that the service does not have any more is no error; another refusal is one
+    deletionStatusTest(string service) {
+        # Linear answers a mutation, and GitHub does not say if the token may not see the hooks
+        if (service == "Linear") {
+            testSkip("the service gives no status");
+        }
+        foreach int status in (404, 410, 400, 403) {
+            LogAppender appender();
+            Logger logger("test", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            api.id = 63;
+            DelayedObservable trigger = makeTrigger(service);
+            trigger.setLogger(logger);
+            trigger.observersReady();
+            appender.text = "";
+            api.delete_status = status;
+            on_exit remove api.delete_status;
+            trigger.stopEvents();
+            assertEq(0, webhooks);
+            bool gone = service != "GitHub" && (status == 404 || status == 410);
+            assertEq(gone, appender.text =~ /BaseEventDataProvider: the service does not have the webhook 63 any more/,
+                appender.text);
+            assertEq(!gone, appender.text =~ /error deleting the webhook 63: |could not delete GitHub webhook 63 /,
+                appender.text);
+            assertEq(-1, appender.text.find("deleted " + service), appender.text);
+        }
     }
 
     #! The stop does not know the webhook that is being registered; the start deletes it
@@ -1270,7 +1306,7 @@ sub run(string limit, code call) { use_up(limit); call(); }
         api.refuse = True;
         trigger.stopEvents();
         assertEq(0, webhooks);
-        assertRegex("error deleting ShipStation webhook 62: ", appender.text);
+        assertRegex("error deleting the webhook 62: ", appender.text);
         assertEq(-1, appender.text.find("deleted ShipStation webhook"), appender.text);
     }
 
@@ -1492,14 +1528,48 @@ sub run(string limit, code call) { use_up(limit); call(); }
                 "https://example.invalid#7f3a9c/x", "https://7f3a9c.example.invalid",
                 "https://u:7f3a9c/b@example.invalid/x", "https://example.invalid 7f3a9c/x",
                 "https://example.invalid\\7f3a9c/x", "https://example.invalid%2F7f3a9c/x",
-                "7f3a9c/https://example.invalid/x", "//example.invalid/7f3a9c", "example.invalid/7f3a9c",
-                "ftp://example.invalid/7f3a9c")) {
+                "https://example.invalid;7f3a9c/x", "https://example.invalid&7f3a9c/x",
+                "https://example.invalid:7f3a9c/x", "https://example.invalid:80:7f3a9c/x",
+                "https://example.invalid:1234567/7f3a9c", "https://example.invalid\v7f3a9c/x",
+                "https://u:7f3a9c%40example.invalid/x", "https://example.invalid/7f3a9c%40x",
+                "https://example.invalid\303\2447f3a9c/x", "https://[::1]7f3a9c/x", "https://[::1%7f3a9c]/x",
+                "https://[7f3a9c/x", "https://[]/7f3a9c", "https:///7f3a9c", "https://:80/7f3a9c")) {
             appender.text = "";
             state.unregisterWebhook(unregister, url, logger);
             assertRegex("^webhook: the webhook <masked: URL of " + url.size() + " bytes> may be left at the service: ",
                 appender.text);
             assertEq(-1, appender.text.find("7f3a9c"), appender.text);
         }
+        # neither is a text that is no address of HTTP and no ID
+        foreach string text in (("7f3a9c/https://example.invalid/x", "//example.invalid/7f3a9c",
+                "example.invalid/7f3a9c", "ftp://example.invalid/7f3a9c", "https%3A%2F%2Fexample.invalid%2F7f3a9c",
+                "example.invalid\\7f3a9c", "example.invalid?7f3a9c", "user:7f3a9c", "7f3a9c 1")) {
+            appender.text = "";
+            state.unregisterWebhook(unregister, text, logger);
+            assertRegex("^webhook: the webhook <masked: text of " + text.size() + " bytes> may be left at the "
+                "service: ", appender.text);
+            assertEq(-1, appender.text.find("7f3a9c"), appender.text);
+        }
+        # the address in another form in the error of the service
+        foreach string form in ((encode_url(Address, True), replace(Address, "/", "\\/"), Address.upr())) {
+            appender.text = "";
+            state.unregisterWebhook(sub (string id) { throw "TEST-ERROR", "no webhook " + form; }, Address, logger);
+            assertEq(-1, appender.text.lwr().find("7f3a9c"), appender.text);
+        }
+        foreach string origin in (("https://example.invalid", "https://example.invalid:8443", "http://127.0.0.1:80",
+                "https://[2001:db8::1]:443", "https://[::ffff:127.0.0.1]")) {
+            appender.text = "";
+            state.unregisterWebhook(sub (string id) { throw "TEST-ERROR", "none"; }, origin + "/7f3a9c", logger);
+            assertEq(0, appender.text.find("webhook: the webhook " + origin + "/<masked> may be left at the "),
+                appender.text);
+        }
+        foreach string id in (("wh_1-a.b", "Zm9v+w==", "a~1")) {
+            appender.text = "";
+            state.unregisterWebhook(sub (string id) { throw "TEST-ERROR", "none"; }, id, logger);
+            assertEq(0, appender.text.find("webhook: the webhook " + id + " may be left at the "), appender.text);
+        }
+        appender.text = "";
+        calls = 13;
         state.unregisterWebhook(unregister, "4711", logger);
         assertRegex("webhook: the webhook 4711 may be left at the service: .*no webhook 4711", appender.text);
         state.unregisterWebhook(unregister, "4711");

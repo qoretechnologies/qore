@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.71";
+    version = "3.72";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2562,6 +2562,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_72 DataProvider v3.72
+    - added @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()", which logs
+      that a service did not delete a webhook; one that the service does not have any more is no error
+    - the errors and log lines of @ref DataProvider::WebhookTriggerState "WebhookTriggerState" show an ID or an address
+      only if it is a plain ID or the plain address of a server;
+      @ref DataProvider::WebhookTriggerState::getShownRegistration() "WebhookTriggerState::getShownRegistration()"
+      gives this text for others
 
     @section dataprovider_v3_71 DataProvider v3.71
     - added @ref DataProvider::WebhookTriggerState::startWebhook() "WebhookTriggerState::startWebhook()" and

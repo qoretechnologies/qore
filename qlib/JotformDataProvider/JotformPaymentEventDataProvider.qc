@@ -137,6 +137,10 @@ public class JotformPaymentEventDataProvider inherits JotformWebhookEventDataPro
                 try {
                     details = getHash(parse_json(value.paymentArray));
                 } catch (hash<ExceptionInfo> ex) {
+                    # details that are too large for the memory limit are so each time: the event has none then
+                    if (DataProvider::WebhookDelivery::isStop(ex) && ex.err != "SANDBOX-MEMORY-LIMIT") {
+                        rethrow;
+                    }
                     # the text is in the event, in the answers; it is not logged
                     log(LoggerLevel::WARN, "%s: cannot read the details of a payment of form %s", self.className(),
                         formID);
