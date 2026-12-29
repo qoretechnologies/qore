@@ -959,8 +959,11 @@ public class EventActionOptionsTest inherits QUnit::Test {
             GoHighLevelDataProvider::AppName + " new-appointment": {"version": 2},
             GoHighLevelDataProvider::AppName + " new-message": {"version": 2},
         };
-        # the service gives no date for them, so that there is nothing to compare a start with
+        # Kit gives no date for them, and BigCommerce none for an address, so that there is nothing to compare a start
+        # with
         hash<string, bool> without_start = {
+            BigCommerceDataProvider::AppName + " customer-address-created": True,
+            BigCommerceDataProvider::AppName + " customer-address-updated": True,
             KitDataProvider::AppName + " subscriber-bounce": True,
             KitDataProvider::AppName + " subscriber-complain": True,
         };
