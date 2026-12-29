@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SynchronizedMethodObjectTest
+
+#! A synchronized method, memberGate() and methodGate() whose code ends the last reference to the object, called
+#! directly and through a call reference, and static synchronized methods called directly and through a call
+#! reference; a second thread can wait for the same gate
+
+class SyncObjectState {
+    public {
+        static list<string> log;
+        static *SyncObject o;
+        static Counter entered;
+        static Counter go;
+        static Counter destroyed;
+    }
+
+    static reset() {
+        log = ();
+        o = NOTHING;
+        entered = new Counter(1);
+        go = new Counter(1);
+        destroyed = new Counter(1);
+    }
+}
+
+class SyncObject {
+    public {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    destructor() {
+        SyncObjectState::log += "destructor " + name;
+        SyncObjectState::destroyed.dec();
+    }
+
+    synchronized auto memberGate(string m) {
+        SyncObjectState::o = NOTHING;
+        SyncObjectState::log += "member " + m;
+        return 1;
+    }
+
+    synchronized auto methodGate(string m) {
+        SyncObjectState::o = NOTHING;
+        SyncObjectState::log += "method " + m;
+        return 2;
+    }
+
+    synchronized int first(bool wait) {
+        if (wait) {
+            SyncObjectState::entered.dec();
+            SyncObjectState::go.waitForZero();
+        }
+        SyncObjectState::log += "first " + name;
+        SyncObjectState::o = NOTHING;
+        return 3;
+    }
+
+    synchronized int second() {
+        SyncObjectState::log += "second " + name;
+        return 4;
+    }
+
+    static synchronized int staticFirst(bool wait) {
+        if (wait) {
+            SyncObjectState::entered.dec();
+            SyncObjectState::go.waitForZero();
+        }
+        SyncObjectState::log += "static first";
+        return 5;
+    }
+
+    static synchronized int staticSecond() {
+        SyncObjectState::log += "static second";
+        return 6;
+    }
+}
+
+public class SynchronizedMethodObjectTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SynchronizedMethodObject", "1.0") {
+        addTestCase("memberGate", \memberGateTest());
+        addTestCase("methodGate", \methodGateTest());
+        addTestCase("method", \methodTest());
+        addTestCase("call reference", \callReferenceTest());
+        addTestCase("second thread", \secondThreadTest());
+        addTestCase("static", \staticTest());
+        set_return_value(main());
+    }
+
+    memberGateTest() {
+        SyncObjectState::reset();
+        SyncObjectState::o = new SyncObject("a");
+        auto v = SyncObjectState::o.x;
+        assertEq(0, SyncObjectState::destroyed.waitForZero(60000));
+        assertEq(1, v);
+        assertEq(("member x", "destructor a"), SyncObjectState::log);
+        assertNothing(SyncObjectState::o);
+    }
+
+    methodGateTest() {
+        SyncObjectState::reset();
+        SyncObjectState::o = new SyncObject("b");
+        auto v = SyncObjectState::o.other();
+        assertEq(0, SyncObjectState::destroyed.waitForZero(60000));
+        assertEq(2, v);
+        assertEq(("method other", "destructor b"), SyncObjectState::log);
+        assertNothing(SyncObjectState::o);
+    }
+
+    methodTest() {
+        SyncObjectState::reset();
+        SyncObjectState::o = new SyncObject("c");
+        int v = SyncObjectState::o.first(False);
+        assertEq(0, SyncObjectState::destroyed.waitForZero(60000));
+        assertEq(3, v);
+        assertEq(("first c", "destructor c"), SyncObjectState::log);
+        assertNothing(SyncObjectState::o);
+    }
+
+    callReferenceTest() {
+        SyncObjectState::reset();
+        SyncObjectState::o = new SyncObject("d");
+        code cr = \SyncObjectState::o.first();
+        int v = cr(False);
+        assertEq(0, SyncObjectState::destroyed.waitForZero(60000));
+        assertEq(3, v);
+        assertEq(("first d", "destructor d"), SyncObjectState::log);
+        assertNothing(SyncObjectState::o);
+    }
+
+    secondThreadTest() {
+        SyncObjectState::reset();
+        SyncObjectState::o = new SyncObject("e");
+        code cr = \SyncObjectState::o.first();
+        SyncObject obj = SyncObjectState::o;
+        Counter done(2);
+        Counter started(1);
+        hash<string, int> res;
+        background sub () {
+            on_exit done.dec();
+            res.first = cr(True);
+        }();
+        SyncObjectState::entered.waitForZero();
+        background sub (SyncObject b) {
+            on_exit done.dec();
+            started.dec();
+            res.second = b.second();
+        }(obj);
+        remove obj;
+        started.waitForZero();
+        SyncObjectState::go.dec();
+        done.waitForZero();
+        assertEq(0, SyncObjectState::destroyed.waitForZero(60000));
+        assertEq({"first": 3, "second": 4}, res);
+        assertEq(("first e", "second e", "destructor e"), SyncObjectState::log);
+        assertNothing(SyncObjectState::o);
+    }
+
+    staticTest() {
+        SyncObjectState::reset();
+        assertEq(5, SyncObject::staticFirst(False));
+        code sc = \SyncObject::staticFirst();
+        assertEq(5, sc(False));
+        assertEq(("static first", "static first"), SyncObjectState::log);
+
+        SyncObjectState::reset();
+        Counter done(2);
+        Counter started(1);
+        hash<string, int> res;
+        background sub () {
+            on_exit done.dec();
+            res.first = sc(True);
+        }();
+        SyncObjectState::entered.waitForZero();
+        background sub () {
+            on_exit done.dec();
+            started.dec();
+            res.second = SyncObject::staticSecond();
+        }();
+        started.waitForZero();
+        SyncObjectState::go.dec();
+        done.waitForZero();
+        assertEq({"first": 5, "second": 6}, res);
+        assertEq(("static first", "static second"), SyncObjectState::log);
+    }
+}
