@@ -1674,6 +1674,8 @@
 
     @section bug_fixes_3_0_http HTTP, Sockets and Network Clients
 
+    - @ref Qore::Socket::shutdown() "Socket::shutdown()" works while another thread uses the socket, whose call it ends,
+      instead of waiting for that call
     - @ref restclientintro "RestClient" can log in at the server of \c oauth2_alt_token_url with
       \c oauth2_token_use_basic_auth or \c oauth2_token_auth_secret_only, which raised a \c RUNTIME-TYPE-ERROR
       exception (@ref restclientv2_41 "RestClient 2.41"; #10235).

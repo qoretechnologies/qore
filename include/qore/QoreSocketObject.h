@@ -434,6 +434,9 @@ if (accepted) {
     DLLEXPORT int getSendTimeout();
     DLLEXPORT int getRecvTimeout();
     DLLEXPORT int close();
+    //! shuts the connection down in both directions without waiting for a call of another thread on the socket
+    /** @see QoreSocket::shutdown()
+    */
     DLLEXPORT int shutdown();
     DLLEXPORT int shutdownSSL(ExceptionSink* xsink) ;
     DLLEXPORT const char* getSSLCipherName();

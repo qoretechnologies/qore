@@ -3522,23 +3522,45 @@ public:
     }
 
     //! Shuts down the connection for sending and receiving; a TLS connection sends its close_notify alert first
+    /** This is what QoreSocket::shutdown() and QoreSocketObject::shutdown() do, in the calling thread, whatever other
+        threads do with the socket: the descriptor is shut down with only @ref close_m held, so that it can be neither
+        released nor used again meanwhile, and a call in progress in another thread ends, as with
+        @ref prepareForClose().  It never waits for the network, for the async I/O controller or for a call in progress
+        in another thread, and it is not a cancellation point: a thread that was cancelled can shut its connections
+        down, and it still gets the cancellation at its next call that is one.  It can run on an I/O thread, as in
+        closeIo().
+
+        The descriptor stays open and the socket's: it must still be closed.
+
+        @return 0 for success, also if the socket has no descriptor, -1 for an error (see errno)
+    */
     DLLLOCAL int shutdown_direct() {
-        if (std::shared_ptr<Http2Session> h2 = getH2SessionForClose()) {
+        std::shared_ptr<Http2Session> h2 = getH2SessionForClose();
+        if (h2) {
             h2->markClosed();
-            h2->cleanupStreamInputStreams();
         }
-        CloseLockHelper cl(*this);
-        if (sock == QORE_INVALID_SOCKET) {
-            return 0;
-        }
+        int rc = 0;
+        {
+            CloseLockHelper cl(*this);
+            bool is_open = sock != QORE_INVALID_SOCKET;
 #ifdef DEBUG
-        // closeIo() shuts the connection down before it closes it: the peer would get a FIN before the reset
-        if (dbgAbortiveCloseLocked()) {
-            return 0;
-        }
+            // closeIo() shuts the connection down before it closes it: the peer would get a FIN before the reset
+            is_open = is_open && !dbgAbortiveCloseLocked();
 #endif
-        sendTlsCloseNotifyLocked();
-        return ::shutdown(sock, SHUTDOWN_ARG);
+            if (is_open) {
+                sendTlsCloseNotifyLocked();
+                rc = ::shutdown(sock, SHUTDOWN_ARG);
+            }
+        }
+        // the bodies of the session's streams are released after the shutdown, with no lock held here, as the release
+        // of a body can run code; this takes the lock of the session for a moment, which no thread holds while it
+        // waits for the network or for the async I/O controller (see Http2Session::receiveData())
+        if (h2) {
+            const int error = sock_get_raw_error();
+            h2->cleanupStreamInputStreams();
+            sock_set_raw_error(error);
+        }
+        return rc;
     }
 
     //! Shuts down the sending side of the connection only (a half-close); the peer receives the end of the stream

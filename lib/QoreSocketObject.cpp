@@ -3559,9 +3559,9 @@ static int qore_socket_object_exec_quic_flush(QoreSocketObject* s, int64_t sessi
     return qore_socket_object_exec_poll_no_output(s, poller.release(), -1, owner_name, "done", xsink);
 }
 
-static int qore_socket_object_exec_shutdown(QoreSocketObject* s, ExceptionSink* xsink, bool write_only = false) {
+static int qore_socket_object_exec_shutdown_write(QoreSocketObject* s, ExceptionSink* xsink) {
     s->ref();
-    SocketShutdownPollOperation* shutdown_poller = new SocketShutdownPollOperation(s, write_only);
+    SocketShutdownWritePollOperation* shutdown_poller = new SocketShutdownWritePollOperation(s);
     ReferenceHolder<SocketPollOperationBase> poller(shutdown_poller, xsink);
     if (*xsink) {
         return -1;
@@ -5924,17 +5924,13 @@ int QoreSocketObject::close() {
 }
 
 int QoreSocketObject::shutdown() {
-    ExceptionSink xsink;
-    int rc = qore_socket_object_exec_shutdown(this, &xsink);
-    if (xsink) {
-        xsink.clear();
-        return -1;
-    }
-    return rc;
+    // the lock of this object is not taken: another thread can hold it in a call that the shutdown ends (see
+    // QoreSocket::shutdown())
+    return priv->socket->shutdown();
 }
 
 int qore_socket_object_private::shutdownWrite(ExceptionSink* xsink) {
-    return qore_socket_object_exec_shutdown(so, xsink, true);
+    return qore_socket_object_exec_shutdown_write(so, xsink);
 }
 
 int QoreSocketObject::shutdownSSL(ExceptionSink* xsink) {

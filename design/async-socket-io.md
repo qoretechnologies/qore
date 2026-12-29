@@ -1837,12 +1837,16 @@ Representative bridges:
   to the caller until TLS negotiation has completed.
   `QoreSocket::acceptAndReplace()` also accepts and swaps the accepted descriptor
   into the target socket in one controller operation.
-  Lifecycle calls such as `bind*()`, `listen()`, `shutdown()`, and `close()` use
-  controller-backed execution.  Close runs a socket-scoped controller cancel that waits
-  for any deferred worker `continuePoll()` aborts and then closes the descriptor on the
-  socket's I/O thread (one command when the socket has one candidate thread; see
-  [I/O Thread Routing](#io-thread-routing)); direct helpers remain direct only after
-  ownership has moved to the I/O thread.
+  Lifecycle calls such as `bind*()`, `listen()`, `shutdownWrite()`, and `close()` use
+  controller-backed execution. `shutdown()` does not: it shuts the descriptor down in the
+  calling thread with only the close lock held (`qore_socket_private::shutdown_direct()`),
+  so that it works while another thread uses the socket, in a cancelled thread and on an
+  I/O thread; the operations in progress then end by the state of their descriptor. Close
+  runs a socket-scoped controller cancel that waits for any deferred worker
+  `continuePoll()` aborts and then closes the descriptor on the socket's I/O thread (one
+  command when the socket has one candidate thread; see [I/O Thread
+  Routing](#io-thread-routing)); direct helpers remain direct only after ownership has
+  moved to the I/O thread.
   Calls that only read or set an option of the socket (the *config actions* of
   `SocketSetupPollOperation`: `setNoDelay()`, `getNoDelay()`, the timeouts, `getPort()`,
   the maximum body sizes, the SSL verify mode, ...) and `getPeerInfo()` / `getSocketInfo()`

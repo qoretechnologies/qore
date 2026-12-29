@@ -6876,10 +6876,20 @@ int Socket::close() [guard=close] {
     return s->close();
 }
 
-//! Ensures that a socket will be closed even if the file descriptor is shared with other processes (for example, after a call to fork())
-/** Does not throw any exceptions; returns an error code in case of an error
+//! Shuts the connection down in both directions, also if other processes share it (for example, after a fork())
+/** The peer receives the end of the stream after the data already sent, and nothing more can be sent or received.  The
+    socket is not closed by this: close it with @ref Qore::Socket::close() "Socket::close()".
 
-    A secure connection sends its TLS \c close_notify alert first, as with close()
+    The connection is shut down at once by the calling thread, also while another thread waits in a call on the socket,
+    such as @ref Qore::Socket::recv() "Socket::recv()", which then ends with an exception, and also if the calling
+    thread has been cancelled (see @ref Qore::cancel_thread() "cancel_thread()").  A connection attempt in another
+    thread can go on, with another address of the host: only @ref Qore::Socket::close() "Socket::close()" ends it for
+    certain.
+
+    Does not throw any exceptions; returns an error code in case of an error
+
+    A secure connection sends its TLS \c close_notify alert first, as with close(), unless another thread is using the
+    connection at that moment
 
     @par Example:
     @code{.py}
@@ -6887,7 +6897,9 @@ if (sock.shutdown())
     stderr.printf("Error calling Socket::shutdown(): %s\n", strerror(errno()));
     @endcode
 
-    @return 0 for success, -1 for error; in this case check errno() for the error number
+    @return 0 for success or if the socket is not open, -1 for error; in this case check errno() for the error number
+
+    @see @ref Qore::Socket::shutdownWrite() "Socket::shutdownWrite()"
 */
 int Socket::shutdown() [guard=close] {
     return s->shutdown();
