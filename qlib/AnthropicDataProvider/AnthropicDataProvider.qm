@@ -43,7 +43,7 @@ module AnthropicDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.5.2";
+    version = "1.5.3";
     desc = "user module providing a data provider API for Anthropic Claude services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -666,6 +666,24 @@ if (result.tool_calls) {
     - \c error - stream error
 
     @section anthropicdataprovider_relnotes Release Notes
+
+    @subsection anthropicdataprovider_v1_5_3 AnthropicDataProvider v1.5.3
+    - a message or a message batch without an output schema is sent without an output format; before, it had an
+      incomplete one, whose schema was missing
+    - a thinking budget can be used in "Create message", "Stream message" and "Count tokens"; before, it ended with an
+      error
+    - "Create message batch" sends the effort, output schema, thinking options, skill and files of its requests in the
+      format of the service, as "Create message" does; it has no conversation key any more, as a batch cannot continue
+      a conversation
+    - an output configuration that is given is kept when an effort or an output schema is given, too
+    - the schema of an output configuration and of a tool is converted as an output schema is: a property can be given
+      by the name of its type; the schema of an output configuration forbids other properties, as the service requires
+    - in a program that sets a conversation context store, "Stream message" saves the content of the answers and each
+      message once; before, it saved answers without content and added the earlier messages again with each request
+    - "Create message" saves all messages of a request there; before, it saved the last one only
+    - both leave out an answer without content, also one that was saved before, and a tool call that is cut off because
+      the answer reached the maximum number of tokens or the end of the context window
+    - a container ID that is given with a skill is sent, too
 
     @subsection anthropicdataprovider_v1_5_1 AnthropicDataProvider v1.5.1
     - the conversation of a message with a system prompt is saved again
