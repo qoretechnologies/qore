@@ -67,6 +67,9 @@ public class AstProcessorTests inherits QUnit::Test {
         addTestCase("Unicode documentation retains literal boundaries", \testUnicodeDocLiterals());
         addTestCase("A real block comment still ends collection", \testNonDocBlockCommentStops());
         addTestCase("One comment describes one declaration", \testOneDeclarationPerComment());
+        addTestCase("Parameters are in the order of the source", \testParameterOrder());
+        addTestCase("Default values of parameters", \testDefaultValues());
+        addTestCase("Doxygen reads parameters with default values", \testDefaultValuesWithDoxygen());
         set_return_value(main());
     }
 
@@ -263,8 +266,8 @@ class Demo {
             "    abstract sendClose(int code = 1000, string reason = \"\");\n"
             "    abstract bool accepts(string value);\n"
             "    abstract shutdown();\n}\n");
-        assertTrue(output =~ /sendClose\(int code, string reason\)/,
-            "defaulted abstract method parameters retain their types and names");
+        assertTrue(output =~ /sendClose\(int code = 1000, string reason = ""\)/,
+            "defaulted abstract method parameters retain their types, names and values");
         assertTrue(output =~ /accepts\(string value\)/, "required abstract parameter is retained");
         assertTrue(output =~ /shutdown\(\)/, "empty abstract parameter list remains empty");
     }
@@ -304,7 +307,7 @@ class Demo {
         string indexed = ReadOnlyFile::readTextFile(tag);
         assertTrue(indexed.find("<name>api_callback</name>") >= 0, "the nullable nested callback is indexed");
         assertTrue(indexed.find("<name>accept_item</name>") >= 0, "the scalar callback is indexed");
-        assertTrue(indexed.find("<arglist>(int code, string reason)</arglist>") >= 0,
+        assertTrue(indexed.find("<arglist>(int code=1000, string reason=&quot;&quot;)</arglist>") >= 0,
             "Doxygen indexes abstract parameters without losing declarations after MIME prose");
     }
 
@@ -847,5 +850,143 @@ class AfterNested { }
         assertTrue(output =~ /test\.qm:/, "path included");
         assertTrue(output =~ /Missing/, "error message included");
         assertTrue(output =~ /missing semicolon/, "line text included");
+    }
+
+    private:internal {
+        #! Parameters with the declarations that qdx writes for them
+        const Params = {
+            "int a = 1, *string b": "int a = 1, __7_ string b",
+            "string a, int b = 1, *string c": "string a, int b = 1, __7_ string c",
+            "int a = 1, int b = 2, string c": "int a = 1, int b = 2, string c",
+            "int a = 1, string b, int c = 2, string d": "int a = 1, string b, int c = 2, string d",
+            "int a = 1 + X * 2, reference<int> b": "int a = 1 + X * 2, reference<int> b",
+            "*hash<auto> a = NOTHING, *list<string> b": "__7_ hash<auto> a = NOTHING, __7_ list<string> b",
+            "int a = f(1, 2), int b": "int a = f(1, 2), int b",
+            "hash<auto> a = {\"x\": 1, \"y\": (2, 3)}, int b": "hash<auto> a = {\"x\": 1, \"y\": (2, 3)}, int b",
+            "int a = 1, ...": "int a = 1, ...",
+            "string a, int b = 1, *int c, ...": "string a, int b = 1, __7_ int c, ...",
+            "string a, ...": "string a, ...",
+            "...": "...",
+            "string a, *int b": "string a, __7_ int b",
+            "": "",
+        };
+    }
+
+    testParameterOrder() {
+        # the declarations of all kinds of code with parameters, in a class or not
+        hash<string, hash<auto>> forms = {
+            "function": {"source": "sub f(%s) { }", "output": "void f(%s);"},
+            "function with a return type": {"source": "public int sub f(%s) { }", "output": "int f(%s);"},
+            "method": {"source": "f(%s) { }", "output": "void f(%s);", "member": True},
+            "abstract method": {"source": "abstract int f(%s);", "output": "int f(%s);", "member": True},
+            "static method": {"source": "static int f(%s) { }", "output": "int f(%s);", "member": True},
+            "private method": {"source": "private f(%s) { }", "output": "void f(%s);", "member": True},
+            "constructor": {"source": "constructor(%s) : B(1, 2) { }", "output": "constructor(%s);", "member": True},
+        };
+        # the comment does not change the order
+        string doc = "/** text\n    @param c third\n    @param a first\n    @param b second\n*/\n";
+        foreach hash<auto> form in (forms.pairIterator()) {
+            foreach hash<auto> params in (Params.pairIterator()) {
+                # astparser reads the declaration of an abstract method with a default value before a parameter with a
+                # type with "<" as a member with constructor arguments, and such a parameter as a comparison
+                if (form.key == "abstract method" && params.key =~ /=.*</) {
+                    continue;
+                }
+                string source = sprintf(form.value.source, params.key);
+                foreach string comment in ("", doc) {
+                    string output = processCode(form.value.member
+                        ? "class C {\n" + comment + source + "\n}\n"
+                        : comment + source + "\n");
+                    assertTrue(output.find(sprintf(form.value.output, params.value)) >= 0,
+                        sprintf("%s: %s: %s", form.key, params.key, output));
+                }
+            }
+        }
+        # a copy method has its parameters without a list
+        assertTrue(processCode("class C {\n    copy(C old, int a = 1, string b) { }\n}\n")
+            .find("copy(C old, int a = 1, string b);") >= 0, "copy method");
+    }
+
+    private:internal {
+        #! Default values that are written as they are in the source
+        const Values = (
+            "1", "-1", "1.5", "30s", "2020-01-01T00:00:00Z", "True && !X", "N::Const", "$1", "x ?? 1", "x ? 1 : 2",
+            "a / b", "\"\"", "\"a, b\"", "\"a) {\"", "\"\\r\\n\"", "\"\\\"\"", "\"\\\\\"", "\"*/\"", "\"/* x\"",
+            "\"// x\"", "\"# x\"", "\"<b>\"", "\"it's\"", "\"äöü\"", "' '", "'abc'", "'a.b:c-d_e'", "{}", "()",
+            "(\"a\",)", "(1 + 2) * 3", "{\"a\": {\"b\": (1, 2)}}", "(map $1, x)", "<Foo>{}",
+            "<N::Foo>{\"a\": 1, \"b\": 2}", "new Foo(1, 2)", "new hash<string, hash<auto>>()", "cast<*int>(x)",
+            "x.y(1).z[2]", "\"x\" + f(3)",
+        );
+    }
+
+    private:internal {
+        #! Default values that doxygen could read in another way
+        const UnknownValues = (
+            "'a, b'", "'a\"b'", "'<b>'", "a < b", "a > b", "a << 2", "a >> 2", "a <=> b", "a =~ /x,)/",
+            "a =~ /\"/", "a !~ /x/", "(a =~ s/x/y/)", "sub (int x) { return x; }",
+            "int sub (int x, *string y) { if (x) { return 1; } }", "{\"a\": sub () { return 1; }}", "\"a\nb\"",
+            "\"__7_ x\"", "x[$#]",
+        );
+    }
+
+    testDefaultValues() {
+        map checkDefaultValue($1, $1), Values;
+        map checkDefaultValue($1, "..."), UnknownValues;
+
+        # on several lines and with comments; the columns are byte offsets
+        checkDefaultValue("{\n        \"a\": 1,\n\n        \"b\": 2,\n    }", '{ "a": 1, "b": 2, }');
+        checkDefaultValue("(1, # one, )\n        2)", "(1, 2)");
+        checkDefaultValue("1 /* \"one\", ) */", "1");
+        checkDefaultValue("/* x */ 1", "1");
+        checkDefaultValue("\"#\" + \"/* x */\"", "\"#\" + \"/* x */\"");
+        foreach string source in ("/* ä */ sub f(string a = \"ö\", string b = \"ü\", int c) { }",
+                "/* ä */ sub f(string a\n    = \"ö\", string b =\n\"ü\"\n, int c) { }") {
+            assertTrue(processCode(source).find("f(string a = \"ö\", string b = \"ü\", int c);") >= 0, source);
+        }
+
+        # the values (and types) are not known without the source
+        AstProcessor proc(parseCode("sub f(int a = 1, int b) { }\n"));
+        assertRegex("f\\(.*a = \\.\\.\\., .*b\\);", proc.process());
+    }
+
+    private checkDefaultValue(string value, string expected) {
+        string output = processCode(sprintf("sub f(auto a = %s, *string b, int c = %s) { }\n", value, value));
+        assertTrue(output.find(sprintf("f(auto a = %s, __7_ string b, int c = %s);", expected, expected)) >= 0,
+            value + ": " + output);
+    }
+
+    testDefaultValuesWithDoxygen() {
+        if (system("command -v doxygen >/dev/null 2>&1")) {
+            testSkip("doxygen is required for generated declaration integration tests");
+        }
+        list<string> values = Values + UnknownValues;
+        TmpDir dir();
+        string source = "";
+        foreach string value in (values) {
+            # a value that is read wrongly can hide all declarations after it, so each has a class
+            source += sprintf("#! class\nclass C%d {\n    /** text\n        @param a first\n        @param b second\n"
+                "    */\n    f(auto a = %s, *string b) { }\n\n    #! text\n    g() { }\n}\n", $#, value);
+        }
+        {
+            File f();
+            f.open2(dir.path + "/values.h", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(processCode(source));
+        }
+        {
+            File f();
+            f.open2(dir.path + "/Doxyfile", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf("INPUT = \"%s/values.h\"\nOUTPUT_DIRECTORY = \"%s\"\nGENERATE_XML = YES\n"
+                "XML_PROGRAMLISTING = NO\nGENERATE_HTML = NO\nGENERATE_LATEX = NO\nQUIET = YES\n"
+                "EXTENSION_MAPPING = h=C++\n", dir.path, dir.path));
+        }
+        int rc;
+        string diagnostics = backquote("doxygen " + shellQuote(dir.path + "/Doxyfile") + " 2>&1", \rc);
+        assertEq(0, rc, diagnostics);
+        assertEq("", diagnostics, "no warnings");
+        foreach string value in (values) {
+            string xml = ReadOnlyFile::readTextFile(sprintf("%s/xml/classC%d.xml", dir.path, $#));
+            assertEq(("f", "g"), xml =~ x/<memberdef .*?<name>(.*?)<\/name>/sg, value);
+            assertEq(("a", "b"), xml =~ x/<declname>(.*?)<\/declname>/g, value);
+        }
     }
 }
