@@ -40,7 +40,7 @@
 module ConfluenceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for Confluence Cloud";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -114,6 +114,7 @@ module ConfluenceDataProvider {
                     "action_code": DPAT_EVENT,
                     "action_val": i.key,
                     "groups": ("Events",),
+                    "options": DataProviderActionCatalog::getEventActionOptions(cls),
                 };
             }
             DataProviderActionCatalog::registerActions(batch);
@@ -283,6 +284,11 @@ printf("%d pages\n", all.size());
     @endcode
 
     @section confluencedataproviderrelnotes Release Notes
+
+    @subsection confluencedataproviderv1_4 ConfluenceDataProvider v1.4
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events for pages
+      and blog posts always watched the whole site
 
     @subsection confluencedataproviderv1_3 ConfluenceDataProvider v1.3
     - an update or a delete in a record table compares each record found with the whole condition before anything is

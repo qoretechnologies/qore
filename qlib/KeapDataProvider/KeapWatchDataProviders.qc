@@ -151,6 +151,7 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
                     "short_desc": "Optional tag ID to filter contacts by",
                     "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                     "desc": "If provided, only watch for contacts with this specific tag applied",
+                    "ref_data": "tags",
                 },
             },
         };
@@ -172,6 +173,17 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
 
     #! Returns the provider description
     *string getDesc() { return "Watch for tags applied to contacts in Keap"; }
+
+    #! Returns the configuration that defines which scan this provider follows
+    /** A position in the contacts of one tag says nothing about those of another one.  An event without a tag
+        keeps the position that it had before the tag could be set on its action.
+
+        @since %KeapDataProvider 1.5
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        *hash<auto> identity = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
+        return tag_id.val() ? identity + {"tag_id": tag_id} : identity;
+    }
 
     #! Fetches contacts with tag applied since the given date
     private list<hash<auto>> fetchRecords(date since) {
@@ -369,9 +381,11 @@ public class KeapWatchNotesDataProvider inherits KeapWatchDataProviderBase {
             "constructor_options": WatchConstructorOptions + {
                 "contact_id": <DataProviderOptionInfo>{
                     "display_name": "Contact ID",
-                    "short_desc": "Contact ID to watch notes for",
-                    "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                    "desc": "Contact ID to watch notes for; required for the notes endpoint",
+                    "short_desc": "Contact to watch for new notes",
+                    "type": AbstractDataProviderType::get(SoftStringType),
+                    "desc": "The ID of the contact to watch for new notes; Keap returns notes by contact only",
+                    "required": True,
+                    "ref_data": "contacts",
                 },
             },
         };
@@ -394,11 +408,21 @@ public class KeapWatchNotesDataProvider inherits KeapWatchDataProviderBase {
     #! Returns the provider description
     *string getDesc() { return "Watch for new notes added to a contact in Keap"; }
 
+    #! Returns the configuration that defines which scan this provider follows
+    /** A position in the notes of one contact says nothing about those of another one.
+
+        @since %KeapDataProvider 1.5
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        *hash<auto> identity = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
+        return contact_id.val() ? identity + {"contact_id": contact_id} : identity;
+    }
+
     #! Fetches new notes since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        if (!contact_id) {
-            # Notes endpoint requires a contact_id
-            return ();
+        # the notes are read by contact
+        if (!contact_id.val()) {
+            throw "KEAP-ERROR", "the \"contact_id\" option is required; it names the contact to watch";
         }
         string since_str = formatDateTime(since);
         hash<auto> params = {

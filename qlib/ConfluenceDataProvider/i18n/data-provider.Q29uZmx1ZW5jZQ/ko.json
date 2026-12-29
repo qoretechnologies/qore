@@ -2663,6 +2663,10 @@
           "source": "archived",
           "message": "archived"
         },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
+        },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c29ydA.display_name": {
           "source": "Sort",
           "message": "정렬"
@@ -3575,6 +3579,138 @@
           "source": "The pagination cursor: take the `cursor` query argument out of the `_links.next` URL in the previous response and pass it here.\n\nIt is opaque and must not be constructed by hand.",
           "message": "페이지네이션 커서: 이전 응답의 `_links.next` URL에서 `cursor` 쿼리 인수를 가져와 여기에 전달합니다.\n\n불투명한 값이며 직접 생성해서는 안 됩니다."
         },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.display_name": {
+          "source": "New page",
+          "message": "새 페이지"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.short_desc": {
+          "source": "Fires when a page is created",
+          "message": "페이지가 생성될 때 실행됩니다"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.desc": {
+          "source": "Fires for each new page, across the site or in one space.\n\nThe event carries the page record Confluence returns: its ID, title, space, author and status. A page that is edited later does not fire this event again; it reports creation only.",
+          "message": "사이트 전체 또는 특정 공간에서 새 페이지가 생성될 때마다 트리거됩니다.\n\n이 이벤트는 Confluence가 반환하는 페이지 레코드(ID, 제목, 공간, 작성자 및 상태)를 전달합니다. 나중에 편집된 페이지는 이 이벤트를 다시 트리거하지 않으며, 생성 시에만 보고합니다."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.display_name": {
+          "source": "Space",
+          "message": "스페이스"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.short_desc": {
+          "source": "Only report content in this space",
+          "message": "이 스페이스의 콘텐츠만 보고합니다"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.desc": {
+          "source": "Only report content created in this space; the whole site when unset",
+          "message": "이 스페이스에서 만든 콘텐츠만 보고합니다. 설정하지 않으면 사이트 전체가 대상입니다"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "Confluence를 폴링하는 간격(초, 최소 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "이 시각 또는 그 이후에 만든 레코드를 전달합니다.\n\n지정하지 않으면 위치가 구독이 시작되는 순간부터 시작되므로 사이트에 이미 있는 것은 전달되지 않습니다"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.display_name": {
+          "source": "New blog post",
+          "message": "새 블로그 게시물"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.short_desc": {
+          "source": "Fires when a blog post is created",
+          "message": "블로그 게시물이 생성될 때 트리거됩니다"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.desc": {
+          "source": "Fires for each new blog post, across the site or in one space.\n\nThe event carries the blog post record Confluence returns: its ID, title, space, author and status.",
+          "message": "사이트 전체 또는 특정 공간에서 새 블로그 게시물이 생성될 때마다 트리거됩니다.\n\n이 이벤트는 Confluence가 반환하는 블로그 게시물 레코드(ID, 제목, 공간, 작성자 및 상태)를 전달합니다."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.display_name": {
+          "source": "Space",
+          "message": "스페이스"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.short_desc": {
+          "source": "Only report content in this space",
+          "message": "이 스페이스의 콘텐츠만 보고합니다"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.desc": {
+          "source": "Only report content created in this space; the whole site when unset",
+          "message": "이 스페이스에서 만든 콘텐츠만 보고합니다. 설정하지 않으면 사이트 전체가 대상입니다"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "Confluence를 폴링하는 간격(초, 최소 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "이 시각 또는 그 이후에 만든 레코드를 전달합니다.\n\n지정하지 않으면 위치가 구독이 시작되는 순간부터 시작되므로 사이트에 이미 있는 것은 전달되지 않습니다"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.display_name": {
+          "source": "New attachment",
+          "message": "새 첨부 파일"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.short_desc": {
+          "source": "Fires when a file is attached to a page or blog post",
+          "message": "파일이 페이지나 블로그 게시물에 첨부될 때 트리거됩니다"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
+          "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
+          "message": "새 첨부 파일마다 트리거됩니다.\n\n이 이벤트는 Confluence가 반환하는 첨부 파일 레코드(ID, 파일 이름, 미디어 유형, 크기 및 첨부된 콘텐츠)를 전달합니다. **List Attachments**는 동일한 레코드를 읽으며, 이 모듈이 대체하는 애플리케이션에서는 전혀 지원되지 않던 기능입니다."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "Confluence를 폴링하는 간격(초, 최소 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "이 시각 또는 그 이후에 만든 레코드를 전달합니다.\n\n지정하지 않으면 위치가 구독이 시작되는 순간부터 시작되므로 사이트에 이미 있는 것은 전달되지 않습니다"
+        },
         "app.Q29uZmx1ZW5jZQ.action.c2VhcmNo.display_name": {
           "source": "Search records",
           "message": "레코드 검색"
@@ -3694,46 +3830,6 @@
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `pages`, `blogposts`, `tasks`, `spaces`, `labels` or `attachments`",
           "message": "작업할 테이블: `pages`, `blogposts`, `tasks`, `spaces`, `labels` 또는 `attachments`"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.display_name": {
-          "source": "New page",
-          "message": "새 페이지"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.short_desc": {
-          "source": "Fires when a page is created",
-          "message": "페이지가 생성될 때 실행됩니다"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.desc": {
-          "source": "Fires for each new page, across the site or in one space.\n\nThe event carries the page record Confluence returns: its ID, title, space, author and status. A page that is edited later does not fire this event again; it reports creation only.",
-          "message": "사이트 전체 또는 특정 공간에서 새 페이지가 생성될 때마다 트리거됩니다.\n\n이 이벤트는 Confluence가 반환하는 페이지 레코드(ID, 제목, 공간, 작성자 및 상태)를 전달합니다. 나중에 편집된 페이지는 이 이벤트를 다시 트리거하지 않으며, 생성 시에만 보고합니다."
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.display_name": {
-          "source": "New blog post",
-          "message": "새 블로그 게시물"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.short_desc": {
-          "source": "Fires when a blog post is created",
-          "message": "블로그 게시물이 생성될 때 트리거됩니다"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.desc": {
-          "source": "Fires for each new blog post, across the site or in one space.\n\nThe event carries the blog post record Confluence returns: its ID, title, space, author and status.",
-          "message": "사이트 전체 또는 특정 공간에서 새 블로그 게시물이 생성될 때마다 트리거됩니다.\n\n이 이벤트는 Confluence가 반환하는 블로그 게시물 레코드(ID, 제목, 공간, 작성자 및 상태)를 전달합니다."
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.display_name": {
-          "source": "New attachment",
-          "message": "새 첨부 파일"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.short_desc": {
-          "source": "Fires when a file is attached to a page or blog post",
-          "message": "파일이 페이지나 블로그 게시물에 첨부될 때 트리거됩니다"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
-          "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
-          "message": "새 첨부 파일마다 트리거됩니다.\n\n이 이벤트는 Confluence가 반환하는 첨부 파일 레코드(ID, 파일 이름, 미디어 유형, 크기 및 첨부된 콘텐츠)를 전달합니다. **List Attachments**는 동일한 레코드를 읽으며, 이 모듈이 대체하는 애플리케이션에서는 전혀 지원되지 않던 기능입니다."
-        },
-        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
-          "source": "trashed",
-          "message": "trashed"
         }
       }
     }

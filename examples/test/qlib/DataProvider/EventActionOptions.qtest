@@ -9,16 +9,28 @@
 %requires DataProvider
 %requires BitbucketDataProvider
 %requires BitbucketRestClient
+%requires BitlyDataProvider
+%requires BitlyRestClient
 %requires CdsRestClient
 %requires CdsRestDataProvider
 %requires ClickFunnelsDataProvider
 %requires ClickFunnelsRestClient
+%requires ConfluenceDataProvider
+%requires ConfluenceRestClient
 %requires GitLabDataProvider
 %requires GitLabRestClient
+%requires IntercomDataProvider
+%requires IntercomRestClient
+%requires KeapDataProvider
+%requires KeapRestClient
 %requires KlaviyoDataProvider
 %requires KlaviyoRestClient
-%requires SharePointDataProvider
 %requires OneDriveRestClient
+%requires SharePointDataProvider
+%requires SmartSheetDataProvider
+%requires SmartSheetRestClient
+%requires UnbounceDataProvider
+%requires UnbounceRestClient
 %requires reflection
 
 %exec-class EventActionOptionsTest
@@ -125,6 +137,51 @@ public class TestClientOnlyEvent inherits TestEventBase {
     }
 }
 
+#! A client of the application that records the paths of the requests and returns empty pages
+class BitlyTestClient inherits BitlyRestClient::BitlyRestClientIo {
+    public {
+        list<string> paths = ();
+    }
+
+    constructor() : BitlyRestClientIo({"token": "x"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        paths += path;
+        return <RestClient::RestResponseInfo>{"body": path == "groups" ? {"groups": ({"guid": "default"},)} : {}};
+    }
+}
+
+#! A client of the application that records the paths of the requests and returns empty pages
+class KeapTestClient inherits KeapRestClient::KeapRestClientIo {
+    public {
+        list<string> paths = ();
+    }
+
+    constructor() : KeapRestClientIo({"token": "x"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        paths += path;
+        return <RestClient::RestResponseInfo>{"body": {}};
+    }
+}
+
+#! A client of the application that records the paths of the requests and returns empty pages
+class UnbounceTestClient inherits UnbounceRestClient::UnbounceRestClientIo {
+    public {
+        list<string> paths = ();
+    }
+
+    constructor() : UnbounceRestClientIo({"token": "x"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        paths += path;
+        return <RestClient::RestResponseInfo>{"body": {}};
+    }
+}
+
 public class EventActionOptionsTest inherits QUnit::Test {
     private {
         const ConnectionOptions = ("client", "url");
@@ -169,6 +226,8 @@ public class EventActionOptionsTest inherits QUnit::Test {
         addTestCase("the declared types", \typesTest());
         addTestCase("the events of the applications", \applicationTest());
         addTestCase("the saved position of the events", \identityTest());
+        addTestCase("the requests of the events", \requestTest());
+        addTestCase("a page that comes late", \latePageTest());
         set_return_value(main());
     }
 
@@ -424,6 +483,60 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 "connection": keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions,
                 "ignored": {"new-row": ("drive_id",)},
             },
+            {
+                "app": BitlyDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new BitlyEventsDataProvider(
+                        new BitlyRestClient::BitlyRestClientIo({"token": "x"}));
+                },
+                "connection": keys BitlyDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ConfluenceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ConfluenceEventsDataProvider(
+                        new ConfluenceRestClient::ConfluenceRestClientIo({"token": "x", "cloud_id": "x"}));
+                },
+                "connection": (),
+                "required": {},
+            },
+            {
+                "app": IntercomDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new IntercomEventsDataProvider(
+                        new IntercomRestClient::IntercomRestClientIo({"token": "x"}));
+                },
+                "connection": (),
+                "required": {},
+            },
+            {
+                "app": KeapDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new KeapEventsDataProvider(
+                        new KeapRestClient::KeapRestClientIo({"token": "x"}));
+                },
+                "connection": keys KeapDataProviderBase::BaseConstructorOptions,
+                "required": {"note-added": ("contact_id",)},
+            },
+            {
+                "app": SmartSheetDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SmartSheetEventsDataProvider(
+                        new SmartSheetRestClient::SmartSheetRestClientIo({"token": "x"}));
+                },
+                "connection": keys SmartSheetDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": UnbounceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new UnbounceEventsDataProvider(
+                        new UnbounceRestClient::UnbounceRestClientIo({"token": "x"}));
+                },
+                "connection": keys UnbounceDataProviderBase::BaseConstructorOptions,
+                "required": {UnbounceDataProvider::EVENT_LEAD_ADDED: ("page_id",)},
+            },
         );
     }
 
@@ -539,5 +652,134 @@ public class EventActionOptionsTest inherits QUnit::Test {
             "url": "http://127.0.0.1:1", "token": "x", "oauth2_client_id": "x", "oauth2_client_secret": "x"}));
         assertEq({"start_date": NOTHING}, cast<AbstractWatchDataProviderBase>(
             parent.getChildProviderEx("new-or-updated-account")).getWatchStreamIdentity());
+    }
+
+    #! Returns the paths that an event requests when it reads records with the given values of its action
+    private static list<string> getPaths(AbstractDataProvider parent, auto client, string name, *hash<auto> ctx) {
+        AbstractDataProvider event;
+        {
+            DataProviderDataContextHelper dch(ctx);
+            event = parent.getChildProviderEx(name);
+        }
+        client.paths = ();
+        cast<NormalMethod>(Class::getClass(event).findMethod("fetchRecords").method).call(event, 2026-01-01Z);
+        return client.paths;
+    }
+
+    #! The values of the action select what an event reads, and a missing one is reported if there is nothing to read
+    private requestTest() {
+        {
+            KeapTestClient client();
+            KeapEventsDataProvider parent(client);
+            list<string> paths = getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED, {"tag_id": 12});
+            assertEq(1, paths.size());
+            assertRegex("^contacts\\?.*tag_id=12", paths[0]);
+            assertNRegex("tag_id", getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED)[0]);
+
+            paths = getPaths(parent, client, KeapDataProvider::EVENT_NOTE_ADDED, {"contact_id": 34});
+            assertEq(1, paths.size());
+            assertRegex("^contacts/34/notes", paths[0]);
+            foreach *hash<auto> ctx in ((NOTHING, {"contact_id": ""})) {
+                assertThrows("KEAP-ERROR", "contact_id", \getPaths(), (parent, client,
+                    KeapDataProvider::EVENT_NOTE_ADDED, ctx));
+            }
+            assertEq((), client.paths);
+        }
+        {
+            UnbounceTestClient client();
+            UnbounceEventsDataProvider parent(client);
+            list<string> paths = getPaths(parent, client, UnbounceDataProvider::EVENT_LEAD_ADDED, {"page_id": "p1"});
+            assertEq(1, paths.size());
+            assertRegex("^pages/p1/leads", paths[0]);
+            assertThrows("UNBOUNCE-ERROR", "page_id", \getPaths(), (parent, client,
+                UnbounceDataProvider::EVENT_LEAD_ADDED));
+        }
+        {
+            BitlyTestClient client();
+            BitlyEventsDataProvider parent(client);
+            string name = BitlyDataProvider::EVENT_BITLINK_CLICK;
+            list<string> paths = getPaths(parent, client, name, {"group_guid": "g1"});
+            assertEq(1, paths.size());
+            assertRegex("^groups/g1/bitlinks", paths[0]);
+            # the default group is looked up, and is not part of the identity of the position
+            paths = getPaths(parent, client, name);
+            assertEq(2, paths.size());
+            assertRegex("^groups/default/bitlinks", paths[1]);
+            AbstractDataProvider event = parent.getChildProviderEx(name);
+            *hash<auto> identity = cast<AbstractWatchDataProviderBase>(event).getWatchStreamIdentity();
+            cast<NormalMethod>(Class::getClass(event).findMethod("fetchRecords").method).call(event, 2026-01-01Z);
+            assertEq(identity, cast<AbstractWatchDataProviderBase>(event).getWatchStreamIdentity());
+            assertEq({"start_date": NOTHING}, identity);
+
+            # the start date is offered, reaches the event, and belongs to the identity
+            assertTrue(DataProviderActionCatalog::getAppActionEx(BitlyDataProvider::AppName, name).options
+                .hasKey("start_date"));
+            foreach date start in ((2026-01-01Z, 2026-02-01Z)) {
+                assertEq({"start_date": start}, getIdentity(parent, name, {"start_date": start}));
+            }
+        }
+    }
+
+    #! A page that is not known when the identity of the event is read
+    private latePageTest() {
+        UnbounceTestClient client();
+        UnbounceEventsDataProvider parent(client);
+        string name = UnbounceDataProvider::EVENT_LEAD_ADDED;
+
+        # the page is only there when the event is started: the identity was read without it
+        foreach string page in (("p1", "p2")) {
+            AbstractWatchDataProviderBase event = cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name));
+            assertEq({"start_date": NOTHING}, event.getWatchStreamIdentity());
+            # a watch that is started here by mistake must not keep the test running
+            on_exit event.stopEvents();
+            # the identity stays as it was returned, also after the refused start
+            DataProviderDataContextHelper dch({"page_id": page});
+            assertEq({"start_date": NOTHING}, event.getWatchStreamIdentity());
+            assertThrows("UNBOUNCE-ERROR", "page_id must be set before", \event.observersReady());
+            assertEq({"start_date": NOTHING}, event.getWatchStreamIdentity());
+            assertThrows("UNBOUNCE-ERROR", "page_id must be set before", \event.observersReady());
+        }
+        {
+            # refused without an earlier read under the page
+            AbstractWatchDataProviderBase event = cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name));
+            assertEq({"start_date": NOTHING}, event.getWatchStreamIdentity());
+            on_exit event.stopEvents();
+            DataProviderDataContextHelper dch({"page_id": "p1"});
+            assertThrows("UNBOUNCE-ERROR", "page_id must be set before", \event.observersReady());
+            assertEq({"start_date": NOTHING}, event.getWatchStreamIdentity());
+        }
+        assertEq((), client.paths);
+
+        # the page is there when the identity is read: each page has an identity of its own, which stays
+        foreach string page in (("p1", "p2")) {
+            AbstractWatchDataProviderBase event = cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name));
+            {
+                DataProviderDataContextHelper dch({"page_id": page});
+                assertEq({"start_date": NOTHING, "page_id": page}, event.getWatchStreamIdentity());
+            }
+            DataProviderDataContextHelper dch({"page_id": "p3"});
+            assertEq({"start_date": NOTHING, "page_id": page}, event.getWatchStreamIdentity());
+        }
+
+        # an event that is started with the page before its identity is read
+        {
+            AbstractWatchDataProviderBase event = cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name));
+            {
+                DataProviderDataContextHelper dch({"page_id": "p1"});
+                event.observersReady();
+            }
+            on_exit event.stopEvents();
+            assertEq({"start_date": NOTHING, "page_id": "p1"}, event.getWatchStreamIdentity());
+        }
+
+        # no page at all
+        AbstractWatchDataProviderBase event = cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name));
+        assertThrows("UNBOUNCE-ERROR", "page_id is required", \event.observersReady());
+    }
+
+    #! Returns the identity of the position of an event that is created with the given values
+    private *hash<auto> getIdentity(AbstractDataProvider parent, string name, hash<auto> ctx) {
+        DataProviderDataContextHelper dch(ctx);
+        return cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name)).getWatchStreamIdentity();
     }
 }

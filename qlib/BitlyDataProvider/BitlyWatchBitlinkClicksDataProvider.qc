@@ -54,12 +54,15 @@ public class BitlyWatchBitlinkClicksDataProvider inherits BitlyWatchDataProvider
     private {
         #! The group GUID to watch
         *string group_guid;
+
+        #! The group GUID that was set as an option; not set if the event watches the default group
+        *string configured_group_guid;
     }
 
     #! Creates the object with a REST client (async)
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             : BitlyWatchDataProviderBase(rest, options) {
-        group_guid = options.group_guid;
+        group_guid = configured_group_guid = options.group_guid;
     }
 
     #! Returns the provider name
@@ -71,6 +74,18 @@ public class BitlyWatchBitlinkClicksDataProvider inherits BitlyWatchDataProvider
     *string getDesc() {
         return "Watch for bitlinks with new clicks by polling for recently modified "
             "bitlinks in a group";
+    }
+
+    #! Returns the configuration that defines which scan this provider follows
+    /** A position in the links of one group says nothing about those of another one.  An event for the default
+        group keeps the position that it had before a group could be set on its action, also after the first poll has
+        looked the group up.
+
+        @since %BitlyDataProvider 1.3
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        *hash<auto> identity = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
+        return configured_group_guid.val() ? identity + {"group_guid": configured_group_guid} : identity;
     }
 
     #! Fetches recently modified bitlinks (potential click activity)

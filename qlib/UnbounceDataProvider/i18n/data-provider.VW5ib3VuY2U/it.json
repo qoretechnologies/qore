@@ -1250,6 +1250,42 @@
         "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.desc": {
           "source": "Fires when a new lead is captured on an Unbounce landing page, detected via polling",
           "message": "Si attiva quando viene acquisito un nuovo lead su una landing page di Unbounce, rilevato tramite polling"
+        },
+        "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
+        },
+        "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Rilevare solo i record creati dopo questa data"
+        },
+        "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Rilevare solo i record creati dopo questa data e ora"
+        },
+        "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.option.cGFnZV9pZA.display_name": {
+          "source": "Page ID",
+          "message": "ID pagina"
+        },
+        "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.option.cGFnZV9pZA.short_desc": {
+          "source": "Page to watch for new leads",
+          "message": "Pagina di cui monitorare i nuovi lead"
+        },
+        "app.VW5ib3VuY2U.action.bGVhZC1hZGRlZA.option.cGFnZV9pZA.desc": {
+          "source": "The ID of the page to watch for new leads; Unbounce returns leads by page only",
+          "message": "L'ID della pagina di cui monitorare i nuovi lead; Unbounce restituisce i lead solo per pagina"
         }
       }
     }
