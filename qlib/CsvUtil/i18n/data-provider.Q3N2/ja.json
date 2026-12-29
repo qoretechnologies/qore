@@ -983,6 +983,18 @@
           "source": "The maximum number of rows read and profiled; the total row count is still reported, and a `partial_profile` finding notes that the file has more rows",
           "message": "読み取ってプロファイルする最大行数。合計行数は引き続き報告され、`partial_profile` の検出結果によってファイルにさらに行があることが示されます"
         },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.display_name": {
+          "source": "Timeout",
+          "message": "タイムアウト"
+        },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.short_desc": {
+          "source": "Time limit for CSV profiling",
+          "message": "CSV プロファイリングの制限時間"
+        },
+        "app.Q3N2.action.cHJvZmlsZQ.option.dGltZW91dA.desc": {
+          "source": "Positive time limit in milliseconds or as a relative time for reading and profiling the CSV data, including counting rows beyond the row limit",
+          "message": "CSV データの読み取りとプロファイリングにかけられる時間を、正のミリ秒数または正の相対時間で指定します。行数の上限を超えた行の集計時間も含みます"
+        },
         "app.Q3N2.action.cHJvZmlsZQ.option.c2FtcGxlX3Jvd3M.display_name": {
           "source": "Sample rows",
           "message": "サンプル行"
