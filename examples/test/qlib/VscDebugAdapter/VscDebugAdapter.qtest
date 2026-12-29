@@ -304,6 +304,22 @@ public class VscDebugAdapterTest inherits QUnit::Test {
             "ended.waitForZero();\n"                                         # 39
             "printf(\"done\\n\");\n";                                         # 40
 
+        #! a program whose main code ends before its background thread; the comments are the line numbers
+        /** the thread runs on when a line can be read from the FIFO that is given as the argument
+        */
+        const LateThreadProgram = "%modern\n"                               # 1
+            "our Counter running(1);\n"                                     # 2
+            "sub late() {\n"                                                # 3
+            "    running.dec();\n"                                          # 4
+            "    ReadOnlyFile f(ARGV[0]);\n"                                # 5
+            "    *string line = f.readLine();\n"                            # 6
+            "    int last = 1;\n"                                           # 7
+            "    printf(\"late\\n\");\n"                                    # 8
+            "}\n"                                                           # 9
+            "background late();\n"                                          # 10
+            "running.waitForZero();\n"                                      # 11
+            "printf(\"main\\n\");\n";                                       # 12
+
         #! a program that raises an exception and catches it; the comments are the line numbers
         const ExceptionProgram = "%modern\n"                                # 1
             "try {\n"                                                        # 2
@@ -447,6 +463,8 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         addTestCase("names of threads", \threadNameTest());
 %ifndef NoProcess
         addTestCase("all threads stop and continue together", \stopAllThreadsTest());
+        addTestCase("a thread that ends after the main code of its program", \lateThreadTest());
+        addTestCase("a late thread that the IDE has not asked for", \lateThreadUnlistedTest());
         addTestCase("output written before a stop is sent before it", \outputOrderTest());
         addTestCase("sources are parsed in the mode that the interpreter gives their files", \sourceModeTest());
         addTestCase("stopAllThreads false: only the thread that stops is stopped", \stopOneThreadTest());
@@ -2569,6 +2587,74 @@ string sub gate() {
         assertEq((), dap.getEvents("stopped"));
         # the events of the debug server are not written to the debug console
         assertEq((), (select dap.getOutput("console"), $1 =~ /(interrupt|run)\//));
+
+        r = dap.request("disconnect");
+        assertTrue(r.success, r.message);
+        proc.closeStdin();
+        assertTrue(proc.wait(30s), "the adapter ends");
+        assertEq(0, proc.exitCode());
+        assertEq((), dap.stray);
+    }
+
+    #! A thread of a program that runs on after the main code has ended is debugged until it ends
+    lateThreadTest() {
+        lateThread(True);
+    }
+
+    #! The same when the IDE has not requested the threads since the thread started
+    lateThreadUnlistedTest() {
+        lateThread(False);
+    }
+
+    #! Runs a program whose main code ends before its background thread
+    /** @param list_threads True to request the threads while both threads run
+    */
+    private lateThread(bool list_threads) {
+        TmpDir tmp("qore-vda-test-");
+        string path = writeProgram(tmp, LateThreadProgram);
+        string fifo = tmp.path + "/go";
+        assertEq(0, mkfifo(fifo), "the named pipe is created");
+        # opened for reading and writing, so that neither side waits for the other one to open it
+        File go();
+        go.open2(fifo, O_RDWR);
+
+        Process proc = startAdapter();
+        on_exit if (proc.running()) {
+            proc.terminate();
+        }
+        DapClient dap(proc);
+        launch(dap, {"program": path, "args": (fifo,), "stopOnEntry": False});
+        hash<auto> r = dap.request("setBreakpoints", {"source": {"path": path},
+            "breakpoints": ({"line": 7},) + (list_threads ? ({"line": 12},) : ())});
+        assertTrue(r.success, r.message);
+        r = dap.request("configurationDone");
+        assertTrue(r.success, r.message);
+
+        if (list_threads) {
+            hash<auto> stopped = dap.waitForEvent("stopped");
+            assertEq(12, topFrame(dap, stopped.body.threadId).line);
+            r = dap.request("threads", NOTHING, False);
+            assertTrue(r.success, r.message);
+            assertEq(2, r.body.threads.size(), sprintf("%y", r.body));
+            r = dap.request("continue", {"threadId": stopped.body.threadId});
+            assertTrue(r.success, r.message);
+        }
+
+        # the main code has ended; the thread still waits for the line
+        dap.waitForEvent("exited");
+        go.write("go\n");
+
+        # it stops at its breakpoint, and the session ends when it has ended
+        hash<auto> stopped = dap.waitForEvent("stopped");
+        assertEq("breakpoint", stopped.body.reason);
+        hash<auto> frame = topFrame(dap, stopped.body.threadId);
+        assertEq("late", frame.name);
+        assertEq(7, frame.line);
+        assertEq((), dap.getEvents("terminated"));
+        r = dap.request("continue", {"threadId": stopped.body.threadId});
+        assertTrue(r.success, r.message);
+        dap.waitForEvent("terminated");
+        assertEq("main\nlate\n", join("", dap.getOutput("stdout")));
 
         r = dap.request("disconnect");
         assertTrue(r.success, r.message);
