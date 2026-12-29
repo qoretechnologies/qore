@@ -52,9 +52,16 @@ class MacosArtifactTest(unittest.TestCase):
         (self.root / "qlib").mkdir()
         self.link = self.root / "qlib" / "sample.qmod"
         self.link.symlink_to("../build/sample.qmod")
+        nested = build / "qlib-qmod" / "Nested" / "Nested.qmod"
+        nested.parent.mkdir(parents=True)
+        nested.write_bytes(b"nested")
+        self.nested = self.root / "qlib" / "Nested" / "Nested.qmod"
+        self.nested.parent.mkdir()
+        self.nested.symlink_to(nested)
         self.action("pack")
         build.rename(self.root / "original")
         self.link.unlink()
+        self.nested.unlink()
         (self.root / "source").touch()
 
     def action(self, mode, success=True):
@@ -67,6 +74,8 @@ class MacosArtifactTest(unittest.TestCase):
         output = self.action("unpack")
         self.assertIn("ninja: no work to do.", output)
         self.assertIn("runtime, compiler and module hashes", output)
+        self.assertTrue(self.nested.is_symlink())
+        self.assertEqual(b"nested", self.nested.read_bytes())
         self.assertTrue(self.link.is_symlink())
         self.assertEqual(b"module", self.link.read_bytes())
         self.assertTrue(os.access(self.root / "build" / "qore", os.X_OK))
@@ -86,4 +95,12 @@ class MacosArtifactTest(unittest.TestCase):
     def test_unexpected_module(self):
         (self.root / "build").mkdir()
         (self.root / "build" / "extra.qmod").touch()
-        self.assertIn("extra.qmod", self.action("unpack", False))
+        self.assertIn("qmod count mismatch: expected 4, found 5", self.action("unpack", False))
+
+    def test_missing_nested_link(self):
+        # Simulate the old archive, which carried the module but omitted its nested link.
+        self.action("unpack")
+        self.nested.unlink()
+        subprocess.run(["tar", "-czf", "macos-build.tar.gz", "build", "qlib"], cwd=self.root, check=True)
+        (self.root / "macos-build.tar.zst").unlink(missing_ok=True)
+        self.assertIn("qmod count mismatch: expected 4, found 3", self.action("unpack", False))

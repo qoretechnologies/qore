@@ -163,11 +163,11 @@ class NightlyPipelineConfigTest(unittest.TestCase):
         self.assertEqual(NIGHTLY_JOBS | SHARED_JOBS, self.pipeline(NIGHTLY))
         # tree-already-tested runs only for a push to develop
         ordinary = self.jobs - ALL_NIGHTLY_JOBS - MACOS_TRIAL
-        for branch in ("batch/pr-ie-20261229", "batch/pr-ie-20270102"):
+        for branch in ("batch/pr-ie-20261229", "batch/pr-if-20261229", "batch/pr-ig-20270102"):
             with self.subTest(branch=branch):
                 self.assertEqual(self.jobs - ALL_NIGHTLY_JOBS - {"tree-already-tested"},
                                  self.pipeline(dict(BRANCH_PUSH, CI_COMMIT_BRANCH=branch)))
-        for branch in ("batch/pr-id-20261228", "batch/pr-if-20261229", "batch/pr-ie-", "batch/pr-ie-20261229-fix",
+        for branch in ("batch/pr-id-20261228", "batch/pr-ih-20261229", "batch/pr-ie-", "batch/pr-ie-20261229-fix",
                        "batch/other/batch/pr-ie-20261229"):
             with self.subTest(branch=branch):
                 self.assertEqual(ordinary - {"tree-already-tested"},

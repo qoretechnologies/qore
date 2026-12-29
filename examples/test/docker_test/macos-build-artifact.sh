@@ -4,15 +4,27 @@
 set -eu -o pipefail
 archive=macos-build.tar
 manifest() {
-    python3 -I - <<'PY'
+    python3 -I - "$1" <<'PY'
 import hashlib
+import sys
 from pathlib import Path
 
 build = Path("build")
 libraries = sorted(build.glob("libqore*.dylib"))
-modules = sorted(build.rglob("*.qmod"))
-if not libraries or not modules:
+build_modules = sorted(build.rglob("*.qmod"))
+# The source links are part of the test interface. Directory modules have their
+# link inside qlib/<module>/, while single-file modules have it directly in qlib/.
+modules = build_modules + sorted(Path("qlib").rglob("*.qmod"))
+count = build / "qmod-count"
+if sys.argv[1] == "pack":
+    count.write_text(f"{len(modules)}\n")
+else:
+    expected = int(count.read_text())
+    if len(modules) != expected:
+        raise SystemExit(f"macOS qmod count mismatch: expected {expected}, found {len(modules)}")
+if not libraries or not build_modules:
     raise SystemExit("Missing libqore or qmods")
+print(f"macOS qmod count: {len(modules)}", file=sys.stderr)
 for path in [build / "qore", build / "qcc", *libraries, *modules]:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -24,14 +36,9 @@ PY
 
 case "$1" in
     pack)
-        manifest > build/runtime.sha256
+        manifest pack > build/runtime.sha256
         pwd -P > build/checkout-path
         printf '%s\n' "${CI_COMMIT_SHA:?}" > build/checkout-commit
-        # The build also creates links in the source qlib directory.
-        paths=(build)
-        for link in qlib/*.qmod; do
-            if [ -L "$link" ]; then paths+=("$link"); fi
-        done
         echo "Build files: $(find build -type f | wc -l)"
         if command -v zstd >/dev/null; then
             compressor=(zstd -q -T2 -3)
@@ -41,7 +48,9 @@ case "$1" in
             archive+=.gz
         fi
         start=$SECONDS
-        COPYFILE_DISABLE=1 tar --format pax --exclude=.git -cf - "${paths[@]}" | "${compressor[@]}" > "$archive"
+        find qlib -name '*.qmod' -print0 |
+            COPYFILE_DISABLE=1 tar --format pax --exclude=.git -cf - --null -T - build |
+            "${compressor[@]}" > "$archive"
         bytes=$(wc -c < "$archive")
         echo "Packed $archive: $bytes bytes in $((SECONDS - start)) seconds"
         if [ "$bytes" -gt 850000000 ]; then
@@ -63,7 +72,7 @@ case "$1" in
         fi
         # The second VM checked out the same sources later. Only backdate
         # tracked files, leaving the unpacked outputs and link targets alone.
-        python3 -I - <<'PY'
+        python3 -I - "$1" <<'PY'
 import os
 import subprocess
 
@@ -72,7 +81,7 @@ for path in subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0"):
     if path and os.path.isfile(path) and not os.path.islink(path):
         os.utime(path, ns=(stamp, stamp))
 PY
-        manifest > restored.sha256
+        manifest unpack > restored.sha256
         diff -u build/runtime.sha256 restored.sha256
         echo "Verified $(wc -l < restored.sha256) runtime, compiler and module hashes"
         # qcc-format-version and qmod symlink maintenance run unconditionally.
