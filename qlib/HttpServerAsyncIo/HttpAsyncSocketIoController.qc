@@ -210,6 +210,11 @@ public class HttpAsyncSocketIoController {
         #! released (see dbgSetSubmissionRefusedHook()): not readable by subclasses
         static *code<nothing(string, bool)> dbg_submission_refused_hook;
 
+        #! the test hook that drainServerResumes() calls after drainPendingServerResumes() returns and before
+        #! acquiring resume_notifier_lock to re-arm the notifier (see dbgSetServerResumeDrainHook()): not readable by
+        #! subclasses
+        static *code<nothing(HttpAsyncSocketIoController)> dbg_server_resume_drain_hook;
+
         #! The submissions of connection operations that passed their stopping check and have not been made yet
         /** A stop waits for them after it sets its flag, before it cancels the connections' operations, so that an
             operation is either refused by the check or submitted before the cancellation (qore#8097)
@@ -716,17 +721,8 @@ public class HttpAsyncSocketIoController {
     private:internal resumeMultiplexedReadingWithServerAuthority(AbstractPollOperation op, string uh, string state,
             *reference<bool> submitted) {
         if (server_resume_multiplexed_call && SandboxManager::isSandboxed()) {
-            try {
-                server_resume_multiplexed_call(self, op, uh, state);
-                submitted = True;
-            } catch (hash<ExceptionInfo> ex) {
-                # enqueueServerResume() only throws HTTP-SERVER-RESUME-ERROR before pushing to pending_server_resumes;
-                # any other exception (such as a sandbox timeout or interrupt after return) happened after handoff
-                if (ex.err != "HTTP-SERVER-RESUME-ERROR") {
-                    submitted = True;
-                }
-                rethrow;
-            }
+            server_resume_multiplexed_call(self, op, uh, state);
+            submitted = True;
             return;
         }
         resumeMultiplexedReading(op, uh, state, \submitted);
@@ -904,6 +900,9 @@ public class HttpAsyncSocketIoController {
         } catch () {
         }
         drainPendingServerResumes();
+%ifdef QoreDebug
+        HttpAsyncSocketIoController::callServerResumeDrainHook(self);
+%endif
         bool need_renotify = False;
         bool drain_leftovers = False;
         {
@@ -1182,6 +1181,33 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_running_dispatch_end_hook = hook;
+    }
+
+    #! Sets the test hook that drainServerResumes() calls after draining queued resumes and before acquiring
+    #! resume_notifier_lock to re-arm the notifier (debug builds of the library only)
+    /** For tests: the hook runs on the host callback dispatcher thread in the window between
+        drainPendingServerResumes() returning and acquiring resume_notifier_lock to re-arm the notifier, so that a
+        test can deterministically enqueue another server resume before a failing re-arm (qore#9767).  It is
+        process-wide (it is called by every controller in the process), so only trusted code with process control can
+        set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetServerResumeDrainHook(*code<nothing(HttpAsyncSocketIoController)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the server resume drain hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the server resume drain hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_server_resume_drain_hook = hook;
     }
 
     #! Sets the test hook that the runner of a task of submitToHandlerPool() calls when its run raised an exception
@@ -8703,6 +8729,9 @@ public class HttpAsyncSocketIoController {
         try {
             call_object_method(stream_op, "continueReading");
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTP2-STATE-ERROR" && ex.err != "HTTP3-STATE-ERROR") {
+                rethrow;
+            }
             *string op_state;
             try {
                 op_state = call_object_method(stream_op, "getState");
@@ -10710,6 +10739,18 @@ public class HttpAsyncSocketIoController {
         if (hook) {
             try {
                 hook(ctrl, uh);
+            } catch () {
+            }
+        }
+    }
+
+    #! Calls the test hook between drainPendingServerResumes() and notifier re-arm (see dbgSetServerResumeDrainHook());
+    #! an exception that it raises is ignored
+    private:internal static callServerResumeDrainHook(*HttpAsyncSocketIoController ctrl) {
+        *code<nothing(HttpAsyncSocketIoController)> hook = dbg_server_resume_drain_hook;
+        if (hook && ctrl) {
+            try {
+                hook(ctrl);
             } catch () {
             }
         }
