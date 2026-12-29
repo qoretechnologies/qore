@@ -2345,12 +2345,14 @@
 
     @par Query Array Separators
     The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" clients and servers keep an escaped comma
-    (\c %2C) inside a query array item. Use a literal comma between CSV items. The modules also honor the declared
-    \c pipeDelimited and \c spaceDelimited styles and Swagger \c collectionFormat (issue #10355).
+    (\c %2C) inside a string item. Use a literal comma between CSV items. Numeric, boolean and date items still
+    accept escaped commas as CSV separators. A comma no longer separates items when another delimiter is declared.
+    For example, an integer array declared as \c pipeDelimited rejects \c 1,2. Use \c 1%7C2 (issue #10355).
 
     @par Data Provider Path Parameters
     OpenApi3DataProvider now sends object values and \c label and \c matrix parameters in the \c path field where it
-    previously raised \c INVALID-REQUEST. SwaggerDataProvider uses the declared \c collectionFormat for path arrays
+    previously raised \c INVALID-REQUEST. Object properties must be non-null scalars. Empty arrays and objects in
+    simple style raise \c INVALID-REQUEST. SwaggerDataProvider uses the declared \c collectionFormat for path arrays
     (issue #10355).
 
     @par Swagger Path and Query Parameters Must Be Values of Their Type

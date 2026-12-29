@@ -152,6 +152,9 @@ class SwaggerPathParametersTest inherits QUnit::Test {
         addTestCase("dates for integers", \integerDateTest());
         addTestCase("empty query values", \emptyQueryTest());
         addTestCase("arrays", \arrayTest());
+        addTestCase("a scalar beside a query array", \mixedTest());
+        addTestCase("empty and escaped query items", \emptyItemsTest());
+        addTestCase("query operation overrides path", \overrideTest());
         addTestCase("query delimiters and encoded data", \queryWireTest());
         addTestCase("server and client", \serverTest());
         set_return_value(main());
@@ -196,6 +199,60 @@ class SwaggerPathParametersTest inherits QUnit::Test {
                 label + " server " + path);
             assertEq(Refused, getError(sub () { schema.processRequest("GET", path); }), label + " client " + path);
         }
+    }
+
+    private SwaggerSchema mixedSchema(hash<auto> scalar) {
+        hash<auto> array = {"type": "array", "items": {"type": "string"}};
+        return new SwaggerSchema("", {
+            "swagger": "2.0",
+            "info": {"title": "collections", "version": "1"},
+            "paths": {"/a": {
+                "parameters": ({"name": "v", "in": "query", "type": "array", "items": array.items,
+                    "collectionFormat": "pipes"},),
+                "get": {
+                    "parameters": (
+                        {"name": "v", "in": "query", "type": "array", "items": array.items},
+                        {"name": "n", "in": "query"} + scalar,
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            }},
+        });
+    }
+
+    mixedTest() {
+        foreach list<auto> row in (
+            ({"type": "integer"}, "5"), ({"type": "number"}, "1.5"), ({"type": "boolean"}, "true"),
+            ({"type": "string"}, "a%2Cb"), ({"type": "string", "format": "date"}, "2026-03-04"),
+            ({"type": "string", "format": "date-time"}, "2026-03-04T05:06:07Z")
+        ) {
+            SwaggerSchema schema = mixedSchema(row[0]);
+            foreach string sep in ("&", ";") {
+                string uri = schema.processRequest("GET", "/a?v=a,b" + sep + "n=" + row[1]).uri_path;
+                assertTrue(uri.find(sep + "n=") > 0, row[1]);
+            }
+        }
+    }
+
+    overrideTest() {
+        SwaggerSchema schema = mixedSchema({"type": "integer"});
+        assertEq("/a?v=a,b", schema.processRequest("GET", "/a?v=a,b").uri_path);
+    }
+
+    emptyItemsTest() {
+        hash<auto> array = {"type": "array", "items": {"type": "integer"}};
+        check(getSchema("query", array), "/a?v=", {"": (), "1,": (1,), "1%2C2": (1, 2)}, (), "integer");
+        check(getSchema("query", array + {"collectionFormat": "pipes"}), "/a?v=",
+            {"1%7C2": (1, 2)}, ("1,2",), "pipes");
+        array.items = {"type": "number"};
+        check(getSchema("query", array), "/a?v=", {"1%2c2": (1.0, 2.0)}, (), "number");
+        array.items = {"type": "boolean"};
+        check(getSchema("query", array), "/a?v=", {"true%2Cfalse": (True, False)}, (), "boolean");
+        array.items = {"type": "string", "format": "date"};
+        check(getSchema("query", array), "/a?v=", {"2026-03-04%2C2026-03-05":
+            (date("2026-03-04"), date("2026-03-05"))}, (), "date");
+        array.items = {"type": "string"};
+        check(getSchema("query", array), "/a?v=", {"": (), "a,": ("a",)}, (), "string");
     }
 
     queryWireTest() {

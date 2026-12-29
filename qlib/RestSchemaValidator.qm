@@ -4460,6 +4460,13 @@ public namespace RestSchemaValidator {
 
     #! abstract REST schema validation classes
     public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, DataProvider::PublishedSchemaObject {
+        #! For non-text CSV items, keep accepting a percent-encoded comma as a separator.
+        /** Let convertQueryArg() split the decoded text for these types, as it did before. */
+        private static bool acceptsEncodedComma(*object items) {
+            return inlist(items.type, ("integer", "number", "boolean"))
+                || (items.type == "string" && inlist(items.format, ("date", "date-time")));
+        }
+
         #! Split query collections before scalar conversion. An escaped comma belongs to the item.
         private static splitQueryArrays(string path, reference<hash<UriQueryInfo>> h, hash<string, string> separators) {
             if (!separators) {
@@ -4470,11 +4477,13 @@ public namespace RestSchemaValidator {
                 if (!exists sep || !exists pair.value || h.params{pair.name}.typeCode() == NT_LIST) {
                     continue;
                 }
-                if (sep == ",") {
+                if (pair.value == "") {
+                    h.params{pair.name} = ();
+                } else if (sep == ",") {
                     string raw = pair.raw.substr(pair.raw.find("=") + 1);
-                    h.params{pair.name} = map decode_url($1), raw.split(",", False, True);
+                    h.params{pair.name} = map decode_url($1), raw.split(",");
                 } else {
-                    h.params{pair.name} = sep ? pair.value.split(sep, False, True) : (pair.value,);
+                    h.params{pair.name} = sep ? pair.value.split(sep) : (pair.value,);
                 }
             }
         }
@@ -4487,6 +4496,10 @@ public namespace RestSchemaValidator {
             list<string> pairs = ();
             foreach hash<auto> i in (h.params.pairIterator()) {
                 string key = encode_url(i.key, True) + "=";
+                if (i.value.typeCode() != NT_LIST) {
+                    pairs += key + encode_url(string(i.value), True);
+                    continue;
+                }
                 *string sep = separators{i.key};
                 string delim = sep ? (sep == "," ? sep : encode_url(sep, True)) : separator + key;
                 pairs += key + (map encode_url(string($1), True), i.value).join(delim);

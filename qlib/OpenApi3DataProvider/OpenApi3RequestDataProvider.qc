@@ -740,6 +740,10 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         list<string> parts = ();
         if (obj) {
             foreach hash<auto> i in (value.pairIterator()) {
+                if (!exists i.value || i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) {
+                    throw "INVALID-REQUEST", sprintf("Path parameter %y requires a non-null scalar for property %y",
+                        name, i.key);
+                }
                 string key = pathItem(i.key, NOTHING, NOTHING, label);
                 *string fmt = getSchemaFormat(param.schema.properties{i.key});
                 string part = pathItem(i.value, raw_value{i.key}, fmt, label);
@@ -752,6 +756,9 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             }
         } else {
             return prefix + pathItem(value, raw_value, getParamFormat(param), False);
+        }
+        if (!prefix && !parts) {
+            throw "INVALID-REQUEST", sprintf("Path parameter %y would produce an empty path segment", name);
         }
         return prefix + parts.join(sep);
     }

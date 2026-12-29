@@ -227,6 +227,9 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         addTestCase("path parameters with content", \contentTest());
         addTestCase("OpenAPI 3.1 types", \nullableTest());
         addTestCase("lists of several types", \severalTypesTest());
+        addTestCase("a scalar beside a query array", \mixedTest());
+        addTestCase("empty and escaped query items", \emptyItemsTest());
+        addTestCase("query operation overrides path", \overrideTest());
         addTestCase("query delimiters and encoded data", \queryWireTest());
         addTestCase("server and client", \serverTest());
         set_return_value(main());
@@ -278,8 +281,63 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         }
     }
 
+    private OpenApi3Schema mixedSchema(hash<auto> scalar) {
+        hash<auto> array = {"type": "array", "items": {"type": "string"}};
+        return new OpenApi3Schema("", {
+            "openapi": "3.0.3",
+            "info": {"title": "collections", "version": "1"},
+            "paths": {"/a": {
+                "parameters": ({"name": "v", "in": "query", "schema": array, "style": "pipeDelimited"},),
+                "get": {
+                    "parameters": (
+                        {"name": "v", "in": "query", "schema": array},
+                        {"name": "n", "in": "query", "schema": scalar},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            }},
+        });
+    }
+
+    mixedTest() {
+        foreach list<auto> row in (
+            ({"type": "integer"}, "5"), ({"type": "number"}, "1.5"), ({"type": "boolean"}, "true"),
+            ({"type": "string"}, "a%2Cb"), ({"type": "string", "format": "date"}, "2026-03-04"),
+            ({"type": "string", "format": "date-time"}, "2026-03-04T05:06:07Z")
+        ) {
+            OpenApi3Schema schema = mixedSchema(row[0]);
+            foreach string sep in ("&", ";") {
+                string uri = schema.processRequest("GET", "/a?v=a,b" + sep + "n=" + row[1]).uri_path;
+                assertTrue(uri.find(sep + "n=") > 0, row[1]);
+            }
+        }
+    }
+
+    overrideTest() {
+        OpenApi3Schema schema = mixedSchema({"type": "integer"});
+        assertEq("/a?v=a;v=b", schema.processRequest("GET", "/a?v=a,b").uri_path);
+    }
+
+    emptyItemsTest() {
+        hash<auto> array = {"type": "array", "items": {"type": "integer"}};
+        check(getSchema("query", {"schema": array}), "/a?v=", {"": (), "1,": (1,), "1%2C2": (1, 2)}, (), "integer");
+        check(getSchema("query", {"schema": array, "style": "pipeDelimited"}), "/a?v=",
+            {"1%7C2": (1, 2)}, ("1,2",), "pipes");
+        array.items = {"type": "number"};
+        check(getSchema("query", {"schema": array}), "/a?v=", {"1%2c2": (1.0, 2.0)}, (), "number");
+        array.items = {"type": "boolean"};
+        check(getSchema("query", {"schema": array}), "/a?v=", {"true%2Cfalse": (True, False)}, (), "boolean");
+        array.items = {"type": "string", "format": "date"};
+        check(getSchema("query", {"schema": array}), "/a?v=", {"2026-03-04%2C2026-03-05":
+            (date("2026-03-04"), date("2026-03-05"))}, (), "date");
+        array.items = {"type": "string"};
+        check(getSchema("query", {"schema": array}), "/a?v=", {"": (), "a,": ("a",)}, (), "string");
+    }
+
     queryWireTest() {
         hash<auto> array = {"type": "array", "items": {"type": "string"}};
+        assertEq("/a?v=a;v=b", getSchema("query", {"schema": array}).processRequest("GET", "/a?v=a,b").uri_path,
+            "an exploded form repeats the name");
         check(getSchema("query", {"schema": array, "explode": False}), "/a?v=", {"a%2Cb,c": ("a,b", "c")}, (), "csv");
         foreach hash<auto> i in ({"pipeDelimited": "a%7Cb", "spaceDelimited": "a%20b"}.pairIterator()) {
             check(getSchema("query", {"schema": array, "style": i.key, "explode": False}), "/a?v=",

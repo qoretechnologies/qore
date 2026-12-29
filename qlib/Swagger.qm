@@ -1044,12 +1044,17 @@ public class ParameterGroup inherits ObjectBase {
 */
 public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator {
     #! An empty separator means one value per occurrence of the name.
-    private static hash<string, string> querySeparators(PathItemObject pio, OperationObject op, hash<UriQueryInfo> h) {
+    private static hash<string, string> querySeparators(PathItemObject pio, OperationObject op, hash<UriQueryInfo> h,
+            bool writing = False) {
         hash<string, string> rv = {};
         foreach string name in (keys h.params) {
             *AbstractSwaggerParameterObject p = op.parameters{name} ?? pio.parameters{name};
             if (p instanceof TypedParameter && p.inLoc == "query" && cast<TypedParameter>(p).type == "array") {
-                rv{name} = form_separator(cast<TypedParameter>(p).collectionFormat) ?? "";
+                TypedParameter param = cast<TypedParameter>(p);
+                string sep = form_separator(param.collectionFormat) ?? "";
+                if (writing || sep != "," || !acceptsEncodedComma(param.items)) {
+                    rv{name} = sep;
+                }
             }
         }
         return rv;
@@ -2908,7 +2913,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # rebuild URI query after processing
         if (h.params) {
             string query_arg_separator = (path =~ x/([;&])/)[0] ?? ";";
-            rv.uri_path = makeQueryPath(h, query_arg_separator, querySeparators(pio, op, h));
+            rv.uri_path = makeQueryPath(h, query_arg_separator, querySeparators(pio, op, h, True));
         }
 
         if (!body && !(exists body && mime_types && !(select keys mime_types, MimeDataTypes{$1})

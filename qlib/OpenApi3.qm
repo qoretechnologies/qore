@@ -1218,6 +1218,9 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         foreach string name in (keys h.params) {
             *ParameterObject p = op.parameters{name} ?? pio.parameters{name};
             if (p.inLoc == "query" && !p.content && p.schema.type == "array") {
+                if (!writing && p.style == "form" && acceptsEncodedComma(p.schema.items)) {
+                    continue;
+                }
                 # Keep accepting a single comma-separated form field even for an exploded parameter.
                 rv{name} = p.style == "spaceDelimited" ? " " : p.style == "pipeDelimited" ? "|"
                     : writing && p.explode ? "" : ",";

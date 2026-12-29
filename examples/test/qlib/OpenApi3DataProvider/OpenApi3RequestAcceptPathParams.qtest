@@ -153,7 +153,10 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
 
         const Point = {
             "type": "object",
-            "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+            "properties": {
+                "x": {"type": "integer"}, "y": {"type": "integer"}, "day": {"type": "string", "format": "date"},
+                "l": {"type": "array", "items": {"type": "integer"}}, "n": {"type": "integer", "nullable": True},
+            },
         };
 
         const NameResponse = {
@@ -572,6 +575,18 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
         prov.getChildProviderPath("dots/*/GET").doRequest({"path": {"ids": ("a.b", "c")}});
         assertEq("/dots/.a%2Eb.c", log.last().raw_path);
 
+        prov.getChildProviderPath("points/*/GET").doRequest({"path": {"pt": {"day": date("2026-03-04")}}});
+        assertEq("/points/day,2026-03-04", log.last().raw_path);
+        int count = log.size();
+        foreach hash<auto> bad in ({"l": (1, 2)}, {"n": NULL}) {
+            assertThrows("INVALID-REQUEST", "property", \prov.getChildProviderPath("points/*/GET").doRequest(),
+                {"path": {"pt": bad}});
+        }
+        assertThrows("INVALID-REQUEST", "empty path segment", \prov.getChildProviderPath("points/*/GET").doRequest(),
+            {"path": {"pt": {}}});
+        assertThrows("INVALID-REQUEST", "empty path segment", \prov.getChildProviderPath("tags/*/GET").doRequest(),
+            {"path": {"ids": ()}});
+        assertEq(count, log.size());
         # the path_vars request option gives its serialized value
         resp = prov.getChildProviderPath("labels/*/GET").doRequest(NOTHING, {"path_vars": {"id": ".a"}});
         assertEq("/labels/.a", log.last().raw_path);
