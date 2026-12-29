@@ -113,9 +113,8 @@ module AsyncApi {
       parses as a JSON object or JSON array that does not match the schema is refused (while non-matching JSON scalars
       such as \c 42, \c true, \c null, or empty/whitespace text fall back to raw text)
       (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
-    - self-referential and mutually recursive component schemas (through \c properties, \c items, or
-      \c additionalProperties) are cached before their child schemas are parsed and finalized once all component schemas
-      have been loaded, with cache rollback if loading fails
+    - component schemas that refer to themselves or to each other through \c properties, \c items, or
+      \c additionalProperties are supported
       (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @section asyncapi_1_7 AsyncApi v1.7
@@ -1457,7 +1456,9 @@ hash<auto> headers = {};
                     msgSchema.validatePayload(channelName ?? "", operationId ?? "", \candidateMsg);
                 }
                 if (candidateHeaders) {
-                    msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \candidateHeaders);
+                    hash<auto> check_headers = candidateHeaders;
+                    msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \check_headers);
+                    candidateHeaders = check_headers;
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # the end of the check says nothing about the message
@@ -1844,25 +1845,35 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle object type
         if (type == "object" && value.typeCode() == NT_HASH) {
-            bool prev_wrap = boolean(Priv::in_array_wrap);
-            Priv::in_array_wrap = False;
-            on_exit Priv::in_array_wrap = prev_wrap;
+            *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
+            delete Priv::wrapping_arrays;
+            on_exit Priv::wrapping_arrays = prev_wrap;
             checkObjectValue(serialize, request, channel, operation, pname, \value);
             return;
         }
 
-        # Handle array type: allow single-level scalar-to-list promotion as in RestSchemaValidator, but never
-        # re-promote the same non-list value (which would recurse indefinitely on a self-referencing array schema)
+        # Handle array type: allow single-value-to-list promotion as in RestSchemaValidator, but refuse if this
+        # same array schema wraps again without an intervening real list or hash value
         if (type == "array") {
-            if (!exists value || (value.typeCode() != NT_LIST && Priv::in_array_wrap)) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y has invalid type %y (should be \"array\")",
-                    pname, value.type());
+            if (value.typeCode() == NT_LIST) {
+                *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
+                delete Priv::wrapping_arrays;
+                on_exit Priv::wrapping_arrays = prev_wrap;
+                SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
+                return;
             }
-            bool prev_wrap = boolean(Priv::in_array_wrap);
-            Priv::in_array_wrap = value.typeCode() != NT_LIST;
-            on_exit Priv::in_array_wrap = prev_wrap;
-            SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
-            return;
+            if (exists value) {
+                string self_key = get_object_unique_hash(self);
+                if (Priv::wrapping_arrays{self_key}) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y has invalid type %y (should be \"array\")",
+                        pname, value.type());
+                }
+                *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
+                Priv::wrapping_arrays{self_key} = True;
+                on_exit Priv::wrapping_arrays = prev_wrap;
+                SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
+                return;
+            }
         }
 
         # Delegate to base class for type checking
@@ -4283,8 +4294,8 @@ class SchemaLoadContext {
 #! Active component schema load context for the current thread
 thread_local *SchemaLoadContext schema_load_ctx;
 
-#! True while checking the element of a non-list value promoted to a one-element array
-thread_local *bool in_array_wrap;
+#! Array schemas that have promoted a non-list value since the last real list or hash value
+thread_local *hash<string, bool> wrapping_arrays;
 
 #! The access to the count of the checks of a value, for the code of this module only (see get_check_access())
 our *ValueCheckAccess shared_check_access;

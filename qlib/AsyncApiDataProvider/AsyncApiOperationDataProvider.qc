@@ -327,6 +327,15 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         return types.size() == 1 ? types[0] : new QoreUnionDataType(types);
     }
 
+    #! Returns True if the schema object is registered under components.schemas under its own name
+    private bool isComponentSchema(AsyncApi::SchemaObject schemaObj) {
+        if (!schemaObj.name.val() || !schema.components || !schema.components.schemas.hasKey(schemaObj.name)) {
+            return False;
+        }
+        return get_object_unique_hash(schema.components.schemas{schemaObj.name})
+            == get_object_unique_hash(schemaObj);
+    }
+
     #! Returns a data provider type from a schema object
     private *AbstractDataProviderType getTypeFromSchema(AsyncApi::SchemaObject schemaObj, *string type_name) {
         hash<string, AbstractDataProviderType> seen = {};
@@ -362,9 +371,11 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
                         rv.setDefaultOtherFieldType();
                     }
                 } else if (schemaObj.additionalProperties instanceof AsyncApi::SchemaObject) {
-                    *AbstractDataProviderType other_type = getTypeFromSchemaIntern(
-                        cast<AsyncApi::SchemaObject>(schemaObj.additionalProperties),
-                        type_name ? type_name + " additionalProperties" : "additionalProperties", \seen);
+                    AsyncApi::SchemaObject other_schema = cast<AsyncApi::SchemaObject>(schemaObj.additionalProperties);
+                    string other_name = isComponentSchema(other_schema)
+                        ? other_schema.name
+                        : (type_name ? type_name + " additionalProperties" : "additionalProperties");
+                    *AbstractDataProviderType other_type = getTypeFromSchemaIntern(other_schema, other_name, \seen);
                     rv.setDefaultOtherFieldType(other_type ?? AbstractDataProviderTypeMap."auto");
                 }
                 built = True;
@@ -373,8 +384,10 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
             case "array":
                 if (schemaObj.items) {
                     seen{key} = AbstractDataProviderTypeMap."list";
-                    *AbstractDataProviderType element_type = getTypeFromSchemaIntern(schemaObj.items,
-                        type_name ? type_name + " item" : "item", \seen);
+                    string item_name = isComponentSchema(schemaObj.items)
+                        ? schemaObj.items.name
+                        : (type_name ? type_name + " item" : "item");
+                    *AbstractDataProviderType element_type = getTypeFromSchemaIntern(schemaObj.items, item_name, \seen);
                     if (element_type) {
                         ListDataType rv(element_type, True);
                         seen{key} = rv;
@@ -399,7 +412,8 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     #! Returns the type for a property
     private AbstractDataProviderType getPropertyType(string name, AsyncApi::SchemaObject prop, bool required,
             reference<hash<string, AbstractDataProviderType>> seen) {
-        *AbstractDataProviderType type = getTypeFromSchemaIntern(prop, name, \seen);
+        string prop_type_name = isComponentSchema(prop) ? prop.name : name;
+        *AbstractDataProviderType type = getTypeFromSchemaIntern(prop, prop_type_name, \seen);
         if (!type) {
             type = AbstractDataProviderTypeMap."auto";
         }

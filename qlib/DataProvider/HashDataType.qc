@@ -1010,13 +1010,15 @@ response.setFieldList((id_field, name_field));
         if (rv.type_ref) {
             return rv;
         }
-        if (!fields && default_other_field_type) {
-            rv.default_field_type_info = default_other_field_type.getInfo(simple);
-        }
         if (required_groups) {
             rv.required_groups = required_groups;
         }
         return rv;
+    }
+
+    #! Returns default_other_field_type for AbstractDataProviderType::getInfo() while this type is in rimap
+    private *AbstractDataProviderType getDefaultFieldTypeForInfo() {
+        return !fields ? default_other_field_type : NOTHING;
     }
 
     #! Returns the description of the type that a field's configuration carries
@@ -1031,8 +1033,24 @@ response.setFieldList((id_field, name_field));
         @since DataProvider 3.11
     */
     hash<DataTypeInfo> getConfigInfo() {
+        bool first_part = Priv::open_type_parts(self);
+        on_exit if (first_part) {
+            remove Priv::iroot;
+        }
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
         hash<DataTypeInfo> rv = QoreDataType::getConfigInfo();
         if (!fields && default_other_field_type) {
+            string uh = Priv::get_described_identity(self);
+            bool added = !exists rimap{uh};
+            if (added) {
+                rimap{uh} = get_object_unique_hash(self);
+            }
+            on_exit if (added) {
+                remove rimap{uh};
+            }
             rv.default_field_type_info = default_other_field_type.getInfo();
         }
         return rv;

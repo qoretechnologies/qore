@@ -1785,7 +1785,7 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
             return;
         }
         if (asyncapi_validator && asyncapi_channel) {
-            hash<auto> headers;
+            hash<auto> headers = {};
             validateOutgoingMessage(\msg, \headers);
         }
         sendFrame(sendWithExtensions(msg));
@@ -1803,7 +1803,7 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
             return;
         }
         if (asyncapi_validator && asyncapi_channel) {
-            hash<auto> headers;
+            hash<auto> headers = {};
             validateOutgoingMessage(\msg, \headers);
         }
         sendFrame(sendWithExtensions(msg, op, fin));

@@ -162,8 +162,9 @@ AsyncApiDataProvider provider({
       document's \c x-qore-perspective mark, mapping \c receive operations to client sends and \c send operations to
       client observations when the document is marked <tt>"server"</tt> (see @ref asyncapi_perspective;
       <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
-    - @ref AsyncApiDataProvider::AsyncApiOperationDataProvider "AsyncApiOperationDataProvider" handles self-referential
-      and mutually recursive AsyncAPI schemas when building request, message, and event data provider types
+    - component schemas that refer to themselves or to each other through \c properties, \c items, or
+      \c additionalProperties are supported when building operation data provider types, and schema
+      \c additionalProperties constraints (\c false or a schema) are reflected on the resulting hash data type
       (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @subsection asyncapidataprovider_v1_6 AsyncApiDataProvider v1.6

@@ -1069,6 +1069,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             if (*AbstractDataProviderType etype = getElementType()) {
                 rv.element_type = etype.getInfo(simple);
             }
+            if (*AbstractDataProviderType dftype = getDefaultFieldTypeForInfo()) {
+                rv.default_field_type_info = dftype.getInfo(simple);
+            }
         }
         if (exists (auto v = getDefaultValue())) {
             rv.default_value = v;
@@ -1081,6 +1084,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             imap{ck} = rv;
         }
         return rv;
+    }
+
+    #! Returns any default field type to describe in getInfo() while this type is on the active recursion stack
+    private *AbstractDataProviderType getDefaultFieldTypeForInfo() {
+        return NOTHING;
     }
 
     #! Returns a description of the type in which each type with fields and each union type is described once

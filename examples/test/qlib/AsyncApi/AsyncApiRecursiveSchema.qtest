@@ -49,6 +49,7 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
         addTestCase("mutually recursive schemas (A <-> B)", \mutualRecursionTest());
         addTestCase("generator round-trip with recursive schemas", \generatorTest());
         addTestCase("data provider types for recursive schemas", \dataTypeTest());
+        addTestCase("array null and single-value promotion semantics", \arrayPromotionTest());
         addTestCase("mid-load failure leaves no half-read schema in cache", \midLoadFailureTest());
         set_return_value(main());
     }
@@ -512,7 +513,10 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
                         "tree": {"name": "tree", "payload": {"$ref": "#/components/schemas/Tree"}},
                         "nestedList": {"name": "nestedList", "payload": {"$ref": "#/components/schemas/NestedList"}},
                         "treeMap": {"name": "treeMap", "payload": {"$ref": "#/components/schemas/TreeMap"}},
+                        "pureMap": {"name": "pureMap", "payload": {"$ref": "#/components/schemas/PureMap"}},
                         "mutual": {"name": "mutual", "payload": {"$ref": "#/components/schemas/NodeA"}},
+                        "shared": {"name": "shared", "payload": {"$ref": "#/components/schemas/Order"}},
+                        "closed": {"name": "closed", "payload": {"$ref": "#/components/schemas/Closed"}},
                     },
                 },
             },
@@ -537,10 +541,25 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
                     "channel": {"$ref": "#/channels/ch"},
                     "messages": ({"$ref": "#/channels/ch/messages/treeMap"},),
                 },
+                "sendPureMap": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/ch"},
+                    "messages": ({"$ref": "#/channels/ch/messages/pureMap"},),
+                },
                 "sendMutual": {
                     "action": "send",
                     "channel": {"$ref": "#/channels/ch"},
                     "messages": ({"$ref": "#/channels/ch/messages/mutual"},),
+                },
+                "sendShared": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/ch"},
+                    "messages": ({"$ref": "#/channels/ch/messages/shared"},),
+                },
+                "sendClosed": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/ch"},
+                    "messages": ({"$ref": "#/channels/ch/messages/closed"},),
                 },
             },
             "components": {
@@ -575,6 +594,10 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
                         },
                         "additionalProperties": {"$ref": "#/components/schemas/TreeMap"},
                     },
+                    "PureMap": {
+                        "type": "object",
+                        "additionalProperties": {"$ref": "#/components/schemas/PureMap"},
+                    },
                     "NodeA": {
                         "type": "object",
                         "required": ("tag",),
@@ -590,6 +613,26 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
                             "count": {"type": "integer"},
                             "a": {"$ref": "#/components/schemas/NodeA"},
                         },
+                    },
+                    "Addr": {
+                        "type": "object",
+                        "properties": {
+                            "zip": {"type": "string"},
+                        },
+                    },
+                    "Order": {
+                        "type": "object",
+                        "properties": {
+                            "billing": {"$ref": "#/components/schemas/Addr"},
+                            "shipping": {"$ref": "#/components/schemas/Addr"},
+                        },
+                    },
+                    "Closed": {
+                        "type": "object",
+                        "properties": {
+                            "v": {"type": "string"},
+                        },
+                        "additionalProperties": False,
                     },
                 },
             },
@@ -665,10 +708,211 @@ class AsyncApiRecursiveSchemaTest inherits QUnit::Test {
         assertThrows("TYPE-VALUE-ERROR", "count", sub () {
             a_type.acceptsValue({"tag": "a0", "b": {"count": 1, "a": {"tag": "a1", "b": {"count": "bad"}}}});
         });
-        # getInfo() terminates cleanly on recursive types
-        hash<DataTypeInfo> info = linked_type.getInfo();
-        assertTrue(info.fields.hasKey("val"));
-        assertTrue(info.fields.hasKey("next"));
+        # getInfo() and getConfigInfo() terminate cleanly on all five recursive forms (including a pure map
+        # with no declared properties)
+        AbstractDataProvider pm_op = ch_dp.getChildProviderEx("sendPureMap");
+        *AbstractDataProviderType pm_type = pm_op.getRequestType();
+        assertTrue(exists pm_type);
+        assertEq({"a": {"b": {}}}, pm_type.acceptsValue({"a": {"b": {}}}));
+        assertThrows("TYPE-VALUE-ERROR", sub () {
+            pm_type.acceptsValue({"a": {"b": "not-a-hash"}});
+        });
+        foreach AbstractDataProviderType rt in ((linked_type, tree_type, nl_type, tm_type, pm_type, a_type)) {
+            hash<DataTypeInfo> info = rt.getInfo();
+            assertTrue(info.name.val());
+            hash<DataTypeInfo> cinfo = rt.getConfigInfo();
+            assertTrue(cinfo.name.val());
+        }
+        hash<DataTypeInfo> pm_info = pm_type.getInfo();
+        assertTrue(exists pm_info.default_field_type_info);
+        assertTrue(pm_info.default_field_type_info.recursive);
+        hash<DataTypeInfo> pm_cinfo = pm_type.getConfigInfo();
+        assertTrue(exists pm_cinfo.default_field_type_info);
+        assertTrue(pm_cinfo.default_field_type_info.recursive);
+
+        # Pure recursive map nested inside an outer object's field also terminates cleanly in getInfo()
+        HashDataType outer_with_map("outer");
+        outer_with_map.addField(new QoreDataField("m", "map", pm_type));
+        hash<DataTypeInfo> outer_info = outer_with_map.getInfo();
+        assertTrue(outer_info.fields.m.type.default_field_type_info.recursive);
+
+        # Shared component referenced by multiple properties gets the component's own name (not first property)
+        AbstractDataProvider shared_op = ch_dp.getChildProviderEx("sendShared");
+        *AbstractDataProviderType shared_type = shared_op.getRequestType();
+        assertEq("*sendShared: Addr", shared_type.getFields().billing.getType().getName());
+        assertEq("*sendShared: Addr", shared_type.getFields().shipping.getType().getName());
+        assertThrows("TYPE-VALUE-ERROR", "Addr.*shipping", sub () {
+            shared_type.acceptsValue({"shipping": {"zip": 5}});
+        });
+
+        # additionalProperties: false refuses extra fields in the DataProvider type
+        AbstractDataProvider closed_op = ch_dp.getChildProviderEx("sendClosed");
+        *AbstractDataProviderType closed_type = closed_op.getRequestType();
+        assertEq({"v": "ok"}, closed_type.acceptsValue({"v": "ok"}));
+        assertThrows("TYPE-VALUE-ERROR", "unsupported fields", sub () {
+            closed_type.acceptsValue({"v": "ok", "extra": 1});
+        });
+
+        # Serializable round-trip preserves recursive schemas and produces working DataProvider types
+        AsyncApi::AsyncApi3Schema restored = cast<AsyncApi::AsyncApi3Schema>(
+            Serializable::deserialize(api.serialize()));
+        AsyncApiDataProvider::AsyncApiDataProvider rdp(restored);
+        *AbstractDataProviderType r_pm = rdp.getChildProviderEx("ch").getChildProviderEx("sendPureMap")
+            .getRequestType();
+        assertTrue(r_pm.getInfo().default_field_type_info.recursive);
+    }
+
+    private arrayPromotionTest() {
+        # 1. Non-recursive array<string>, array<array<string>>, and nullable array: null, single value, and
+        #    single value in a list keep exact pre-existing semantics
+        string nonrec_doc = makeDoc({
+            "O": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                    "opt": {"type": "array", "nullable": True, "items": {"type": "string"}},
+                },
+            },
+        }, {"$ref": "#/components/schemas/O"});
+        AsyncApi::AsyncApi3Schema nr = AsyncApi::AsyncApi3Loader::fromString(nonrec_doc, True);
+
+        auto v_null = parse_json('{"id": 1, "tags": null}');
+        nr.validateIncomingMessage("main", \v_null, {});
+        assertEq({"id": 1, "tags": NOTHING}, v_null);
+
+        auto v_opt = parse_json('{"id": 1, "opt": null}');
+        nr.validateIncomingMessage("main", \v_opt, {});
+
+        auto v_tag = parse_json('{"id": 1, "tags": "x"}');
+        nr.validateIncomingMessage("main", \v_tag, {});
+        assertEq({"id": 1, "tags": ("x",)}, v_tag);
+
+        auto v_rows_scalar = parse_json('{"id": 1, "rows": "x"}');
+        nr.validateIncomingMessage("main", \v_rows_scalar, {});
+        assertEq({"id": 1, "rows": (("x",),)}, v_rows_scalar);
+
+        auto v_rows_list = parse_json('{"id": 1, "rows": ["x"]}');
+        nr.validateIncomingMessage("main", \v_rows_list, {});
+        assertEq({"id": 1, "rows": (("x",),)}, v_rows_list);
+
+        # array<oneOf[array<string>, string]> with single value still reports multiple matches (unchanged)
+        string oneof_nr_doc = makeDoc({
+            "L": {
+                "type": "array",
+                "items": {
+                    "oneOf": (
+                        {"type": "array", "items": {"type": "string"}},
+                        {"type": "string"},
+                    ),
+                },
+            },
+        }, {"$ref": "#/components/schemas/L"});
+        AsyncApi::AsyncApi3Schema oneof_nr = AsyncApi::AsyncApi3Loader::fromString(oneof_nr_doc, True);
+        auto v_amb = "x";
+        assertThrows("SCHEMA-VALIDATION-ERROR", "matches multiple", sub () {
+            oneof_nr.validateIncomingMessage("main", \v_amb, {});
+        });
+
+        # 2. Direct self-referencing array: null accepted, single value / single value in list / NULL refused
+        string self_arr_doc = makeDoc({
+            "SelfArr": {
+                "type": "array",
+                "items": {"$ref": "#/components/schemas/SelfArr"},
+            },
+        }, {"$ref": "#/components/schemas/SelfArr"});
+        AsyncApi::AsyncApi3Schema sa = AsyncApi::AsyncApi3Loader::fromString(self_arr_doc, True);
+        auto sa_nothing = NOTHING;
+        sa.validateIncomingMessage("main", \sa_nothing, {});
+        auto sa_null = NULL;
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            sa.validateIncomingMessage("main", \sa_null, {});
+        });
+        auto sa_scalar = "x";
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            sa.validateIncomingMessage("main", \sa_scalar, {});
+        });
+        auto sa_list_scalar = ("x",);
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            sa.validateIncomingMessage("main", \sa_list_scalar, {});
+        });
+
+        # 3. Self-referencing array through oneOf and anyOf
+        string self_oneof_doc = makeDoc({
+            "TreeList": {
+                "type": "array",
+                "items": {
+                    "oneOf": (
+                        {"$ref": "#/components/schemas/TreeList"},
+                        {"type": "string"},
+                    ),
+                },
+            },
+        }, {"$ref": "#/components/schemas/TreeList"});
+        AsyncApi::AsyncApi3Schema so = AsyncApi::AsyncApi3Loader::fromString(self_oneof_doc, True);
+        auto so_nothing = NOTHING;
+        so.validateIncomingMessage("main", \so_nothing, {});
+        auto so_scalar = "ok";
+        so.validateIncomingMessage("main", \so_scalar, {});
+        assertEq(("ok",), so_scalar);
+        # Inside a real list, "ok" can match both TreeList (via single-value wrap) and string, as in non-recursive oneOf
+        auto so_amb_list = ("ok",);
+        assertThrows("SCHEMA-VALIDATION-ERROR", "matches multiple", sub () {
+            so.validateIncomingMessage("main", \so_amb_list, {});
+        });
+        auto so_bad_scalar = 42;
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            so.validateIncomingMessage("main", \so_bad_scalar, {});
+        });
+        auto so_bad_in_list = (42,);
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            so.validateIncomingMessage("main", \so_bad_in_list, {});
+        });
+
+        string self_anyof_doc = makeDoc({
+            "TreeAny": {
+                "type": "array",
+                "items": {
+                    "anyOf": (
+                        {"$ref": "#/components/schemas/TreeAny"},
+                        {"type": "string"},
+                    ),
+                },
+            },
+        }, {"$ref": "#/components/schemas/TreeAny"});
+        AsyncApi::AsyncApi3Schema sany = AsyncApi::AsyncApi3Loader::fromString(self_anyof_doc, True);
+        auto sany_ok = ("ok", ("nested", ("deep",)));
+        sany.validateIncomingMessage("main", \sany_ok, {});
+        auto sany_bad = ("ok", (42,));
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            sany.validateIncomingMessage("main", \sany_bad, {});
+        });
+
+        # 4. Self-referencing array through allOf
+        string self_allof_doc = makeDoc({
+            "AllOfArr": {
+                "type": "array",
+                "items": {
+                    "allOf": (
+                        {"$ref": "#/components/schemas/AllOfArr"},
+                    ),
+                },
+            },
+        }, {"$ref": "#/components/schemas/AllOfArr"});
+        AsyncApi::AsyncApi3Schema sal = AsyncApi::AsyncApi3Loader::fromString(self_allof_doc, True);
+        auto sal_nothing = NOTHING;
+        sal.validateIncomingMessage("main", \sal_nothing, {});
+        auto sal_ok = ((), ((),));
+        sal.validateIncomingMessage("main", \sal_ok, {});
+        auto sal_bad = "x";
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            sal.validateIncomingMessage("main", \sal_bad, {});
+        });
+        auto sal_bad_list = ("x",);
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            sal.validateIncomingMessage("main", \sal_bad_list, {});
+        });
     }
 
     private midLoadFailureTest() {

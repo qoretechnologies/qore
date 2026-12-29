@@ -2561,6 +2561,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_68 DataProvider v3.68
+    - @ref DataProvider::HashDataType::getInfo() "HashDataType::getInfo()" and
+      @ref DataProvider::HashDataType::getConfigInfo() "HashDataType::getConfigInfo()" now stop recursion cleanly when
+      a hash type without declared fields refers back to itself through \c default_other_field_type
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
     - malformed condition operators are now refused with \c WHERE-ERROR (before records are read or changed on
       search-expression providers, on @ref DataProvider::DefaultRecordIterator "DefaultRecordIterator", and on
       providers that call @ref DataProvider::AbstractDataProviderRecordIterator::checkGenericWhere()
