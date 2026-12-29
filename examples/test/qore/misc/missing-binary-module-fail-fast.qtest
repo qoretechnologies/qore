@@ -30,6 +30,8 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             \sandboxChosenExceptionIsolationTest());
         addTestCase("S1: init-failed module preserves prior-attempt LOAD-MODULE-ERROR identity",
             \initFailedErrorIdentityTest());
+        addTestCase("parser failures replay, user exceptions retry (qore#9943)", \parserOriginTest());
+        addTestCase("warnings reported separately after a failed load (qore#9943)", \warningSinkTest());
         addTestCase("S1: multi-parse-error leaf preserves full exception chain on replay",
             \multiParseErrorChainTest());
         addTestCase("S2: cross-thread module registration invalidates active cache (P45x)",
@@ -461,6 +463,67 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
         assertTrue(threw);
         assertTrue(saw_leaf_init, "first branch reported original LEAF-INIT");
         assertTrue(saw_prior_attempt, "second branch reported LOAD-MODULE-ERROR (prior attempt, arg=LeafInit8988)");
+    }
+
+    parserOriginTest() {
+        string dir = tmp.path + "/origin";
+        mkdir(dir);
+        list<hash<auto>> rows = (
+            {"name": "Unused9943", "body": "public nothing sub f() { int unused9943; }",
+                "err": "UNREFERENCED-VARIABLE", "text": "unused9943", "attempts": 1},
+            {"name": "Rethrow9943", "body": "public nothing sub f() { rethrow; }",
+                "err": "RETHROW-NOT-IN-CATCH-BLOCK", "text": "catch blocks", "attempts": 1},
+            {"name": "User9943", "body": "int sub f() { throw 'UNREFERENCED-VARIABLE', 'from user code'; } "
+                "public const V = f();", "err": "UNREFERENCED-VARIABLE", "text": "from user code", "attempts": 2},
+        );
+        foreach hash<auto> row in (rows) {
+            writeFile(dir + "/" + row.name + ".qm", sprintf("%%modern\nmodule %s { version = '1.0'; "
+                "desc = 't'; author = 't'; url = 'http://x'; license = 'MIT'; }\n%s\n", row.name, row.body));
+            Program p(PO_NEW_STYLE);
+            list<string> messages;
+%ifdef QoreDebug
+            dbg_reset_module_load_attempts();
+%endif
+            try {
+                p.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires %s\n%%requires %s\n",
+                    dir, row.name, row.name), row.name);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> cur = ex;
+                while (cur) {
+                    if (cur.err == row.err) {
+                        messages += cur.desc;
+                    }
+                    cur = cur.next;
+                }
+            }
+            assertEq(2, messages.size(), row.name);
+            assertTrue(index(messages[0], row.text) >= 0, messages[0]);
+            assertEq(messages[0], messages[1], row.name);
+%ifdef QoreDebug
+            assertEq(row.attempts, dbg_get_module_load_attempts(row.name), row.name);
+%endif
+        }
+    }
+
+    warningSinkTest() {
+        # The same warning mask with a separate warning sink must let the second load succeed.
+        string dir = tmp.path + "/sink";
+        mkdir(dir);
+        string head = "{ version = '1.0'; desc = 't'; author = 't'; url = 'http://x'; license = 'MIT';";
+        writeFile(dir + "/Warn9943.qm", "%modern\nmodule Warn9943 " + head + " }\n"
+            "public nothing sub f9943() { int unused9943; }\n");
+        writeFile(dir + "/Sinks9943.qm", "%modern\nmodule Sinks9943 " + head + "\n"
+            "    domains = 'MODULES,EMBEDDED_LOGIC';\n"
+            "    init = sub () {\n"
+            "        string path = '" + dir + "/Warn9943.qm';\n"
+            "        our string first;\n"
+            "        try { load_module(path); } catch (hash<ExceptionInfo> ex) { first = ex.err; }\n"
+            "        our string second = load_module_warn(path).err;\n"
+            "    };\n}\n"
+            "public list<string> sub sinkResults9943() { return (first, second); }\n");
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("%%requires %s/Sinks9943.qm\n", dir), "sink");
+        assertEq(("UNREFERENCED-VARIABLE", "UNREFERENCED-VARIABLE"), p.callFunction("sinkResults9943"));
     }
 
     multiParseErrorChainTest() {
