@@ -5311,11 +5311,11 @@ BinaryNode* QoreSocketObject::drainPendingBuffer() {
     }
     // BinaryNode takes ownership of its pointer, so we must allocate a copy
     // — sp->rbuf is owned by the socket and cannot be free()d by the node.
-    BinaryNode* result = new BinaryNode();
+    SimpleRefHolder<BinaryNode> result(new BinaryNode());
     result->append(sp->rbuf + sp->bufoffset, sp->buflen);
     sp->bufoffset = 0;
     sp->buflen = 0;
-    return result;
+    return result.release();
 }
 
 void QoreSocketObject::invalidate(ExceptionSink* xsink) {

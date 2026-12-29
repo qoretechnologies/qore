@@ -36527,6 +36527,69 @@ static QoreValue f_dbg_fail_binary_reserve_over(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Debug-only: tests BinaryNode::append(), prepend(), and splice() with sizes near SIZE_MAX and prepend() OOM
+//! (qore#10028)
+static QoreValue f_dbg_test_binary_size_overflow(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    SimpleRefHolder<BinaryNode> b(new BinaryNode);
+    const char orig[4] = {'a', 'b', 'c', 'd'};
+    b->append(orig, sizeof(orig));
+
+    auto is_unchanged = [&]() -> bool {
+        return b->size() == sizeof(orig) && memcmp(b->getPtr(), orig, sizeof(orig)) == 0;
+    };
+
+    bool append_overflow = false;
+    try {
+        b->append(orig, SIZE_MAX - 2);
+    } catch (const std::bad_alloc&) {
+        append_overflow = is_unchanged();
+    }
+
+    bool prepend_overflow = false;
+    try {
+        b->prepend(orig, SIZE_MAX - 2);
+    } catch (const std::bad_alloc&) {
+        prepend_overflow = is_unchanged();
+    }
+
+    bool splice_overflow = false;
+    SimpleRefHolder<BinaryNode> ext(new BinaryNode);
+    try {
+        b->splice(1, 2, orig, SIZE_MAX - 1, *ext);
+    } catch (const std::bad_alloc&) {
+        splice_overflow = is_unchanged() && ext->empty();
+    }
+
+    bool prepend_oom = false;
+    int64 prev_limit = dbg_binary_reserve_limit.exchange(6, std::memory_order_relaxed);
+    try {
+        b->prepend(orig, sizeof(orig));
+    } catch (const std::bad_alloc&) {
+        prepend_oom = is_unchanged();
+    }
+
+    // splice() with non-null extract where extract (2 bytes) fits under the limit (6 bytes)
+    // while *this (4 - 2 + 8 = 10 bytes) exceeds it: reserve() must run before extract->append()
+    // so both *this and extract remain unchanged
+    bool splice_extract_atomicity = false;
+    const char ins8[8] = {'0', '1', '2', '3', '4', '5', '6', '7'};
+    SimpleRefHolder<BinaryNode> ext2(new BinaryNode);
+    try {
+        b->splice(1, 2, ins8, sizeof(ins8), *ext2);
+    } catch (const std::bad_alloc&) {
+        splice_extract_atomicity = is_unchanged() && ext2->empty();
+    }
+    dbg_binary_reserve_limit.store(prev_limit, std::memory_order_relaxed);
+
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(boolTypeInfo), xsink);
+    rv->setKeyValue("append_overflow", append_overflow, xsink);
+    rv->setKeyValue("prepend_overflow", prepend_overflow, xsink);
+    rv->setKeyValue("splice_overflow", splice_overflow, xsink);
+    rv->setKeyValue("prepend_oom", prepend_oom, xsink);
+    rv->setKeyValue("splice_extract_atomicity", splice_extract_atomicity, xsink);
+    return rv.release();
+}
+
 //! Debug-only: returns the sizes of the time zone region name caches (qore#7592)
 /** Keys: \c region_names (region names with zones), \c spelling_zones (zones of region spellings that are not the
     name of the entry in the zoneinfo directory that they reach), \c spelling_names (spellings beyond the limit whose
@@ -40502,15 +40565,15 @@ static QoreValue f_dbg_socket_start_send_to(const QoreListNode* params, RuntimeC
     if (sock.bindINET("0.0.0.0", "0", true, AF_INET, SOCK_DGRAM, 0, xsink)) {
         return QoreValue();
     }
-    BinaryNode* bin = new BinaryNode;
+    SimpleRefHolder<BinaryNode> bin(new BinaryNode);
     bin->append("x", 1);
-    std::unique_ptr<AbstractPollState> ps(sock.startSendTo(xsink, bin,
+    std::unique_ptr<AbstractPollState> ps(sock.startSendTo(xsink, *bin,
         reinterpret_cast<const struct sockaddr*>(&addr), sizeof(addr)));
     if (!ps) {
         // not taken over by a state
-        bin->deref();
         return false;
     }
+    bin.release();
     return true;
 }
 
@@ -49088,8 +49151,16 @@ private:
             return nullptr;
         }
         SimpleRefHolder<BinaryNode> bin(new BinaryNode);
+        struct ClearFreeDer {
+            unsigned char* p;
+            size_t len;
+            ~ClearFreeDer() {
+                if (p) {
+                    OPENSSL_clear_free(p, len);
+                }
+            }
+        } der_guard{der, static_cast<size_t>(derlen)};
         bin->append(der, static_cast<size_t>(derlen));
-        OPENSSL_clear_free(der, static_cast<size_t>(derlen));
         QoreSSLPrivateKey* k = new QoreSSLPrivateKey(*bin, &xsink);
         if (xsink) {
             k->deref(&xsink);
@@ -69329,6 +69400,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo);
     qns.addBuiltinVariant("dbg_fail_binary_reserve_over", f_dbg_fail_binary_reserve_over, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "size");
+    qns.addBuiltinVariant("dbg_test_binary_size_overflow", f_dbg_test_binary_size_overflow, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_tz_region_cache", f_dbg_tz_region_cache, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_tz_set_zoneinfo_root", f_dbg_tz_set_zoneinfo_root, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
