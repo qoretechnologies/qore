@@ -219,10 +219,13 @@ public class ColumnarExpressionFilter {
         if (exists mask) {
             return records.filter(mask);
         }
+        # if no part can have no value, the mask was asked for above, and there is none
         bool missing = hasMissingValue(columns, expr);
-        mask = missing ? buildKnownMask(records, expr, columns) : buildBufferMask(records, expr);
-        if (exists mask) {
-            return records.filter(mask);
+        if (missing) {
+            mask = buildKnownMask(records, expr, columns);
+            if (exists mask) {
+                return records.filter(mask);
+            }
         }
 
         # rows are evaluated with the values of the columns; a buffer of dates has integers
@@ -250,7 +253,7 @@ public class ColumnarExpressionFilter {
         }
         return hasMissingValue(columns, expr)
             ? filterWithMissingValues(df, expr, columns)
-            : filterDataFrameExpression(df, expr);
+            : filterDataFrameWithoutMask(df, expr);
     }
 
     #! Builds the mask of an expression if no part of it can have no value for a row of the block
@@ -527,10 +530,11 @@ public class ColumnarExpressionFilter {
     #! Filters a DataFrame block by one expression
     private static auto filterDataFrameExpression(auto df, hash<DataProviderExpression> expr) {
         *auto mask = buildDataFrameMask(df, expr);
-        if (exists mask) {
-            return df.filter(mask);
-        }
+        return exists mask ? df.filter(mask) : filterDataFrameWithoutMask(df, expr);
+    }
 
+    #! Filters a DataFrame block by an expression for which buildDataFrameMask() has no mask
+    private static auto filterDataFrameWithoutMask(auto df, hash<DataProviderExpression> expr) {
         *auto columnar_filtered = filterDataFrameWithBufferMask(df, expr);
         if (exists columnar_filtered) {
             return columnar_filtered;
