@@ -342,6 +342,8 @@ if (state == HttpClientConnectionState::Draining) {
       same name; see @ref HttpClientIo::CookieJar::processResponseHeaders() "CookieJar::processResponseHeaders()"
     - after a failed connection, the failed address family and the change to another HTTP version are remembered also
       when a logger throws at the message about the failure
+    - before a request is sent again, the connection that failed is closed also when a logger throws at the message
+      about it
 
     @subsection httpclientio_v1_46 Version 1.46
     - after an idle close of an HTTP/3 connection, only idempotent requests are repeated on another one

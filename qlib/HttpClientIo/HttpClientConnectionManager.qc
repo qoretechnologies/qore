@@ -3166,11 +3166,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             h3_close_retried = True;
                             ++retries;
                         }
+                        evictDeadConnections(url);
                         log(LoggerLevel::DEBUG, "streaming %s, retrying%s on a fresh connection (%d/%d)",
                             log_get_masked_exception_code(ex),
                             recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
                             max_retries);
-                        evictDeadConnections(url);
                         retried_error = ex;
                         # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                         attempt_history = withRetriedError(ex, attempt_history);
@@ -3214,12 +3214,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     timeout_retried = True;
                     ++retries;
                     HttpClientConnection timed_out_conn = HttpClientIoSocketAccess::connectionOf(stream);
+                    closeTimedOutConnection(timed_out_conn);
+                    evictDeadConnections(url);
                     log(LoggerLevel::DEBUG, "streaming timed out on pooled %s connection %d, "
                         "evicting stale connection and retrying (%d/%d)",
                         timed_out_conn.getProtocol(), timed_out_conn.getConnectionId(),
                         retries, max_retries);
-                    closeTimedOutConnection(timed_out_conn);
-                    evictDeadConnections(url);
                     # the attempt before was not a connection error, but the request names it (qore#9114)
                     remove retried_error;
                     remove retried_stream;
@@ -3396,11 +3396,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             h3_close_retried = True;
                             ++retries;
                         }
+                        evictDeadConnections(url);
                         log(LoggerLevel::DEBUG, "async %s, retrying%s on a fresh connection (%d/%d)",
                             log_get_masked_exception_code(ex),
                             recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
                             max_retries);
-                        evictDeadConnections(url);
                         retried_error = ex;
                         # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                         attempt_history = withRetriedError(ex, attempt_history);
@@ -4510,6 +4510,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                         timeout_retried = True;
                         ++resend.retries;
                         HttpClientConnection timed_out_conn = HttpClientIoSocketAccess::connectionOf(stream);
+                        closeTimedOutConnection(timed_out_conn);
+                        evictDeadConnections(url);
                         log(LoggerLevel::DEBUG, "request timed out on pooled %s connection %d (%s), "
                             "evicting stale connection and retrying within the remaining %s (%d/%d)",
                             timed_out_conn.getProtocol(), timed_out_conn.getConnectionId(),
@@ -4518,8 +4520,6 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                                 ? sprintf("%d ms", (request_deadline - clock_get_monotonic_us()) / 1000)
                                 : "time (no deadline)",
                             resend.retries, max_retries);
-                        closeTimedOutConnection(timed_out_conn);
-                        evictDeadConnections(url);
                         # the attempt before was not a connection error, but the request names it (qore#9114)
                         remove retried_error;
                         remove retried_stream;
@@ -4538,9 +4538,9 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                 if (ex.err == "HTTPCLIENT-CONNECT-ERROR" && !proxy_connect_retried
                         && processProxyConnectFailureIntern(url, ex.arg)) {
                     proxy_connect_retried = True;
+                    evictDeadConnections(url);
                     log(LoggerLevel::DEBUG, "answering the authentication challenge of the proxy for %s",
                         http_client_diagnostic_target(get_masked_url(url)));
-                    evictDeadConnections(url);
                     retried_error = ex;
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                     attempt_history = withRetriedError(ex, attempt_history);
@@ -10816,9 +10816,9 @@ printf("%d connection(s) migrated\n", migrated);
         string counted = recycled ? " (a recycled pooled connection, not counted)" : "";
         if (isRefusedRequestErrorStatic(ex.err)) {
             countResend(\state, recycled);
+            evictDeadConnections(url);
             log(LoggerLevel::DEBUG, "the server did not process the request (%s); sending it again%s (%d/%d)",
                 log_get_masked_exception_code(ex), counted, state.retries, max_retries);
-            evictDeadConnections(url);
             return True;
         }
         # HTTP3-CONNECTION-CLOSED / HTTP3-READ-ERROR are retried once only — see acquireAndStartStreaming for the
@@ -10831,10 +10831,10 @@ printf("%d connection(s) migrated\n", migrated);
                 state.h3_close_retried = True;
             }
             countResend(\state, recycled);
+            evictDeadConnections(url);
             log(LoggerLevel::DEBUG, "%s; sending the request again%s on a fresh connection (%d/%d)",
                 log_get_masked_exception_code(ex),
                 recycled ? counted : " once", state.retries, max_retries);
-            evictDeadConnections(url);
             return True;
         }
         if ((isCapacityError(ex.err) || isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream))
@@ -11591,11 +11591,13 @@ printf("%d connection(s) migrated\n", migrated);
         if (conn.isDraining() && conn.getProtocol() == "h2") {
             return;
         }
-        recordClose(conn, "a request timed out on the reused connection");
+        # closed before the message, as the logger can raise an error
+        hash<auto> entry = recordClose(conn, "a request timed out on the reused connection", False);
         try {
             conn.close();
         } catch () {
         }
+        logRecordedClose(entry);
     }
 
     #! Internal: checks if a connection can be evicted synchronously at checkout
