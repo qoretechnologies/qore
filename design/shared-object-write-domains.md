@@ -60,6 +60,27 @@ members on, or deleting host or library objects published across Programs (`Sand
 |`qore_thread_sandboxed_entered_since(marker, false)`|`lib/thread.cpp`|`qore_program_is_restricted_for_shared_scope(pgm)`|Prevents a PO-restricted non-module callback called inside an update scope from mutating the shared object while keeping unsandboxed module frames allowed; `governed=true` branch unchanged
 |`qore_scope_note_restricted_entry()`|`lib/thread.cpp`|`qore_program_is_restricted_for_shared_scope(pgm)`|Tracks PO-restricted non-module entry for `qore_thread_restricted_entered_since()` (`inProgramUpdateScope()`)
 
+### Builtin Methods That the Rule Reaches
+
+A builtin method is refused only if it calls one of the checks above. These do:
+
+- `Logger` and its appenders: the setters (level, additivity, parent, appenders, filters, layout, pattern, file name),
+  `open()`, `close()`, `rotate()` and `processEvent()`, unless the appender's own code runs them in an update scope.
+  Logging through a shared logger is no change of it, and stays allowed.
+- `LoggerAppenderQueue`: `process()`, and `getEvent()` for its subclasses. The call is refused before an event is taken,
+  so the event stays queued for code that may process it.
+- `ThreadPool`: `stop()`, `stopWait()`, the setters of the task callbacks, and `submit()` outside an update scope of the
+  pool's own Program.
+- `DataFrame`: adding, dropping and renaming a column.
+- the classes of the `ml` module: fitting and updating a model or transformer, and the calls that change the state of
+  the ONNX classes (bindings, run options, statistics, leases).
+
+`Queue`, `Channel` and `TreeMap` are not among them. Their methods that change the object (`Queue::clear()`,
+`Channel::close()`, `TreeMap::put()`, `TreeMap::take()`) ask only `registeredCallerDecision()`, which refuses sandboxed
+callers, and passing values through a queue or channel is its use. An unsandboxed Program with restricting parse options
+therefore uses a shared `Queue`, `Channel` or `TreeMap` as unrestricted code does
+(`examples/test/qore/security/shared-object-write-domains.qtest`).
+
 ## 4. Cost
 
 |!Path|!Overhead
