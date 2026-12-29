@@ -276,6 +276,7 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         addTestCase("an item that blocks the feed is reported and cleared", \blockedItemReportingTest());
         addTestCase("blocked-item handler validation and isolation", \blockedItemHandlerTest());
         addTestCase("timestamp cursor ordering and checkpoints", \timestampWatchTest());
+        addTestCase("records that a timestamp feed lists twice", \timestampRepetitionTest());
         addTestCase("timestamp checkpoint validation", \timestampCheckpointValidationTest());
 
         set_return_value(main());
@@ -656,6 +657,41 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
             "only the record with a usable position was delivered");
         assertEq(("ok",), obs3.getIds());
         assertEq(6, unpositioned.infos.size(), "every skipped record was reported rather than dropped silently");
+    }
+
+    #! A record with the same ID and time as another one in the list is delivered once
+    timestampRepetitionTest() {
+        date base = 2026-07-29T10:00:00Z;
+        foreach hash<auto> c in ((
+            {"text": "at 1970-01-01Z, the start", "start": 1970-01-01Z,
+                "records": ({"id": "a", "created_at": 1970-01-01Z}, {"id": "b", "created_at": 1970-01-01Z}),
+                "ids": ("a", "b")},
+            {"text": "repeated after another version", "start": base,
+                "records": ({"id": "a", "created_at": base}, {"id": "a", "created_at": base + 1s},
+                    {"id": "a", "created_at": base}, {"id": "a", "created_at": base + 1s}),
+                "ids": ("a", "a")},
+            {"text": "the same point in time in two zones", "start": base,
+                "records": ({"id": "a", "created_at": base},
+                    {"id": "a", "created_at": 2026-07-29T12:00:00+02:00},
+                    {"id": "a", "created_at": "2026-07-29T05:30:00-04:30"}),
+                "ids": ("a",)},
+            {"text": "one microsecond apart", "start": base,
+                "records": ({"id": "a", "created_at": base}, {"id": "a", "created_at": base + 1us},
+                    {"id": "a", "created_at": base + 1ms}),
+                "ids": ("a", "a", "a")},
+            {"text": "around 1970-01-01Z", "start": 1969-12-31Z,
+                "records": ({"id": "a", "created_at": 1970-01-01Z - 1us}, {"id": "a", "created_at": 1970-01-01Z + 1us},
+                    {"id": "a", "created_at": 1970-01-01Z - 1us}),
+                "ids": ("a", "a")},
+        )) {
+            MockTimestampWatchProvider provider(c.start);
+            RecordingObserver obs();
+            provider.registerObserver(obs);
+            provider.records = c.records;
+            provider.runCycle();
+            assertEq(c.ids, obs.getIds(), c.text);
+            assertEq(0, provider.runCycle().dispatched, c.text + ": nothing is delivered twice");
+        }
     }
 
     #! A checkpoint in an unknown shape must be rejected instead of silently ignored

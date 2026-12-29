@@ -189,8 +189,8 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         string id_field = getIdField();
         # both are read once for the log messages below; the values themselves come from the hooks
         list<hash<WatchItemInfo>> items = ();
-        # the times of the records by their IDs
-        hash<string, date> seen = {};
+        # the points in time of the records by their IDs, in microseconds since 1970-01-01Z
+        hash<string, hash<string, bool>> seen = {};
         foreach hash<auto> record in (fetchRecords(last_check)) {
             if (isStopping()) {
                 break;
@@ -207,10 +207,11 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
                 continue;
             }
             # a list that is read in pages has a record twice if another one is added between two requests
-            if (seen{id} == record_date) {
+            string instant = string(get_epoch_seconds(record_date) * 1000000 + get_microseconds(record_date));
+            if (seen{id}{instant}) {
                 continue;
             }
-            seen{id} = record_date;
+            seen{id}{instant} = True;
             push items, <WatchItemInfo>{
                 "id": id,
                 "order_key": record_date,
