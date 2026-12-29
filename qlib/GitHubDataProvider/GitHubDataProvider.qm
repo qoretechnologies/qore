@@ -390,6 +390,11 @@ gh.getChildProviderEx("actions-create-or-update-repo-secret").doRequest(scope + 
 
 
     @section githubdataproviderv1_7 GitHubDataProvider v1.7
+    - a trigger that is stopped or deleted during its start deletes its webhook at GitHub, a delivery that comes
+      while the trigger is stopped has no event, and starting a trigger that is active does nothing
+    - for classes that inherit @ref GitHubDataProvider::GitHubBaseEventDataProvider "GitHubBaseEventDataProvider":
+      \c handleWebhookEvent() has the secret of the webhook as its second argument, and the members \c webhook_info,
+      \c webhook_secret and \c hook_id are replaced by \c state
     - the error of a trigger whose webhook GitHub refuses has neither the address nor the secret of the webhook,
       and only the status of the answer in \c arg
     - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has

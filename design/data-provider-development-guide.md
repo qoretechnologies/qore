@@ -1095,23 +1095,33 @@ Some APIs send minimal webhook payloads containing only an object ID or resource
 ```qore
 public class MyEventProvider inherits MyDataProviderBase, DelayedObservable {
     private {
-        *hash<auto> webhook_info;
-        *string webhook_id;
+        # the webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
-    observersReady() {
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
+    destructor() {
+        stopEventsIntern(True);
+    }
 
-        # Register webhook with external API
-        hash<auto> response = doPost("/webhooks", {
-            "url": webhook_info.url,
-            "event": "item.created",
-        });
-        webhook_id = response.id;
+    # Starts the trigger; it can be stopped or deleted at any time, also while the service makes the webhook, so
+    # what the steps need is in local variables
+    observersReady() {
+        DataProvider::WebhookTriggerState started = state;
+        auto client = rest;
+        started.startWebhook({"method": "POST"}, \handleWebhookEvent(),
+            # what the error of a registration must not have
+            DataProvider::WebhookDelivery::getClientCredentials(client),
+            # registers the webhook with the external API
+            string sub (string url) {
+                return DataProvider::WebhookDelivery::getRegistrationId(client.restPost("/webhooks", {
+                    "url": url,
+                    "event": "item.created",
+                }).body);
+            }, sub (string id) { MyEventProvider::deleteWebhook(client, id); }, getLogger(), self.className());
+    }
+
+    stopEvents() {
+        stopEventsIntern();
     }
 
     private handleWebhookEvent(hash<auto> payload) {
@@ -1131,21 +1141,19 @@ public class MyEventProvider inherits MyDataProviderBase, DelayedObservable {
         notifyObservers(getEventType(), full_record);
     }
 
-    private stopEventsIntern() {
-        # Delete webhook from remote API
-        if (webhook_id) {
-            try {
-                doDelete("/webhooks/" + webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "error deleting webhook: %s", get_exception_string(ex));
-            }
-            remove webhook_id;
-        }
+    # Deletes the webhook at the external API and then the local endpoint; nothing that can fail comes before
+    # stopWebhook()
+    private stopEventsIntern(bool last = False) {
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        stopping.stopWebhook(sub (string id) { MyEventProvider::deleteWebhook(client, id); }, last);
+    }
 
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
+    private static deleteWebhook(auto client, string id) {
+        try {
+            client.restDel("/webhooks/" + encode_url(id, True));
+        } catch (hash<ExceptionInfo> ex) {
+            # log it with http_get_masked_exception_string(ex)
         }
     }
 }

@@ -2323,6 +2323,8 @@ module WooCommerceDataProvider {
     @section woocommercedataproviderrelnotes Release Notes
 
     @subsection woocommercedataproviderv1_6 WooCommerceDataProvider v1.6
+    - a trigger that is stopped or deleted during its start deletes its webhook at WooCommerce, a delivery that comes
+      while the trigger is stopped has no event, and starting a trigger that is active does nothing
     - the triggers check the signature of each delivery: a delivery that WooCommerce did not sign with the secret of the
       webhook, which is new each time a trigger starts, is refused and logged
     - WooCommerce does not sign the time of a delivery: a delivery that is sent again unchanged is another event

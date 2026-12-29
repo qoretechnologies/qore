@@ -33,11 +33,8 @@ public namespace CustomerIoDataProvider {
 */
 public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase, DataProvider::DelayedObservable {
     private {
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! Customer.io reporting webhook ID
-        *string webhook_id;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object with a REST client
@@ -47,7 +44,8 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the event type that this provider handles
@@ -64,37 +62,20 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
 
     #! Called when all observers have been added to the object
     observersReady() {
-        # what the error of a registration must not have
-        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
-
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
-
-        # Register reporting webhook with Customer.io
-        # kept here, as a stop at the same time removes them
-        push hidden, webhook_info.url;
-
-        try {
-            hash<auto> body = {
-                "name": sprintf("Qore %s", getEventType()),
-                "endpoint": webhook_info.url,
-                "events": (getMetricName(),),
-            };
-
-            hash<auto> response = rest.restPost("/reporting_webhooks", body);
-            checkResponse(response);
-
-            # Customer.io returns the webhook ID
-            webhook_id = DataProvider::WebhookDelivery::getRegistrationId(response.body);
-
-            log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
-        } catch (hash<ExceptionInfo> ex) {
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
-        }
+        # the trigger can be deleted during its start, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        CustomerIoWebhooks webhooks(rest, getLogger());
+        string event_type = getEventType();
+        string metric = getMetricName();
+        started.startWebhook({"method": "POST"}, sub (auto payload) { handleWebhookEvent(payload); },
+            DataProvider::WebhookDelivery::getClientCredentials(rest),
+            string sub (string url) {
+                return webhooks.registerWebhook({
+                    "name": sprintf("Qore %s", event_type),
+                    "endpoint": url,
+                    "events": (metric,),
+                });
+            }, \webhooks.deleteWebhook(), getLogger(), self.className());
     }
 
     #! Called to stop generating events
@@ -211,25 +192,17 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
     }
 
     #! Stops the webhook and cleans up
-    private stopEventsIntern() {
-        # Delete reporting webhook from Customer.io first
-        if (exists webhook_id) {
-            try {
-                doDelete(sprintf("/reporting_webhooks/%s", encode_url(webhook_id, True)));
-                log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: deleted Customer.io webhook %s",
-                    webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "CustomerIoBaseEventDataProvider: error deleting webhook: %s",
-                    http_get_masked_exception_string(ex));
-            }
-            remove webhook_id;
-        }
-
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new CustomerIoWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last);
     }
 
     #! Handle incoming webhook events from Customer.io
@@ -275,6 +248,62 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
             return !exists object_type || object_type.typeCode() == NT_STRING;
         }
         return object_type.typeCode() == NT_STRING && object_type + "_" + metric == name;
+    }
+}
+
+#! Registers and deletes the webhook of a trigger at Customer.io
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class CustomerIoWebhooks inherits CustomerIoDataProviderBase {
+    #! Creates the object
+    /** @param rest the REST client
+        @param logger the logger of the trigger
+    */
+    constructor(CustomerIoRestClient::CustomerIoRestClientIo rest, *LoggerInterface logger)
+            : CustomerIoDataProviderBase(rest) {
+        # not with setLogger(): this object is made for its trigger, also if a sandbox calls the trigger, and
+        # setLogger() allows no logger of the host then
+        self.logger = logger;
+    }
+
+    #! Returns the name of the object
+    string getName() {
+        return "webhooks";
+    }
+
+    #! Returns static provider information
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": getName(),
+            "desc": "The webhooks of the CustomerIo triggers",
+        };
+    }
+
+    #! Registers a reporting webhook with Customer.io
+    /** @param body the body of the request
+
+        @return the ID of the webhook
+    */
+    string registerWebhook(hash<auto> body) {
+        hash<auto> response = rest.restPost("/reporting_webhooks", body);
+        checkResponse(response);
+        string id = DataProvider::WebhookDelivery::getRegistrationId(response.body);
+        log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: registered webhook %y (ID: %s) for %y",
+            DataProviderWebhook::getMaskedUrl(body.endpoint), id, body.events);
+        return id;
+    }
+
+    #! Deletes a webhook; an error is only logged
+    /** @param id the ID of the webhook
+    */
+    deleteWebhook(string id) {
+        try {
+            doDelete(sprintf("/reporting_webhooks/%s", encode_url(id, True)));
+            log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: deleted Customer.io webhook %s", id);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "CustomerIoBaseEventDataProvider: error deleting Customer.io webhook %s: %s", id,
+                http_get_masked_exception_string(ex));
+        }
     }
 }
 

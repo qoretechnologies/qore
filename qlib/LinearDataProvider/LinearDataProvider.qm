@@ -854,6 +854,8 @@ printf("Created issue: %s\n", issue.identifier);
     @section lineardataproviderrelnotes Release Notes
 
     @subsection lineardataproviderv1_7 LinearDataProvider v1.7
+    - a trigger that is stopped or deleted during its start deletes its webhook at Linear, a delivery that comes
+      while the trigger is stopped has no event, and starting a trigger that is active does nothing
     - the triggers check the signature and the time of each delivery: a delivery that Linear did not sign with the
       secret of the webhook, which is new each time a trigger starts, or that was not sent within five minutes, is
       refused and logged

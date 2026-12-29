@@ -430,7 +430,7 @@ class WebhookDeliveryTest inherits QUnit::Test {
         assertNothing(config);
         old.callback({"hdr": trigger.sign(body), "body": body});
         assertEq((), trigger.observer.events);
-        assertRegex("while the webhook was not registered", trigger.log.text);
+        assertRegex("dropping a delivery: the trigger was stopped", trigger.log.text);
     }
 
     #! sends what the service sends to a server on this host

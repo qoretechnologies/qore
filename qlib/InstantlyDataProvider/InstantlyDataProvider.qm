@@ -2097,6 +2097,8 @@ printf("Created lead: %s\n", result.id);
     @section instantlydataproviderrelnotes Release Notes
 
     @subsection instantlydataproviderv1_6 InstantlyDataProvider v1.6
+    - a trigger that is stopped or deleted during its start deletes its webhook at Instantly, a delivery that comes
+      while the trigger is stopped has no event, and starting a trigger that is active does nothing
     - each webhook that a trigger registers gets a header with a new secret, and the trigger drops a delivery that does
       not have it; the server that receives the deliveries must support the \c signature_headers option of
       @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" for this header

@@ -48,14 +48,8 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
     }
 
     private {
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! WooCommerce webhook ID (returned when creating the webhook)
-        *string webhook_id;
-
-        #! The secret that the webhook is registered with; WooCommerce signs each delivery with it
-        *string webhook_secret;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object with a REST client
@@ -72,7 +66,8 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the event type that this provider handles
@@ -94,39 +89,27 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
 
     #! Called when all observers have been added to the object
     observersReady() {
-        # what the error of a registration must not have
-        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
-
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
+        # the trigger can be deleted during its start, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        WooCommerceWebhooks webhooks(rest, getLogger());
+        string event_type = getEventType();
+        string topic = getWebhookTopic();
+        # WooCommerce decodes HTML entities in the secret before it signs: this one has none
+        string secret = DataProvider::WebhookDelivery::makeSecret();
+        started.startWebhook({
             "method": "POST",
-            "callback": \handleWebhookEvent(),
             "signature_headers": (SignatureHeader,),
-        });
-
-        # Register webhook with WooCommerce
-        # kept here, as a stop at the same time removes them
-        push hidden, webhook_info.url;
-
-        try {
-            # WooCommerce decodes HTML entities in the secret before it signs: this one has none
-            webhook_secret = DataProvider::WebhookDelivery::makeSecret();
-            push hidden, webhook_secret;
-            auto answer = doApiRequest("POST", "webhooks", {
-                "name": sprintf("Qorus %s webhook", getEventType()),
-                "topic": getWebhookTopic(),
-                "delivery_url": webhook_info.url,
-                "secret": webhook_secret,
-                "status": "active",
-            }).body;
-            webhook_id = DataProvider::WebhookDelivery::getRegistrationId(answer);
-
-            log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
-        } catch (hash<ExceptionInfo> ex) {
-            remove webhook_secret;
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
-        }
+        }, sub (auto request) { handleWebhookEvent(request, secret); },
+            DataProvider::WebhookDelivery::getClientCredentials(rest) + secret,
+            string sub (string url) {
+                return webhooks.registerWebhook({
+                    "name": sprintf("Qorus %s webhook", event_type),
+                    "topic": topic,
+                    "delivery_url": url,
+                    "secret": secret,
+                    "status": "active",
+                });
+            }, \webhooks.deleteWebhook(), getLogger(), self.className());
     }
 
     #! Called to stop generating events
@@ -176,13 +159,13 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
         When a webhook is registered, WooCommerce sends an unsigned test request with the body \c "webhook_id=N" to its
         address, which is ignored.
     */
-    private final handleWebhookEvent(auto request) {
+    private final handleWebhookEvent(auto request, string secret) {
         if (isPing(request)) {
             log(LoggerLevel::DEBUG, "%s: ignoring the test request of WooCommerce for a new webhook", self.className());
             return;
         }
         string refusal;
-        *hash<auto> payload = DataProvider::WebhookDelivery::getSignedJson(request, webhook_secret, SignatureHeader,
+        *hash<auto> payload = DataProvider::WebhookDelivery::getSignedJson(request, secret, SignatureHeader,
             \refusal, "base64");
         if (!payload) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: %s", self.className(), getEventType(),
@@ -213,25 +196,70 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
     }
 
     #! Stops the webhook and cleans up
-    private stopEventsIntern() {
-        # Delete webhook from WooCommerce first
-        if (exists webhook_id) {
-            try {
-                doDelete(sprintf("webhooks/%s", encode_url(webhook_id, True)), {"force": "true"});
-                log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: deleted WooCommerce webhook %s",
-                    webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "WooCommerceBaseEventDataProvider: error deleting webhook %s: %s",
-                    webhook_id, http_get_masked_exception_string(ex));
-            }
-            remove webhook_id;
-        }
-        remove webhook_secret;
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new WooCommerceWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last);
+    }
+}
 
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
+#! Registers and deletes the webhook of a trigger at WooCommerce
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class WooCommerceWebhooks inherits WooCommerceDataProviderBase {
+    #! Creates the object
+    /** @param rest the REST client
+        @param logger the logger of the trigger
+    */
+    constructor(WooCommerceRestClient::WooCommerceRestClientIo rest, *LoggerInterface logger)
+            : WooCommerceDataProviderBase(rest) {
+        # not with setLogger(): this object is made for its trigger, also if a sandbox calls the trigger, and
+        # setLogger() allows no logger of the host then
+        self.logger = logger;
+    }
+
+    #! Returns the name of the object
+    string getName() {
+        return "webhooks";
+    }
+
+    #! Returns static provider information
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": getName(),
+            "desc": "The webhooks of the WooCommerce triggers",
+        };
+    }
+
+    #! Registers a webhook with WooCommerce
+    /** @param body the body of the request
+
+        @return the ID of the webhook
+    */
+    string registerWebhook(hash<auto> body) {
+        string id = DataProvider::WebhookDelivery::getRegistrationId(doApiRequest("POST", "webhooks", body).body);
+        log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
+            DataProviderWebhook::getMaskedUrl(body.delivery_url), id, body.topic);
+        return id;
+    }
+
+    #! Deletes a webhook; an error is only logged
+    /** @param id the ID of the webhook
+    */
+    deleteWebhook(string id) {
+        try {
+            doDelete(sprintf("webhooks/%s", encode_url(id, True)), {"force": "true"});
+            log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: deleted WooCommerce webhook %s", id);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "WooCommerceBaseEventDataProvider: error deleting WooCommerce webhook %s: %s", id,
+                http_get_masked_exception_string(ex));
         }
     }
 }

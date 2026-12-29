@@ -374,7 +374,8 @@ class SignedWebhooksTest inherits QUnit::Test {
         assertEq((), trigger.observer.events);
         assertRegex("raw body is not available", trigger.log.text);
     }
-    #! Nobody has a secret yet, so nothing can be verified
+
+    #! Before the service has the address, no delivery is an event, also not one with a right signature
     earlyTest(string app) {
         SignedTrigger trigger(app);
         int deliveries = 0;
@@ -391,7 +392,8 @@ class SignedWebhooksTest inherits QUnit::Test {
         on_exit trigger.provider.stopEvents();
         assertEq(3, deliveries);
         assertEq((), trigger.observer.events);
-        assertEq(3, (trigger.log.text =~ x/(cannot be verified)/g).size(), trigger.log.text);
+        # each of them is logged: GitHub's trigger has its secret already, the others have none yet
+        assertEq(3, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
 
         # afterwards it can be
         deliver(trigger.body, trigger.sign(trigger.body));

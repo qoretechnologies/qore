@@ -1405,6 +1405,8 @@ cio.getChildProvider("track-event").doRequest({
     @section customeriodataproviderrelnotes Release Notes
 
     @subsection customeriodataproviderv1_5 CustomerIoDataProvider v1.5
+    - a trigger that is stopped or deleted during its start deletes its webhook at Customer.io, a delivery that comes
+      while the trigger is stopped has no event, and starting a trigger that is active does nothing
     - the descriptions of the triggers say that the signature of a delivery is not checked, because Customer.io shows
       the key for it only on its own pages
     - the values that a request sends, which can have the address of a webhook, are not logged

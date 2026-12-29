@@ -41,14 +41,8 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
     }
 
     private {
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! Linear webhook ID for cleanup
-        *string linear_webhook_id;
-
-        #! The secret that the webhook is registered with; Linear signs each delivery with it
-        *string webhook_secret;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object from constructor options
@@ -61,7 +55,8 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the data provider name, which is the ID of the event
@@ -75,41 +70,24 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
 
     #! Called when all observers have been added to the object
     observersReady() {
-        # what the error of a registration must not have
-        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
-
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
+        # the trigger can be deleted during its start, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        LinearWebhooks webhooks(rest, getLogger());
+        string name = getName();
+        hash<auto> scope = getWebhookScope();
+        string secret = DataProvider::WebhookDelivery::makeSecret();
+        started.startWebhook({
             "method": "POST",
-            "callback": \handleWebhookEvent(),
             "signature_headers": (SignatureHeader,),
-        });
-
-        # kept here, as a stop at the same time removes them
-        push hidden, webhook_info.url;
-
-        try {
-            webhook_secret = DataProvider::WebhookDelivery::makeSecret();
-            push hidden, webhook_secret;
-            auto result = doGraphQLRequest(CreateWebhookMutation, {
-                "input": getWebhookScope() + {
-                    "url": webhook_info.url,
-                    "label": sprintf("Qorus %s webhook", getName()),
-                    "secret": webhook_secret,
-                },
-            });
-            auto created = result.typeCode() == NT_HASH ? result.webhookCreate : NOTHING;
-            if (created.typeCode() == NT_HASH && !created.success) {
-                throw "LINEAR-WEBHOOK-ERROR", "Failed to create webhook with Linear";
-            }
-            linear_webhook_id = DataProvider::WebhookDelivery::getRegistrationId(
-                created.typeCode() == NT_HASH ? created.webhook : NOTHING);
-            log(LoggerLevel::INFO, "%s: registered webhook %y with Linear (ID: %s)", self.className(),
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), linear_webhook_id);
-        } catch (hash<ExceptionInfo> ex) {
-            remove webhook_secret;
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
-        }
+        }, sub (auto request) { handleWebhookEvent(request, secret); },
+            DataProvider::WebhookDelivery::getClientCredentials(rest) + secret,
+            string sub (string url) {
+                return webhooks.registerWebhook(name, scope + {
+                    "url": url,
+                    "label": sprintf("Qorus %s webhook", name),
+                    "secret": secret,
+                });
+            }, \webhooks.deleteWebhook(), getLogger(), self.className());
     }
 
     #! Called to stop generating events
@@ -118,33 +96,25 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
     }
 
     #! Stops the webhook and cleans up
-    private stopEventsIntern() {
-        # Delete webhook from Linear first
-        if (exists linear_webhook_id) {
-            try {
-                doGraphQL(DeleteWebhookMutation, {"id": linear_webhook_id});
-                log(LoggerLevel::INFO, "%s: deleted Linear webhook %s", self.className(), linear_webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "%s: error deleting Linear webhook: %s", self.className(),
-                    http_get_masked_exception_string(ex));
-            }
-            remove linear_webhook_id;
-        }
-        remove webhook_secret;
-
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new LinearWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last);
     }
 
     #! Handles an incoming webhook delivery
     /** Checks the signature and the time of the delivery; handleVerifiedEvent() gets the content only if both are right
     */
-    private final handleWebhookEvent(auto request) {
+    private final handleWebhookEvent(auto request, string secret) {
         string refusal;
-        *hash<auto> payload = DataProvider::WebhookDelivery::getSignedJson(request, webhook_secret, SignatureHeader,
+        *hash<auto> payload = DataProvider::WebhookDelivery::getSignedJson(request, secret, SignatureHeader,
             \refusal);
         if (!payload) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: %s", self.className(), getName(),
@@ -165,6 +135,67 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
             return;
         }
         handleVerifiedEvent(payload);
+    }
+}
+
+#! Registers and deletes the webhook of a trigger at Linear
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class LinearWebhooks inherits LinearDataProviderBase {
+    #! Creates the object
+    /** @param rest the REST client
+        @param logger the logger of the trigger
+    */
+    constructor(LinearRestClient::LinearRestClientIo rest, *LoggerInterface logger)
+            : LinearDataProviderBase(rest) {
+        # not with setLogger(): this object is made for its trigger, also if a sandbox calls the trigger, and
+        # setLogger() allows no logger of the host then
+        self.logger = logger;
+    }
+
+    #! Returns the name of the object
+    string getName() {
+        return "webhooks";
+    }
+
+    #! Returns static provider information
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": getName(),
+            "desc": "The webhooks of the Linear triggers",
+        };
+    }
+
+    #! Registers a webhook with Linear
+    /** @param name the name of the trigger
+        @param input the values of the webhook
+
+        @return the ID of the webhook
+    */
+    string registerWebhook(string name, hash<auto> input) {
+        auto result = doGraphQLRequest(CreateWebhookMutation, {"input": input});
+        auto created = result.typeCode() == NT_HASH ? result.webhookCreate : NOTHING;
+        if (created.typeCode() == NT_HASH && !created.success) {
+            throw "LINEAR-WEBHOOK-ERROR", "Failed to create webhook with Linear";
+        }
+        string id = DataProvider::WebhookDelivery::getRegistrationId(
+            created.typeCode() == NT_HASH ? created.webhook : NOTHING);
+        log(LoggerLevel::INFO, "LinearBaseEventDataProvider: registered webhook %y (ID: %s) for %s",
+            DataProviderWebhook::getMaskedUrl(input.url), id, name);
+        return id;
+    }
+
+    #! Deletes a webhook; an error is only logged
+    /** @param id the ID of the webhook
+    */
+    deleteWebhook(string id) {
+        try {
+            doGraphQL(DeleteWebhookMutation, {"id": id});
+            log(LoggerLevel::INFO, "LinearBaseEventDataProvider: deleted Linear webhook %s", id);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "LinearBaseEventDataProvider: error deleting Linear webhook %s: %s", id,
+                http_get_masked_exception_string(ex));
+        }
     }
 }
 

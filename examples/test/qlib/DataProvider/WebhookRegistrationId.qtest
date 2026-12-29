@@ -242,10 +242,11 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             addTestCase(service + ": a stop while a registration is refused", \refusedTest(), (service, True));
             addTestCase(service + ": a service that repeats the login", \loginTest(), (service,));
             addTestCase(service + ": a registration that is refused with a plain text", \plainTest(), (service,));
+            addTestCase(service + ": a stop during the start", \stopTest(), (service,));
+            addTestCase(service + ": a stop before there is a webhook", \earlyStopTest(), (service,));
+            addTestCase(service + ": a trigger that is deleted during its start", \deletedTest(), (service,));
+            addTestCase(service + ": the end of a trigger whose client is deleted", \deletedClientTest(), (service,));
         }
-        addTestCase("ShipStation: a stop during the start", \stopTest(), ("ShipStation",));
-        addTestCase("ShipStation: a stop before there is a webhook", \earlyStopTest(), ("ShipStation",));
-        addTestCase("ShipStation: a trigger that is deleted during its start", \deletedTest(), ("ShipStation",));
         addTestCase("ShipStation: a stop and another start during the start", \restartTest());
         addTestCase("ShipStation: the infrastructure makes no webhook", \noWebhookTest());
         addTestCase("ShipStation: a trigger that is deleted during its stop", \deletedDuringStopTest());
@@ -266,33 +267,47 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         server.stop();
     }
 
-    private DelayedObservable makeTrigger(string service) {
+    private DelayedObservable makeTrigger(string service, *object client) {
+        client = client ?? makeClient(service);
         switch (service) {
             case "Customer.io":
-                return new CustomerIoDataProvider::CustomerIoEmailSentEventDataProvider(
-                    new CustomerIoRestClient::CustomerIoRestClientIo({"app_api_key": login + "-key", "url": url}));
+                return new CustomerIoDataProvider::CustomerIoEmailSentEventDataProvider(client);
             case "GitHub":
-                return new GitHubDataProvider::GitHubNewIssueDataProvider(
-                    new GitHubRestClient::GitHubRestClientIo({"token": login + "-key", "url": url}),
-                    {"owner": "o", "repo": "r"});
+                return new GitHubDataProvider::GitHubNewIssueDataProvider(client, {"owner": "o", "repo": "r"});
             case "Instantly":
-                return new InstantlyDataProvider::InstantlyReplyReceivedEventDataProvider(
-                    new InstantlyRestClient::InstantlyRestClientIo({"apikey": login + "-key", "url": url}));
+                return new InstantlyDataProvider::InstantlyReplyReceivedEventDataProvider(client);
             case "Lemlist":
-                return new LemlistDataProvider::LemlistEmailRepliedEventDataProvider(
-                    new LemlistRestClient::LemlistRestClientIo({"apikey": login + "-key", "url": url}));
+                return new LemlistDataProvider::LemlistEmailRepliedEventDataProvider(client);
             case "Linear":
-                return new LinearDataProvider::LinearCommentEventDataProvider(
-                    new LinearRestClient::LinearRestClientIo({"token": login + "-key", "url": url + "/graphql"}));
+                return new LinearDataProvider::LinearCommentEventDataProvider(client);
             case "ShipStation":
-                return new ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider(makeShipStationClient());
+                return new ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider(client);
             case "WooCommerce":
-                return new WooCommerceDataProvider::WooCommerceOrderCreatedEventDataProvider(
-                    new WooCommerceRestClient::WooCommerceRestClientIo({
-                        "store_url": url,
-                        "consumer_key": "ck_" + login,
-                        "consumer_secret": "cs_" + login,
-                    }));
+                return new WooCommerceDataProvider::WooCommerceOrderCreatedEventDataProvider(client);
+        }
+        throw "TEST-ERROR", service;
+    }
+
+    private object makeClient(string service) {
+        switch (service) {
+            case "Customer.io":
+                return new CustomerIoRestClient::CustomerIoRestClientIo({"app_api_key": login + "-key", "url": url});
+            case "GitHub":
+                return new GitHubRestClient::GitHubRestClientIo({"token": login + "-key", "url": url});
+            case "Instantly":
+                return new InstantlyRestClient::InstantlyRestClientIo({"apikey": login + "-key", "url": url});
+            case "Lemlist":
+                return new LemlistRestClient::LemlistRestClientIo({"apikey": login + "-key", "url": url});
+            case "Linear":
+                return new LinearRestClient::LinearRestClientIo({"token": login + "-key", "url": url + "/graphql"});
+            case "ShipStation":
+                return makeShipStationClient();
+            case "WooCommerce":
+                return new WooCommerceRestClient::WooCommerceRestClientIo({
+                    "store_url": url,
+                    "consumer_key": "ck_" + login,
+                    "consumer_secret": "cs_" + login,
+                });
         }
         throw "TEST-ERROR", service;
     }
@@ -640,6 +655,34 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         trigger.deleteClient();
         assertThrows("RUNTIME-OVERLOAD-ERROR", \trigger.stopEvents());
         assertEq(0, webhooks);
+    }
+
+    #! Without its client, a trigger cannot delete the webhook at the service, but the one of the infrastructure
+    deletedClientTest(string service) {
+        foreach bool destroy in ((False, True)) {
+            api.id = 74;
+            api.deleted = ();
+            object client = makeClient(service);
+            object trigger = makeTrigger(service, client);
+            trigger.observersReady();
+            assertEq(1, webhooks);
+            delete client;
+            assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+                if (destroy) {
+                    delete trigger;
+                } else {
+                    trigger.stopEvents();
+                }
+            });
+            assertEq(0, webhooks, destroy ? "deletion" : "stop");
+            assertEq((), api.deleted);
+            if (!destroy) {
+                # there is nothing left to do
+                trigger.stopEvents();
+                delete trigger;
+                assertEq(0, webhooks);
+            }
+        }
     }
 
     #! Deletes the object in another thread and returns when this is done

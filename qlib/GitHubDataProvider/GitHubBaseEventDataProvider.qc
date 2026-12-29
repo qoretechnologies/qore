@@ -139,14 +139,8 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         #! Whether every delivery of the underlying GitHub event is raised
         bool all_actions = False;
 
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! The ID of the hook created on the repository
-        *string hook_id;
-
-        #! The secret the hook was created with
-        *string webhook_secret;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object
@@ -169,7 +163,8 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the data provider name
@@ -224,28 +219,18 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
             throw "GITHUB-EVENT-ERROR", sprintf("cannot register a webhook for %y: no REST client is "
                 "available", getEventId());
         }
-        # what the error of a registration must not have
-        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
+        # the trigger can be deleted during its start, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        GitHubWebhooks webhooks(rest, owner, repo, getLogger());
+        string event = getGitHubEvent();
+        string secret = get_random_bytes(SecretBytes).toHex();
+        started.startWebhook({
             "method": "POST",
-            "callback": \handleWebhookEvent(),
             "signature_headers": (SignatureHeader, EventHeader, DeliveryHeader),
-        });
-        # kept here, as a stop at the same time removes them
-        push hidden, webhook_info.url;
-
-        try {
-            webhook_secret = get_random_bytes(SecretBytes).toHex();
-            push hidden, webhook_secret;
-            registerGitHubHook(webhook_info.url);
-        } catch (hash<ExceptionInfo> ex) {
-            remove webhook_secret;
-            # the local endpoint is live from the moment it is created, so it must not be left behind when
-            # GitHub refuses the hook; otherwise a URL nobody verifies stays reachable
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
-        }
-        log(LoggerLevel::INFO, "%s: webhook %s created on %s/%s at %y for GitHub event %y", self.className(),
-            hook_id, owner, repo, DataProviderWebhook::getMaskedUrl(webhook_info.url), getGitHubEvent());
+        }, sub (auto request) { handleWebhookEvent(request, secret); },
+            DataProvider::WebhookDelivery::getClientCredentials(rest) + secret,
+            string sub (string url) { return webhooks.registerWebhook(url, event, secret); },
+            \webhooks.deleteWebhook(), getLogger(), self.className());
     }
 
     #! Called to stop generating events
@@ -273,67 +258,40 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         };
     }
 
-    #! Creates the hook on the repository
-    /** The hook is created with the generated secret, so that every delivery carries a signature this
-        provider can check.
-    */
-    private registerGitHubHook(string url) {
-        on_error rethrow $1.err, sprintf("%s (while registering a GitHub webhook on %s/%s for %y)", $1.desc,
-            owner, repo, getGitHubEvent());
-        hash<auto> resp = rest.restPost(getHooksPath(), {
-            "name": "web",
-            "active": True,
-            "events": (getGitHubEvent(),),
-            "config": {
-                "url": url,
-                "content_type": "json",
-                "secret": webhook_secret,
-                # GitHub sends TLS certificate verification "on" by default; naming it makes the choice
-                # visible rather than implicit
-                "insecure_ssl": "0",
-            },
-        });
-        hook_id = DataProvider::WebhookDelivery::getRegistrationId(resp.body);
-    }
-
-    #! Returns the path of the repository's webhook collection
-    private string getHooksPath() {
-        return sprintf("/repos/%s/%s/hooks", owner, repo);
-    }
-
     #! Stops the webhook and removes the hook from the repository
-    private stopEventsIntern() {
-        if (exists hook_id && rest) {
-            try {
-                rest.restDel(getHooksPath() + "/" + encode_url(hook_id, True));
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::WARN, "%s: could not delete GitHub webhook %s on %s/%s: %s",
-                    self.className(), hook_id, owner, repo, http_get_masked_exception_string(ex));
-            }
-            remove hook_id;
-        }
-        remove webhook_secret;
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        *string hook_owner = owner;
+        *string hook_repo = repo;
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new GitHubWebhooks(client, hook_owner, hook_repo, webhook_logger).deleteWebhook(id);
+        }, last);
     }
 
     #! Handles an incoming webhook delivery
-    private handleWebhookEvent(auto request) {
+    /** @param request the delivery
+        @param secret the secret that the hook is registered with
+    */
+    private handleWebhookEvent(auto request, string secret) {
         if (request.typeCode() != NT_HASH) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery without headers: the webhook infrastructure must support "
                 "\"signature_headers\"", self.className());
             return;
         }
-        *hash<auto> event = verifyAndParse(request);
+        *hash<auto> event = verifyAndParse(request, secret);
         if (!event) {
             return;
         }
         *string delivered = getHeader(request, EventHeader);
         if (delivered == PingEvent) {
-            log(LoggerLevel::DEBUG, "%s: ignoring GitHub's \"ping\" delivery for hook %y", self.className(),
-                hook_id);
+            log(LoggerLevel::DEBUG, "%s: ignoring GitHub's \"ping\" delivery %y", self.className(),
+                getHeader(request, DeliveryHeader));
             return;
         }
         # a hook is created for one event, but a delivery is not trustworthy input just because it was
@@ -354,13 +312,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
     }
 
     #! Verifies a delivery's signature and returns the parsed payload, or nothing if it must be dropped
-    private *hash<auto> verifyAndParse(hash<auto> request) {
-        if (!webhook_secret.val()) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery received before the webhook was registered; it "
-                "cannot be verified", self.className());
-            return;
-        }
-
+    private *hash<auto> verifyAndParse(hash<auto> request, string secret) {
         # the signature covers the exact bytes GitHub sent, so a body that has already been parsed cannot be
         # verified: re-serializing it produces different bytes
         *data body = getRawBody(request);
@@ -384,7 +336,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         }
 
         if (!DataProvider::WebhookSignature::verify(<DataProvider::WebhookSignatureInfo>{
-            "secret": webhook_secret,
+            "secret": secret,
             "payload": body,
             "signatures": (sig.substr(SignaturePrefix.size()),),
         })) {
@@ -450,4 +402,82 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
+
+#! Creates and deletes the hook of a trigger on its repository
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still creates the hook
+*/
+class GitHubWebhooks {
+    private:internal {
+        #! The REST client
+        GitHubRestClient::GitHubRestClientIo rest;
+
+        #! The repository with its owner
+        string repository;
+
+        #! The path of the hooks of the repository
+        string path;
+
+        #! The logger of the trigger
+        *LoggerInterface logger;
+    }
+
+    #! Creates the object
+    /** @param rest the REST client
+        @param owner the account that owns the repository
+        @param repo the name of the repository
+        @param logger the logger of the trigger
+    */
+    constructor(GitHubRestClient::GitHubRestClientIo rest, string owner, string repo, *LoggerInterface logger) {
+        self.rest = rest;
+        repository = owner + "/" + repo;
+        path = sprintf("/repos/%s/hooks", repository);
+        self.logger = logger;
+    }
+
+    #! Creates the hook
+    /** The hook is created with the secret, so that every delivery has a signature that the trigger can check.
+
+        @param url the address of the webhook
+        @param event the GitHub event that the hook is for
+        @param secret the secret
+
+        @return the ID of the hook
+    */
+    string registerWebhook(string url, string event, string secret) {
+        on_error rethrow $1.err, sprintf("%s (while registering a GitHub webhook on %s for %y)", $1.desc, repository,
+            event);
+        string id = DataProvider::WebhookDelivery::getRegistrationId(rest.restPost(path, {
+            "name": "web",
+            "active": True,
+            "events": (event,),
+            "config": {
+                "url": url,
+                "content_type": "json",
+                "secret": secret,
+                # GitHub checks the TLS certificate by default; the value makes the choice visible
+                "insecure_ssl": "0",
+            },
+        }).body);
+        if (logger) {
+            logger.info("GitHubBaseEventDataProvider: webhook %s created on %s at %y for GitHub event %y", id,
+                repository, DataProviderWebhook::getMaskedUrl(url), event);
+        }
+        return id;
+    }
+
+    #! Deletes the hook; an error is only logged
+    /** @param id the ID of the hook
+    */
+    deleteWebhook(string id) {
+        try {
+            rest.restDel(path + "/" + encode_url(id, True));
+        } catch (hash<ExceptionInfo> ex) {
+            if (logger) {
+                logger.warn("GitHubBaseEventDataProvider: could not delete GitHub webhook %s on %s: %s", id,
+                    repository, http_get_masked_exception_string(ex));
+            }
+        }
+    }
+}
+
 }
