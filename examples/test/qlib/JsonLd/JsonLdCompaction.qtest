@@ -10,6 +10,21 @@
 %requires JsonLd
 %exec-class JsonLdCompactionTest
 
+# Counts the calls of the compaction
+class CountingCompaction inherits JsonLdCompaction {
+    public {
+        int calls = 0;
+    }
+
+    constructor(JsonLdContext ctx, hash<JsonLdOptions> opts) : JsonLdCompaction(ctx, opts) {}
+
+    auto compact(hash<JsonLdActiveContext> active_context, *string active_property, auto element,
+            bool compact_arrays = True) {
+        ++calls;
+        return JsonLdCompaction::compact(active_context, active_property, element, compact_arrays);
+    }
+}
+
 class JsonLdCompactionTest inherits QUnit::Test {
     constructor() : QUnit::Test("JsonLdCompaction test", "1.0") {
         addTestCase("compact simple node test", \compactSimpleNodeTest());
@@ -19,6 +34,8 @@ class JsonLdCompactionTest inherits QUnit::Test {
         addTestCase("compact language test", \compactLanguageTest());
         addTestCase("compact list test", \compactListTest());
         addTestCase("compact reverse test", \compactReverseTest());
+        addTestCase("compact reverse index test", \compactReverseIndexTest());
+        addTestCase("an item of a reverse term with an index is compacted once", \compactReverseIndexCallsTest());
         addTestCase("compact array test", \compactArrayTest());
         addTestCase("compact null test", \compactNullTest());
         addTestCase("compact graph test", \compactGraphTest());
@@ -165,6 +182,62 @@ class JsonLdCompactionTest inherits QUnit::Test {
         hash<auto> result = doCompact(expanded, ctx_def);
         # Reverse property should be compacted
         assertTrue(exists result."parent" || exists result."schema:children");
+    }
+
+    private compactReverseIndexTest() {
+        hash<auto> ctx = {
+            "ex": "http://example.org/",
+            "p": "ex:p",
+            "by": {"@reverse": "ex:child", "@container": "@index"},
+        };
+        code reverse = hash<auto> sub (softlist<auto> items) {
+            return {"@id": "http://example.org/s", "@reverse": {"http://example.org/child": items}};
+        };
+        const string P = "http://example.org/p";
+        assertEq({"@id": "ex:s", "by": {"i": {"@id": "ex:a", "p": 1}}},
+            doCompact(reverse({"@id": "http://example.org/a", "@index": "i", P: ({"@value": 1},)}), ctx));
+        # more than one with the same index, and one without
+        assertEq({
+            "@id": "ex:s",
+            "by": {"i": ({"@id": "ex:a"}, {"@id": "ex:b"}, {"@id": "ex:c"}), "@none": {"@id": "ex:d"}},
+        }, doCompact(reverse((
+            {"@id": "http://example.org/a", "@index": "i"},
+            {"@id": "http://example.org/b", "@index": "i"},
+            {"@id": "http://example.org/c", "@index": "i"},
+            {"@id": "http://example.org/d"},
+        )), ctx));
+
+        # an index that is a property
+        hash<auto> prop = ctx + {"by": ctx.by + {"@index": "p"}};
+        assertEq({"@id": "ex:s", "by": {"x": {"@id": "ex:a"}, "@none": {"@id": "ex:b"}}},
+            doCompact(reverse(({"@id": "http://example.org/a", P: ({"@value": "x"},)},
+                {"@id": "http://example.org/b"})), prop));
+
+        # an item that another term takes is not in the map as well
+        hash<auto> two = ctx + {"plain": {"@reverse": "ex:child", "@type": "@id"}};
+        assertEq({"@id": "ex:s", "by": {"i": {"@id": "ex:a", "p": 1}}, "plain": "ex:b"},
+            doCompact(reverse(({"@id": "http://example.org/a", "@index": "i", P: ({"@value": 1},)},
+                {"@id": "http://example.org/b"})), two));
+    }
+
+    private int countCalls(int levels) {
+        hash<auto!> doc = {"@id": "http://example.org/0"};
+        for (int i = 1; i <= levels; ++i) {
+            hash<auto!> parent = {"@id": "http://example.org/" + i};
+            parent."@reverse" = {"http://example.org/child": (doc + {"@index": "i"},)};
+            doc = parent;
+        }
+        JsonLdContext ctx_processor();
+        CountingCompaction compactor(ctx_processor, <JsonLdOptions>{});
+        compactor.compact(ctx_processor.processContext(JsonLdContext::newActiveContext(), {
+            "by": {"@reverse": "http://example.org/child", "@container": "@index"},
+        }), NOTHING, doc);
+        return compactor.calls;
+    }
+
+    private compactReverseIndexCallsTest() {
+        # the document and one item for each level
+        map assertEq($1 + 1, countCalls($1)), (1, 2, 4, 8);
     }
 
     private compactArrayTest() {

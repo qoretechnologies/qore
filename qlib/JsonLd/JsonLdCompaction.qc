@@ -468,9 +468,23 @@ public class JsonLdCompaction {
 
                 # Per-value term selection for reverse properties
                 hash<string, list<auto>> term_groups = {};
+                # The items of a reverse term with an index map; each is compacted once, below, without its index
+                hash<string, list<auto>> index_items = {};
                 foreach auto item in (items) {
                     string item_alias = JsonLdIri::compactIri(active_context,
                         prop, item, True, True);
+                    *hash<JsonLdTermDefinition> item_td = active_context.termDefinitions{item_alias};
+                    if (item.typeCode() == NT_HASH && item_td.reverse && item_td.containerMapping
+                            && inlist("@index", item_td.containerMapping)) {
+                        if (!exists term_groups{item_alias}) {
+                            term_groups{item_alias} = ();
+                        }
+                        if (!exists index_items{item_alias}) {
+                            index_items{item_alias} = ();
+                        }
+                        push index_items{item_alias}, item;
+                        continue;
+                    }
                     auto compacted_item = compact(active_context, item_alias,
                         item, compact_arrays);
                     if (!exists term_groups{item_alias}) {
@@ -504,11 +518,7 @@ public class JsonLdCompaction {
                                     active_context, alias_td.indexProperty, True);
                                 idx_prop = exp_idx_prop;
                             }
-                            foreach auto orig in (items) {
-                                if (orig.typeCode() != NT_HASH) {
-                                    continue;
-                                }
-                                hash<auto> orig_hash = orig;
+                            foreach hash<auto> orig_hash in (index_items{grp_alias}) {
                                 string oidx;
                                 hash<auto> clean = orig_hash;
                                 if (exists idx_prop) {
