@@ -5241,6 +5241,26 @@ public:
     //! the single cross-session index rebuild.
     bool finalizePostIndex(std::string& error);
 
+    //! returns true if the parse sink of the Program holds no exception
+    bool isParseSinkClean() const;
+
+    //! returns true if the parse sink of the Program held no exception when the binary was opened
+    bool wasParseSinkClean() const {
+        return load_sink_clean;
+    }
+
+    //! Checks at the end of the last phase of a load that no step of it left an exception in the Program's parse sink
+    /** A step can raise an error there and go on, for example when it makes a parameterized form of a declaration: the
+        load fails with that error, which would otherwise stay in the Program
+
+        @param sink_clean true if the parse sink held no exception when the load began; if false, nothing is checked,
+        as an exception in the sink can be an earlier one
+        @param error set to the reason if the load fails
+
+        @return true if the load can go on, false if it fails
+    */
+    bool checkLoadParseSink(bool sink_clean, std::string& error);
+
     //! reads the default arguments that read a top-level local, once the top-level locals of the Program exist
     /** The top-level locals of an AOT executable are set when its top-level code is registered
         (TopLevelStatementBlock::setLVarsFromAOTContext()), after the default arguments were first read (qore#5868)
@@ -5851,7 +5871,10 @@ public:
                     })) return false;
         });
 #undef AOT_PHASE_TIME
-        return true;
+        // once for all binaries: the work for one of them can raise the error of a declaration of another one, and the
+        // first one was opened before anything of the others was resolved
+        return sessions.empty()
+            || sessions.front()->checkLoadParseSink(sessions.front()->wasParseSinkClean(), error);
     }
 
     //! Resolve sibling blobs far enough that a following source parseCommit()
@@ -6038,6 +6061,9 @@ public:
             return false;
         }
 
+        // the state after the commit of the source, whose own errors are not those of the binaries
+        const bool sink_clean = sessions.empty() || sessions.front()->isParseSinkClean();
+
         auto runSessionPhase = [this, &error](const char* context, auto&& fn) -> bool {
             size_t i = 0;
             for (auto& sess : sessions) {
@@ -6105,10 +6131,13 @@ public:
         if (!sessions.empty()) {
             rebuildRootIndexesOnce();
         }
-        return runSessionPhase("AOT post-index finalization",
-            [&error](QoreAOTBinaryDeserializer& sess) {
-                return sess.finalizePostIndex(error);
-            });
+        if (!runSessionPhase("AOT post-index finalization",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.finalizePostIndex(error);
+                })) {
+            return false;
+        }
+        return sessions.empty() || sessions.front()->checkLoadParseSink(sink_clean, error);
     }
 
     //! Number of blobs currently in-session.

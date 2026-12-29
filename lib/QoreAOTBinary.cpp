@@ -18054,16 +18054,11 @@ bool QoreAOTBinaryDeserializer::openAndDeserializeShells(QoreProgram* in_pgm,
     return deserializeShellsFromOpenReader(error);
 }
 
-static ExceptionSink* qore_aot_load_parse_sink(QoreProgram* pgm);
-
 bool QoreAOTBinaryDeserializer::deserializeShellsFromOpenReader(std::string& error) {
     type_stack_refusals = qore_get_type_stack_refusals();
     // the state of the parse sink before anything of the binary is resolved: each resolving step of the load can make
     // a parameterized form of a declaration, which initializes the declaration and raises its error in the sink
-    {
-        ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
-        load_sink_clean = !sink || !*sink;
-    }
+    load_sink_clean = isParseSinkClean();
     // Native images have canonical semantics, including AST metadata reconstructed during a legacy parse.
     LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
     if (!checkAOTFeatureCompatibility(reader, error)) {
@@ -18666,6 +18661,20 @@ static void qore_aot_add_load_parse_error(QoreProgram* pgm, bool sink_clean, std
     }
 }
 
+bool QoreAOTBinaryDeserializer::isParseSinkClean() const {
+    ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
+    return !sink || !*sink;
+}
+
+bool QoreAOTBinaryDeserializer::checkLoadParseSink(bool sink_clean, std::string& error) {
+    if (!sink_clean || isParseSinkClean()) {
+        return true;
+    }
+    error = "the declarations of the binary cannot be resolved";
+    qore_aot_add_load_parse_error(pgm, true, error);
+    return false;
+}
+
 //! the error of a plain function of the binary whose signature cannot be resolved
 static void qore_aot_function_signature_error(QoreProgram* pgm, QoreFunction* func, qore_ns_private* ns,
         bool sink_clean, std::string& error) {
@@ -18868,7 +18877,8 @@ bool QoreAOTBinaryDeserializer::resolveAll(std::string& error) {
         && importInheritedMembersPhase(error)
         && resolveStaticsAndConstants(error)
         && commitClasses(error)
-        && finalize(error);
+        && finalize(error)
+        && checkLoadParseSink(load_sink_clean, error);
 }
 
 // Phase 4 slice 10: single-blob entry point preserved as a chain of
