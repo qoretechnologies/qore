@@ -12148,6 +12148,11 @@ bool qore_module_cleanup_delegation() {
     return td && !qore_module_programs_closed(td);
 }
 
+bool qore_module_program_closed(const QoreProgram* pgm) {
+    return pgm && module_programs_closed_tid.load(std::memory_order_seq_cst) >= 0
+        && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->module_lifetime.load(std::memory_order_acquire);
+}
+
 QoreModuleCleanupDelegateHelper::QoreModuleCleanupDelegateHelper(bool delegate) {
     if (delegate) {
         td = thread_data.get();

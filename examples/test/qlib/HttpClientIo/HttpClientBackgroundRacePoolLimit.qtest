@@ -146,7 +146,8 @@ class BackgroundRaceManager inherits HttpClientConnectionManager {
     /** @return @ref True if nothing is in flight
     */
     bool waitInFlightDone(timeout to) {
-        return !in_flight.waitForZero(to);
+        # the last step gives its count back before it passes its messages on to the logger
+        return !in_flight.waitForZero(to) && !step_messages.waitForZero(to);
     }
 
     #! Returns the pool key of a URL

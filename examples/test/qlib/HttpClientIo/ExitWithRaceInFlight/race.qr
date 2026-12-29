@@ -4,7 +4,8 @@
 /*  Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
 
     The child process of ExitWithRaceInFlight.qtest; arguments: the kind of the races ("async" or "background") and how
-    they end ("exit": with the process, which deletes the module that holds the managers; "close"; "delete"), and the
+    they end ("exit": with the process, which deletes the module that holds the managers; "late": as "exit", and a
+    candidate of each race is closed when the module is deleted, before the manager is; "close"; "delete"), and the
     connect timeout of the managers in milliseconds
 */
 
@@ -21,7 +22,8 @@ Socket s();
 s.bindINET("127.0.0.1", "0", True);
 s.listen();
 
-RaceHolder::start(Managers, s.getSocketInfo().port, ARGV[0] == "background", ARGV[2].toInt());
+RaceHolder::start(Managers, s.getSocketInfo().port, ARGV[0] == "background", ARGV[2].toInt(),
+    ARGV[1] == "late");
 int start = clock_getmicros();
 switch (ARGV[1]) {
     case "close":
