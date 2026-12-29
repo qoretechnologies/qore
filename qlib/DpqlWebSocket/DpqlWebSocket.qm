@@ -70,7 +70,8 @@ server.start();
     is defined in @c DpqlWebSocket/DpqlApi.asyncapi.yaml.
 
     @subsection dpqlws_v1_3 v1.3
-    - a request over a WebSocket that has a value of a wrong type is answered with an error, and the connection stays open
+    - a request over a WebSocket that has a value of a wrong type is answered with an error, and the connection stays
+      open
       (<a href="https://github.com/qoretechnologies/qore/issues/10424">issue 10424</a>)
 
     @subsection dpqlws_v1_2 v1.2
