@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.22";
+    version = "2.23";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,10 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_23 DbDataProvider v2.23
+    - a SqlUtil where clause of a search, an update or a delete has the limits of an expression for levels and places
+      (see @ref dpql_levels and @ref dpql_places)
 
     @subsection dbdataprovider_v2_22 DbDataProvider v2.22
     - malformed condition operators are refused with \c WHERE-ERROR in searches, updates and deletes, also in the

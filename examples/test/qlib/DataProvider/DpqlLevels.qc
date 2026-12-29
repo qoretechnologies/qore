@@ -24,6 +24,9 @@
 # operator, which are one level.  Each test runs one part of the cases (see addPartCase()), and together they run every
 # case; a text at the limit takes long to parse in a debug build, so all cases in one test would take several minutes.
 
+#! A limit that a caller chooses
+const CallerLimit = 50;
+
 #! The documented limit; a literal, so that a change of the constant is noticed
 const Limit = 128;
 
@@ -163,6 +166,9 @@ public class DpqlLevelsBase inherits QUnit::Test {
         addPartCase(5, "values that stand in several places", \sharedPlaceTest());
         addPartCase(5, "the places of a condition with the values of its templates", \conditionPlaceTest());
         addPartCase(5, "the levels of a condition", \conditionLevelTest());
+        addPartCase(6, "other keys of an expression", \otherKeyTest());
+        addPartCase(6, "a hash condition of a search", \searchPlaceTest());
+        addPartCase(6, "a lower limit for a condition from outside", \callerPlaceTest());
         addPartCase(3, "each form counts the levels of its expression, first half", \formTest(), 0);
         addPartCase(4, "each form counts the levels of its expression, second half", \formTest(), 1);
         addPartCase(2, "each accessor counts the levels of its expression", \accessorTest());
@@ -544,17 +550,104 @@ public class DpqlLevelsBase inherits QUnit::Test {
         # a plain hash condition of an update: the hash, the operator with its name, the list and its values
         DpqlMutationProvider provider(fields);
         values = map $1, xrange(1, PlaceLimit - 3);
-        provider.checkCondition({"a": {"op": DP_SEARCH_OP_IN, "value": values}});
+        provider.checkCondition({"a": {"op": DP_SEARCH_OP_IN, "arg": values}});
         push values, 1;
         assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", PlaceLimitText, \provider.checkCondition(),
-            {"a": {"op": DP_SEARCH_OP_IN, "value": values}});
+            {"a": {"op": DP_SEARCH_OP_IN, "arg": values}});
         # the levels of such a condition are checked as well
         assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", ValueLimitText, \provider.checkCondition(),
-            {"a": {"op": DP_SEARCH_OP_IN, "value": DpqlLevelsBase::getLists(ValueLimit)}});
+            {"a": {"op": DP_SEARCH_OP_IN, "arg": DpqlLevelsBase::getLists(ValueLimit)}});
         assertThrows("WHERE-ERROR", PlaceLimitText, \DataProviderCondition::prepare(), (exp,));
         list<hash<DpqlDiagnostic>> diags = (new DpqlParser()).validate(exp, fields);
         assertEq(("DPQL-E015",), map $1.code, diags);
         assertRegex(PlaceLimitText, diags[0].message);
+    }
+
+    #! Keys that an expression does not use are counted, as an error can show them
+    otherKeyTest() {
+        list<auto> ten = map $1, xrange(1, 11);
+        hash<string, hash<auto>> rows = {
+            "no expression": {"v": {"a": "s", "x": ten}, "n": 13},
+            "one more key": {"v": {"exp": "s", "x": ten}, "n": 13},
+            "two more keys": {"v": {"exp": "s", "x": ten, "y": 1}, "n": 14},
+            "a key more than the arguments": {"v": {"exp": "s", "args": (1,), "x": ten}, "n": 14},
+            "one more key, one level down": {"v": {"a": {"exp": "s", "x": ten}}, "n": 14},
+        };
+        foreach hash<auto> i in (rows.pairIterator()) {
+            assertEq(i.value.n, DpqlLevelsBase::getPlaces(i.value.v), i.key);
+        }
+        # the levels in such a key count as well
+        auto lists = DpqlLevelsBase::getLists(230);
+        foreach hash<auto> v in (({"exp": "s", "x": lists}, {"a": {"exp": "s", "x": lists}},
+            {"exp": "s", "args": (1,), "x": lists})) {
+            assertRegex(ValueLimitText, DpqlParser::getLevelProblem(v) ?? "");
+        }
+    }
+
+    #! A hash condition of a search is checked once, before the first record is read
+    searchPlaceTest() {
+        DpqlMutationProvider provider({
+            "a": new QoreDataField("a", "any value", AbstractDataProviderTypeMap."any"),
+        });
+        # the hash, the operator with its name, the list and its values
+        list<auto> values = map $1, xrange(1, PlaceLimit - 3);
+        hash<auto> cond = {"a": {"op": DP_SEARCH_OP_IN, "arg": values}};
+        assertEq(PlaceLimit, DpqlLevelsBase::getPlaces(cond));
+        assertEq(cond, provider.getSearchExpression(cond));
+        push values, 1;
+        cond = {"a": {"op": DP_SEARCH_OP_IN, "arg": values}};
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", PlaceLimitText, \provider.getSearchExpression(), cond);
+        cond = {"a": DpqlLevelsBase::getLists(ValueLimit)};
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", ValueLimitText, \provider.getSearchExpression(), cond);
+        assertNothing(provider.getSearchExpression());
+        assertEq({}, provider.getSearchExpression({}));
+    }
+
+    #! Code that takes a condition from outside can accept fewer places
+    callerPlaceTest() {
+        string text = "at most 50 values.*there are at least ";
+        code<hash<auto>(int)> get_list = hash<auto> sub (int n) {
+            # the expression, the field, the list and its values
+            return {"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, {"value": (map $1, xrange(0, n - 4))})};
+        };
+        # {"field": ...} is a hash with a value in the JSON / YAML format
+        assertEq(CallerLimit, DpqlLevelsBase::getPlaces(get_list(CallerLimit)));
+        assertEq(DP_SEARCH_OP_IN, DataProvider::deserializeExpressionFromJson(get_list(CallerLimit), CallerLimit).exp);
+        assertThrows("EXPRESSION-DESERIALIZE-ERROR", text + "51;", \DataProvider::deserializeExpressionFromJson(),
+            (get_list(CallerLimit + 1), CallerLimit));
+        assertEq(CallerLimit + 1 - 4, DataProvider::deserializeExpressionFromJson(get_list(CallerLimit + 1)).args[1].size());
+
+        # nested lists that are within the limit alone, but not together
+        list<auto> l = map $1, xrange(0, 20);
+        hash<auto> cond = {"a": (l, l), "b": {"c": (l,)}};
+        assertThrows("MY-ERROR", text, \DpqlParser::checkLevels(), ("MY-ERROR", cond, CallerLimit));
+        DpqlParser::checkLevels("MY-ERROR", cond);
+        int n = DpqlLevelsBase::getPlaces(cond);
+        assertEq(67, n);
+        DpqlParser::checkLevels("MY-ERROR", cond, n);
+        assertThrows("MY-ERROR", "at most 66 values.*at least 67;", \DpqlParser::checkLevels(),
+            ("MY-ERROR", cond, n - 1));
+
+        # a condition in parts has one count
+        int places = 0;
+        assertNothing(DpqlParser::addPlaces(l, \places, CallerLimit));
+        assertNothing(DpqlParser::addPlaces(l, \places, CallerLimit));
+        assertRegex(text, DpqlParser::addPlaces(l, \places, CallerLimit) ?? "");
+        # one value, an argument and no place at all
+        assertEq(1, DataProvider::deserializeExpressionArgFromJson({"value": 1}, 1));
+        assertThrows("EXPRESSION-DESERIALIZE-ERROR", "at most 2 values.*at least 4;",
+            \DataProvider::deserializeExpressionArgFromJson(), ({"value": (1, 2, 3)}, 2));
+        assertRegex("at most 0 values", DpqlParser::getLevelProblem(1, 0) ?? "");
+
+        # the general limit can't be raised, and the levels are checked as well
+        list<auto> values = map $1, xrange(1, PlaceLimit + 1);
+        foreach *int max in ((NOTHING, PlaceLimit, PlaceLimit + 10)) {
+            assertRegex(PlaceLimitText, DpqlParser::getLevelProblem(values, max) ?? "");
+        }
+        assertRegex(ValueLimitText, DpqlParser::getLevelProblem(DpqlLevelsBase::getLists(ValueLimit + 2), 1000)
+            ?? "");
+        # the text has nothing of the condition
+        assertEq(-1, (DpqlParser::getLevelProblem({"secret_name": l}, 1) ?? "secret_name").find("secret_name"));
     }
 
     #! What stands in several places counts once for each of them, with everything in it

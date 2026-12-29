@@ -6170,9 +6170,32 @@ if (provider.supportsRequestObservation()) {
 
         @return a search expression corresponding to \a where_cond
 
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
+        (@ref dpql_levels, @ref dpql_places); a hash condition is checked as well since %DataProvider 3.70
+
         @since DataProvider 2.3
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        # processSearchParameters() checks an expression
+        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+            # once here: the condition can be read for each record later
+            DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
+        }
+        return getSearchExpressionIntern(where_cond, search_options);
+    }
+
+    #! Returns a search expression for a standard search hash whose levels and places have been checked
+    /** For a data provider that overrides getSearchExpression() and calls it for the parts of a condition: it can check
+        the whole condition once and then call this method for each part
+
+        @param where_cond the search criteria (see getSearchExpression())
+        @param search_options the search options
+
+        @return a search expression corresponding to \a where_cond
+
+        @since %DataProvider 3.70
+    */
+    private *hash<auto> getSearchExpressionIntern(*hash<auto> where_cond, *hash<auto> search_options) {
         if (where_cond instanceof hash<DataProviderExpression>) {
             return processSearchParameters(where_cond, search_options);
         }

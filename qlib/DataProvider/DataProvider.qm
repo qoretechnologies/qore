@@ -1758,7 +1758,8 @@ AbstractDataProviderRecordIterator i2 = provider.searchRecords(
 
     An expression can have at most @ref DataProvider::DpqlMaxPlaces "DpqlMaxPlaces" (1,000,000) places, and so can a
     condition given as a hash.  Each value, list, hash and expression has one place where it stands:
-    - an expression, a field reference and a value have one place each
+    - an expression and a value have one place each, and so does a typed field reference that is an argument of an
+      expression; a field reference in the JSON / YAML format or in a list counts as a hash with one value: two places
     - a list has one place and those of its elements; a hash that is no expression has one and those of its values
     - what stands in several places counts once for each of them, with everything in it: a list of 1,000 values that is
       an argument in ten places has 10,010 places
@@ -1769,8 +1770,27 @@ AbstractDataProviderRecordIterator i2 = provider.searchRecords(
     There is one count for the whole expression or condition.  The values of the template references of a condition
     count as well, once they are known.  An expression or condition with more places is refused by the methods named in
     @ref dpql_levels, with the same errors, and by @ref DataProvider::DataProviderCondition::prepare()
-    "DataProviderCondition::prepare()" with \c WHERE-ERROR.  The limit can't be changed; to compare a field with more
+    "DataProviderCondition::prepare()" with \c WHERE-ERROR.  The limit can't be raised; to compare a field with more
     values, use several searches or put the values into a table.
+
+    A hash condition of a search is checked before the first record is read.  If the data provider compares each record
+    with the condition itself, the values of the template references in such a condition are read for each record; they
+    are not counted then.
+
+    @subsection dpql_places_lower Lower Limit for a Condition from Outside
+
+    Code that takes an expression or a condition from another program, such as a server, can accept fewer places.  It
+    gives the number to @ref DataProvider::DataProvider::deserializeExpressionFromJson()
+    "deserializeExpressionFromJson()", or to @ref DataProvider::DpqlParser::checkLevels() "DpqlParser::checkLevels()"
+    before it does anything else with a condition of any form:
+    @code{.py}
+# at most 50,000 values, lists, hashes and expressions in the whole condition
+DpqlParser::checkLevels("INVALID-CONDITION", where_cond, 50000);
+AbstractDataProviderRecordIterator i = provider.searchRecords(where_cond);
+    @endcode
+
+    The error names the limit and the number of places that were counted until it was passed.  The values of template
+    references are not known at this time and are not counted.  Without such a number, only the general limit applies.
 
     @section dpql_round_trip Round-Trip Conversion
 
@@ -2586,6 +2606,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - an expression or a condition of a search, an update or a delete can have at most
       @ref DataProvider::DpqlMaxPlaces "DpqlMaxPlaces" (1,000,000) values, lists, hashes and expressions; what stands in
       several places counts once for each of them (see @ref dpql_places)
+    - code that takes a condition from outside can set a lower limit for it (see @ref dpql_places_lower)
     - hashes that are no expressions count as levels of an expression, as lists do, and
       @ref DataProvider::DataProviderCondition "DataProviderCondition" has the limits for levels as well (see
       @ref dpql_levels)

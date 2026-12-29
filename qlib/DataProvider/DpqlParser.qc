@@ -66,9 +66,9 @@ public const DpqlMaxValueLevels = 224;
 
 #! The largest number of places in an expression or in a condition
 /** Each value, list, hash and expression has one place where it stands, so that a value that stands in several places
-    counts once for each of them, with everything in it.  A field reference has one place, and the hash that only marks
-    a value in the JSON / YAML format (<tt>{"value": ...}</tt>) has none.  The number is that of the whole expression or
-    condition, with the values of its template references.
+    counts once for each of them, with everything in it.  A typed field reference that is an argument of an expression
+    has one place, and the hash that only marks a value in the JSON / YAML format (<tt>{"value": ...}</tt>) has none.
+    The number is that of the whole expression or condition, with the values of its template references.
 
     An expression or a condition with more places is refused before it is read any further; the limit can't be changed.
 
@@ -1381,16 +1381,19 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @param exp the expression: a typed one or a hash in the JSON / YAML format, or a list or another hash, which is
         read in the same way; any other value has no levels.  The expressions in a list argument count as well, and so
         do a list in a list, a hash that is no expression, and what is in such a hash
+        @param max_places the number of places that the caller accepts, if lower than @ref DpqlMaxPlaces (see
+        @ref dpql_places_lower)
 
         @return a text that names the limit if there are more than @ref DpqlMaxExpressionLevels expressions inside each
         other, more than @ref DpqlMaxValueLevels with the lists and hashes inside each other in an argument, or more
-        than @ref DpqlMaxPlaces places
+        than @ref DpqlMaxPlaces places or than \a max_places
 
         @since %DataProvider 3.69
+        @since %DataProvider 3.70 \a max_places
     */
-    static *string getLevelProblem(auto exp) {
+    static *string getLevelProblem(auto exp, *int max_places) {
         int places = 0;
-        return DpqlParser::addPlaces(exp, \places);
+        return DpqlParser::addPlaces(exp, \places, max_places);
     }
 
     #! Returns what is wrong with an expression or a value, and adds its places to those that are already counted
@@ -1399,16 +1402,19 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         @param exp the expression or the value (see @ref getLevelProblem())
         @param places the number of places that have been counted; those of \a exp are added
+        @param max_places the number of places that the caller accepts for all parts together, if lower than
+        @ref DpqlMaxPlaces (see @ref dpql_places_lower)
 
         @return a text that names the limit, or @ref nothing (see @ref getLevelProblem())
 
         @since %DataProvider 3.70
     */
-    static *string addPlaces(auto exp, reference<int> places) {
+    static *string addPlaces(auto exp, reference<int> places, *int max_places) {
+        int max = exists max_places && max_places < DpqlMaxPlaces ? max_places : DpqlMaxPlaces;
         int count = places + 1;
         # a value that is no list or hash is not read below
-        if (count > DpqlMaxPlaces) {
-            return DpqlTooManyPlacesMessage;
+        if (count > max) {
+            return DpqlParser::getPlacesProblem(count, max);
         }
         # the values that are still to be read, and the level of each. The last one is read first, so that the lists
         # never have more than the arguments of one expression on each level. If each level were read as a whole, they
@@ -1447,7 +1453,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 values = node.args;
                 # other keys of an expression are not used, but an error can show them
                 if (!(node instanceof hash<DataProviderExpression>)
-                    && (node.size() > 2 || node.exp.typeCode() != NT_STRING)) {
+                    && (node.size() > 1 + node.hasKey("args") || node.exp.typeCode() != NT_STRING)) {
                     hash<auto> others = node - "args";
                     push nodes, others.values();
                     push node_levels, level;
@@ -1461,8 +1467,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             }
             # added before anything of it is read
             count += values.typeCode() == NT_LIST ? values.size() : exists values;
-            if (count > DpqlMaxPlaces) {
-                return DpqlTooManyPlacesMessage;
+            if (count > max) {
+                return DpqlParser::getPlacesProblem(count, max);
             }
             foreach auto arg in (values) {
                 # most values in a long list are neither: only their type is read
@@ -1499,6 +1505,18 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         places = count;
     }
 
+    #! Returns the text for too many places
+    /** @param count the places that were counted until the limit was passed
+        @param max the limit
+    */
+    private static string getPlacesProblem(int count, int max) {
+        return max == DpqlMaxPlaces
+            ? DpqlTooManyPlacesMessage
+            : sprintf("This expression or condition is too large: at most %d values, lists, hashes and expressions are "
+                "accepted here, and there are at least %d; what is in several places counts once for each of them.",
+                max, count);
+    }
+
     #! Returns a list with the value of a hash that only marks it as a value in the JSON / YAML format, or @ref nothing
     private static *list<auto> getWrappedValue(hash<auto> h) {
         if (h.size() == 1 && h.hasKey("value")) {
@@ -1509,11 +1527,14 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     #! Throws an exception if an expression has more levels or places than allowed
     /** @param err the exception code
         @param exp the expression (see @ref getLevelProblem())
+        @param max_places the number of places that the caller accepts, if lower than @ref DpqlMaxPlaces (see
+        @ref dpql_places_lower)
 
         @since %DataProvider 3.51
+        @since %DataProvider 3.70 \a max_places
     */
-    static checkLevels(string err, auto exp) {
-        if (*string problem = DpqlParser::getLevelProblem(exp)) {
+    static checkLevels(string err, auto exp, *int max_places) {
+        if (*string problem = DpqlParser::getLevelProblem(exp, max_places)) {
             throw err, problem;
         }
     }
