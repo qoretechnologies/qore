@@ -28,6 +28,13 @@ public namespace QoreApiMetadata {
 
 #! Converts doxygen inline formatting to Markdown
 public class DoxygenToMarkdown {
+    private:internal {
+        #! The start of a command for one word: a backslash or "@"
+        /** "@" in a word, such as an address, or after a backslash is text
+        */
+        const CommandStart = "(?:\\\\|(?<![\\w\\\\@])@)";
+    }
+
     #! Convert doxygen-formatted text to Markdown
     /** @param text the text containing doxygen formatting
         @return the text with doxygen constructs converted to Markdown
@@ -63,14 +70,14 @@ public class DoxygenToMarkdown {
         # 7. Convert %ClassName → ClassName (strip % before uppercase letter)
         result = regex_subst(result, "%([A-Z])", "$1", RE_Global);
 
-        # 8. Convert \c word → `word`
-        result = regex_subst(result, "\\\\c\\s+(\\S+)", "`$1`", RE_Global);
+        # 8. Convert \c word / \p word → `word`
+        result = regex_subst(result, CommandStart + "[cp]\\s+(\\S+)", "`$1`", RE_Global);
 
-        # 9. Convert \a word / \e word → *word*
-        result = regex_subst(result, "\\\\[ae]\\s+(\\S+)", "*$1*", RE_Global);
+        # 9. Convert \a word / \e word / \em word → *word*
+        result = regex_subst(result, CommandStart + "(?:a|em?)\\s+(\\S+)", "*$1*", RE_Global);
 
         # 10. Convert \b word → **word**
-        result = regex_subst(result, "\\\\b\\s+(\\S+)", "**$1**", RE_Global);
+        result = regex_subst(result, CommandStart + "b\\s+(\\S+)", "**$1**", RE_Global);
 
         # 11. Convert <tt>text</tt> → `text`
         result = regex_subst(result, "<tt>(.*?)</tt>", "`$1`", RE_Global | RE_Caseless | RE_DotAll);

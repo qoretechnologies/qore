@@ -52,6 +52,9 @@ class MemberDocumentationTest inherits QUnit::Test {
         addTestCase("namespaces declared more than once", \namespaceJoinTest());
         addTestCase("namespace tree", \namespaceTreeTest());
         addTestCase("namespace descriptions in merged and serialized metadata", \namespaceMergeTest());
+        addTestCase("class constants and destructors are returned once", \classScopeTest());
+        addTestCase("values of enum values", \enumValueValueTest());
+        addTestCase("documentation commands with @", \atCommandTest());
         addTestCase("same type names in different namespaces", \sameNameTest());
         addTestCase("generic and derived types in namespaces", \genericTest());
         addTestCase("line ends and non-ASCII text", \encodingTest());
@@ -569,6 +572,104 @@ const D = 1;
         ) {
             assertEq("one", ns.description);
         }
+    }
+
+    #! Class constants and destructors are only in their classes
+    classScopeTest() {
+        string code = "class K {
+    public {
+        #! about X
+        const X = 1;
+    }
+    #! about the destructor
+    destructor() {}
+    #! about m
+    m() {}
+}
+#! about Y
+const Y = 2;
+#! about f
+sub f() {}
+";
+        foreach string name in ("", "Outer") {
+            hash<NamespaceInfo> root = getMetadata(name ? "namespace " + name + " {\n" + code + "}\n" : code);
+            hash<NamespaceInfo> ns = name ? root.namespaces[0] : root;
+            string prefix = name ? name + "::" : "";
+            # no namespace with the name of the class
+            assertEq(name ? 1 : 0, root.namespaces.size(), name);
+            assertEq((), ns.namespaces, name);
+            assertEq({"Y": "about Y"}, descriptions(ns.constants), name);
+            assertEq({"f": "about f"}, descriptions(ns.functions), name);
+            assertEq({"X": "about X"}, descriptions(ns.classes[0].constants), name);
+            assertEq({"destructor": "about the destructor", "m": "about m"},
+                descriptions(ns.classes[0].instance_methods), name);
+
+            # they are found by their names
+            foreach hash<auto> i in ({
+                prefix + "K::X": ("X", "constant", "about X"),
+                prefix + "Y": ("Y", "constant", "about Y"),
+                prefix + "K::destructor": ("destructor", "method", "about the destructor"),
+            }.pairIterator()) {
+                *hash<auto> info = QoreApiMetadata::QoreApiMetadata::getSymbolInfo(root, i.key);
+                assertEq(i.value, (info.name, info.symbol_type, info.description), i.key);
+                list<hash<auto>> found = QoreApiMetadata::QoreApiMetadata::searchSymbols(root, i.key);
+                assertEq((i.key,), (map $1.full_name, found), i.key);
+                assertEq(i.value, (found[0].name, found[0].symbol_type, found[0].description), i.key);
+            }
+            assertNothing(QoreApiMetadata::QoreApiMetadata::getSymbolInfo(root, prefix + "K::Z"));
+        }
+
+        # a namespace with the name of a class in another namespace keeps its declarations
+        hash<NamespaceInfo> ns = getMetadata("namespace A {\nclass K {}\n}\n"
+            "namespace K {\nconst X = 1;\nsub f() {}\n}\n");
+        assertEq({"A": (), "K": ("X",)}, map {$1.name: (map $1.name, $1.constants)}, ns.namespaces);
+    }
+
+    #! The values are the source text, as in the metadata of builtin enums
+    enumValueValueTest() {
+        hash<EnumInfo> e = getMetadata("enum E { A = 0, B = 5, C = -2, D = 0x10, E = 1 + 2 }").enums[0];
+        assertEq({"A": "0", "B": "5", "C": "-2", "D": "0x10", "E": "1 + 2"}, map {$1.name: $1.value}, e.values);
+        # a string has its quotes
+        e = getMetadata("enum S : string {
+    #! about A
+    A = \"a b\",
+    B = 'c', # remark
+}").enums[0];
+        assertEq({"A": "\"a b\"", "B": "'c'"}, map {$1.name: $1.value}, e.values);
+        assertEq({"A": "about A", "B": NOTHING}, descriptions(e.values));
+        # a value without the text, which is an error in Qore
+        assertEq({"A": NOTHING}, map {$1.name: $1.value}, getMetadata("enum E { A }").enums[0].values);
+    }
+
+    #! The commands with "@" give the same Markdown as those with a backslash
+    atCommandTest() {
+        hash<string, string> commands = {
+            "a": "*word* rest", "b": "**word** rest", "c": "`word` rest", "e": "*word* rest", "em": "*word* rest",
+            "p": "`word` rest",
+        };
+        foreach hash<auto> i in (commands.pairIterator()) {
+            foreach string start in ("\\", "@") {
+                string command = start + i.key;
+                assertEq(i.value, DoxygenToMarkdown::convert(command + " word rest"), command);
+                assertEq("(" + i.value, DoxygenToMarkdown::convert("(" + command + " word rest"), command);
+                # at the start of a line, also in the text of a tag
+                hash<auto> doc = DocCommentParser::parse("/** Text\n    " + command
+                    + " word rest\n\n    @param x the\n    "
+                    + command + " word rest\n\n    @return a\n    " + command + " word rest\n*/");
+                assertEq("Text " + i.value, doc.description, command);
+                assertEq("the " + i.value, regex_subst(doc.params.x, "\\s+", " ", RE_Global), command);
+                assertEq("a " + i.value, regex_subst(doc.return_description, "\\s+", " ", RE_Global), command);
+            }
+        }
+        # a reference at the start of a line does not end the text of a tag either
+        assertEq("the name; see `x()` there",
+            DocCommentParser::parse("/** Text\n    @param x the name; see\n    @ref x() there\n*/").params.x);
+        # not a command
+        foreach string text in ("mail user@b example", "`@b word`", "@below word", "@b", "a@c d") {
+            assertEq(text, DoxygenToMarkdown::convert(text));
+        }
+        # the metadata has the converted text
+        assertEq("The **first** one", getMetadata("#! The @b first one\nclass A {}\n").classes[0].description);
     }
 
     sameNameTest() {

@@ -155,10 +155,14 @@ public class AstMetadataExtractor {
         # findTypeMembers() finds a type by its unqualified name, so the members of types with the same unqualified
         # name in different namespaces must be read from the declaration of each
         hash<string, int> type_names = {};
+        hash<string, bool> class_names = {};
         foreach hash<auto> sym in (symbols) {
             if (sym.kind == ASYK_Namespace || sym.kind == ASYK_Class || sym.kind == ASYK_Interface
                     || exists type_nodes{AstMetadataExtractor::positionKey(sym.location.range.start)}) {
                 ++type_names{AstMetadataExtractor::baseName(string(sym.name))};
+            }
+            if (sym.kind == ASYK_Class) {
+                class_names{sym.name} = True;
             }
         }
 
@@ -169,6 +173,11 @@ public class AstMetadataExtractor {
                 continue;
             }
             string name = string(sym.name);
+            *string ns_path = AstMetadataExtractor::namespacePath(name);
+            # neither are class constants and destructors, which have the kinds of namespace constants and functions
+            if (ns_path && class_names{ns_path} && (kind == ASYK_Constant || kind == ASYK_Function)) {
+                continue;
+            }
             hash<auto> range = sym.location.range;
             int line = int(range.start.line);
 
@@ -179,7 +188,6 @@ public class AstMetadataExtractor {
                 parsed_doc = DocCommentParser::parse(doc);
             }
 
-            *string ns_path = AstMetadataExtractor::namespacePath(name);
             string ns_key = ns_path ?? "";
             *hash<auto> type_node = type_nodes{AstMetadataExtractor::positionKey(range.start)};
             *list<auto> members;
@@ -1099,6 +1107,10 @@ public class AstMetadataExtractor {
                 hash<EnumValueInfo> vi({
                     "name": string(m.name),
                 });
+                # astparser returns the source text of the value as the type name; each enum value must have one
+                if (exists m.typeName) {
+                    vi.value = string(m.typeName);
+                }
                 AstMetadataExtractor::setMemberDescription(\vi.description, m, src);
                 ei.values += vi;
             }

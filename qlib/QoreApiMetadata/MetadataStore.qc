@@ -372,6 +372,17 @@ public class QoreApiMetadata {
                     };
                 }
             }
+            # search constants of classes
+            foreach hash<ConstantInfo> cst in (c.constants) {
+                if (re.match(cst.full_name)) {
+                    results += {
+                        "name": cst.name,
+                        "full_name": cst.full_name,
+                        "symbol_type": "constant",
+                        "description": cst.description,
+                    };
+                }
+            }
         }
 
         # search functions
@@ -446,6 +457,12 @@ public class QoreApiMetadata {
             foreach hash<MethodInfo> m in (c.static_methods) {
                 if (m.full_name == qualified_name) {
                     return m + {"symbol_type": "static_method"};
+                }
+            }
+            # check constants of this class
+            foreach hash<ConstantInfo> cst in (c.constants) {
+                if (cst.full_name == qualified_name) {
+                    return cst + {"symbol_type": "constant"};
                 }
             }
         }
