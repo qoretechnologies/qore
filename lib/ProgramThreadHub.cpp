@@ -134,8 +134,8 @@ static QoreHashNode* pth_event_error_hash(const QoreException& e, const QoreRece
     ExceptionSink xsink;
     ReferenceHolder<QoreHashNode> h(e.makeExceptionObjectWithoutChainForReceiver(view), &xsink);
     for (const char* key : {"err", "desc", "arg"}) {
-        // a key without a value needs no scan
-        if (needs_scan(h->getKeyValue(key))) {
+        // an opaque reference to an object needs no garbage-collection scan, but holds the object as well
+        if (qore_return_release_observable(h->getKeyValue(key))) {
             h->setKeyValue(key, QoreValue(), &xsink);
         }
     }
