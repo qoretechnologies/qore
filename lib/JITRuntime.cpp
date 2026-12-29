@@ -9339,7 +9339,8 @@ static bool qore_rt_has_declared_container_value_type(const QoreTypeInfo* vtype)
     return vtype && vtype != autoTypeInfo && vtype != anyTypeInfo;
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const QoreTypeInfo* typeInfo, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count,
+        const QoreTypeInfo* typeInfo, ExceptionSink* xsink) try {
     // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
     const QoreTypeInfo* declared_vtype = qore_rt_get_declared_list_value_type(typeInfo);
     bool declared_type = qore_rt_has_declared_container_value_type(declared_vtype);
@@ -9352,9 +9353,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const
     bool vcommon = false;
     for (int i = 0; i < count; i++) {
         QoreValue v = fromBits(vals[i]);
-        if (v.needsRef()) {
-            v.refSelf();
-        }
         const QoreTypeInfo* vt = v.getTypeInfo();
         // only the first element starts the common type, as in QoreParseListNode::evalImpl(): an element without a
         // type (a reference to an untyped variable) ends it (qore#9951)
@@ -9364,7 +9362,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const
         } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, vt)) {
             vcommon = false;
         }
-        if (qore_list_private::pushCanonical(**list, v, xsink)) {
+        if (qore_list_private::pushCanonical(**list, v.refSelf(), xsink)) {
             return toBits(QoreValue());
         }
     }
@@ -9380,26 +9378,26 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const
         priv->complexTypeInfo = qore_get_complex_list_type(vtype);
     }
     return toBits(QoreValue(list.release()));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_list_by_type_path(uint64_t* vals, int count,
-        const char* type_path, ExceptionSink* xsink) {
+        const char* type_path, ExceptionSink* xsink) try {
     const QoreTypeInfo* typeInfo = qore_rt_resolve_full_type_path(type_path, "MakeList", xsink);
     if (xsink && *xsink) {
         return toBits(QoreValue());
     }
     return qore_rt_make_list(vals, count, typeInfo, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_list_by_type_path_cached(QoreAOTContext* ctx,
-        uint64_t* vals, int count, const char* type_path, ExceptionSink* xsink) {
+        uint64_t* vals, int count, const char* type_path, ExceptionSink* xsink) try {
     const QoreTypeInfo* type_info = qore_rt_resolve_full_type_path_cached(
         ctx, type_path, "MakeList", xsink);
     if (xsink && *xsink) {
         return toBits(QoreValue());
     }
     return qore_rt_make_list(vals, count, type_info, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_hash(uint64_t* kv_pairs, int count, const QoreTypeInfo* typeInfo,
         ExceptionSink* xsink) try {
@@ -10282,7 +10280,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_date(int64_t date_microseconds, int64
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_date_checked(int64_t date_microseconds, int64_t is_relative,
         const char* zone_name, int64_t rel_years, int64_t rel_months, int64_t rel_days, int64_t rel_hours,
-        int64_t rel_minutes, int64_t rel_seconds, int64_t rel_us, QoreAOTContext* ctx, ExceptionSink* xsink) {
+        int64_t rel_minutes, int64_t rel_seconds, int64_t rel_us, QoreAOTContext* ctx, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     DateTimeNode* dt;
     if (is_relative) {
         dt = DateTimeNode::makeRelativeUnnormalized(
@@ -10307,7 +10308,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_date_checked(int64_t date_microsecond
         dt = DateTimeNode::makeAbsolute(zone, epoch_seconds, us);
     }
     return toBits(QoreValue(dt));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // --- Enum construction helper ---
 

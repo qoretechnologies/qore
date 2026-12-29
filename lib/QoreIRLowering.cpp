@@ -4168,7 +4168,7 @@ bool QoreIRLowering::lowerAssertStatement(const AssertStatement* assert_stmt, st
         // No condition — unconditional assert failure (rare, but handle it)
         QoreIRValue err = withExceptionTarget(builder.createConstString("ASSERTION-ERROR", stmt->loc))->result;
         QoreIRValue msg = withExceptionTarget(builder.createConstString("assertion failed", stmt->loc))->result;
-        QoreIRValue throw_list = builder.createMakeList({err, msg}, stmt->loc)->result;
+        QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, stmt->loc))->result;
         QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
         builder.createThrow(throw_list, handler, stmt->loc);
         return true;
@@ -4224,7 +4224,7 @@ bool QoreIRLowering::lowerAssertStatement(const AssertStatement* assert_stmt, st
     } else {
         msg = withExceptionTarget(builder.createConstString("assertion failed", stmt->loc))->result;
     }
-    QoreIRValue throw_list = builder.createMakeList({err, msg}, stmt->loc)->result;
+    QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, stmt->loc))->result;
     // the catch blocks that the exception leaves are closed on their exception paths (see the catch exit block
     // of the try statement, #5968), except an innermost one without an exit block, which is closed here
     emitCatchCloseForThrow(stmt->loc);
@@ -10811,11 +10811,7 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
             }
             // Extract complexTypeInfo from constant list
             const QoreTypeInfo* cti = qore_list_private::get(*list)->complexTypeInfo;
-            auto* inst = builder.createMakeList(values, nullptr, cti);
-            if (qoreIrContainerLiteralMayRaise(cti, false, list->size(),
-                    [list](size_t i) { return list->retrieveEntry(i); })) {
-                inst->exception_target = getCurrentExceptionTarget();
-            }
+            auto* inst = withExceptionTarget(builder.createMakeList(values, nullptr, cti));
             if (loadable_container) {
                 static_cast<QoreIRMakeListInstruction*>(inst)->rebuilt_constant.set(expr);
             }
@@ -10894,7 +10890,7 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
             }
         }
         int64_t micros = is_relative ? dt->getRelativeMicroseconds() : dt->getEpochMicrosecondsUTC();
-        auto* inst = builder.createConstDate(micros, is_relative);
+        auto* inst = withExceptionTarget(builder.createConstDate(micros, is_relative));
         if (!is_relative) {
             // Preserve the original timezone for absolute dates so UTC "Z"
             // dates are reconstructed with UTC zone, not the current local zone
@@ -17513,11 +17509,7 @@ QoreIRValue QoreIRLowering::lowerContainerLiteral(const QoreValue& expr, std::st
         if (cti == autoListTypeInfo) {
             cti = nullptr;
         }
-        auto* inst = builder.createMakeList(values, nullptr, cti);
-        if (qoreIrContainerLiteralMayRaise(cti, false, list->size(),
-                [list](size_t i) { return list->retrieveEntry(i); })) {
-            inst->exception_target = getCurrentExceptionTarget();
-        }
+        auto* inst = withExceptionTarget(builder.createMakeList(values, nullptr, cti));
         return inst->result;
     }
 
@@ -17878,10 +17870,7 @@ QoreIRValue QoreIRLowering::lowerParseList(const QoreValue& expr, std::string& e
             }
         }
     }
-    auto* inst = builder.createMakeList(values, list->loc, parse_ti);
-    if (qoreIrContainerLiteralMayRaise(parse_ti, false, list->size(), [list](size_t i) { return list->get(i); })) {
-        inst->exception_target = getCurrentExceptionTarget();
-    }
+    auto* inst = withExceptionTarget(builder.createMakeList(values, list->loc, parse_ti));
     QoreIRValue result = inst->result;
     releaseContainerElementTemps(values, [list](size_t i) { return list->get(i); }, list->loc);
     return result;
@@ -29289,7 +29278,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         QoreIRValue limit_str = withExceptionTarget(
             builder.createUnaryOp(QoreIROpcode::ToString, limit_int, stage_loc))->result;
         QoreIRValue msg = builder.createBinaryOp(QoreIROpcode::AddString, msg_prefix, limit_str, stage_loc)->result;
-        QoreIRValue throw_list = builder.createMakeList({err, msg}, stage_loc)->result;
+        QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, stage_loc))->result;
         // the iterator and the base source are released before the exception leaves the pipeline, as in
         // lowerStreamingNative()
         builder.createIteratorRelease(iter_val, stage_loc);
@@ -31020,7 +31009,7 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
         QoreIRValue limit_str = withExceptionTarget(
             builder.createUnaryOp(QoreIROpcode::ToString, limit_int, stage_loc))->result;
         QoreIRValue msg = builder.createBinaryOp(QoreIROpcode::AddString, msg_prefix, limit_str, stage_loc)->result;
-        QoreIRValue throw_list = builder.createMakeList({err, msg}, stage_loc)->result;
+        QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, stage_loc))->result;
         QoreIRBasicBlock* handler = exception_stack.empty() ? nullptr : exception_stack.back();
         builder.createThrow(throw_list, handler, stage_loc);
     };
@@ -31941,7 +31930,7 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
         QoreIRValue limit_str = withExceptionTarget(
             builder.createUnaryOp(QoreIROpcode::ToString, limit_int, loc))->result;
         QoreIRValue msg = builder.createBinaryOp(QoreIROpcode::AddString, msg_prefix, limit_str, loc)->result;
-        QoreIRValue throw_list = builder.createMakeList({err, msg}, loc)->result;
+        QoreIRValue throw_list = withExceptionTarget(builder.createMakeList({err, msg}, loc))->result;
         // the AST interpreter raises the error when it creates the operator's functional iterator, which releases the
         // source first: the iterator and the source are released before the exception leaves the operator, also when
         // it leaves the function, whose exit releases the values of the enclosing code in its own order
