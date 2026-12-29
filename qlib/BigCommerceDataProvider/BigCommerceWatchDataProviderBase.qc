@@ -50,8 +50,7 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
     #! Creates the object with a REST client
     constructor(BigCommerceRestClient::BigCommerceRestClientIo rest, *hash<auto> options)
             : BigCommerceDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread
@@ -75,6 +74,18 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
     #! Returns the record's position in the feed using the provider's own accessor
     private *date getWatchRecordTimestamp(hash<auto> record) {
         return getRecordTimestamp(record);
+    }
+
+    #! Returns the store, if the records are known by their IDs
+    /** All records of another store would look new, so the provider enters the feed anew.  Records with a date need no
+        choice: their position is a time
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        if (getUndatedRecords() == WUR_IGNORE) {
+            return {};
+        }
+        *string store_hash = (rest.getUrl() =~ x/\/stores\/([^\/?]+)/)[0];
+        return store_hash ? {"store_hash": store_hash} : {};
     }
 
     #! Logs an error raised during a polling cycle
@@ -135,6 +146,49 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
             "date_created": "2026-01-30T10:30:00+00:00",
             "date_modified": "2026-01-30T10:30:00+00:00",
         };
+    }
+
+    #! Fetches all customer addresses
+    /** The addresses have no date, and the API can neither filter nor sort them, so every look reads all of them
+
+        @throw WATCH-LIST-ERROR the list is not complete, or there are more than
+        @ref AbstractTimestampWatchDataProvider::MaxUndatedIds "MaxUndatedIds" addresses
+    */
+    private list<hash<auto>> fetchCustomerAddresses() {
+        list<hash<auto>> rv = ();
+        # an address can be on two pages, if the list changes while it is read
+        hash<string, bool> ids = {};
+        int total = 0;
+        int pages = 1;
+        for (int page = 1; page <= pages; ++page) {
+            hash<auto> response = doGetV3("customers/addresses", {"limit": MaxPageSize, "page": page});
+            *hash<auto> pagination = response.meta.pagination;
+            if (response.data.typeCode() != NT_LIST || !exists pagination.total) {
+                throw "WATCH-LIST-ERROR", sprintf("BigCommerce returned no list of customer addresses with their "
+                    "number on page %d", page);
+            }
+            if (isExampleRequest()) {
+                return response.data;
+            }
+            if (pagination.total < total) {
+                # a deleted address moves another one to a page that was read already
+                throw "WATCH-LIST-ERROR", "the number of customer addresses changed while they were read; the next "
+                    "look reads them again";
+            }
+            total = pagination.total;
+            pages = pagination.total_pages;
+            if (total > MaxUndatedIds) {
+                throw "WATCH-LIST-ERROR", sprintf("the store has %d customer addresses; BigCommerce returns no date "
+                    "for them, so new ones can only be found among up to %d addresses", total, MaxUndatedIds);
+            }
+            rv += response.data;
+            map ids{$1.id} = True, response.data;
+        }
+        if (ids.size() != total) {
+            throw "WATCH-LIST-ERROR", sprintf("BigCommerce listed %d of %d customer addresses; the next look reads "
+                "them again", ids.size(), total);
+        }
+        return rv;
     }
 
     #! Returns the record ID as a string

@@ -1075,6 +1075,11 @@ module BigCommerceDataProvider {
     - the event for new shipments repeats its poll if the shipments of an order cannot be read; before, it left them
       out and did not report them later
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the triggers use the poll interval of their form; before, they always used the default interval
+    - the triggers for customer addresses report new addresses by their ID, as an address has no date; before, they
+      reported none.  All pages of the list are read.  With another store they start anew.
+      The addresses that are there at the update are not reported.  If a store has more than 10,000 addresses, the
+      triggers log an error and report none
 
     @subsection bigcommercedataproviderv1_5 BigCommerceDataProvider v1.5
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

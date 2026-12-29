@@ -2380,6 +2380,13 @@ module KatanaDataProvider {
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
     - the events read all pages of the new or changed records; before, they read only the first 250 records
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the triggers for deleted sales orders, deleted purchase orders, and deleted and received purchase order rows read
+      all pages of the list; before, they stopped for good after 250 other changes.  An event is reported a minute after
+      its date at the earliest.
+      A trigger goes on from its stored position, so its first look after the update can report many older records at
+      once
+    - dates are sent to Katana in UTC; before, a date of another time zone was sent without a conversion.  A date
+      without a time zone is a date of the server's time zone
 
     @subsection katanadataproviderv1_2 KatanaDataProvider v1.2
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

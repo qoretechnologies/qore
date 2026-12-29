@@ -203,6 +203,45 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         self.poll_interval_secs = poll_interval_secs;
     }
 
+    #! Creates the object with the polling interval of its options
+    /** The interval is the \c poll_interval option.  If the options have none, it is taken from the values of the
+        action that the provider is made for (see @ref DataProviderDataContextHelper), so a trigger polls as its form
+        says.
+
+        @param options the options that the provider was created with
+        @param default_interval_secs the polling interval in seconds if neither the options nor the action have one
+        @param min_interval_secs the shortest polling interval in seconds; a shorter one is raised to it
+
+        @note a text that is no number is not an interval, so the default interval is used
+
+        @par Example
+        @code{.py}
+constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
+        : AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
+}
+        @endcode
+
+        @since DataProvider 3.70
+    */
+    constructor(*hash<auto> options, int default_interval_secs, int min_interval_secs) {
+        poll_interval_secs = max(AbstractWatchDataProviderBase::getInterval(options.poll_interval)
+            ?? AbstractWatchDataProviderBase::getInterval(DataProviderDataContextHelper::getHash().poll_interval)
+            ?? default_interval_secs, min_interval_secs);
+    }
+
+    #! Returns the seconds of a polling interval, or @ref NOTHING if the value is empty or no number
+    private:internal static *int getInterval(auto value) {
+        switch (value.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_DATE:
+                return value.toInt();
+            case NT_STRING:
+                return value =~ /^\s*[-+]?[0-9]/ ? trim(value).toInt() : NOTHING;
+        }
+    }
+
     #! Returns the polling interval in seconds
     int getPollIntervalSeconds() {
         return poll_interval_secs;

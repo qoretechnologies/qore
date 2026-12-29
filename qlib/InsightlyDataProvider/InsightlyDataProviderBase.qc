@@ -203,13 +203,29 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         @return a list of all result records
 
         Insightly returns flat JSON arrays; pagination is done via \c skip and \c top query params.
+
+        @throw PAGINATION-LIMIT-ERROR the list does not end
     */
     list<hash<auto>> fetchAllPages(string path, *hash<auto> params, *int limit) {
+        int page_count = 0;
+        return fetchPages(path, params, limit, \page_count);
+    }
+
+    #! Fetches all pages and counts the requests
+    /** @param path the API path
+        @param params optional query parameters
+        @param limit optional maximum number of results to return
+        @param page_count the number of the page that is requested; if an error is raised, the page that failed
+        @return a list of all result records
+    */
+    private list<hash<auto>> fetchPages(string path, *hash<auto> params, *int limit, reference<int> page_count) {
         list<hash<auto>> results = ();
         int skip = 0;
         int top = limit && limit < DefaultPageSize ? limit : DefaultPageSize;
+        hash<string, bool> seen_pages = {};
 
         while (True) {
+            AbstractDataProvider::checkPaginationProgress(\seen_pages, string(skip), ++page_count);
             # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
             hash<auto!> qparams = params ?? {};
             qparams.skip = skip;
@@ -361,7 +377,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Formats a date value as an ISO 8601 UTC string for use with Insightly's <tt>updated_after_utc</tt>
-    /** @param d the date value; it is converted to UTC (Insightly accepts ISO 8601 with <tt>Z</tt> suffix)
+    /** @param d the date value, which is converted to UTC
         @return a string in the form \c "YYYY-MM-DDTHH:mm:SSZ"
     */
     static string formatUtcIso8601(date d) {
@@ -443,25 +459,31 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Fetches records updated after the given timestamp via the <tt>/Search</tt> endpoint
-    /** Used by polling watch providers; returns all records, or up to \a max_records records if it is given, sorted by
-        Insightly's default ordering. Falls back to the plain list endpoint if the
-        \c /Search endpoint returns an error.
+    /** Used by polling watch providers; returns all of the records in Insightly's default
+        ordering. Reads the plain list endpoint instead if Insightly refuses the search, which it does with HTTP 400
+        or 404 for the first page; any other error is raised.
 
-        The request starts one second before \a since: Insightly's times have whole seconds, and records of the same
-        second as \a since must not be missing; the caller must ignore records that it already has.
+        @param resource the resource path
+        @param since the date and time from which changed records are listed
+        @param limit the maximum number of records to return
     */
-    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since, *int max_records) {
+    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since, *int limit) {
+        int page_count = 0;
         try {
-            return fetchAllPages(resource + "/Search", {
-                "updated_after_utc": InsightlyDataProviderBase::formatUtcIso8601(since - 1s),
-            }, max_records);
+            return fetchPages(resource + "/Search", {
+                "updated_after_utc": InsightlyDataProviderBase::formatUtcIso8601(since),
+            }, limit, \page_count);
         } catch (hash<ExceptionInfo> ex) {
+            *int status_code = get_exception_arg_hash(ex.arg).status_code;
+            if (page_count > 1 || (status_code != 400 && status_code != 404)) {
+                rethrow;
+            }
             log(LoggerLevel::WARN,
                 "Failed to fetch %s/Search?updated_after_utc=%s: %s -- "
                 "falling back to plain list",
                 resource, InsightlyDataProviderBase::formatUtcIso8601(since),
                 log_get_masked_exception_summary(ex));
-            return fetchAllPages(resource);
+            return fetchAllPages(resource, NOTHING, limit);
         }
     }
 

@@ -1,0 +1,434 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class WatchDataProviderOptionsTest
+
+#! A watch provider that polls without an order
+class PlainWatch inherits DataProvider::AbstractWatchDataProviderBase {
+    public {
+        const DefaultInterval = 60;
+        const MinInterval = 15;
+    }
+
+    constructor(*hash<auto> options) : AbstractWatchDataProviderBase(options, DefaultInterval, MinInterval) {
+    }
+
+    destructor() {
+        stopEventsIntern();
+    }
+
+    private pollOnce() {
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+    }
+}
+
+#! A watch provider with the shared template for an ordered feed
+class OrderedWatch inherits DataProvider::AbstractOrderedWatchDataProvider {
+    constructor(*hash<auto> options) : AbstractOrderedWatchDataProvider(options, PlainWatch::DefaultInterval,
+            PlainWatch::MinInterval) {
+    }
+
+    destructor() {
+        stopEventsIntern();
+    }
+
+    private list<hash<WatchItemInfo>> fetchWatchItems() {
+        return ();
+    }
+
+    private bool isNewWatchItem(hash<WatchItemInfo> item) {
+        return False;
+    }
+
+    private dispatchWatchItem(hash<WatchItemInfo> item, auto payload, list<hash<WatchItemInfo>> superseded) {
+    }
+
+    private advanceWatchCursor(hash<WatchItemInfo> item) {
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+    }
+
+    private logWatchInfo(string fmt, ...) {
+    }
+}
+
+#! A watch provider whose cursor is a time
+class TimestampWatch inherits DataProvider::AbstractTimestampWatchDataProvider {
+    constructor(*hash<auto> options) : AbstractTimestampWatchDataProvider(options, PlainWatch::DefaultInterval,
+            PlainWatch::MinInterval) {
+    }
+
+    destructor() {
+        stopEventsIntern();
+    }
+
+    private list<hash<auto>> fetchRecords(date since) {
+        return ();
+    }
+
+    private string getTimestampField() {
+        return "created";
+    }
+
+    private string getIdField() {
+        return "id";
+    }
+
+    string getEventName() {
+        return "created";
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+    }
+
+    private logWatchInfo(string fmt, ...) {
+    }
+}
+
+#! A trigger with the records of the test
+class FeedWatch inherits TimestampWatch {
+    public {
+        list<string> delivered = ();
+    }
+
+    private {
+        list<hash<auto>> records;
+        hash<auto> choice;
+        bool follows;
+    }
+
+    constructor(list<hash<auto>> records, *hash<auto> choice, bool follows = True) : TimestampWatch() {
+        self.records = records;
+        self.choice = choice ?? {};
+        self.follows = follows;
+    }
+
+    poll() {
+        pollOnce();
+    }
+
+    private hash<auto> getWatchChoiceImpl() {
+        return choice;
+    }
+
+    private bool followsEarlierPosition() {
+        return follows;
+    }
+
+    private list<hash<auto>> fetchRecords(date since) {
+        return map $1, records, $1.created >= since;
+    }
+
+    private dispatchWatchItem(hash<WatchItemInfo> item, auto payload, list<hash<WatchItemInfo>> superseded) {
+        push delivered, item.id;
+    }
+}
+
+public class WatchDataProviderOptionsTest inherits QUnit::Test {
+    public {
+        #! the records of the feed
+        const Records = (
+            {"id": "june", "created": 2026-06-10Z},
+            {"id": "july", "created": 2026-07-10Z},
+            {"id": "august", "created": 2026-08-10Z},
+        );
+
+        #! the position after the record of July as it was stored before the values of the form were used
+        const EarlierPosition = {"version": 1, "last_check": 2026-07-10Z, "last_ids": ("july",)};
+    }
+
+    private {
+        #! the stored position of the trigger, and the number of times that it was stored
+        *hash<auto> position;
+        int stored = 0;
+    }
+
+    constructor() : Test("WatchDataProviderOptions", "1.0") {
+        addTestCase("the options of the constructor", \constructorOptionsTest());
+        addTestCase("the values of the action", \actionValuesTest());
+        addTestCase("an option goes before the value of the action", \optionFirstTest());
+        addTestCase("the options with the values of the action", \getOptionsTest());
+        addTestCase("a start date that is no date", \invalidStartDateTest());
+        addTestCase("the stored position and the values of the action", \positionTest());
+        addTestCase("the stored position over several starts", \restartTest());
+        set_return_value(main());
+    }
+
+    #! Returns one provider of each kind
+    private static list<AbstractWatchDataProviderBase> getProviders(*hash<auto> options) {
+        return (new PlainWatch(options), new OrderedWatch(options), new TimestampWatch(options));
+    }
+
+    constructorOptionsTest() {
+        foreach hash<auto> i in ((
+            {"interval": 60},
+            {"options": {}, "interval": 60},
+            {"options": {"poll_interval": NOTHING}, "interval": 60},
+            {"options": {"poll_interval": 300}, "interval": 300},
+            {"options": {"poll_interval": "300"}, "interval": 300},
+            {"options": {"poll_interval": 15}, "interval": 15},
+            # a shorter interval is raised to the shortest one
+            {"options": {"poll_interval": 14}, "interval": 15},
+            {"options": {"poll_interval": 0}, "interval": 15},
+            {"options": {"poll_interval": -1}, "interval": 15},
+            {"options": {"poll_interval": " 300 "}, "interval": 300},
+            {"options": {"poll_interval": 5m}, "interval": 300},
+            {"options": {"poll_interval": "often"}, "interval": 60},
+        )) {
+            foreach AbstractWatchDataProviderBase prov in (WatchDataProviderOptionsTest::getProviders(i.options)) {
+                assertEq(i.interval, prov.getPollIntervalSeconds(), sprintf("%s: %y", prov.className(), i.options));
+            }
+        }
+
+        date before = now_us();
+        TimestampWatch no_date({});
+        assertEq(True, no_date.getLastCheck() >= before);
+        assertEq({"start_date": NOTHING}, no_date.getWatchStreamIdentity());
+
+        TimestampWatch with_date({"start_date": 2026-01-02T03:04:05Z});
+        assertEq(2026-01-02T03:04:05Z, with_date.getLastCheck());
+        assertEq({"start_date": 2026-01-02T03:04:05Z}, with_date.getWatchStreamIdentity());
+
+        assertThrows("WATCH-CHECKPOINT-ERROR", "absolute date/time value", sub () {
+            new TimestampWatch({"start_date": 1D});
+        });
+    }
+
+    actionValuesTest() {
+        foreach hash<auto> i in ((
+            {"values": {"poll_interval": 300}, "interval": 300},
+            {"values": {"poll_interval": "300"}, "interval": 300},
+            {"values": {"poll_interval": 1}, "interval": 15},
+            # an empty field of a form
+            {"values": {"poll_interval": NOTHING}, "interval": 60},
+            {"values": {"poll_interval": NULL}, "interval": 60},
+            {"values": {"poll_interval": ""}, "interval": 60},
+            {"values": {"other": 300}, "interval": 60},
+            # a text that is no number
+            {"values": {"poll_interval": "often"}, "interval": 60},
+            # not the values of a form
+            {"values": 300, "interval": 60},
+        )) {
+            DataProviderDataContextHelper dch(i.values);
+            foreach *hash<auto> options in ((NOTHING, {}, {"poll_interval": NOTHING}, {"poll_interval": NULL},
+                    {"poll_interval": ""}, {"other": 1})) {
+                foreach AbstractWatchDataProviderBase prov in (WatchDataProviderOptionsTest::getProviders(options)) {
+                    assertEq(i.interval, prov.getPollIntervalSeconds(), sprintf("%s: %y, options: %y",
+                        prov.className(), i.values, options));
+                }
+            }
+        }
+        # outside the action
+        assertEq(60, (new PlainWatch()).getPollIntervalSeconds());
+
+        foreach auto value in ((2026-01-02T03:04:05Z, "2026-01-02T03:04:05Z")) {
+            DataProviderDataContextHelper dch({"start_date": value});
+            TimestampWatch watch();
+            assertEq(2026-01-02T03:04:05Z, watch.getLastCheck());
+            # the trigger finds the position that it stored without the date
+            assertEq({"start_date": NOTHING}, watch.getWatchStreamIdentity());
+        }
+        foreach auto value in ((NOTHING, NULL, "")) {
+            DataProviderDataContextHelper dch({"start_date": value});
+            date before = now_us();
+            TimestampWatch watch();
+            assertEq(True, watch.getLastCheck() >= before, sprintf("%y", value));
+            assertEq({"start_date": NOTHING}, watch.getWatchStreamIdentity());
+        }
+        {
+            DataProviderDataContextHelper dch({"start_date": 1D});
+            assertThrows("WATCH-CHECKPOINT-ERROR", "absolute date/time value", sub () { new TimestampWatch(); });
+        }
+    }
+
+    optionFirstTest() {
+        DataProviderDataContextHelper dch({"poll_interval": 300, "start_date": 2026-01-02Z});
+        foreach AbstractWatchDataProviderBase prov in
+                (WatchDataProviderOptionsTest::getProviders({"poll_interval": 90})) {
+            assertEq(90, prov.getPollIntervalSeconds(), prov.className());
+        }
+        TimestampWatch watch({"start_date": 2025-06-07Z});
+        assertEq(2025-06-07Z, watch.getLastCheck());
+        assertEq(300, watch.getPollIntervalSeconds());
+        # an empty option is not given
+        foreach auto value in ((NOTHING, NULL, "")) {
+            assertEq(2026-01-02Z, (new TimestampWatch({"start_date": value})).getLastCheck(), sprintf("%y", value));
+        }
+
+        # the constructor with the interval does not use the values of the action
+        assertEq(30, (new FixedWatch()).getPollIntervalSeconds());
+    }
+
+    getOptionsTest() {
+        hash<auto> declared = {"bucket": {}, "prefix": {}, "recursive": {}};
+        assertEq(NOTHING, DataProviderDataContextHelper::getOptions(declared));
+        assertEq({"bucket": "a"}, DataProviderDataContextHelper::getOptions(declared, {"bucket": "a"}));
+
+        DataProviderDataContextHelper dch({"bucket": "b", "recursive": False, "connection": "x"});
+        # only the declared options are taken from the action
+        assertEq({"bucket": "b", "recursive": False}, DataProviderDataContextHelper::getOptions(declared));
+        # a given option goes first, and one without a value is not given
+        assertEq({"bucket": "a", "recursive": False}, DataProviderDataContextHelper::getOptions(declared,
+            {"bucket": "a"}));
+        assertEq({"bucket": "b", "recursive": True}, DataProviderDataContextHelper::getOptions(declared,
+            {"bucket": NOTHING, "recursive": True}));
+        # an empty option is not given
+        foreach auto value in ((NULL, "")) {
+            assertEq({"bucket": "b", "recursive": False}, DataProviderDataContextHelper::getOptions(declared,
+                {"bucket": value, "prefix": value}), sprintf("%y", value));
+        }
+        # the given options are kept, also those that are not declared
+        assertEq({"bucket": "b", "recursive": False, "rest": 1}, DataProviderDataContextHelper::getOptions(declared,
+            {"rest": 1}));
+        assertEq({"bucket": "b", "recursive": False, "rest": ""}, DataProviderDataContextHelper::getOptions(declared,
+            {"rest": ""}));
+        {
+            DataProviderDataContextHelper other({"bucket": "", "prefix": NULL, "recursive": NOTHING});
+            assertEq(NOTHING, DataProviderDataContextHelper::getOptions(declared));
+            assertEq({"bucket": "a"}, DataProviderDataContextHelper::getOptions(declared, {"bucket": "a"}));
+        }
+        {
+            DataProviderDataContextHelper other("text");
+            assertEq({"prefix": "p"}, DataProviderDataContextHelper::getOptions(declared, {"prefix": "p"}));
+        }
+    }
+
+    invalidStartDateTest() {
+        # a soft conversion makes 1970 of most of them
+        foreach auto value in (("now", "01.06.2026", "2026-06", "2026-13-45", "2026-06-01 or later", "P7D", 7D, 5, True,
+                {"date": "2026-06-01"})) {
+            string text = sprintf("%y", value);
+            foreach bool from_action in ((False, True)) {
+                DataProviderDataContextHelper dch(from_action ? {"start_date": value} : NOTHING);
+                *hash<ExceptionInfo> error;
+                try {
+                    new TimestampWatch(from_action ? NOTHING : {"start_date": value});
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex;
+                }
+                assertEq("WATCH-CHECKPOINT-ERROR", error.err, text);
+                # the error names the value
+                assertEq(True, error.desc.find(text) > 0, error.desc);
+            }
+        }
+        # the beginning of 1970 is a date as any other one
+        DataProviderDataContextHelper dch({"start_date": 1970-01-01Z});
+        assertEq(1970-01-01Z, (new TimestampWatch()).getLastCheck());
+    }
+
+    #! Starts the trigger with the stored position, and returns the records that it delivers
+    private list<string> start(FeedWatch watch) {
+        watch.setCheckpointPersistence(position, sub (hash<auto> replacement) {
+            position = replacement;
+            ++stored;
+        });
+        watch.poll();
+        return watch.delivered;
+    }
+
+    positionTest() {
+        date d = 2026-06-01Z;
+        foreach hash<auto> c in ((
+            # a position from before the update: no choice and no start date are stored
+            {"name": "no values", "delivered": ("august",)},
+            {"name": "a choice", "choice": {"account": "a1"}, "delivered": ("august",)},
+            {"name": "a choice that the position does not cover", "choice": {"account": "a1"}, "follows": False,
+                "delivered": ()},
+            {"name": "a start date that had no effect", "start_date": d, "delivered": ("august",)},
+            # the same choice
+            {"name": "the same choice", "row": {"choice": {"account": "a1"}}, "choice": {"account": "a1"},
+                "follows": False, "delivered": ("august",)},
+            {"name": "the same choice as a list", "row": {"choice": {"types": ("a", "b")}},
+                "choice": {"types": ("a", "b")}, "delivered": ("august",)},
+            {"name": "no choice before and now", "row": {"choice": {}}, "delivered": ("august",)},
+            # another choice: the feed is entered anew
+            {"name": "another choice", "row": {"choice": {"account": "a1"}}, "choice": {"account": "a2"},
+                "delivered": ()},
+            {"name": "the choice is removed", "row": {"choice": {"account": "a1"}}, "delivered": ()},
+            {"name": "the first choice", "row": {"choice": {}}, "choice": {"account": "a1"}, "delivered": ()},
+            {"name": "another choice and a start date", "row": {"choice": {"account": "a1"}, "start_date": d},
+                "choice": {"account": "a2"}, "start_date": d, "delivered": ("june", "july", "august")},
+            # the start date of the form
+            {"name": "the same date", "row": {"choice": {}, "start_date": d}, "start_date": d,
+                "delivered": ("august",)},
+            {"name": "the same date as a text of another time zone", "row": {"choice": {}, "start_date": d},
+                "start_date": "2026-06-01T02:00:00+02:00", "delivered": ("august",)},
+            {"name": "a later date", "row": {"choice": {}, "start_date": d}, "start_date": d + 3D,
+                "delivered": ("august",)},
+            {"name": "a date after the last delivery", "row": {"choice": {}, "start_date": d},
+                "start_date": 2026-08-20Z, "delivered": ("august",)},
+            {"name": "an earlier date", "row": {"choice": {}, "start_date": 2026-07-01Z}, "start_date": d,
+                "delivered": ("june", "july", "august")},
+            {"name": "the first date", "row": {"choice": {}}, "start_date": 2026-07-01Z,
+                "delivered": ("july", "august")},
+            {"name": "the first date is after the last delivery", "row": {"choice": {}}, "start_date": 2026-08-20Z,
+                "delivered": ("august",)},
+            {"name": "the date is removed", "row": {"choice": {}, "start_date": d}, "delivered": ("august",)},
+        )) {
+            DataProviderDataContextHelper dch(exists c.start_date ? {"start_date": c.start_date} : NOTHING);
+            position = EarlierPosition + c.row;
+            assertEq(c.delivered, start(new FeedWatch(Records, c.choice, c.follows ?? True)), c.name);
+            # the feed was entered once: the next start delivers nothing
+            if (c.delivered) {
+                assertEq((), start(new FeedWatch(Records, c.choice, c.follows ?? True)), c.name + ", next start");
+            }
+        }
+    }
+
+    restartTest() {
+        # the first start with a start date, then one with each new record
+        position = NOTHING;
+        stored = 0;
+        list<hash<auto>> records = ();
+        hash<auto> choice = {"account": "a1"};
+        *hash<auto> identity;
+        for (int i = 0; i < 4; ++i) {
+            # the date is computed at each start: a week ago
+            DataProviderDataContextHelper dch({"start_date": 2026-06-01Z + i * 1D});
+            push records, {"id": sprintf("r%d", i), "created": 2026-06-08Z + i * 1h};
+            FeedWatch watch(records, choice, False);
+            identity = identity ?? watch.getWatchStreamIdentity();
+            assertEq(identity, watch.getWatchStreamIdentity(), sprintf("start %d: the same position", i));
+            assertEq((sprintf("r%d", i),), start(watch), sprintf("start %d", i));
+        }
+        assertEq(4, stored);
+        assertEq({
+            "version": 1, "last_check": 2026-06-08T03:00:00Z, "last_ids": ("r3",), "choice": choice,
+            "start_date": 2026-06-04Z,
+        }, position);
+
+        # starts without a new record between them do not lose the next one
+        for (int i = 0; i < 2; ++i) {
+            assertEq((), start(new FeedWatch(records, choice, False)));
+        }
+        push records, {"id": "r4", "created": 2026-06-20Z};
+        assertEq(("r4",), start(new FeedWatch(records, choice, False)));
+        # a trigger without a start date does not store one; the older version reads the other values
+        assertEq({"version": 1, "last_check": 2026-06-20Z, "last_ids": ("r4",), "choice": choice}, position);
+    }
+}
+
+#! A watch provider with a fixed interval
+class FixedWatch inherits DataProvider::AbstractWatchDataProviderBase {
+    constructor() : AbstractWatchDataProviderBase(30) {
+    }
+
+    destructor() {
+        stopEventsIntern();
+    }
+
+    private pollOnce() {
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+    }
+}

@@ -656,6 +656,7 @@ module SquarespaceDataProvider {
       range, as the service refuses one without the other going by its documentation, and all times are sent in UTC; the
       start of the events is included
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the triggers use the poll interval of their form; before, they always used the default interval
 
     @subsection squarespacedataproviderv1_4 SquarespaceDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

@@ -26,6 +26,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../RestActionTestServer.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -185,6 +186,114 @@ class FakeKitHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Keeps the records that a watch provider reports
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push records, data_;
+    }
+}
+
+#! Watches bounces one look at a time
+class LookKitWatchSubscriberBounceDataProvider inherits KitDataProvider::KitWatchSubscriberBounceDataProvider {
+    constructor(object rest, *hash<auto> options) : KitWatchSubscriberBounceDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches complaints one look at a time
+class LookKitWatchSubscriberComplainDataProvider inherits KitDataProvider::KitWatchSubscriberComplainDataProvider {
+    constructor(object rest, *hash<auto> options) : KitWatchSubscriberComplainDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches unsubscribes one look at a time
+class LookKitWatchSubscriberUnsubscribeDataProvider inherits
+        KitDataProvider::KitWatchSubscriberUnsubscribeDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : KitWatchSubscriberUnsubscribeDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KitWatchSubscriberUnsubscribeDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! Watches new subscribers one look at a time
+class LookKitWatchSubscriberActivateDataProvider inherits KitDataProvider::KitWatchSubscriberActivateDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : KitWatchSubscriberActivateDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KitWatchSubscriberActivateDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! Watches new subscribers one look at a time
+class LookKitWatchFormSubscribeDataProvider inherits KitDataProvider::KitWatchFormSubscribeDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : KitWatchFormSubscribeDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KitWatchFormSubscribeDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! Watches new subscribers one look at a time
+class LookKitWatchCourseSubscribeDataProvider inherits KitDataProvider::KitWatchCourseSubscribeDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : KitWatchCourseSubscribeDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KitWatchCourseSubscribeDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
 public class KitDataProviderTest inherits QUnit::Test {
     private {
         #! Kit REST client for integration tests
@@ -214,6 +323,7 @@ public class KitDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
         addTestCase("the event for unsubscribes", \unsubscribeEventTests());
+        addTestCase("watch subscriber tests", \watchSubscriberTests());
 
         # Integration tests (require Kit credentials)
         addTestCase("tag CRUD tests", \tagCrudTests());
@@ -1355,6 +1465,180 @@ public class KitDataProviderTest inherits QUnit::Test {
                 sprintf("trigger %s example data has first_name field", trigger_name));
             assertEq(True, example.hasKey("state"),
                 sprintf("trigger %s example data has state field", trigger_name));
+        }
+    }
+
+    #! Returns the answer to a request for a list of subscribers
+    private static hash<auto> getSubscribers(list<auto> subscribers, *string end_cursor) {
+        return {
+            "subscribers": subscribers,
+            "pagination": {"has_next_page": exists end_cursor, "end_cursor": end_cursor},
+        };
+    }
+
+    #! Kit returns the date of an unsubscribe, but no date for a bounce or a complaint
+    watchSubscriberTests() {
+        RestActionServer server();
+        KitRestClient::KitRestClientIo rest({"url": server.url, "apikey": "test-key"});
+        const string Request = "GET /subscribers";
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+
+        foreach hash<auto> kind in (({"status": "bounced"}, {"status": "complained"})) {
+            code create = object sub () {
+                return kind.status == "bounced"
+                    ? new LookKitWatchSubscriberBounceDataProvider(rest)
+                    : new LookKitWatchSubscriberComplainDataProvider(rest);
+            };
+            hash<auto> bob = {"id": 1, "state": kind.status, "created_at": "2025-01-01T10:00:00Z"};
+            object watch = create();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            saved = ();
+
+            # page 2 of the first look fails: nothing is learned
+            server.handler.setAnswer(Request, getSubscribers((bob,), "c1"));
+            server.handler.setAnswer(Request + "?after=c1", {"errors": ("bad request",)}, 400);
+            assertThrows("REST-RESPONSE-ERROR", \watch.look());
+            assertEq((), saved);
+            server.handler.takeRequests();
+
+            # the first look asks for all, also for the ones that did not change since
+            server.handler.setAnswer(Request + "?after=c1", getSubscribers((bob + {"id": 2},)));
+            watch.look();
+            hash<auto> query = server.handler.takeRequests()[0].query;
+            assertEq(kind.status, query.status);
+            assertNothing(query.state);
+            assertEq("1970-01-01", query.updated_after);
+            assertEq((), obs.records);
+
+            # Monday: a new one
+            server.handler.setAnswer(Request, getSubscribers((bob + {"id": 3},)));
+            watch.look();
+            assertEq((3,), (map $1.id, obs.records));
+            assertRegex("^20[0-9]{2}-[0-9]{2}-[0-9]{2}$", server.handler.takeRequests()[0].query.updated_after);
+            # it leaves the list of changes, and comes back on Friday because of another change
+            server.handler.setAnswer(Request, getSubscribers(()));
+            watch.look();
+            server.handler.setAnswer(Request, getSubscribers((bob, bob + {"id": 3, "first_name": "Bob"})));
+            watch.look();
+            assertEq(1, obs.records.size(), "an old one that was changed is not reported");
+
+            # the same after a restart, with a new one
+            object restarted = create();
+            restarted.registerObserver(obs);
+            restarted.setCheckpointPersistence(saved.last(), saver);
+            server.handler.setAnswer(Request, getSubscribers((bob, bob + {"id": 2}, bob + {"id": 3}, bob + {"id": 4})));
+            restarted.look();
+            assertEq((3, 4), (map $1.id, obs.records));
+
+            # a checkpoint of a version that did not report these records
+            object updated = create();
+            updated.registerObserver(obs);
+            updated.setCheckpointPersistence({"version": 1, "last_check": now_us() - 90D, "last_ids": ()}, saver);
+            updated.look();
+            assertEq(2, obs.records.size());
+        }
+
+        # an unsubscribe has a date
+        LookKitWatchSubscriberUnsubscribeDataProvider watch(rest, {"start_date": 2026-04-05T10:00:00Z});
+        WatchObserver obs();
+        watch.registerObserver(obs);
+        server.handler.takeRequests();
+        server.handler.setAnswer(Request, getSubscribers((
+            {"id": 1, "state": "cancelled", "canceled_at": "2026-04-05T09:00:00Z"},
+            {"id": 2, "state": "cancelled", "canceled_at": "2026-04-05T11:00:00Z"},
+        )));
+        watch.look();
+        watch.look();
+        assertEq((2,), (map $1.id, obs.records));
+        hash<auto> query = server.handler.takeRequests()[0].query;
+        assertEq("cancelled", query.status);
+        assertEq("canceled_at", query.include);
+        assertEq("2026-04-03", query.updated_after);
+        # the same subscriber comes back and unsubscribes again
+        server.handler.setAnswer(Request, getSubscribers((
+            {"id": 2, "state": "cancelled", "canceled_at": "2026-04-07T11:00:00Z"},
+        )));
+        watch.look();
+        assertEq((2, 2), (map $1.id, obs.records));
+
+        # Kit can list a subscriber up to five minutes late, and a later one is there already
+        foreach hash<auto> kind in ((
+            {"cls": "SubscriberUnsubscribe", "field": "canceled_at"},
+            {"cls": "SubscriberActivate", "field": "created_at"},
+            {"cls": "FormSubscribe", "field": "created_at"},
+            {"cls": "CourseSubscribe", "field": "created_at"},
+        )) {
+            date moment = now_us();
+            code subscriber = hash<auto> sub (int id, date time) {
+                return {"id": id, kind.field: gmtime(time).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
+            };
+            object late = create_object("LookKitWatch" + kind.cls + "DataProvider", rest,
+                {"start_date": moment - 1D});
+            WatchObserver obs2();
+            late.registerObserver(obs2);
+            server.handler.setAnswer(Request, getSubscribers((
+                subscriber(1, moment - 10m),
+                subscriber(3, moment - 2m),
+            )));
+            late.look();
+            assertEq((1,), (map $1.id, obs2.records), kind.cls + ": the last minutes wait for a later look");
+            server.handler.setAnswer(Request, getSubscribers((
+                subscriber(1, moment - 10m),
+                subscriber(2, moment - 4m),
+                subscriber(3, moment - 2m),
+            )));
+            late.passed = 5m;
+            late.look();
+            assertEq((1, 2, 3), (map $1.id, obs2.records), kind.cls + ": none is lost");
+        }
+
+        # one page is enough for the example
+        list<auto> full_page = ();
+        foreach int id in (xrange(1, KitDataProvider::DefaultPageSize + 1)) {
+            # a subscriber of this moment is an example too
+            push full_page, {"id": id, "canceled_at": gmtime(now_us()).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
+        }
+        server.handler.setAnswer(Request, getSubscribers(full_page, "c1"));
+        server.handler.setAnswer(Request + "?after=c1", getSubscribers((
+            {"id": 2, "canceled_at": "2026-04-05T12:00:00Z"},
+        )));
+        foreach string cls in (("SubscriberUnsubscribe", "SubscriberBounce", "SubscriberComplain")) {
+            object example = create_object("LookKitWatch" + cls + "DataProvider", rest);
+            server.handler.takeRequests();
+            assertEq(1, example.getExampleEventData((keys example.getEventTypes())[0]).id);
+            assertEq(1, server.handler.takeRequests().size(), cls);
+        }
+
+        # more than 1,000 subscribers: none is left out, so none looks new later
+        code page = list<auto> sub (int first) {
+            list<auto> rv = ();
+            foreach int id in (xrange(first, first + KitDataProvider::DefaultPageSize)) {
+                push rv, {"id": id, "canceled_at": "2026-04-05T11:00:00Z"};
+            }
+            return rv;
+        };
+        server.handler.setAnswer(Request, getSubscribers(page(1), "c1"));
+        server.handler.setAnswer(Request + "?after=c1", getSubscribers(page(501), "c2"));
+        server.handler.setAnswer(Request + "?after=c2", getSubscribers((
+            {"id": 1001, "canceled_at": "2026-04-05T11:00:00Z"},
+        )));
+        foreach string cls in (("SubscriberUnsubscribe", "SubscriberBounce", "SubscriberComplain")) {
+            object all = create_object("LookKitWatch" + cls + "DataProvider", rest,
+                {"start_date": 2026-04-05T10:00:00Z});
+            WatchObserver all_obs();
+            all.registerObserver(all_obs);
+            *hash<auto> position;
+            all.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {
+                position = checkpoint;
+            });
+            all.look();
+            # only an unsubscribe has a date
+            assertEq(1001, cls == "SubscriberUnsubscribe" ? all_obs.records.size() : position.undated_ids.size(), cls);
         }
     }
 }

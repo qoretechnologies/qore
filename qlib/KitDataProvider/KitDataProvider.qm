@@ -945,6 +945,12 @@ module KitDataProvider {
     - the events have the option \c start_date, which they read before but did not declare
     - the event for unsubscribes reports them again, in the order of their time, which the subscriber has in the new
       field \c canceled_at; it looked for a field that the subscribers do not have, and so reported nothing
+    - the trigger for unsubscribes reads the date from \c canceled_at, and the ones for bounces and complaints report
+      subscribers by their ID, as the API gives no date for them; before, they reported nothing.
+      A trigger that has reported nothing so far starts at the time of the update; older records are not reported
+    - the triggers for new subscribers, forms, courses, and unsubscribes report a subscriber six minutes after the event
+      at the earliest, because Kit can list it up to five minutes late; before, it was not reported if a later one was
+      listed first
 
     @subsection kitdataproviderv1_4 KitDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

@@ -2585,6 +2585,30 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" reports a record once
       if the list of one poll has it twice, as a list that is read in pages can
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - @ref DataProvider::AbstractWatchDataProviderBase "AbstractWatchDataProviderBase",
+      @ref DataProvider::AbstractOrderedWatchDataProvider "AbstractOrderedWatchDataProvider", and
+      @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" have a constructor
+      that takes the options of the provider with the default and the shortest polling interval.  It uses the values of
+      the action that the provider is made for if the options have no polling interval or start date
+    - a trigger keeps its stored position when it uses the values of its form.  The start date and the choice of the
+      form are stored in the checkpoint of
+      @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider": the trigger goes on
+      there unless the form has another choice or an earlier start date.  A provider names its choice in
+      @ref DataProvider::AbstractTimestampWatchDataProvider::getWatchChoiceImpl() "getWatchChoiceImpl()"
+    - a text that is no date is refused as the start date of a trigger instead of counting as 1970
+    - added
+      @ref DataProvider::DataProviderDataContextHelper::getOptions() "DataProviderDataContextHelper::getOptions()",
+      which returns the options of a provider with the values of the action that it is made for
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider":
+      - a trigger whose records can have no date reports each of them once, by its ID; see
+        @ref DataProvider::AbstractTimestampWatchDataProvider::getUndatedRecords() "getUndatedRecords()".  The first
+        look only learns the IDs that are there.  IDs that have left the list are remembered up to a number of 10,000
+      - a provider that leaves out records of its list sets the date from which the next look asks for records with
+        @ref DataProvider::AbstractTimestampWatchDataProvider::setScanDate() "setScanDate()"
+      - a provider that needs several requests for its list leaves the records of the last minute to the next look with
+        @ref DataProvider::AbstractTimestampWatchDataProvider::isOlderThanLook() "isOlderThanLook()", so that a record
+        that comes while the list is read is not lost
+      - an error is logged once if none of the records of a look has a usable ID or date
 
     @section dataprovider_v3_69 DataProvider v3.69
     - a list argument of an expression that holds only values can have up to 224 lists inside each other

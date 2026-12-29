@@ -68,6 +68,32 @@ public class InsightlyWatchDataProviderBase inherits InsightlyDataProviderBase,
         return WSO_UNKNOWN;
     }
 
+    #! Fetches the records that changed after the given date
+    /** The service cannot select records by their creation, so the list has older records that changed, too; the next
+        look starts at the newest change.  The list can take several requests, so a record that is created in the
+        meantime is left to the next look.
+
+        The request starts one second before \a since: Insightly's times have whole seconds, and records of the same
+        second as \a since must not be missing; the ones that were reported already are recognized
+    */
+    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since, *int limit) {
+        date look = now_us();
+        list<hash<auto>> records = InsightlyDataProviderBase::fetchRecordsUpdatedAfter(resource, since - 1s,
+            limit ?? (isExampleRequest() ? DefaultPageSize : NOTHING));
+        *date newest;
+        foreach hash<auto> record in (records) {
+            # both dates have the same format
+            *date updated = getWatchRecordTimestamp({getTimestampField(): record.DATE_UPDATED_UTC});
+            if (updated && (!newest || updated > newest)) {
+                newest = updated;
+            }
+        }
+        if (newest) {
+            setScanDate(newest);
+        }
+        return select records, isOlderThanLook($1, look);
+    }
+
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
         log(LoggerLevel::ERROR, "Error polling %s: %s", getEventName(), log_get_masked_exception_summary(ex));
@@ -114,13 +140,16 @@ public class InsightlyWatchDataProviderBase inherits InsightlyDataProviderBase,
     *date getWatchRecordTimestamp(hash<auto> record) {
         auto val = record{getTimestampField()};
         if (val.typeCode() == NT_STRING && val.val()) {
+            date created;
             try {
                 TimeZone utc("UTC");
-                record{getTimestampField()} = utc.date(val);
+                created = utc.date(val);
             } catch (hash<ExceptionInfo> ex) {
                 # ex: INVALID-DATE; the record has no position in the feed
                 return;
             }
+            # a hash of its own: a record that has only strings cannot take a date
+            return AbstractTimestampWatchDataProvider::getWatchRecordTimestamp({getTimestampField(): created});
         }
         return AbstractTimestampWatchDataProvider::getWatchRecordTimestamp(record);
     }

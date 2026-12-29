@@ -2076,8 +2076,8 @@
           "message": "Ne rien signaler d'antérieur à cette date"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "Ne rien signaler d'antérieur à cette date.\n\nS'il n'est pas défini, la surveillance ne signale que ce qui apparaît après son démarrage, afin qu'un compartiment existant ne génère pas un afflux d'événements lors de sa première exécution"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Ne rien signaler d'antérieur à cette date.\n\nS'il n'est pas défini, la surveillance ne signale que ce qui apparaît après son démarrage, afin qu'un compartiment existant ne génère pas un afflux d'événements lors de sa première exécution.\n\nUne fois que le déclencheur a transmis quelque chose, il reprend à partir de là : une date ultérieure ne saute rien ; une date antérieure, ou indiquée pour la première fois, le fait revenir une fois à cette date."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.display_name": {
           "source": "New or updated file",
@@ -2124,8 +2124,8 @@
           "message": "Ne rien signaler d'antérieur à cette date"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "Ne rien signaler d'antérieur à cette date.\n\nS'il n'est pas défini, la surveillance ne signale que ce qui apparaît après son démarrage, afin qu'un compartiment existant ne génère pas un afflux d'événements lors de sa première exécution"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Ne rien signaler d'antérieur à cette date.\n\nS'il n'est pas défini, la surveillance ne signale que ce qui apparaît après son démarrage, afin qu'un compartiment existant ne génère pas un afflux d'événements lors de sa première exécution.\n\nUne fois que le déclencheur a transmis quelque chose, il reprend à partir de là : une date ultérieure ne saute rien ; une date antérieure, ou indiquée pour la première fois, le fait revenir une fois à cette date."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cHJlZml4.display_name": {
           "source": "Prefix",

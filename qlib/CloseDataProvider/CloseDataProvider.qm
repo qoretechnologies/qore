@@ -1940,6 +1940,7 @@ module CloseDataProvider {
     - the event actions declare the options of their events, and the values that are set on an action reach its event
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
       started from the time of their start with the default poll interval, also if another one was set
+    - the triggers use the poll interval of their form; before, they always used the default interval
 
     @subsection closedataproviderv1_4 CloseDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

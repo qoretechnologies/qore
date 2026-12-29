@@ -26,10 +26,9 @@
 public namespace BigCommerceDataProvider {
 
 #! Watch provider that triggers when a customer address is updated in BigCommerce
-/** The BigCommerce customer addresses API does not support date filtering, so this provider
-    tracks a hash of address content fields and detects changes by including the content hash
-    in the record ID. When address content changes, the composite ID changes, causing the
-    base class deduplication to treat it as a new event.
+/** The BigCommerce customer addresses API returns no dates, so every look reads all addresses. The ID by which an
+    address is known includes a hash of its content: it changes with the content, and the address is reported. A new
+    address is reported too; the ones that are there at the first look are not.
 */
 public class BigCommerceWatchUpdatedCustomerAddressDataProvider inherits BigCommerceWatchDataProviderBase {
     public {
@@ -58,17 +57,9 @@ public class BigCommerceWatchUpdatedCustomerAddressDataProvider inherits BigComm
         return "Triggers when a customer address is updated in BigCommerce";
     }
 
-    #! Fetches customer address records
-    /** No date filter available on this endpoint; relies on content-hash deduplication */
+    #! Fetches all customer addresses
     private list<hash<auto>> fetchRecords(date since) {
-        hash<auto> params = {
-            "limit": string(DefaultPageSize),
-        };
-        hash<auto> response = doGetV3("customers/addresses", params);
-        if (response.data.typeCode() == NT_LIST) {
-            return response.data;
-        }
-        return ();
+        return fetchCustomerAddresses();
     }
 
     #! Returns a composite record ID that includes a hash of modifiable fields
@@ -87,14 +78,17 @@ public class BigCommerceWatchUpdatedCustomerAddressDataProvider inherits BigComm
             + string(record.postal_code ?? "") + "|"
             + string(record.country_code ?? "") + "|"
             + string(record.phone ?? "");
-        string content_hash = content.toMD5().toHex();
+        # a part of the hash is enough to see a change, and the IDs of all addresses are stored
+        string content_hash = content.toMD5().toHex()[0..15];
         return sprintf("%s-%s", string(record.id), content_hash);
     }
 
-    #! Returns the timestamp from a record
-    /** Customer addresses do not have date fields, so return NOTHING to rely on
-        content-hash-based deduplication only
-    */
+    #! Customer addresses have no date, so they are known by their IDs
+    private string getUndatedRecords() {
+        return WUR_FULL_LIST;
+    }
+
+    #! Customer addresses have no date
     private *date getRecordTimestamp(hash<auto> record) {
         return NOTHING;
     }

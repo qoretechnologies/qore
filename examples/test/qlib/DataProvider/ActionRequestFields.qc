@@ -98,10 +98,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "read": "options",
                 "write": "options",
             },
-            "Gmail": {
-                "watch": "options",
-                "watch-attachment": "options",
-            },
             "GoogleCalendar": {
                 "create-event": "server",
                 "delete-event": "server",
@@ -196,12 +192,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                     "reason": "the form does not have the type that the request requires (qore#10353)",
                 },
             },
-            "LinkedInOrganizations": {
-                "new-post": {
-                    "fault": "CONSTRUCTOR-ERROR",
-                    "reason": "the trigger does not get the organization of the form",
-                },
-            },
         };
 
         #! The modules of the listed actions of applications whose actions are in more than one module
@@ -256,58 +246,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             and one that does not exist any more, is a failure until it is removed from this list
         */
         const OpenTriggerOptions = {
-            "AmazonS3": {
-                "new-bucket": ("poll_interval", "start_date"),
-                "new-or-updated-file": ("bucket", "poll_interval", "start_date", "prefix", "max_scan_keys"),
-            },
-            "Deel": {
-                "contract-created": ("poll_interval", "start_date"),
-                "contract-status-updated": ("poll_interval", "start_date"),
-                "contract-terminated": ("poll_interval", "start_date"),
-                "invoice-adjustment-created": ("poll_interval", "start_date"),
-                "invoice-adjustment-reviewed": ("poll_interval", "start_date"),
-                "time-off-created": ("poll_interval", "start_date"),
-                "time-off-reviewed": ("poll_interval", "start_date"),
-                "time-off-updated": ("poll_interval", "start_date"),
-                "timesheet-created": ("poll_interval", "start_date"),
-                "timesheet-reviewed": ("poll_interval", "start_date"),
-            },
-            "Dropbox": {
-                "file-modified": ("poll_interval", "path", "recursive", "max_tracked_entries"),
-                "new-file": ("poll_interval", "path", "recursive", "max_tracked_entries"),
-                "new-folder": ("poll_interval", "path", "recursive", "max_tracked_entries"),
-            },
-            "FreshBooks": {
-                "client-created": ("account_id", "poll_interval"),
-                "estimate-created": ("account_id", "poll_interval"),
-                "expense-created": ("account_id", "poll_interval"),
-                "invoice-created": ("account_id", "poll_interval"),
-                "payment-created": ("account_id", "poll_interval"),
-            },
-            "GoogleDrive": {
-                "new-file": ("poll_interval", "folder_id", "drive_id"),
-                "new-folder": ("poll_interval", "folder_id", "drive_id"),
-            },
-            "Linear": {
-                "issue-created": ("teamId",),
-                "issue-updated": ("teamId",),
-            },
-            "ServerSentEvents": {
-                "msg-received": (
-                    "connect_timeout", "data", "headers", "http_version", "last_event_id", "logger",
-                    "max_redirects", "password", "proxy", "reconnect", "method", "body", "asyncapi",
-                    "asyncapi_channel", "timeout", "token", "token_type", "url", "username", "sseclient"
-                ),
-            },
-            "Square": {
-                "customer-created": ("poll_interval",),
-                "new-appointment": ("poll_interval",),
-                "new-catalog-item": ("poll_interval",),
-                "new-invoice": ("poll_interval",),
-                "order-created-or-updated": ("poll_interval",),
-                "payment-created-or-updated": ("poll_interval",),
-                "new-events": ("event_types", "poll_interval"),
-            },
+            # nothing registers a webhook for these triggers yet, so they get no events
             "Tableau": {
                 "datasource-created": ("poll_interval",),
                 "datasource-deleted": ("poll_interval",),
@@ -315,44 +254,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "datasource-refresh-started": ("poll_interval",),
                 "datasource-refresh-succeeded": ("poll_interval",),
                 "datasource-updated": ("poll_interval",),
-                "watch-datasources": ("poll_interval",),
-                "watch-projects": ("poll_interval",),
-            },
-            "UnstructuredIo": {
-                "job-finished": ("workflow_id", "poll_interval", "start_date"),
-            },
-            "Wave": {
-                "invoice-created": ("businessId",),
-            },
-            "ZohoBooks": {
-                "new-bill": ("organization_id", "poll_interval"),
-                "new-customer": ("organization_id", "poll_interval"),
-                "new-estimate": ("organization_id", "poll_interval"),
-                "new-expense": ("organization_id", "poll_interval"),
-                "new-invoice": ("organization_id", "poll_interval"),
-                "new-item": ("organization_id", "poll_interval"),
-                "new-payment": ("organization_id", "poll_interval"),
-                "new-purchaseorder": ("organization_id", "poll_interval"),
-                "new-salesorder": ("organization_id", "poll_interval"),
-                "new-vendor": ("organization_id", "poll_interval"),
-            },
-            "ZohoInventory": {
-                "new-contact": ("organization_id", "poll_interval"),
-                "new-invoice": ("organization_id", "poll_interval"),
-                "new-item": ("organization_id", "poll_interval"),
-                "new-item-adjustment": ("organization_id", "poll_interval"),
-                "new-item-group": ("organization_id", "poll_interval"),
-                "new-package": ("organization_id", "poll_interval"),
-                "new-purchase-order": ("organization_id", "poll_interval"),
-                "new-sales-order": ("organization_id", "poll_interval"),
-            },
-            "ZohoInvoice": {
-                "new-contact": ("organization_id", "poll_interval"),
-                "new-estimate": ("organization_id", "poll_interval"),
-                "new-expense": ("organization_id", "poll_interval"),
-                "new-invoice": ("organization_id", "poll_interval"),
-                "new-item": ("organization_id", "poll_interval"),
-                "new-project": ("organization_id", "poll_interval"),
             },
         };
 

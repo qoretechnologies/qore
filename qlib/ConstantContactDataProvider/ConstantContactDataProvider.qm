@@ -1562,6 +1562,8 @@ module ConstantContactDataProvider {
     - the event actions declare the options of their events, and the values that are set on an action reach its event
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
       started from the time of their start with the default poll interval, also if another one was set
+    - the triggers use the poll interval of their form; before, they always used the default interval.  A trigger with
+      a shorter interval sends more requests, and these count against the daily limit of the account
 
     @subsection constantcontactdataproviderv1_6 ConstantContactDataProvider v1.6
     - the action "Update a contact" keeps the values of the fields that are left out; before, the service emptied the
