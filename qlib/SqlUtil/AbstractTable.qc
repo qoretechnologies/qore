@@ -1999,20 +1999,36 @@ table.rename("new_name");
         doRenameIntern(new_name, table_cache);
     }
 
+    #! Hook called whenever AbstractTable changes its table name (rename / align rename / rollback of rename)
+    private onTableRenamed(string new_name) {
+        name = new_name;
+    }
+
+    #! Captures table name state before an in-memory rename so doRenameIntern() can restore it on error (qore#10432)
+    private hash<auto> saveTableNameState() {
+        return {"name": name};
+    }
+
+    #! Restores table name state captured by saveTableNameState() if a rename fails (qore#10432)
+    private restoreTableNameState(hash<auto> state) {
+        name = state.name;
+    }
+
     # renames the object without the database; private:internal: it is not part of the drivers' contract, and a subclass
     # that code declared itself (also code without a sandbox that may not access a database) does not call it on an
     # object that it was lent (qore#8947)
     private:internal doRenameIntern(string new_name, *Tables table_cache) {
         if (!table_cache) {
-            name = new_name;
+            onTableRenamed(new_name);
             return;
         }
         # the object is renamed before the cache, so that the cache gives the foreign constraints that reference the
         # table its new name and its new SQL name; the old name is restored if the cache refuses the rename
         string old_name = name;
         string old_sql_name = getSqlName();
-        name = new_name;
-        on_error name = old_name;
+        hash<auto> old_state = saveTableNameState();
+        onTableRenamed(new_name);
+        on_error restoreTableNameState(old_state);
         table_cache.tableRenamed(old_name, new_name, old_sql_name);
     }
 
@@ -2606,6 +2622,9 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
                 getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt));
 
         AbstractColumn c = makeColumn(cname, opt, nullable);
+
+        # resolve catalog name if open before generating ALTER TABLE SQL (qore#10432)
+        prepareCatalogName();
 
         # add column in table if the table is already known to be in the database
         lsql = c.getAddColumnSql(self);
@@ -4350,6 +4369,9 @@ printf("%s;\n", sql);
         # get the new constraint object
         AbstractCheckConstraint cc = addCheckConstraintImpl(cname, src, opt);
 
+        # resolve catalog name if open before generating ALTER TABLE SQL (qore#10432)
+        prepareCatalogName();
+
         # get the sql creation string
         sql = cc.getCreateSql(getSqlName());
 
@@ -5542,6 +5564,8 @@ table.insert(row);
             on_exit l.unlock();
 
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         foreach string k in (keys row) {
             if (!columns.hasKey(k))
@@ -5908,6 +5932,8 @@ string sql = target.getInsertFromSelectSql(("id", "name"), source,
             on_exit l.unlock();
 
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
 
         if (!cols) {
@@ -7758,6 +7784,7 @@ int cnt = table.rowCount();
         @see emptyData()
     */
     softint rowCount() {
+        prepareCatalogName();
         return ds.selectRow("select count(1) cnt from %s", getSqlName()).cnt;
     }
 
@@ -8497,6 +8524,8 @@ string sql = table.getSelectSql(sh, \args);
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
 
         # issue #3544: a recursive query selects from its common table expression
@@ -10761,6 +10790,8 @@ string sql = table.getSelectSql(sh, \args);
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         if (cond instanceof hash<DataProviderExpression>) {
             return getWhereExpressionConditionIntern(\info, cast<hash<DataProviderExpression>>(cond), cprefix);
@@ -11528,6 +11559,7 @@ int dcnt = table.delDpql('@status == "inactive"');
 
     private int delIntern(*hash<auto> cond, *reference<string> sql, *hash<auto> opt, *reference<softlist<auto>> args) {
         validateDataOptionsIntern("delete", \opt);
+        prepareCatalogName();
         # make query
         sql = sprintf("delete from %s", getSqlName());
         if (cond) {
@@ -11952,6 +11984,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             throw "UPDATE-ERROR", sprintf("%s: the set hash is empty", getDesc());
         }
 
+        prepareCatalogName();
         # make query
         string sql = sprintf("update %s set ", getSqlName());
 
@@ -12392,6 +12425,8 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         if (!primaryKey) {
             getPrimaryKeyIntern();
@@ -12493,6 +12528,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         }
 
         # make sql
+        prepareCatalogName();
         string sql = sprintf("update %s set ", getSqlName());
         sql += foldl $1 + ", " + $2, (map getColumnSqlName($1) + " = " + getColumnValuePlaceholder($1), updc);
         sql += " where ";
@@ -14381,6 +14417,8 @@ bool has_id = table.hasColumn("id");
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         return columns;
     }
@@ -14725,8 +14763,10 @@ string sql = table.getCreateTableSql();
         on_exit if (acquire) {
             l.unlock();
         }
-        if (inDb)
+        if (inDb) {
+            prepareCatalogName();
             return True;
+        }
         return checkExistenceImpl();
     }
 
@@ -16241,8 +16281,13 @@ list<auto> l = table.getAlignSql(table2);
         return preserved_checks;
     }
 
+    #! Returns True if this table and the template table \a t name the same table for alignment (no rename needed)
+    private bool sameTableNameForAlign(AbstractTable t) {
+        return name == t.name;
+    }
+
     private:internal alignRenameTableUnlocked(AbstractTable t, *hash<auto> opt, reference<list<auto>> l) {
-        if (name != t.name) {
+        if (!sameTableNameForAlign(t)) {
             # the comment of the table is read under its name before the rename: it is compared below, after the
             # name has changed (issue #6721)
             if (supportsTableComments()) {
@@ -16260,7 +16305,7 @@ list<auto> l = table.getAlignSql(table2);
             if (opt.sql_callback_executed) {
                 doRenameIntern(t.name, opt.db_table_cache);
             } else {
-                name = t.name;
+                onTableRenamed(t.name);
             }
         }
     }
@@ -18456,8 +18501,10 @@ on_exit printf("SQL> %s\n", sql);
     }
 
     private getColumnsUnlocked() {
-        if (columns)
+        if (columns) {
+            prepareCatalogName();
             return;
+        }
         if (manual) {
             columns @= new Columns();
             return;
@@ -18468,6 +18515,7 @@ on_exit printf("SQL> %s\n", sql);
 
     private getPrimaryKeyUnlocked() {
         if (primaryKey) {
+            prepareCatalogName();
             return;
         }
         if (manual) {
@@ -18606,12 +18654,15 @@ on_exit printf("SQL> %s\n", sql);
     }
 
     private getTriggersUnlocked() {
-        if (triggers)
+        if (triggers) {
+            prepareCatalogName();
             return;
+        }
         if (manual) {
             triggers @= new Triggers();
             return;
         }
+        prepareCatalogName();
         triggers @= getTriggersImpl();
         inDb = True;
     }
@@ -18634,7 +18685,12 @@ on_exit printf("SQL> %s\n", sql);
             getDesc(), ds.getDriverName());
     }
 
+    #! Hook called before SQL generation uses getSqlName() when metadata is already cached (qore#10432)
+    private prepareCatalogName() {
+    }
+
     private string getTruncateSqlImpl() {
+        prepareCatalogName();
         return sprintf("truncate table %s", getSqlName());
     }
 

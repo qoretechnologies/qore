@@ -2020,6 +2020,14 @@
       <a href="https://github.com/qoretechnologies/qore/issues/10079">10079</a>)
     - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
+    - opening an Oracle table name that matches a quoted mixed-case or lowercase table in the data dictionary now
+      raises \c TABLE-ERROR instead of silently opening the upper-case table of the same folded name (see
+      @ref oracle116 "OracleSqlUtilBase v1.16",
+      <a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - PostgreSQL objects whose names have capital letters are now resolved once against the catalog (exact match first,
+      ASCII-lowercase fallback for unquoted names) and quoted in generated SQL (see
+      @ref pgsqlsqlutilbasev1_31 "PgsqlSqlUtilBase v1.31",
+      <a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
     - PostgreSQL bulk inserts, upserts and updates now raise an error for a value that is too long for the column,
       as in a single-row operation (see @ref pgsqlsqlutilbasev1_25 "PgsqlSqlUtilBase v1.25",
       <a href="https://github.com/qoretechnologies/qore/issues/9820">issue 9820</a>)
