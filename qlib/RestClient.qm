@@ -9541,10 +9541,10 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         if (token_type == "bearer") {
             token_type = "Bearer";
         }
+        AutoLock al(headers_lock);
         self.token_type = token_type;
         self.token = token;
         if (token_api_key_header.val()) {
-            AutoLock al(headers_lock);
             hash<auto> new_headers = headers;
             if (!custom_auth_header) {
                 removeAuthorizationHeader(\new_headers);
@@ -9552,7 +9552,6 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
             new_headers{token_api_key_header} = token;
             headers = new_headers;
         } else if (!custom_auth_header) {
-            AutoLock al(headers_lock);
             hash<auto> new_headers = headers;
             removeAuthorizationHeader(\new_headers);
             new_headers.Authorization = sprintf("%s %s", token_type, token);

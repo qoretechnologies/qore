@@ -10,6 +10,7 @@
 %requires HttpServer
 %requires RestClient
 %requires RestClientIo
+%requires DataStreamClient
 %requires Logger
 %requires ApolloRestClient
 %requires ApolloDataProvider
@@ -866,6 +867,102 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             assertEq(0, lost_custom,
                 sprintf("concurrent addDefaultHeaders() must not lose updates alongside setToken() (%s)",
                     expected_hdr));
+        }
+
+        # 7. A cancelled thread calling RestClient::setToken() leaves token member and header consistent
+        {
+            RestClient::RestClient rc({"url": "http://127.0.0.1:1", "token": "old-tok", "connect_timeout": 1000},
+                True);
+            Counter ready(1);
+            Counter wait_cancel(1);
+            Counter done(1);
+            *string caught;
+            int tid = background sub () {
+                on_exit done.dec();
+                ready.dec();
+                try {
+                    wait_cancel.waitForZero(10s);
+                } catch (hash<ExceptionInfo> ex) {
+                    try {
+                        rc.setToken("Bearer", "new-tok");
+                    } catch (hash<ExceptionInfo> ex2) {
+                        caught = ex2.err;
+                    }
+                }
+            }();
+            ready.waitForZero(10s);
+            cancel_thread(tid, "test cancel before setToken");
+            done.waitForZero(10s);
+            assertEq("THREAD-CANCELLED", caught, "cancelled thread raises THREAD-CANCELLED in setToken()");
+            string tok = rc.getToken();
+            string auth = rc.getDefaultHeaders().Authorization;
+            assertTrue((tok == "old-tok" && auth == "Bearer old-tok")
+                || (tok == "new-tok" && auth == "Bearer new-tok"),
+                sprintf("cancelled setToken() must leave token (%y) and Authorization (%y) consistent", tok, auth));
+            assertEq("old-tok", tok, "cancelled setToken() must not update token before headers_lock");
+        }
+
+        # 8. DataStreamClient::addDefaultHeaders() and setContentEncoding() serialize with concurrent setToken()
+        {
+            DataStreamClient::DataStreamClient dsc({"url": "http://127.0.0.1:1", "token": "init-0",
+                "connect_timeout": 1000}, True);
+            dsc.setToken("Bearer", "init-0");
+            bool stop_reader = False;
+            int missing_count = 0;
+            int reads = 0;
+            int iters = 300;
+            Counter reader_done(1);
+            Counter writers_done(2);
+            Counter start_gate(1);
+            background sub () {
+                on_exit reader_done.dec();
+                while (!stop_reader) {
+                    hash<auto> dh = dsc.getDefaultHeaders();
+                    ++reads;
+                    if (!dh.Authorization.val()) {
+                        ++missing_count;
+                    }
+                }
+            }();
+            background sub () {
+                on_exit writers_done.dec();
+                start_gate.waitForZero(10s);
+                for (int k = 0; k < iters; ++k) {
+                    dsc.updateToken("Bearer", sprintf("ds-tok-%d", k), NOTHING, now_us() + seconds(k + 60));
+                }
+            }();
+            background sub () {
+                on_exit writers_done.dec();
+                start_gate.waitForZero(10s);
+                for (int k = 0; k < iters; ++k) {
+                    hash<auto> add = {sprintf("X-DS-%d", k): sprintf("v-%d", k)};
+                    if ((k % 50) == 0) {
+                        add."Accept-Encoding" = "gzip";
+                    }
+                    dsc.addDefaultHeaders(add);
+                    if ((k % 100) == 50) {
+                        dsc.setContentEncoding("gzip");
+                    }
+                }
+            }();
+            start_gate.dec();
+            writers_done.waitForZero(30s);
+            stop_reader = True;
+            reader_done.waitForZero(10s);
+            assertEq(0, missing_count, "DataStreamClient concurrent setToken() must never leave Authorization unset");
+            assertTrue(reads > 0, "reader thread observed DataStreamClient default headers");
+            hash<auto> final_hdrs = dsc.getDefaultHeaders();
+            assertEq(sprintf("Bearer ds-tok-%d", iters - 1), final_hdrs.Authorization,
+                "DataStreamClient final Authorization header reflects latest token");
+            assertEq("gzip", final_hdrs."DataStream-Accept-Encoding",
+                "DataStreamClient DataStream-Accept-Encoding header updated");
+            int lost_ds = 0;
+            for (int k = 0; k < iters; ++k) {
+                if (final_hdrs{sprintf("X-DS-%d", k)} != sprintf("v-%d", k)) {
+                    ++lost_ds;
+                }
+            }
+            assertEq(0, lost_ds, "DataStreamClient::addDefaultHeaders() must not lose updates alongside setToken()");
         }
     }
 
