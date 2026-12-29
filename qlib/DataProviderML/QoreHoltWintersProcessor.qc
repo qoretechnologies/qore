@@ -316,10 +316,10 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
         };
     }
 
-    #! Analyzes a complete window (used during flush)
+    #! Analyzes a supplied window
     /** Processes each buffered value through analyzeRecord() to maintain correct
         internal state (accumulation, fitting, and updating). Only the final result
-        is returned since intermediate events are not meaningful during flush.
+        is returned.
         The empty history parameter is safe because analyzeRecord() manages its own
         internal state (hw_history, hw_models) rather than using the history arg.
     */

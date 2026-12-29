@@ -98,9 +98,9 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
         return ANALYTICS_MODE_RECORD;
     }
 
-    #! Computes rate of change for flush
+    #! Computes rate of change for a supplied window
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
-        # during flush, compute final rate for the last value
+        # Compute the rate for the last value
         int n = values.lsize();
         float value = values[n - 1];
         float rate = 0.0;
