@@ -170,6 +170,10 @@ RestHandler handler(NOTHING, openapi3);
 
     The example program <tt>examples/openapi-server.qr</tt> is a complete server with a client that reads the
     description from it.
+
+    The body of a response is checked against the schema of its status code, or of the \c default response if the status
+    code has none.  A response with a status code that the document does not describe, without a \c default response, is
+    not checked.
 */
 /** @page openapi3_generator OpenApi3 Schema Generator
 
@@ -524,6 +528,8 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       path parameters with their declared type and description for every HTTP method, no longer fields of the request
       body; a handler with such a schema gets the argument in its declared type, such as an \c int, and an operation
       with no other parameters does not accept a request body any more
+    - the error for a query parameter that is not declared names the declared query parameters only, not those in the
+      path, header, or cookies
 
     @section openapi3_1_18 OpenApi3 v1.18
     - a \c not is applied to all values, not only to objects, and is evaluated by the text of its schema; a value for
@@ -5140,7 +5146,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     h.params{op}{key} = remove h.params{key};
                 } else {
                     error("SCHEMA-VALIDATION-ERROR", "No query parameter named %y defined for this path and method; "
-                        "known query parameters: %y", key, keys (parameters + real_pio.parameters));
+                        "known query parameters: %y", key, (map $1.key,
+                        (real_pio.parameters + parameters).pairIterator(), $1.value.inLoc == "query"));
                 }
             }
             if (po.inLoc != "query") {

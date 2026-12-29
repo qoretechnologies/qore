@@ -227,6 +227,8 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         addTestCase("path parameters with content", \contentTest());
         addTestCase("OpenAPI 3.1 types", \nullableTest());
         addTestCase("lists of several types", \severalTypesTest());
+        addTestCase("unknown query parameters", \unknownQueryTest());
+        addTestCase("undescribed status codes", \undescribedStatusTest());
         addTestCase("server and client", \serverTest());
         set_return_value(main());
     }
@@ -382,6 +384,76 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             }}},
         }, {"try_import": string sub (string name) { return "{\"Id\": {\"type\": [\"integer\", \"string\"]}}"; }});
         check(schema, "/a/", {"abc": 0, "5": 5}, (), "external reference");
+    }
+
+    #! The error for an unknown query parameter names the declared query parameters of the operation and of its path
+    unknownQueryTest() {
+        OpenApi3Schema schema("", {
+            "openapi": "3.0.3", "info": {"title": "query", "version": "1"},
+            "paths": {"/orders/{id}": {
+                "parameters": (
+                    {"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}},
+                    {"name": "limit", "in": "query", "schema": {"type": "string"}},
+                ),
+                "get": {
+                    "parameters": (
+                        {"name": "status", "in": "query", "schema": {"type": "string"}},
+                        {"name": "x-trace", "in": "header", "schema": {"type": "string"}},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+                "put": {"responses": {"200": {"description": "ok"}}},
+            }, "/items/{id}": {"get": {
+                "parameters": ({"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}},),
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        });
+        hash<auto> hdr = {};
+        foreach list<auto> row in (
+            ("GET", "/orders/1", ("limit", "status")), ("PUT", "/orders/1", ("limit",)), ("GET", "/items/1", ()),
+        ) {
+            string label = row[0] + " " + row[1];
+            string path = row[1] + "?colour=red";
+            foreach code c in (
+                sub () { schema.parseRequest(row[0], path, NOTHING, \hdr); },
+                sub () { schema.processRequest(row[0], path); },
+            ) {
+                try {
+                    c();
+                    fail(label);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(Refused, ex.err, label);
+                    assertRegex("No query parameter named \"colour\"", ex.desc, label);
+                    string names = (ex.desc =~ x/known query parameters: (.*)$/)[0];
+                    *list<*string> found = (names =~ x/"([^"]+)"/g);
+                    assertEq(row[2], sort(found ?? ()), label);
+                }
+            }
+        }
+    }
+
+    #! A response is checked if its status code or a default response is described
+    undescribedStatusTest() {
+        hash<auto> described = {
+            "description": "a number",
+            "content": {"application/json": {"schema": {
+                "type": "object", "properties": {"id": {"type": "integer"}},
+            }}},
+        };
+        foreach bool has_default in (False, True) {
+            OpenApi3Schema schema("", {
+                "openapi": "3.0.3", "info": {"title": "responses", "version": "1"},
+                "paths": {"/a": {"get": {
+                    "responses": {"200": described} + (has_default ? {"default": described} : {}),
+                }}},
+            });
+            foreach int code in (200, 418) {
+                *string expected = code == 200 || has_default ? Refused : NOTHING;
+                assertEq(expected, getError(sub () {
+                    schema.processResponse("GET", "/a", code, {"id": "abc"});
+                }), sprintf("status %d, default response: %y", code, has_default));
+            }
+        }
     }
 
     #! A server answers a refused value with 400 without a call of the REST class, and a client does not send it
