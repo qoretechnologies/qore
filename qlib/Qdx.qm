@@ -31,7 +31,7 @@
 %requires astparser
 
 module Qdx {
-    version = "1.1.3";
+    version = "1.2";
     desc    = "module providing support for documentation generation with doxygen";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -58,9 +58,19 @@ module Qdx {
     - @ref Qdx::QorePostProcessingTexInputStreamLineIterator "QorePostProcessingTexInputStreamLineIterator"
 
     Functions:
+    - @ref Qdx::add_doxygen_namespaces() "add_doxygen_namespaces()"
     - @ref Qdx::formatParseDiagnostics() "formatParseDiagnostics()"
+    - @ref Qdx::get_doxygen_config_list() "get_doxygen_config_list()"
+    - @ref Qdx::get_doxygen_tag_namespaces() "get_doxygen_tag_namespaces()"
 
     @section qdxrelnotes Release Notes
+
+    @subsection qdx_1_2 Qdx v1.2
+    - module documentation links the types of the language and of imported modules when they are given without their
+      namespace, such as \c LoggerInterface; see the \c --use-namespaces option of \c qdx and
+      @ref Qdx::add_doxygen_namespaces() "add_doxygen_namespaces()"
+    - type and parameter names in signatures no longer link to functions with the same name, such as
+      <tt>int()</tt> and <tt>hash()</tt>
 
     @subsection qdx_1_1_3 Qdx v1.1.3
     - %Qore code fragments in HTML documentation are highlighted with the tree-sitter grammar of %Qore instead of
@@ -1981,6 +1991,22 @@ string html = highlighter.process(File::readTextFile("index.html"));
             highlightCode = enable;
         }
 
+        #! Removes links from type and parameter names in signatures to other symbols with the same name
+        /** Doxygen links any word in a signature that is the name of a documented symbol, so that the types \c int and
+            \c hash link to the conversion functions with these names.  The link of the name declared by the signature is
+            the first element of its table cell or is followed by its parameters and is kept.
+        */
+        private:internal string removeFunctionLinks(string line) {
+            if (line !~ /<td class="(?:memItemLeft|memItemRight|memTemplItemLeft|memTemplItemRight|memname|paramtype|paramname)"/) {
+                return line;
+            }
+            # the names of builtin types, except where a symbol with the name is declared
+            line =~ s/<td class="mem(?:Templ)?ItemRight"[^>]*><a [^>]*>(*SKIP)(*FAIL)|<a class="el(?:Ref)?" [^>]*>((?:soft)?(?:int|float|number|bool|string|date|list|binary|hash|object|code|reference|nothing|null|data|any|auto|timeout))<\/a>(?! \()/$1/g;
+            # parameter names
+            line =~ s/<a class="el(?:Ref)?" [^>]*href="[^"#]*(?:group__|namespace)[^"#]*#[^"]*"[^>]*>([a-z_][A-Za-z0-9_]*)<\/a>(?=[,)]| =)/$1/g;
+            return line;
+        }
+
         #! Returns the post-processed version of a line
         private:internal string processLine(string line) {
             if (isQore) {
@@ -2020,6 +2046,8 @@ string html = highlighter.process(File::readTextFile("index.html"));
                 line =~ s/'Qore::zzz8([a-z]+)zzz9::([^']+)\(([^\)]*)\)'/'Qore::&lt;$1&gt;::$2($3)'/g;
                 line =~ s/'zzz8([a-z]+)zzz9'/'$1'/g;
                 line =~ s/([^a-zA-Z0-9_])[Ss]truct /$1hashdecl /g;
+
+                line = removeFunctionLinks(line);
 
                 # rename "Member Functions" to "Member Methods"
                 line =~ s/Member Functions/Member Methods/g;
@@ -2125,6 +2153,109 @@ string html = highlighter.process(File::readTextFile("index.html"));
 
             return line;
         }
+    }
+
+    #! Returns the values of a list setting in a doxygen configuration file
+    /** @param config the text of the configuration file
+        @param name the name of the setting, such as \c "INPUT" or \c "TAGFILES"
+
+        @return the values assigned with \c = and added with \c +=, without quotes; continuation lines are supported,
+        included files are not read
+
+        @par Example:
+        @code
+list<string> input = get_doxygen_config_list(File::readTextFile("Doxyfile"), "INPUT");
+        @endcode
+
+        @since Qdx 1.2
+    */
+    public list<string> sub get_doxygen_config_list(string config, string name) {
+        list<string> rv = ();
+        bool active;
+        foreach string line in (config.split("\n")) {
+            line = trim(line);
+            if (line =~ /^#/) {
+                continue;
+            }
+            if (!active) {
+                *list<*string> m = (line =~ x/^([A-Z0-9_]+)\s*(\+?=)(.*)$/);
+                if (!m || m[0] != name) {
+                    continue;
+                }
+                if (m[1] == "=") {
+                    rv = ();
+                }
+                line = trim(m[2]);
+            }
+            active = line =~ /\\$/;
+            line =~ s/\\$//;
+            foreach string token in (line =~ x/((?:"[^"]*"|[^\s"]+)+)/g) {
+                rv += replace(token, "\"", "");
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the names of the namespaces with classes, hashdecls or enums in a doxygen tag file
+    /** @param tags the text of the tag file
+
+        @return the sorted names of the namespaces, such as \c "Qore::Logger"; namespaces with only functions or
+        constants, and classes with nested types, are not returned
+
+        @par Example:
+        @code
+list<string> namespaces = get_doxygen_tag_namespaces(File::readTextFile("logger_bin.tag"));
+        @endcode
+
+        @since Qdx 1.2
+    */
+    public list<string> sub get_doxygen_tag_namespaces(string tags) {
+        hash<string, bool> namespaces();
+        hash<string, bool> types();
+        *string kind;
+        *string compound;
+        foreach string line in (tags.split("\n")) {
+            if (*list<*string> m = (line =~ x/<compound kind="([a-z]+)"/)) {
+                kind = m[0];
+                remove compound;
+            } else if (kind && !compound && (*list<*string> n = (line =~ x/^\s*<name>([^<&]+)<\/name>/))) {
+                compound = n[0];
+                if (kind == "class" || kind == "struct") {
+                    types{compound} = True;
+                }
+            } else if (kind == "namespace" && compound && line =~ /<member kind="(?:enumeration|typedef)"/) {
+                namespaces{compound} = True;
+            }
+        }
+        foreach string type in (keys types) {
+            int pos = type.rfind("::");
+            if (pos > 0 && !types{type.substr(0, pos)}) {
+                namespaces{type.substr(0, pos)} = True;
+            }
+        }
+        return sort(keys namespaces);
+    }
+
+    #! Adds namespaces to doxygen input generated from %Qore code so that doxygen resolves names in them
+    /** %Qore finds a symbol of the language or of an imported module without its namespace, while doxygen needs a
+        <tt>using namespace</tt> directive.  The directives are added to the first line of the input, so the line
+        numbers in doxygen's warnings do not change.
+
+        @param code the doxygen input
+        @param namespaces the names of the namespaces
+
+        @return the doxygen input with a directive for each namespace; directives added by an earlier call are replaced
+
+        @par Example:
+        @code
+code = add_doxygen_namespaces(code, ("Qore", "Qore::Logger"));
+        @endcode
+
+        @since Qdx 1.2
+    */
+    public string sub add_doxygen_namespaces(string code, list<string> namespaces) {
+        code =~ s/^(?:using namespace [A-Za-z0-9_:]+; )+//;
+        return (map sprintf("using namespace %s; ", $1), namespaces).join("") + code;
     }
 
     #! Strips conditional compilation directives from source code

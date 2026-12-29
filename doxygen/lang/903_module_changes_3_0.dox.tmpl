@@ -1384,7 +1384,9 @@
       - added the \c -B / \c --dot-batch-size option to \c qdx; the CMake helpers pass \c 1 (\c DOT_BATCH_SIZE=1) for
         Doxygen 1.17+ so generated documentation graphs are reproducible across builds
         (<a href="https://github.com/qoretechnologies/qore/issues/9010">issue 9010</a>)
-      - see @ref qdx_1_1_3 "Qdx v1.1.3" for all changes
+      - type names in module documentation that are given without their namespace, such as \c LoggerInterface, are
+        links to the documentation of the type
+      - see @ref qdx_1_2 "Qdx v1.2" for all changes
     - @ref qorizeintro "Qorize" module (0.1.3)
       - the table of the objects that a call has written already is keyed by the engine's identity of an object, so
         that an object whose class declares \c uniqueHash() is not written as a reference to another

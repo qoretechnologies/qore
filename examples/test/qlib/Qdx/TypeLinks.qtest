@@ -1,0 +1,271 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  TypeLinks.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+# tests the links of type names given without their namespace in module documentation
+
+%exec-class TypeLinksTest
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Qdx
+%requires FsUtil
+%requires Util
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+public class TypeLinksTest inherits QUnit::Test {
+    public {
+        #! a doxygen tag file with a class, a hashdecl, a nested enum, functions and constants
+        const Tags = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<tagfile doxygen_version=\"1.15.0\">
+  <compound kind=\"file\">
+    <name>QC_X.dox.h</name>
+    <class kind=\"class\">Other::FromFileList</class>
+  </compound>
+  <compound kind=\"class\">
+    <name>Lang::Log::LogInterface</name>
+    <filename>class_lang_1_1_log_1_1_log_interface.html</filename>
+    <member kind=\"enumeration\">
+      <name>Nested</name>
+    </member>
+  </compound>
+  <compound kind=\"class\">
+    <name>Lang::Log::LogInterface::Inner</name>
+    <filename>class_lang_1_1_log_1_1_log_interface_1_1_inner.html</filename>
+  </compound>
+  <compound kind=\"struct\">
+    <name>Lang::Info</name>
+    <filename>struct_lang_1_1_info.html</filename>
+  </compound>
+  <compound kind=\"class\">
+    <name>Template&lt; T &gt;</name>
+    <filename>class_template.html</filename>
+  </compound>
+  <compound kind=\"class\">
+    <name>Global</name>
+    <filename>class_global.html</filename>
+  </compound>
+  <compound kind=\"group\">
+    <name>conv</name>
+    <title>Conversion Functions</title>
+    <filename>group__conv.html</filename>
+    <member kind=\"function\">
+      <type>int</type>
+      <name>int</name>
+      <anchorfile>group__conv.html</anchorfile>
+      <anchor>ga1</anchor>
+      <arglist>(string arg)</arglist>
+    </member>
+  </compound>
+  <compound kind=\"namespace\">
+    <name>Lang</name>
+    <filename>namespace_lang.html</filename>
+    <class kind=\"struct\">Lang::Info</class>
+    <member kind=\"function\">
+      <type>int</type>
+      <name>int</name>
+      <anchorfile>group__conv.html</anchorfile>
+      <anchor>ga1</anchor>
+      <arglist>(string arg)</arglist>
+    </member>
+  </compound>
+  <compound kind=\"namespace\">
+    <name>Lang::Consts</name>
+    <filename>namespace_lang_1_1_consts.html</filename>
+    <member kind=\"variable\">
+      <type>const int</type>
+      <name>MAX</name>
+    </member>
+  </compound>
+  <compound kind=\"namespace\">
+    <name>Lang::Enums</name>
+    <filename>namespace_lang_1_1_enums.html</filename>
+    <member kind=\"enumeration\">
+      <name>Color</name>
+    </member>
+  </compound>
+</tagfile>
+";
+    }
+
+    constructor() : QUnit::Test("Qdx type links", "1.0", \ARGV) {
+        addTestCase("configuration lists", \testConfigList());
+        addTestCase("namespaces of a tag file", \testTagNamespaces());
+        addTestCase("directives", \testAddNamespaces());
+        addTestCase("links in signatures", \testSignatureLinks());
+        addTestCase("qdx --use-namespaces", \testQdx());
+        addTestCase("doxygen", \testDoxygen());
+        set_return_value(main());
+    }
+
+    testConfigList() {
+        string config = "# INPUT = comment\nINPUT = \"a b.h\" c.h\nINPUT_ENCODING = UTF-8\n"
+            "INPUT += d.h \\\n    \"e.h\" \\\n    f.h\nTAGFILES               = x.tag=../x \"dir y/y.tag=../y\" \n"
+            "EMPTY =\nRESET = a\nRESET = b\n";
+        assertEq(("a b.h", "c.h", "d.h", "e.h", "f.h"), get_doxygen_config_list(config, "INPUT"));
+        assertEq(("x.tag=../x", "dir y/y.tag=../y"), get_doxygen_config_list(config, "TAGFILES"));
+        assertEq((), get_doxygen_config_list(config, "EMPTY"));
+        assertEq((), get_doxygen_config_list(config, "MISSING"));
+        assertEq(("b",), get_doxygen_config_list(config, "RESET"));
+        assertEq((), get_doxygen_config_list("", "INPUT"));
+        assertEq(("a.h",), get_doxygen_config_list("INPUT = a.h\r\nOTHER = b\r\n", "INPUT"));
+    }
+
+    testTagNamespaces() {
+        # not a namespace with only constants, a class with nested types or the class list of a file
+        assertEq(("Lang", "Lang::Enums", "Lang::Log"), get_doxygen_tag_namespaces(Tags));
+        assertEq((), get_doxygen_tag_namespaces(""));
+        assertEq((), get_doxygen_tag_namespaces("<tagfile>\n</tagfile>\n"));
+    }
+
+    testAddNamespaces() {
+        string code = "/** @file */\nnamespace A {\n}\n";
+        string expected = "using namespace B; using namespace B::C; /** @file */\nnamespace A {\n}\n";
+        assertEq(expected, add_doxygen_namespaces(code, ("B", "B::C")));
+        # the directives are replaced, not repeated
+        assertEq(expected, add_doxygen_namespaces(expected, ("B", "B::C")));
+        assertEq("using namespace D; " + code, add_doxygen_namespaces(expected, ("D",)));
+        assertEq(code, add_doxygen_namespaces(expected, ()));
+        assertEq(code, add_doxygen_namespaces(code, ()));
+    }
+
+    private string post(string line) {
+        QorePostProcessingInputStreamLineIterator i(new StringInputStream(line));
+        assertTrue(i.next());
+        return i.getValue();
+    }
+
+    testSignatureLinks() {
+        string func = "<a class=\"elRef\" href=\"../../../lang/html/group__type__conversion__functions.html#ga1\">";
+        string cls = "<a class=\"elRef\" href=\"../../../lang/html/class_qore_1_1_queue.html\">Queue</a>";
+        string own = "<a class=\"el\" href=\"class_a.html#a1\">";
+
+        # types and parameter names
+        assertEq("<td class=\"memItemLeft\">int&#160;</td>",
+            post("<td class=\"memItemLeft\">" + func + "int</a>&#160;</td>"));
+        assertEq("<td class=\"paramtype\">hash&lt; string, " + cls + " &gt;</td>",
+            post("<td class=\"paramtype\">" + func + "hash</a>&lt; " + func + "string</a>, " + cls + " &gt;</td>"));
+        assertEq("<td class=\"memname\">nothing A::f</td>", post("<td class=\"memname\"><a class=\"elRef\" "
+            "href=\"../../library/html/_qore_nothing_node_8h.html#a0\">nothing</a> A::f</td>"));
+        assertEq("<td class=\"memItemRight\" valign=\"bottom\">" + own + "f</a> (int length, int bind = 0, int head)</td>",
+            post("<td class=\"memItemRight\" valign=\"bottom\">" + own + "f</a> (" + func + "int</a> " + func
+            + "length</a>, int " + func + "bind</a> = 0, int " + func + "head</a>)</td>"));
+        assertEq("<td class=\"memItemLeft\">code&lt; int(hash&lt; auto &gt;)&gt;&#160;</td>",
+            post("<td class=\"memItemLeft\">code&lt; " + func + "int</a>(" + func
+            + "hash</a>&lt; auto &gt;)&gt;&#160;</td>"));
+
+        # declared names are kept
+        foreach string line in (
+            "<td class=\"memItemRight\" valign=\"bottom\">" + func + "int</a> (string arg)</td>",
+            "<td class=\"memItemRight\" valign=\"bottom\">" + own + "hash</a></td>",
+            "<td class=\"memItemRight\" valign=\"bottom\">" + own + "date</a> = 1</td>",
+            "<td class=\"memItemLeft\">" + cls + "&#160;</td>",
+            # not in a signature
+            "<p>see " + func + "int</a> and " + func + "int()</a></p>",
+            "<div class=\"line\">" + func + "int</a>(x);</div>",
+        ) {
+            assertEq(line, post(line));
+        }
+    }
+
+    private string qdx(string args, string dir) {
+        string qdx = normalize_dir(get_script_dir() + "../../../../doxygen/qdx");
+        if (!is_file(qdx)) {
+            testSkip("doxygen/qdx is not available");
+        }
+        string module_dir = normalize_dir(get_script_dir() + "../../../../qlib")
+            + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        int rc;
+        string output = backquote(sprintf("cd '%s' && QORE_MODULE_DIR='%s' '%s' '%s' %s 2>&1", dir, module_dir,
+            TestInterpreter::qore_interpreter(), qdx, args), \rc);
+        assertEq(0, rc, output);
+        return output;
+    }
+
+    private write(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+    }
+
+    testQdx() {
+        TmpDir tmp("qdx-type-links-");
+        string code = "//! a\nnamespace A {\n}\n";
+        map write(tmp.path + DirSep + $1, code), ("a b.qc.dox.h", "QC_A.dox.h", "guide.dox");
+        write(tmp.path + DirSep + "lang.tag", Tags);
+        write(tmp.path + DirSep + "Doxyfile", "INPUT = \"a b.qc.dox.h\" QC_A.dox.h guide.dox missing.qm.dox.h\n"
+            "TAGFILES = lang.tag=../lang missing.tag=../missing\n");
+
+        string expected = "using namespace Lang; using namespace Lang::Enums; using namespace Lang::Log; " + code;
+        # the second run changes nothing
+        for (int i = 0; i < 2; ++i) {
+            qdx("--use-namespaces Doxyfile", tmp.path);
+            assertEq(expected, File::readTextFile(tmp.path + DirSep + "a b.qc.dox.h"));
+            # only input generated from Qore code is changed
+            assertEq(code, File::readTextFile(tmp.path + DirSep + "QC_A.dox.h"));
+            assertEq(code, File::readTextFile(tmp.path + DirSep + "guide.dox"));
+        }
+        assertFalse(is_file(tmp.path + DirSep + "a b.qc.dox.h.new"));
+    }
+
+    testDoxygen() {
+        int rc;
+        backquote("doxygen --version 2>&1", \rc);
+        if (rc) {
+            testSkip("doxygen is not available");
+        }
+
+        TmpDir tmp("qdx-type-links-");
+        write(tmp.path + DirSep + "lang.tag", Tags);
+        write(tmp.path + DirSep + "M.qm", "%modern
+#! the M namespace
+public namespace M {
+    #! a hashdecl
+    public hashdecl Opts {
+        #! the logger
+        *LogInterface logger;
+        #! a number
+        int count;
+        #! more
+        hash<string, hash<Info>> infos;
+    }
+}
+");
+        write(tmp.path + DirSep + "Doxyfile", "PROJECT_NAME = M\nINPUT = M.qm.dox.h\nTAGFILES = lang.tag=../lang\n"
+            "CASE_SENSE_NAMES = NO\nGENERATE_LATEX = NO\nHAVE_DOT = NO\nEXTENSION_MAPPING = h=c++\nQUIET = YES\n");
+        qdx("M.qm M.qm.dox.h", tmp.path);
+        qdx("--use-namespaces Doxyfile", tmp.path);
+        string output = backquote(sprintf("cd '%s' && doxygen Doxyfile 2>&1", tmp.path), \rc);
+        assertEq(0, rc, output);
+        string page = tmp.path + DirSep + "html" + DirSep + "struct_m_1_1_opts.html";
+        # without the clean-up, the type links to the function with its name
+        assertRegex("href=\"../lang/group__conv.html#ga1\">int</a>", File::readTextFile(page));
+
+        qdx("--post html", tmp.path);
+        string html = File::readTextFile(page);
+        assertRegex("\\*<a class=\"elRef\" href=\"../lang/class_lang_1_1_log_1_1_log_interface.html\">LogInterface</a>",
+            html);
+        assertRegex("href=\"../lang/struct_lang_1_1_info.html\">Info</a>", html);
+        assertNRegex("group__conv", html);
+    }
+}

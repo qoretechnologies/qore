@@ -25,6 +25,7 @@ const Opts = {
     "src_root":   "T,top-srcdir=s",
     "strict":     "S,strict-tables",
     "tag":        "t,tag=s@",
+    "using":      "U,use-namespaces",
     "tex":        "x,posttex=s@",          # use TeX syntax for "post" processing
 };
 
@@ -80,6 +81,11 @@ class qdx {
             return;
         }
 
+        if (o.using) {
+            map useNamespaces($1), ARGV;
+            return;
+        }
+
         if (o.moddx) {
             if (ARGV.size() < 2)
                 usage();
@@ -122,6 +128,10 @@ class qdx {
   -t,--tag=ARG        tag argument for doxyfile
   -T,--top-srcdir=ARG the top source directory
   -H,--no-highlight   do not highlight Qore code fragments when post-processing
+  -U,--use-namespaces make the types of the language and of imported modules
+                      known without their namespaces in the module input files
+                      of the given doxyfiles, from their tag files; run after
+                      the input files are generated and before doxygen
   -h,--help           this help text
   Env: QORE_DOC_DEFINES=NAME[,NAME...] for conditional parsing symbols
        QORE_DOC_NO_CODE_HIGHLIGHT=1 is the same as --no-highlight
@@ -237,6 +247,42 @@ class qdx {
             }
 
             w.write(line);
+        }
+    }
+
+    #! Adds the namespaces in the tag files of a doxyfile to its input files generated from Qore code
+    /** @param fn the doxyfile; relative paths in it are relative to the current directory, as for doxygen
+    */
+    private useNamespaces(string fn) {
+        string config = File::readTextFile(fn);
+        hash<string, bool> namespaces();
+        foreach string tag in (get_doxygen_config_list(config, "TAGFILES")) {
+            # remove the location of the HTML documentation
+            tag =~ s/=[^=]*$//;
+            # doxygen warns about missing tag files
+            if (is_file(tag)) {
+                map namespaces{$1} = True, get_doxygen_tag_namespaces(File::readTextFile(tag));
+            }
+        }
+        list<string> names = sort(keys namespaces);
+        foreach string input in (get_doxygen_config_list(config, "INPUT")) {
+            # only the output of processQoreFile(): other input is not generated again for each run
+            if (input !~ /\.(qm|qc|ql)\.dox\.h$/ || !is_file(input)) {
+                continue;
+            }
+            string code = File::readTextFile(input);
+            string new_code = add_doxygen_namespaces(code, names);
+            if (new_code == code) {
+                continue;
+            }
+            string tmp = input + ".new";
+            on_error unlink(tmp);
+            {
+                File f();
+                f.open2(tmp, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(new_code);
+            }
+            rename(tmp, input);
         }
     }
 
