@@ -2085,9 +2085,10 @@ int sub alloc() {
         }
     }
 
-    #! Verifies that a destructor's Rule 3 cleanup budget b2 merges with its expired b1 entry for the stack-guard
-    #! slice (single sandbox and two-sandbox own+creator composition), while a host-to-sandbox call under b2 remains
-    #! bounded by b1's stack limit (qore#9788)
+    #! Verifies that cleanup frames whose expired parent budget is on the frames below are passed over for the
+    #! stack-guard slice (single sandbox, two-sandbox own+creator composition, and host calls under b2), while
+    #! nested calls, cleanup frames without their parent on the frames, and another sandbox's limits stay enforced
+    #! (qore#9788)
     cleanupStackLimitJoinTest() {
         if (!Option::HAVE_STACK_GUARD) {
             testSkip("Qore library was not built with stack protection support");
@@ -2596,6 +2597,602 @@ object sub makeOuterB() { return new OuterB(); }
             assertEq("RELEASED", q.get(5s));
             assertEq(target_d + 1 + 3, p.callFunction("getCleaned"),
                 sprintf("host release under b2: all %d + 3 Guard destructors ran", target_d + 1));
+        }
+
+        # 7. Order 1 ([b1_B] [b2_A, mem_A] where b1_A is only in an object-release scope, not on frames):
+        #    b2_A and mem_A are NOT passed over, so B's stack limit still clamps A's exit-block/destructor step
+        {
+            const int StackA = 65536;
+            const int StackB = 150000;
+            SandboxManager smB();
+            smB.setUncontrolledApiPolicy(True);
+            smB.setWallTimeLimit(5000);
+            smB.setMaxStackSize(StackB);
+            SandboxManager smA();
+            smA.setUncontrolledApiPolicy(True);
+            smA.setWallTimeLimit(5000);
+            smA.setMemoryLimit(64 * 1024 * 1024);
+            smA.setMaxStackSize(StackA);
+
+            Program pA(PO_NEW_STYLE);
+            pA.setSandboxManager(smA);
+            pA.parse("
+%modern
+our int max_d;
+class NoExpireA {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+}
+class ExpireA {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+    destructor() { while (True) {} }
+}
+nothing sub recurse(int n) {
+    max_d = (max_d ?? 0) + 1;
+    if (n <= 0) {
+        return;
+    }
+    recurse(n - 1);
+}
+int sub probeA(int n) {
+    if (n <= 0) {
+        return 1;
+    }
+    return probeA(n - 1) + 1;
+}
+nothing sub diveA(int n) {
+    if (n <= 0) {
+        on_exit {
+            max_d = (max_d ?? 0) + 1;
+            try {
+                recurse(200);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        return;
+    }
+    diveA(n - 1);
+}
+object sub makeNoExpireA(auto h) { return new NoExpireA(h); }
+object sub makeExpireA(auto h) { return new ExpireA(h); }
+nothing sub runDeepA() {
+    int lo = 0;
+    int hi = 1;
+    while (hi < 200) {
+        try {
+            probeA(hi);
+            lo = hi;
+            hi *= 2;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == \"STACK-LIMIT-EXCEEDED\") {
+                break;
+            }
+            rethrow;
+        }
+    }
+    while (lo + 1 < hi) {
+        int mid = (lo + hi) / 2;
+        try {
+            probeA(mid);
+            lo = mid;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == \"STACK-LIMIT-EXCEEDED\") {
+                hi = mid;
+            } else {
+                rethrow;
+            }
+        }
+    }
+    diveA(lo > 2 ? lo - 2 : 0);
+}
+int sub getMaxD() { return max_d ?? 0; }
+nothing sub resetMaxD() { max_d = 0; }
+", "stack-join-ord1-a");
+
+            Program pB(PO_NEW_STYLE);
+            pB.setSandboxManager(smB);
+            pB.parse("
+%modern
+int sub probeRel(int n, Queue q) {
+    if (n <= 0) {
+        auto obj = q.size() ? q.get() : NOTHING;
+        remove obj;
+        return 1;
+    }
+    return probeRel(n - 1, q) + 1;
+}
+nothing sub diveRel(int n, Queue q) {
+    if (n <= 0) {
+        auto obj = q.get();
+        remove obj;
+        return;
+    }
+    diveRel(n - 1, q);
+}
+", "stack-join-ord1-b");
+
+            # Calibrate depth in B so remaining stack under B is just slightly above StackA (so b2_A tightens B,
+            # while B still clamps the exit-block step below the full unconstrained step)
+            Queue eq();
+            int loB = 1;
+            int hiB = 1;
+            while (hiB < 4096) {
+                try {
+                    pB.callFunction("probeRel", hiB, eq);
+                    loB = hiB;
+                    hiB *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (loB + 1 < hiB) {
+                int mid = (loB + hiB) / 2;
+                try {
+                    pB.callFunction("probeRel", mid, eq);
+                    loB = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hiB = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            # Find a depth where baseline is clamped below unconstrained (>0)
+            int depthB = loB / 2;
+            pA.callFunction("resetMaxD");
+            Queue q1();
+            q1.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
+                try {
+                    pA.callFunction("runDeepA");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            })));
+            pB.callFunction("diveRel", depthB, q1);
+            int baseline_d = pA.callFunction("getMaxD");
+
+            smA.setWallTimeLimit(60);
+            pA.callFunction("resetMaxD");
+            Queue q2();
+            q2.push(pA.callFunction("makeExpireA", new HostClosureHolder(sub () {
+                try {
+                    pA.callFunction("runDeepA");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            })));
+            try {
+                pB.callFunction("diveRel", depthB, q2);
+            } catch (hash<ExceptionInfo> ex) {
+                # expected SANDBOX-TIMEOUT from ExpireA
+            }
+            int b2_d = pA.callFunction("getMaxD");
+            assertLe(baseline_d, b2_d,
+                sprintf("order 1 [b1_B][b2_A,mem_A]: B stack limit held (b2_d=%d <= baseline_d=%d, depthB=%d)",
+                    b2_d, baseline_d, depthB));
+        }
+
+        # 8. Order 2a ([b1_A expired] [b1_B] [b2_A] with thread's own limit tighter than both A and B, else branch):
+        #    frames[top] is b1_B (not frames.back() == b2_A), so A does not run in B's entry and B's limit holds
+        {
+            int saved_stack = get_default_thread_stack_size();
+            on_exit set_default_thread_stack_size(saved_stack);
+            set_default_thread_stack_size(512 * 1024);
+            Queue res();
+            background sub () {
+                try {
+                    SandboxManager smA();
+                    smA.setUncontrolledApiPolicy(True);
+                    smA.setWallTimeLimit(5000);
+                    smA.setMaxStackSize(1024 * 1024);
+                    SandboxManager smB();
+                    smB.setUncontrolledApiPolicy(True);
+                    smB.setWallTimeLimit(5000);
+                    smB.setMaxStackSize(420 * 1024);
+
+                    Program pA(PO_NEW_STYLE);
+                    pA.setSandboxManager(smA);
+                    pA.parse("
+%modern
+our int max_d;
+nothing sub recurse(int n) {
+    max_d = (max_d ?? 0) + 1;
+    if (n <= 0) {
+        return;
+    }
+    recurse(n - 1);
+}
+class ProbeA {
+    destructor() {
+        on_exit {
+            max_d = (max_d ?? 0) + 1;
+            try {
+                recurse(200);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+}
+object sub makeProbeA() { return new ProbeA(); }
+nothing sub callB(code fn) { fn(); }
+int sub getMaxD() { return max_d ?? 0; }
+nothing sub resetMaxD() { max_d = 0; }
+", "stack-join-ord2a-a");
+
+                    Program pB(PO_NEW_STYLE);
+                    pB.setSandboxManager(smB);
+                    pB.parse("
+%modern
+int sub probeB(int n, Queue q, bool w) {
+    if (n <= 0) {
+        auto o = q.size() ? q.get() : NOTHING;
+        remove o;
+        return 1;
+    }
+    return probeB(n - 1, q, w) + 1;
+}
+nothing sub diveB(int n, Queue q, bool wait_expire) {
+    if (n <= 0) {
+        auto obj = q.get();
+        if (wait_expire) {
+            while (True) {}
+        }
+        throw \"DONE\";
+    }
+    diveB(n - 1, q, wait_expire);
+}
+", "stack-join-ord2a-b");
+
+                    Queue eq();
+                    int lo = 1;
+                    int hi = 1;
+                    while (hi < 4096) {
+                        try {
+                            pA.callFunction("callB", sub () { pB.callFunction("probeB", hi, eq, False); });
+                            lo = hi;
+                            hi *= 2;
+                        } catch (hash<ExceptionInfo> ex) {
+                            if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                                break;
+                            }
+                            rethrow;
+                        }
+                    }
+                    while (lo + 1 < hi) {
+                        int mid = (lo + hi) / 2;
+                        try {
+                            pA.callFunction("callB", sub () { pB.callFunction("probeB", mid, eq, False); });
+                            lo = mid;
+                        } catch (hash<ExceptionInfo> ex) {
+                            if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                                hi = mid;
+                            } else {
+                                rethrow;
+                            }
+                        }
+                    }
+                    int d = lo > 1 ? lo - 1 : 1;
+                    pA.callFunction("resetMaxD");
+                    Queue q1();
+                    q1.push(pA.callFunction("makeProbeA"));
+                    try {
+                        pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q1, False); });
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    int baseline_d = pA.callFunction("getMaxD");
+
+                    smA.setWallTimeLimit(40);
+                    pA.callFunction("resetMaxD");
+                    Queue q2();
+                    q2.push(pA.callFunction("makeProbeA"));
+                    try {
+                        pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q2, True); });
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    int b2_d = pA.callFunction("getMaxD");
+                    res.push({"ok": True, "baseline": baseline_d, "b2": b2_d, "lo": lo});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            }();
+            hash<auto> r = res.get(15s);
+            assertTrue(r.ok, sprintf("order 2a thread succeeded: %y", r));
+            assertLe(r.baseline, r.b2,
+                sprintf("order 2a [b1_A expired][b1_B][b2_A] (thread limit in force): B limit held (b2=%d <= baseline=%d)",
+                    r.b2, r.baseline));
+        }
+
+        # 9. Order 2b ([b1_Z expired] [b1_W] [b2_Z] with W's sandbox stack limit in force):
+        #    innermost loop starts at top (b1_W), not b2_Z, so Z's destructor stays bounded by W's stack limit
+        {
+            SandboxManager smZ();
+            smZ.setUncontrolledApiPolicy(True);
+            smZ.setWallTimeLimit(5000);
+            smZ.setMaxStackSize(240000);
+            SandboxManager smW();
+            smW.setUncontrolledApiPolicy(True);
+            smW.setWallTimeLimit(5000);
+            smW.setMaxStackSize(160000);
+
+            Program pZ(PO_NEW_STYLE);
+            pZ.setSandboxManager(smZ);
+            pZ.parse("
+%modern
+our int z_depth;
+our *string z_err;
+nothing sub zDive(int n) {
+    z_depth = (z_depth ?? 0) + 1;
+    if (n <= 0) {
+        return;
+    }
+    zDive(n - 1);
+}
+class ObjZ {
+    destructor() {
+        try {
+            zDive(200);
+        } catch (hash<ExceptionInfo> ex) {
+            z_err = ex.err;
+        }
+    }
+}
+object sub makeObjZ() { return new ObjZ(); }
+nothing sub callW(code fn) { fn(); }
+int sub getZDepth() { return z_depth ?? 0; }
+*string sub getZErr() { return z_err; }
+", "stack-join-ord2b-z");
+
+            Program pW(PO_NEW_STYLE);
+            pW.setSandboxManager(smW);
+            pW.parse("
+%modern
+int sub probeW(int n, Queue q) {
+    if (n <= 0) {
+        auto o = q.size() ? q.get() : NOTHING;
+        remove o;
+        return 1;
+    }
+    return probeW(n - 1, q) + 1;
+}
+nothing sub diveW(int n, Queue q) {
+    if (n <= 0) {
+        auto obj = q.get();
+        while (True) {}
+    }
+    diveW(n - 1, q);
+}
+", "stack-join-ord2b-w");
+
+            Queue eq();
+            int lo = 1;
+            int hi = 1;
+            while (hi < 4096) {
+                try {
+                    pZ.callFunction("callW", sub () { pW.callFunction("probeW", hi, eq); });
+                    lo = hi;
+                    hi *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) / 2;
+                try {
+                    pZ.callFunction("callW", sub () { pW.callFunction("probeW", mid, eq); });
+                    lo = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hi = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            smZ.setWallTimeLimit(40);
+            Queue qz();
+            qz.push(pZ.callFunction("makeObjZ"));
+            try {
+                pZ.callFunction("callW", sub () { pW.callFunction("diveW", lo > 2 ? lo - 2 : 1, qz); });
+            } catch (hash<ExceptionInfo> ex) {
+                # expected SANDBOX-TIMEOUT from b1_Z
+            }
+            assertEq("STACK-LIMIT-EXCEEDED", pZ.callFunction("getZErr"),
+                sprintf("order 2b [b1_Z expired][b1_W][b2_Z]: Z destructor stayed bounded by W (depth=%d)",
+                    pZ.callFunction("getZDepth")));
+            assertLt(200, pZ.callFunction("getZDepth"));
+        }
+
+        # 10. Two cleanup frames only, both b1 in object-release scope ([b2_A] [b2_B]):
+        #     neither b2 has its b1 on frames, so each is an entry of its own and A's stack limit holds for B
+        {
+            const int StackA = 150000;
+            const int StackB = 65536;
+            SandboxManager smA();
+            smA.setUncontrolledApiPolicy(True);
+            smA.setWallTimeLimit(5000);
+            smA.setMaxStackSize(StackA);
+            SandboxManager smB();
+            smB.setUncontrolledApiPolicy(True);
+            smB.setWallTimeLimit(5000);
+            smB.setMaxStackSize(StackB);
+
+            Program pB(PO_NEW_STYLE);
+            pB.setSandboxManager(smB);
+            pB.parse("
+%modern
+our int max_d;
+class ExpireB {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+    destructor() { while (True) {} }
+}
+nothing sub recurse(int n) {
+    max_d = (max_d ?? 0) + 1;
+    if (n <= 0) {
+        return;
+    }
+    recurse(n - 1);
+}
+int sub probeB(int n) {
+    if (n <= 0) {
+        return 1;
+    }
+    return probeB(n - 1) + 1;
+}
+nothing sub diveB(int n) {
+    if (n <= 0) {
+        on_exit {
+            max_d = (max_d ?? 0) + 1;
+            try {
+                recurse(200);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        return;
+    }
+    diveB(n - 1);
+}
+object sub makeExpireB(auto h) { return new ExpireB(h); }
+nothing sub runDeepB() {
+    int lo = 0;
+    int hi = 1;
+    while (hi < 200) {
+        try {
+            probeB(hi);
+            lo = hi;
+            hi *= 2;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == \"STACK-LIMIT-EXCEEDED\") {
+                break;
+            }
+            rethrow;
+        }
+    }
+    while (lo + 1 < hi) {
+        int mid = (lo + hi) / 2;
+        try {
+            probeB(mid);
+            lo = mid;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == \"STACK-LIMIT-EXCEEDED\") {
+                hi = mid;
+            } else {
+                rethrow;
+            }
+        }
+    }
+    diveB(lo > 2 ? lo - 2 : 0);
+}
+int sub getMaxD() { return max_d ?? 0; }
+nothing sub resetMaxD() { max_d = 0; }
+", "stack-join-ord3-b");
+
+            Program pA(PO_NEW_STYLE);
+            pA.setSandboxManager(smA);
+            pA.parse("
+%modern
+class NoExpireA {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+}
+class ExpireA {
+    public { auto h; }
+    constructor(auto h) { self.h = h; }
+    destructor() { while (True) {} }
+}
+int sub probeA(int n, Queue q) {
+    if (n <= 0) {
+        auto o = q.size() ? q.get() : NOTHING;
+        remove o;
+        return 1;
+    }
+    return probeA(n - 1, q) + 1;
+}
+nothing sub diveA(int n, Queue q) {
+    if (n <= 0) {
+        auto o = q.get();
+        remove o;
+        return;
+    }
+    diveA(n - 1, q);
+}
+object sub makeNoExpireA(auto h) { return new NoExpireA(h); }
+object sub makeExpireA(auto h) { return new ExpireA(h); }
+", "stack-join-ord3-a");
+
+            Queue eq();
+            int loA = 1;
+            int hiA = 1;
+            while (hiA < 4096) {
+                try {
+                    pA.callFunction("probeA", hiA, eq);
+                    loA = hiA;
+                    hiA *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (loA + 1 < hiA) {
+                int mid = (loA + hiA) / 2;
+                try {
+                    pA.callFunction("probeA", mid, eq);
+                    loA = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hiA = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            int depthA = loA / 2;
+            # Baseline: [b1_A] [b1_B]
+            pB.callFunction("resetMaxD");
+            Queue q1();
+            q1.push(new HostClosureHolder(sub () {
+                try {
+                    pB.callFunction("runDeepB");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }));
+            pA.callFunction("diveA", depthA, q1);
+            int baseline_d = pB.callFunction("getMaxD");
+
+            # Both b1_A and b1_B expire in object-release scopes -> [b2_A] [b2_B]
+            smA.setWallTimeLimit(60);
+            smB.setWallTimeLimit(60);
+            pB.callFunction("resetMaxD");
+            Queue q2();
+            q2.push(pB.callFunction("makeExpireB", new HostClosureHolder(sub () {
+                try {
+                    pB.callFunction("runDeepB");
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            })));
+            object expA = pA.callFunction("makeExpireA", new HostClosureHolder(sub () {
+                try {
+                    pA.callFunction("diveA", depthA, q2);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }));
+            try {
+                remove expA;
+            } catch (hash<ExceptionInfo> ex) {
+                # expected SANDBOX-TIMEOUT from ExpireA
+            }
+            int b2_d = pB.callFunction("getMaxD");
+            assertLe(baseline_d, b2_d,
+                sprintf("order 3 [b2_A][b2_B]: A stack limit held for B (b2_d=%d <= baseline_d=%d)",
+                    b2_d, baseline_d));
         }
     }
 }

@@ -6719,6 +6719,8 @@ void QoreProgramDeletionBudgetScope::recordForDynamic(ThreadData* td, const void
         return;
     }
     try {
+        // Separate recorded budgets so later one-by-one attachments do not merge across entries; if a destructor
+        // governed by two sandboxes starts a thread, the two budgets are two entries there (safe side).
         td->sandbox_budgets.separateEntries(owner);
         td->sandbox_budgets.captureOwnerUnique(owner, d->budgets);
     } catch (std::bad_alloc&) {

@@ -1783,7 +1783,7 @@ bool QoreSandboxBudgetStack::attachCleanupOrCheckRefuse(int tid, const QoreSandb
                     return false;
                 }
                 if (frames.size() > before) {
-                    frames.back().budget->is_cleanup_aux = true;
+                    frames.back().budget->cleanup_for = b2;
                 }
             }
             continue;
@@ -1827,7 +1827,7 @@ bool QoreSandboxBudgetStack::attachCleanupOrCheckRefuse(int tid, const QoreSandb
                 return false;
             }
             if (frames.size() > before) {
-                frames.back().budget->is_cleanup_aux = true;
+                frames.back().budget->cleanup_for = b2;
             }
         }
     }
@@ -2138,18 +2138,35 @@ bool QoreSandboxBudgetStack::isSameEntry(const Frame& below, const Frame& above)
     return same_id && !above.attached && !above.shared;
 }
 
-size_t QoreSandboxBudgetStack::findInnermostEntry(size_t first) const {
+size_t QoreSandboxBudgetStack::findTopEffectiveFrame(size_t first) const {
     assert(first < frames.size());
-    size_t entry = frames.size() - 1;
-    // A Rule 3 cleanup budget (and its companion memory-only budget) is not an entry of its own: pass over cleanup
-    // frames at the top and take the entry of the first non-cleanup frame below them, or `first` if only cleanup
-    // frames lie above `first` (qore#9788).
-    while (entry > first && frames[entry].budget->isCleanupFrame()) {
-        --entry;
+    size_t top = frames.size() - 1;
+    // A Rule 3 cleanup budget (and any companion memory-only budget tied to it) is passed over only if the expired
+    // budget b1 that it belongs to is on a frame below it (at index >= first); otherwise it stands as an entry of
+    // its own (qore#9788).
+    while (top > first) {
+        const QoreSandboxCallBudget* cb = frames[top].budget->cleanupBudget();
+        if (!cb) {
+            break;
+        }
+        bool has_parent = false;
+        for (size_t i = first; i < top; ++i) {
+            if (frames[i].budget->getCleanupBudget() == cb) {
+                has_parent = true;
+                break;
+            }
+        }
+        if (!has_parent) {
+            break;
+        }
+        --top;
     }
-    if (frames[entry].budget->isCleanupFrame()) {
-        return first;
-    }
+    return top;
+}
+
+size_t QoreSandboxBudgetStack::findInnermostEntry(size_t first, size_t top) const {
+    assert(first <= top && top < frames.size());
+    size_t entry = top;
     while (entry > first && isSameEntry(frames[entry - 1], frames[entry])) {
         --entry;
     }
@@ -2174,11 +2191,13 @@ bool QoreSandboxBudgetStack::getExitBlockStepLimit(QoreProgram* running, size_t 
     if (first < frames.size() && (in_force || destructor)) {
         // an entry has a frame for each sandbox that governs the Program (its own one and that of the code that
         // created it, and each member of a composition), and the frame that the call of the Program's method made
-        // (see joinEntry()): the last one that tightened the limit has it
-        const size_t innermost_entry = findInnermostEntry(first);
+        // (see joinEntry()): the last one that tightened the limit has it.
+        // Pass over cleanup frames whose expired parent budget is on a frame below them in all three checks below.
+        const size_t top = findTopEffectiveFrame(first);
+        const size_t innermost_entry = findInnermostEntry(first, top);
         const Frame* innermost = nullptr;
         bool carrier = false;
-        for (size_t n = frames.size(); n > innermost_entry; --n) {
+        for (size_t n = top + 1; n > innermost_entry; --n) {
             const Frame& frame = frames[n - 1];
             if (frame.budget->carrier) {
                 carrier = true;
@@ -2195,7 +2214,7 @@ bool QoreSandboxBudgetStack::getExitBlockStepLimit(QoreProgram* running, size_t 
                 return false;
             }
             entry = innermost_entry;
-        } else if (!carrier && (!running || qore_program_runs_in_entry(running, frames.back().budget->getManager()))) {
+        } else if (!carrier && (!running || qore_program_runs_in_entry(running, frames[top].budget->getManager()))) {
             entry = innermost_entry;
         }
     }
