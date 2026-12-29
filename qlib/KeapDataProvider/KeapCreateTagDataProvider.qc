@@ -91,7 +91,7 @@ public class KeapCreateTagDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("tags", req);
+        return KeapRecords::read("tags", doPost("tags", req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

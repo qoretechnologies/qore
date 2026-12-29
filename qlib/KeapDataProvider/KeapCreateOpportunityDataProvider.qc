@@ -147,7 +147,7 @@ public class KeapCreateOpportunityDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("opportunities", req);
+        return KeapRecords::read("opportunities", doPost("opportunities", req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

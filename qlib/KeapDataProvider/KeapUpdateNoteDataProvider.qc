@@ -99,7 +99,7 @@ public class KeapUpdateNoteDataProvider inherits KeapDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string cid = remove req.contact_id;
         string nid = remove req.note_id;
-        return doPatch("contacts/" + cid + "/notes/" + nid, req);
+        return KeapRecords::read("notes", doPatch("contacts/" + cid + "/notes/" + nid, req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

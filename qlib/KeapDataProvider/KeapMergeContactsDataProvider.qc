@@ -86,7 +86,7 @@ public class KeapMergeContactsDataProvider inherits KeapDataProviderBase {
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string id = remove req.contact_id;
-        return doPost("contacts/" + id + ":merge", req);
+        return KeapRecords::read("contacts", doPost("contacts/" + id + ":merge", req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

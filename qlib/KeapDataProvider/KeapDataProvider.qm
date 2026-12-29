@@ -41,7 +41,7 @@
 module KeapDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Keap CRM and marketing automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1633,13 +1633,27 @@ module KeapDataProvider {
                 },
                 "permission": <ActionOptionInfo>{
                     "display_name": "Permission",
-                    "short_desc": "Filter by permission",
+                    "short_desc": "Not used any more",
                     "type": AbstractDataProviderTypeMap."*string",
+                    "desc": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use "
+                        "**Is public** for the public or the private files",
                     "allowed_values": (
-                        <AllowedValueInfo>{"value": "USER", "desc": "Files owned by the user"},
-                        <AllowedValueInfo>{"value": "COMPANY", "desc": "Files owned by the company"},
+                        <AllowedValueInfo>{
+                            "value": "USER",
+                            "desc": "Not possible: Keap does not tell who owns a file",
+                        },
+                        <AllowedValueInfo>{
+                            "value": "COMPANY",
+                            "desc": "Not possible: Keap does not tell who owns a file",
+                        },
                         <AllowedValueInfo>{"value": "BOTH", "desc": "Both user and company files"},
                     ),
+                },
+                "is_public": <ActionOptionInfo>{
+                    "display_name": "Is public",
+                    "short_desc": "Filter by public access",
+                    "type": AbstractDataProviderTypeMap."*bool",
+                    "desc": "Filter files by public access (`True` for public files, `False` for private ones)",
                 },
                 "limit": <ActionOptionInfo>{
                     "display_name": "Limit",
@@ -1896,6 +1910,39 @@ module KeapDataProvider {
       the data provider factory for Keap
 
     @section keapdataproviderrelnotes Release Notes
+
+    @subsection keapdataproviderv1_7 KeapDataProvider v1.7
+    - all requests use the names of version 2 of the Keap API, which is the default address of the connection; before,
+      lists and searches used parameters of version 1, so that filters, orders and limits could have no effect.  A
+      connection with an address of version 1 of the API must be changed to version 2
+      - searches with an option return only matching records: where a record has the field, it is also checked here.
+        Orders do not tell if they are paid, so that this filter is only applied by Keap
+      - a value of a search option with \c ";" or a comparison operator such as \c "==" in it is refused with
+        \c SEARCH-OPTION-ERROR, as the API has no way to write it in a filter
+      - the earlier values of \c order_by, such as \c "date_created", are translated; the direction can also be given
+        with the field, such as \c "create_time desc"
+      - lists are read page by page to the end
+    - the earlier fields of the records are filled from the fields of version 2, which are there as well, such as
+      \c create_time beside \c date_created
+      - the \c total of an order and the prices of its items and of the products are numbers in the unit of their
+        currency; the currency of an order is in \c currency_code
+      - the \c email_address and the \c phone_number of a company are texts
+      - the goals and the date of the last update of a campaign and the content of an email are not filled, as the API
+        does not give them
+    - listing files: \c permission can only be \c "BOTH", as the API does not tell who owns a file; the new option
+      \c is_public finds the public or the private files
+    - the triggers for new and updated contacts, new orders, new tasks and new opportunities ask for the records since
+      the last look, or read the newest ones first; there is no limit of 1,000 records any more
+      - new contacts, new opportunities, new notes and applied tags are reported a minute after their time at the
+        earliest, as new orders and new tasks were before, so that a record that Keap lists up to a minute late is
+        reported as well
+      - a trigger that has a start date and reported nothing before, such as the one for new notes without a contact,
+        reports the records since this date at its first look
+    - the trigger for applied tags reports each time that a contact gets a tag, also if the contact is an old one; the
+      event has the contact with the new fields \c tag_id and \c applied_time.  Before, it reported contacts that had
+      the tag and were changed
+    - the contact of the trigger for new notes is optional; without it, the new notes of all contacts are reported
+    - the choice list of the stages is read from the address of version 2
 
     @subsection keapdataproviderv1_6 KeapDataProvider v1.6
     - the event actions declare the options of their events, and the values that are set on an action reach its event

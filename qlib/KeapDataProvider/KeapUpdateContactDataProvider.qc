@@ -196,12 +196,8 @@ public class KeapUpdateContactDataProvider inherits KeapDataProviderBase {
             remove body.phone_number;
         }
         doPatch("contacts/" + id, body);
-        # Update response is minimal; fetch full contact with optional properties
-        string opt_props_qs = (map sprintf("optional_properties=%s", $1),
-            KeapContactsDataProvider::OptionalContactProperties).join("&");
-        hash<auto> full = doRestRequest("GET",
-            "contacts/" + id + "?" + opt_props_qs);
-        return transformContactResponse(full);
+        # the answer does not have all fields
+        return getRecord(KeapContactsDataProvider::ListInfo, "contacts", id);
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

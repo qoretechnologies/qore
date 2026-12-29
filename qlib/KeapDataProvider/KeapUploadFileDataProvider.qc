@@ -97,7 +97,7 @@ public class KeapUploadFileDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("files", req);
+        return KeapRecords::read("files", doPost("files", req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

@@ -2116,20 +2116,36 @@
           "message": "Uprawnienie"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.short_desc": {
-          "source": "Filter by permission",
-          "message": "Filtruj według uprawnień"
+          "source": "Not used any more",
+          "message": "Nie jest już używane"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.desc": {
+          "source": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use **Is public** for the public or the private files",
+          "message": "Możliwe jest tylko `BOTH`, ponieważ Keap nie podaje już, do kogo należy plik; dla plików publicznych lub prywatnych użyj **Jest publiczny**"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOlVTRVI.desc": {
-          "source": "Files owned by the user",
-          "message": "Pliki należące do użytkownika"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "Niemożliwe: Keap nie podaje, do kogo należy plik"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkNPTVBBTlk.desc": {
-          "source": "Files owned by the company",
-          "message": "Pliki należące do firmy"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "Niemożliwe: Keap nie podaje, do kogo należy plik"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkJPVEg.desc": {
           "source": "Both user and company files",
           "message": "Zarówno pliki użytkownika, jak i firmy"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.display_name": {
+          "source": "Is public",
+          "message": "Jest publiczny"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.short_desc": {
+          "source": "Filter by public access",
+          "message": "Filtruj według dostępu publicznego"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.desc": {
+          "source": "Filter files by public access (`True` for public files, `False` for private ones)",
+          "message": "Filtruj pliki według dostępu publicznego (`True` dla plików publicznych, `False` dla prywatnych)"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2524,12 +2540,12 @@
           "message": "ID kontaktu"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Contact to watch for new notes",
-          "message": "Kontakt, którego nowe notatki są śledzone"
+          "source": "Optional contact to watch for new notes",
+          "message": "Opcjonalny kontakt, którego nowe notatki są śledzone"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "The ID of the contact to watch for new notes; Keap returns notes by contact only",
-          "message": "Identyfikator kontaktu, którego nowe notatki są śledzone; Keap zwraca notatki tylko według kontaktu"
+          "source": "If provided, only watch for new notes of this contact",
+          "message": "Jeśli podano, śledzone są tylko nowe notatki tego kontaktu"
         }
       }
     }

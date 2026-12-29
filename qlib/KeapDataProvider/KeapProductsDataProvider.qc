@@ -58,6 +58,14 @@ public class KeapProductsDataProvider inherits KeapDataProviderBase {
                 "desc": "Maximum number of results to return",
             },
         };
+
+        #! How the list is asked for and read
+        /** @since KeapDataProvider 1.7
+        */
+        const ListInfo = <KeapListInfo>{
+            "name": "products",
+            "id_option": "product_id",
+        };
     }
 
     #! Creates the object with a REST client
@@ -83,23 +91,7 @@ public class KeapProductsDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (exists search_options.limit && search_options.limit == 0) {
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
-        }
-        # If product_id provided, get single record
-        if (search_options.product_id) {
-            hash<auto> result = doGet("products/" + search_options.product_id);
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
-                where_cond, search_options);
-        }
-
-        # Build query params
-        hash<auto> params;
-
-        list<hash<auto>> all_records = fetchAllPages("products", "products", params,
-            AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
-            search_options);
+        return searchList(ListInfo, ListInfo.name, where_cond, search_options);
     }
 
     #! Returns static provider info

@@ -2116,20 +2116,36 @@
           "message": "権限"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.short_desc": {
-          "source": "Filter by permission",
-          "message": "権限でフィルター"
+          "source": "Not used any more",
+          "message": "現在は使用されません"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.desc": {
+          "source": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use **Is public** for the public or the private files",
+          "message": "Keapはファイルの所有者を通知しなくなったため、`BOTH`のみ指定できます。公開ファイルまたは非公開ファイルには**公開**を使用してください"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOlVTRVI.desc": {
-          "source": "Files owned by the user",
-          "message": "ユーザーが所有するファイル"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "指定できません：Keapはファイルの所有者を通知しません"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkNPTVBBTlk.desc": {
-          "source": "Files owned by the company",
-          "message": "会社が所有するファイル"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "指定できません：Keapはファイルの所有者を通知しません"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkJPVEg.desc": {
           "source": "Both user and company files",
           "message": "ユーザーと会社の両方のファイル"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.display_name": {
+          "source": "Is public",
+          "message": "公開"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.short_desc": {
+          "source": "Filter by public access",
+          "message": "公開アクセスでフィルター"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.desc": {
+          "source": "Filter files by public access (`True` for public files, `False` for private ones)",
+          "message": "公開アクセスでファイルをフィルター処理します（公開ファイルは`True`、非公開ファイルは`False`）"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2524,12 +2540,12 @@
           "message": "連絡先ID"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Contact to watch for new notes",
-          "message": "新しいノートを監視する連絡先"
+          "source": "Optional contact to watch for new notes",
+          "message": "新しいノートを監視する連絡先(任意)"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "The ID of the contact to watch for new notes; Keap returns notes by contact only",
-          "message": "新しいノートを監視する連絡先の ID。Keap はノートを連絡先ごとにのみ返します"
+          "source": "If provided, only watch for new notes of this contact",
+          "message": "指定した場合、この連絡先の新しいノートのみを監視します"
         }
       }
     }

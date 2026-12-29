@@ -106,7 +106,7 @@ public class KeapCreateNoteDataProvider inherits KeapDataProviderBase {
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string cid = remove req.contact_id;
-        return doPost("contacts/" + cid + "/notes", req);
+        return KeapRecords::read("notes", doPost("contacts/" + cid + "/notes", req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

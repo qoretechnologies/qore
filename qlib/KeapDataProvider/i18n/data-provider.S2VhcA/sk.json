@@ -2116,20 +2116,36 @@
           "message": "Oprávnenie"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.short_desc": {
-          "source": "Filter by permission",
-          "message": "Filtrovať podľa oprávnenia"
+          "source": "Not used any more",
+          "message": "Už sa nepoužíva"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.desc": {
+          "source": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use **Is public** for the public or the private files",
+          "message": "Možné je iba `BOTH`, pretože Keap už neoznamuje, komu súbor patrí; pre verejné alebo súkromné súbory použite **Je verejné**"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOlVTRVI.desc": {
-          "source": "Files owned by the user",
-          "message": "Súbory vlastnené používateľom"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "Nie je možné: Keap neoznamuje, komu súbor patrí"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkNPTVBBTlk.desc": {
-          "source": "Files owned by the company",
-          "message": "Súbory vlastnené spoločnosťou"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "Nie je možné: Keap neoznamuje, komu súbor patrí"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkJPVEg.desc": {
           "source": "Both user and company files",
           "message": "Súbory používateľa aj spoločnosti"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.display_name": {
+          "source": "Is public",
+          "message": "Je verejné"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.short_desc": {
+          "source": "Filter by public access",
+          "message": "Filtrovať podľa verejného prístupu"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.desc": {
+          "source": "Filter files by public access (`True` for public files, `False` for private ones)",
+          "message": "Filtrovať súbory podľa verejného prístupu (`True` pre verejné súbory, `False` pre súkromné)"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2524,12 +2540,12 @@
           "message": "ID kontaktu"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Contact to watch for new notes",
-          "message": "Kontakt, pri ktorom sa sledujú nové poznámky"
+          "source": "Optional contact to watch for new notes",
+          "message": "Voliteľný kontakt, pri ktorom sa sledujú nové poznámky"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "The ID of the contact to watch for new notes; Keap returns notes by contact only",
-          "message": "ID kontaktu, pri ktorom sa sledujú nové poznámky; Keap vracia poznámky iba podľa kontaktu"
+          "source": "If provided, only watch for new notes of this contact",
+          "message": "Ak je zadaný, sledujú sa iba nové poznámky tohto kontaktu"
         }
       }
     }

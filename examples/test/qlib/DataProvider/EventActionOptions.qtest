@@ -576,7 +576,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
                         new KeapRestClient::KeapRestClientIo({"token": "x"}));
                 },
                 "connection": keys KeapDataProviderBase::BaseConstructorOptions,
-                "required": {"note-added": ("contact_id",)},
+                "required": {},
             },
             {
                 "app": SmartSheetDataProvider::AppName,
@@ -1027,17 +1027,19 @@ public class EventActionOptionsTest inherits QUnit::Test {
             KeapEventsDataProvider parent(client);
             list<string> paths = getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED, {"tag_id": 12});
             assertEq(1, paths.size());
-            assertRegex("^contacts\\?.*tag_id=12", paths[0]);
-            assertNRegex("tag_id", getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED)[0]);
+            assertRegex("^tags/-/contacts\\?.*tag_ids%3D%3D12", paths[0]);
+            # without a tag, the tags are listed first
+            assertRegex("^tags\\?", getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED)[0]);
 
             paths = getPaths(parent, client, KeapDataProvider::EVENT_NOTE_ADDED, {"contact_id": 34});
             assertEq(1, paths.size());
             assertRegex("^contacts/34/notes", paths[0]);
+            # without a contact, the event reads the notes of all contacts
             foreach *hash<auto> ctx in ((NOTHING, {"contact_id": ""})) {
-                assertThrows("KEAP-ERROR", "contact_id", \getPaths(), (parent, client,
-                    KeapDataProvider::EVENT_NOTE_ADDED, ctx));
+                paths = getPaths(parent, client, KeapDataProvider::EVENT_NOTE_ADDED, ctx);
+                assertEq(1, paths.size());
+                assertRegex("^notes\\?", paths[0]);
             }
-            assertEq((), client.paths);
         }
         {
             UnbounceTestClient client();

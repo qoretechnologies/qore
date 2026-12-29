@@ -31,7 +31,7 @@ public class KeapStageDataType inherits HashDataType {
         #! Field definitions for pipeline stages
         const Fields = {
             "id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Stage ID",
                 "short_desc": "The stage ID",
                 "desc": "The unique identifier of the pipeline stage",
@@ -48,6 +48,12 @@ public class KeapStageDataType inherits HashDataType {
                 "display_name": "Details",
                 "short_desc": "Additional stage details",
                 "desc": "Additional details about the pipeline stage",
+            },
+            "reasons": {
+                "type": AutoListOrNothingType,
+                "display_name": "Reasons",
+                "short_desc": "The reasons for a change of the stage",
+                "desc": "The reasons for a change of the stage",
             },
         };
     }

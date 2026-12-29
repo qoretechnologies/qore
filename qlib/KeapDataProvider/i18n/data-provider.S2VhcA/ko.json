@@ -2116,20 +2116,36 @@
           "message": "권한"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.short_desc": {
-          "source": "Filter by permission",
-          "message": "권한으로 필터링"
+          "source": "Not used any more",
+          "message": "더 이상 사용되지 않음"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.desc": {
+          "source": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use **Is public** for the public or the private files",
+          "message": "Keap이 파일의 소유자를 더 이상 알려주지 않으므로 `BOTH`만 가능합니다. 공개 파일 또는 비공개 파일에는 **공개 여부**를 사용하세요"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOlVTRVI.desc": {
-          "source": "Files owned by the user",
-          "message": "사용자 소유 파일"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "불가능: Keap은 파일의 소유자를 알려주지 않습니다"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkNPTVBBTlk.desc": {
-          "source": "Files owned by the company",
-          "message": "회사 소유 파일"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "불가능: Keap은 파일의 소유자를 알려주지 않습니다"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkJPVEg.desc": {
           "source": "Both user and company files",
           "message": "사용자 및 회사 파일 모두"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.display_name": {
+          "source": "Is public",
+          "message": "공개 여부"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.short_desc": {
+          "source": "Filter by public access",
+          "message": "공개 액세스로 필터링"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.desc": {
+          "source": "Filter files by public access (`True` for public files, `False` for private ones)",
+          "message": "공개 액세스로 파일 필터링(공개 파일은 `True`, 비공개 파일은 `False`)"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2524,12 +2540,12 @@
           "message": "연락처 ID"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Contact to watch for new notes",
-          "message": "새 메모를 감시할 연락처"
+          "source": "Optional contact to watch for new notes",
+          "message": "새 메모를 감시할 연락처(선택 사항)"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "The ID of the contact to watch for new notes; Keap returns notes by contact only",
-          "message": "새 메모를 감시할 연락처의 ID입니다. Keap은 메모를 연락처별로만 반환합니다"
+          "source": "If provided, only watch for new notes of this contact",
+          "message": "지정하면 이 연락처의 새 메모만 감시합니다"
         }
       }
     }

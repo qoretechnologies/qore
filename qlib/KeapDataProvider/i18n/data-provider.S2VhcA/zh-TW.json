@@ -2116,20 +2116,36 @@
           "message": "權限"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.short_desc": {
-          "source": "Filter by permission",
-          "message": "依權限篩選"
+          "source": "Not used any more",
+          "message": "已不再使用"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.desc": {
+          "source": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use **Is public** for the public or the private files",
+          "message": "只能使用 `BOTH`，因為 Keap 不再提供檔案的擁有者；若要篩選公開或私人檔案，請使用 **公開**"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOlVTRVI.desc": {
-          "source": "Files owned by the user",
-          "message": "使用者擁有的檔案"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "無法使用：Keap 不提供檔案的擁有者"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkNPTVBBTlk.desc": {
-          "source": "Files owned by the company",
-          "message": "公司擁有的檔案"
+          "source": "Not possible: Keap does not tell who owns a file",
+          "message": "無法使用：Keap 不提供檔案的擁有者"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOkJPVEg.desc": {
           "source": "Both user and company files",
           "message": "使用者和公司的檔案"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.display_name": {
+          "source": "Is public",
+          "message": "公開"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.short_desc": {
+          "source": "Filter by public access",
+          "message": "依公開存取篩選"
+        },
+        "app.S2VhcA.action.bGlzdC1maWxlcw.option.aXNfcHVibGlj.desc": {
+          "source": "Filter files by public access (`True` for public files, `False` for private ones)",
+          "message": "依公開存取篩選檔案（公開檔案為 `True`，私人檔案為 `False`）"
         },
         "app.S2VhcA.action.bGlzdC1maWxlcw.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -2524,12 +2540,12 @@
           "message": "聯絡人 ID"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Contact to watch for new notes",
-          "message": "要監看新備註的聯絡人"
+          "source": "Optional contact to watch for new notes",
+          "message": "要監看新備註的聯絡人(選填)"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "The ID of the contact to watch for new notes; Keap returns notes by contact only",
-          "message": "要監看新備註的聯絡人 ID;Keap 只能依聯絡人傳回備註"
+          "source": "If provided, only watch for new notes of this contact",
+          "message": "若有提供,則只監看此聯絡人的新備註"
         }
       }
     }
