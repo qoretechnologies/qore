@@ -2344,7 +2344,8 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
       both modes and the forms of their releases and exits are the same. The size check below (in debug builds, and
       with QORE_JIT_CHECK_SIZE_REFERENCE) verifies, for every function of a module lowered again, that the code of the
       size reference mode is at least the lowered code;
-    - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound, a split
+    - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound,
+      shared catch bookkeeping or omitted handler checks (#6392), a split
       function, a batch whose owning fast entries copy reduced bodies or whose templates are removed
       (QoreIRToLLVM::SizeReductions::body_changes), or a size in the bounds of the step events / exact scalar stores
       around the budget), the code is lowered again with
@@ -2370,7 +2371,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     }
     // the instructions that the slots lost are known exactly for each function of the bodies that the lowerings
     // made, if each of them is in the module (qore#8317)
-    bool exact = !reductions.table_exits && !reductions.body_changes;
+    bool exact = !reductions.table_exits && !reductions.catch_scopes && !reductions.body_changes;
     for (auto i = reductions.slot_saved.begin(), e = reductions.slot_saved.end(); exact && i != e; ++i) {
         const llvm::Function* f = module.getFunction(i->first);
         exact = f && !f->isDeclaration();

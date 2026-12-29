@@ -474,6 +474,8 @@ public:
         //! the functions whose exits release temporaries with calls that the size reference mode releases inline
         //! (getExitCleanupPhiInputBudget())
         size_t table_exits = 0;
+        //! The reference mode inlines catch bookkeeping and checks handlers at every try scope (#6392).
+        bool catch_scopes = false;
         //! the step events of a debugger made with the step-event helper
         size_t step_events = 0;
         //! the stores of a value that the local's type stores unchanged, made without the assignment coercion that
@@ -498,12 +500,13 @@ public:
 
         //! true if a reduction was made
         bool any() const {
-            return table_exits || step_events || exact_scalar_stores || !slot_saved.empty();
+            return table_exits || catch_scopes || step_events || exact_scalar_stores || !slot_saved.empty();
         }
 
         //! adds the reductions of another lowering
         void add(const SizeReductions& r) {
             table_exits += r.table_exits;
+            catch_scopes |= r.catch_scopes;
             step_events += r.step_events;
             exact_scalar_stores += r.exact_scalar_stores;
             exact_scalar_saved_max = r.exact_scalar_saved_max
@@ -1650,8 +1653,8 @@ private:
     size_t exit_phi_inputs = 0;
     //! exact scalar stores skipped in the function currently being lowered (qore#8143)
     size_t fn_exact_scalar_stores = 0;
-    //! in size_reference_mode: the conditional branches of the exception checks of the coercions of exact scalar
-    //! stores that the lowered code leaves out (qore#8143), whose successor 0 is the exception edge and successor 1
+    //! in size_reference_mode: the branches of the omitted exact scalar coercion checks (qore#8143) and pending
+    //! handler checks (#6392), whose successor 0 is the exception or handler edge and successor 1
     //! the code after the check (see getBigFunctionBlockCount())
     std::vector<llvm::WeakVH> ref_only_exception_checks;
     //! true while the exception check of a coercion that only the size reference mode makes is emitted (qore#8143)
@@ -3655,6 +3658,9 @@ private:
     // Update specialized runtime catch-scope state around CatchException,
     // CatchCleanup, and Rethrow lowering.
     void emitCatchScopeEnter(llvm::Module& module);
+
+    //! Leaves the catch scopes above depth, inline only in the size reference mode
+    void emitCatchUnwindTo(llvm::Module& module, llvm::Value* depth);
     //! Closes the catch blocks of the frame that are still open on an exception exit of the frame (#5968)
     void emitExceptionExitCatchUnwind(llvm::Module& module);
     void emitCatchScopeExit(unsigned count);

@@ -7506,7 +7506,13 @@ llvm::BasicBlock* QoreIRToLLVM::beginPendingHandlerRun(llvm::Module& module, llv
     llvm::BasicBlock* run_bb = llvm::BasicBlock::Create(ctx, "obe.pending", llvm_func);
     llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "obe.done", llvm_func);
     // a handler is pending only on the exits that an exception, a thread_exit or a return from a handler takes
-    builder->CreateCondBr(pending, run_bb, done_bb, llvm::MDBuilder(ctx).createBranchWeights(1, 1 << 20));
+    auto* check = builder->CreateCondBr(pending, run_bb, done_bb, llvm::MDBuilder(ctx).createBranchWeights(1, 1 << 20));
+    if (size_reference_mode && !obe_saved_count) {
+        // Count the original instructions in the budget, but keep the extra run block and the split at
+        // done_bb out of the big-function threshold, just like a reference-only coercion check (#8143).
+        ref_only_exception_checks.emplace_back(check);
+        ref_only_check_blocks.emplace_back(run_bb);
+    }
     builder->SetInsertPoint(run_bb);
     return done_bb;
 }
@@ -11824,6 +11830,18 @@ void QoreIRToLLVM::emitCatchScopeEnter(llvm::Module& module) {
     if (!catch_scope_count) {
         return;
     }
+    if (size_reference_mode) {
+        // Count the original per-site save of the first catch depth for the JIT budget (#6392).
+        auto* count = builder->CreateLoad(i64_type, catch_scope_count);
+        auto depth_fn = module.getOrInsertFunction("qore_rt_catch_depth",
+            llvm::FunctionType::get(i64_type, {}, false));
+        auto* current = builder->CreateCall(depth_fn, {});
+        auto* saved = builder->CreateLoad(i64_type, catch_depth_saved);
+        builder->CreateStore(builder->CreateSelect(builder->CreateIsNull(count), current, saved), catch_depth_saved);
+        builder->CreateStore(builder->CreateAdd(count, builder->getInt64(1)), catch_scope_count);
+        return;
+    }
+    size_reductions.catch_scopes = true;
     auto* enter = module.getFunction("qore.catch.enter");
     if (!enter) {
         enter = llvm::Function::Create(llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false),
@@ -11876,6 +11894,22 @@ static llvm::Function* qore_llvm_catch_unwind_to(llvm::Module& module) {
     b.SetInsertPoint(done);
     b.CreateRetVoid();
     return fn;
+}
+
+void QoreIRToLLVM::emitCatchUnwindTo(llvm::Module& module, llvm::Value* depth) {
+    if (size_reference_mode) {
+        auto* base = builder->CreateLoad(i64_type, catch_depth_saved);
+        auto* active = builder->CreateLoad(i64_type, catch_scope_count);
+        auto* left = builder->CreateICmpUGT(active, depth);
+        auto* target = builder->CreateSelect(left, builder->CreateAdd(base, depth), builder->getInt64(UINT64_MAX));
+        auto unwind = module.getOrInsertFunction("qore_rt_catch_unwind",
+            llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+        builder->CreateCall(unwind, {target, xsink_arg});
+        builder->CreateStore(builder->CreateSelect(left, depth, active), catch_scope_count);
+        return;
+    }
+    size_reductions.catch_scopes = true;
+    builder->CreateCall(qore_llvm_catch_unwind_to(module), {catch_depth_saved, catch_scope_count, depth, xsink_arg});
 }
 
 void QoreIRToLLVM::emitCatchScopeExit(unsigned count) {
@@ -36002,8 +36036,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     auto unwind_fn = module.getOrInsertFunction("qore_rt_catch_unwind",
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     if (catch_scope_count) {
-                        builder->CreateCall(qore_llvm_catch_unwind_to(module),
-                            {catch_depth_saved, catch_scope_count, cc->second, xsink_arg});
+                        emitCatchUnwindTo(module, cc->second);
                     } else {
                         builder->CreateCall(unwind_fn, {cc->second, xsink_arg});
                     }
@@ -36082,8 +36115,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     llvm::Value* depth = llvm::ConstantInt::get(i64_type, ci->second);
                     if (catch_scope_count) {
-                        builder->CreateCall(qore_llvm_catch_unwind_to(module),
-                            {catch_depth_saved, catch_scope_count, depth, xsink_arg});
+                        emitCatchUnwindTo(module, depth);
                     } else {
                         builder->CreateCall(unwind_fn, {builder->CreateAdd(catch_depth_saved, depth), xsink_arg});
                     }
@@ -50801,10 +50833,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             const auto* sinst = static_cast<const QoreIRScopeEnterInstruction*>(inst);
             // A function that cannot register a handler needs no per-try handler stack checks either (#6392).
             // Its catch stack and exception checks are independent of handler registration.
-            if (obe_saved_count) {
+            if (obe_saved_count || size_reference_mode) {
                 auto obe_count_fn = module.getOrInsertFunction("qore_rt_get_on_block_exit_count",
                     llvm::FunctionType::get(i64_type, {}, false));
                 scope_obe_counts[sinst->scope_id] = builder->CreateCall(obe_count_fn, {});
+            } else {
+                size_reductions.catch_scopes = true;
             }
             // the catch scopes of the frame open at the start of the scope (#5969)
             if (catch_scope_count) {

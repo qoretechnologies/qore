@@ -43,6 +43,7 @@ class ExceptionEdgeCodeSizeTest inherits QUnit::Test {
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         addTestCase("jit: the code of the exception edges of a large statement", \jitTest());
         addTestCase("qcc: the code of the exception edges of a large statement", \aotTest());
+        addTestCase("jit: the budget counts inline catch bookkeeping", \catchBudget());
         set_return_value(main());
     }
 
@@ -123,6 +124,36 @@ class ExceptionEdgeCodeSizeTest inherits QUnit::Test {
     jitTest() {
         TmpDir tmp("qore-exception-edge-code-size-");
         check("jit", count(jitDump(tmp, Small), "big@"), count(jitDump(tmp, Large), "big@"));
+    }
+
+    #! The catch helpers and omitted handler checks reduce the code compiled, not the size the JIT budgets (#6392).
+    catchBudget() {
+        TmpDir tmp("qore-catch-budget-");
+        string path = tmp.path + DirSep + "catch.q";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write("%modern\nnothing sub work() {\n");
+            for (int i = 0; i < 4; ++i) {
+                f.write("try { throw \"FAIL\", \"caught\"; } catch (hash<ExceptionInfo> ex) { }\n");
+            }
+            f.write("}\nwork(); work(); print(\"done\\n\");\n");
+        }
+        string cmd = sprintf("%s --exec-mode=jit %s", qore_bin, path);
+        string env = ExecModeHarness::TraceEnv + " QORE_JIT_SPLIT_MIN_INSTS=0 QORE_JIT_MAX_LLVM_INSTRUCTIONS=";
+        auto measured = ExecModeHarness::run_command(cmd, NOTHING, env + "1000000");
+        ExecModeHarness::check_loader_warnings(measured);
+        assertEq(0, measured.rc);
+        *list<*string> sizes = (measured.trace.join("\n") =~ x/size reference lowering of 'work@[^']*': ([0-9]+) LLVM instructions, ([0-9]+) as lowered/);
+        assertTrue(exists sizes, measured.trace.join("\n"));
+        # The reference code inlines the entry and unwind at each catch site, as well as checking the handler count.
+        assertTrue(sizes[0].toInt() > sizes[1].toInt() + 120, sprintf("%y", sizes));
+        auto limited = ExecModeHarness::run_command(cmd, NOTHING, env + sizes[1]);
+        ExecModeHarness::check_loader_warnings(limited);
+        assertEq(0, limited.rc);
+        assertEq("done\n", limited.stdout);
+        assertTrue(limited.trace.join("\n") =~ /skipped native compilation of 'work@[^']*' \(LLVM budget exceeded/,
+            limited.trace.join("\n"));
     }
 
     aotTest() {
