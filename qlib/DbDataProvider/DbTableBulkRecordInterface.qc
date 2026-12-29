@@ -88,13 +88,16 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
     }
 
     #! Ensures that no rollback is performed when the object is destroyed
+    /** Call this method before the last record is read: the search then keeps its transaction, which is otherwise
+        released with the last record that it returns
+    */
     keepTransactionLock() {
         release_transaction = False;
     }
 
     #! Returns True if the transaction is implicit and will be automatically rolled back
     /** The transaction is rolled back automatically when all rows have been iterated or when the object is destroyed,
-        whichever comes first
+        whichever comes first; the block that reaches the \c limit search option is the end of the rows
 
         @return True if the transaction is implicit and will be automatically rolled back
     */
@@ -145,9 +148,10 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
     private markInvalid() {
         AbstractDataProviderBulkRecordInterface::markInvalid();
         if (release_transaction) {
-            # no more data; roll back the implicit transaction
-            stmt.rollback();
+            # no more data; roll back the implicit transaction, and not a second time, also not after an error: the
+            # next transaction would be the caller's
             release_transaction = False;
+            stmt.rollback();
         }
     }
 }

@@ -130,13 +130,12 @@ public class MailgunDeleteMailingListMemberDataProvider inherits MailgunDataProv
             throw "MAILGUN-ERROR", "member_address is required";
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleting member %s from list %s",
-            member_address, list_address));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleting a member from list %s", list_address));
 
         string path = sprintf("%s/lists/%s/members/%s", ApiV3, list_address, member_address);
         hash<auto> response = doDelete(path);
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", http_mask_value(response)));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response keys: %y", keys response));
 
         return response;
     }

@@ -21,6 +21,7 @@ public class CsvProfilerTest inherits QUnit::Test {
         addTestCase("valid UTF-8 boundaries", \validUtf8());
         addTestCase("invalid UTF-8 fallback and recovery", \invalidUtf8());
         addTestCase("line endings", \lineEndings());
+        addTestCase("profiling timeout", \profilingTimeout());
         addTestCase("grid", \grid());
         addTestCase("profile of a European ERP export", \europeanExport());
         addTestCase("explicit format options", \explicitOptions());
@@ -29,6 +30,20 @@ public class CsvProfilerTest inherits QUnit::Test {
         addTestCase("quote character", \quoteCharacter());
         addTestCase("header row the caller gives", \headerRow());
         set_return_value(main());
+    }
+
+    profilingTimeout() {
+        binary data = binary("a,b\n1,2\n");
+        foreach auto limit in (0, -1, "bad", True, now(), 0s) {
+            assertThrows("CSV-PROFILE-ERROR", "timeout", \CsvProfiler::readGrid(), (data, {"timeout": limit}));
+        }
+        assertEq(CsvProfiler::readGrid(data), CsvProfiler::readGrid(data, {"timeout": 30000}));
+        assertEq(CsvProfiler::profile(data), CsvProfiler::profile(data, {"timeout": 30s}));
+        binary large = binary("a,b\n" + (map "1,2\n", xrange(10000)).join(""));
+        assertThrows("CSV-PROFILE-TIMEOUT", "1000 microseconds", \CsvProfiler::readGrid(),
+            (large, {"timeout": 1, "max_rows": 1}));
+        assertThrows("CSV-PROFILE-TIMEOUT", "1000 microseconds", \CsvProfiler::profile(),
+            (large, {"timeout": 1ms, "max_rows": 1}));
     }
 
     separators() {
@@ -182,6 +197,7 @@ public class CsvProfilerTest inherits QUnit::Test {
         assertEq(DPAT_API, action.action_code);
         assertEq(TabularWorkbookProfileDataType.getName(), action.output_type.getName());
         assertTrue(action.options.data.preselected);
+        assertTrue(exists action.options.timeout);
         # profiling reads the data and stores nothing: the action declares that it is read-only (qore#7454)
         assertEq(NT_BOOLEAN, action.mutates_state.typeCode());
         assertFalse(action.mutates_state);
@@ -190,6 +206,8 @@ public class CsvProfilerTest inherits QUnit::Test {
         hash<auto> opts = {"data": "PO;Qty\nPO-1;5\nPO-2;x\n", "redact": False};
         AbstractDataProvider prov = DataProviderActionCatalog::getDataProviderForAction(action, \opts);
         hash<auto> profile = prov.doRequest(opts);
+        assertThrows("CSV-PROFILE-TIMEOUT", "1000 microseconds", \prov.doRequest(),
+            {"data": (map "a,b\n", xrange(10000)).join(""), "timeout": 1, "max_rows": 1});
         assertEq(";", profile.text_format.separator);
         assertEq(1, profile.sheets[0].header_row);
         assertEq(({"row": 3, "value": "x"},), profile.sheets[0].columns[1].counter_examples,

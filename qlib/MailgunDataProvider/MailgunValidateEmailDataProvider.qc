@@ -81,12 +81,12 @@ public class MailgunValidateEmailDataProvider inherits MailgunDataProviderBase {
             throw "MAILGUN-ERROR", "address is required for email validation";
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: validating email address: %s", address));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: validating an email address"));
 
         # Email validation API uses /v4 endpoint (most other APIs use /v3)
         hash<auto> response = doGet("/v4/address/validate", {"address": address});
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: validation response=%y", http_mask_value(response)));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response keys: %y", keys response));
 
         return response;
     }

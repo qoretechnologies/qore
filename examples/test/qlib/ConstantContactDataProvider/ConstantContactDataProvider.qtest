@@ -935,6 +935,11 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
         assertEq({"address": "new@example.com", "permission_to_send": "explicit"},
             service.requests[1].body.email_address);
 
+        # an address without a value is not a new one
+        service = update({"email_address": {"address": NOTHING, "permission_to_send": "explicit"}});
+        assertEq({"address": "ann@example.com", "permission_to_send": "explicit"},
+            service.requests[1].body.email_address);
+
         # the other custom fields are kept
         service = update({"custom_fields": (
             {"custom_field_id": "f-2", "value": "changed"},
@@ -957,6 +962,16 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
         service = update({"custom_fields": ({"custom_field_id": "f-1"},)});
         assertEq(Same, service.requests[1].body);
 
+        # an empty list empties all custom fields; one that has only fields without a value empties none
+        service = update({"custom_fields": ()});
+        assertEq(Same + {"custom_fields": ()}, service.requests[1].body);
+        assertEq((), service.contact.custom_fields);
+
+        # the lists of the request replace the ones of the contact
+        service = update({"phone_numbers": ({"phone_number": "555-0199", "kind": "home"},)});
+        assertEq(Same + {"phone_numbers": ({"phone_number": "555-0199", "kind": "home"},)},
+            service.requests[1].body);
+
         # the source, lists and tags are sent as they are filled in
         service = update({"update_source": "Contact", "list_memberships": ("l-2",), "taggings": ("t-1",)});
         assertEq(Same + {"update_source": "Contact", "list_memberships": ("l-2",), "taggings": ("t-1",)},
@@ -969,6 +984,12 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
             "email_address": {"address": "ann@example.com"}}, {"contact_id": "c-1"});
         assertEq({"update_source": "Account", "email_address": {"address": "ann@example.com"},
             "custom_fields": ({"custom_field_id": "f-1", "value": "one"},)}, service.requests[1].body);
+
+        # a contact that has only texts takes values of other types
+        service = update({"birthday_month": 5, "birthday_day": 1, "phone_numbers": ({"phone_number": "555-0100"},)},
+            {"contact_id": "c-1", "first_name": "Ann", "last_name": "Example"});
+        assertEq({"update_source": "Account", "first_name": "Ann", "last_name": "Example", "birthday_month": 5,
+            "birthday_day": 1, "phone_numbers": ({"phone_number": "555-0100"},)}, service.requests[1].body);
 
         # if the contact cannot be read, nothing is sent
         foreach bool fail_read in (True, False) {

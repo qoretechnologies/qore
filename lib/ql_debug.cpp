@@ -25730,8 +25730,9 @@ static void ut_foreign_code_counts_for_scopes(UnitTestCounters& c, QoreProgram* 
             UT_ASSERT(c, !foreign_ctx.holdForeignCodeProgram(restricted, &xsink),
                 "foreign code: the restricted Program is held");
             RuntimeParseOptionsOverrideHelper po(foreign_override(restricted));
-            UT_ASSERT(c, !qore_thread_sandboxed_entered_since(marker),
-                "foreign code: restricted code that is not sandboxed is not sandboxed code");
+            // code that is restricted in a functional domain changes no shared object of other code (qore#9015)
+            UT_ASSERT(c, qore_thread_sandboxed_entered_since(marker),
+                "foreign code: restricted code that is not sandboxed counts for an update scope (qore#9015)");
             UT_ASSERT(c, qore_get_calling_program() == restricted,
                 "foreign code: the calling Program is the restricted Program");
             RuntimeParseOptionsOverrideHelper cleared;

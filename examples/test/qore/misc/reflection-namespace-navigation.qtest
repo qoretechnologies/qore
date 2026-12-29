@@ -140,12 +140,18 @@ hash<auto> sub run_child(softint child_po, string probe_func) {
 
     sandboxedNavRefused() {
         Program parent = parentProgram();
-        Program sandboxed(BaseOptions | PO_NO_EXTERNAL_INFO);
-        sandboxed.parse("%requires reflection\n"
-            "auto sub nav(Namespace ns) { try { return ns.getGlobalVars(); } catch (hash<ExceptionInfo> ex) { "
-            "return ex.err; } }", "sb");
-        # this Program created parent, so it may look parent up; hand the result to the less-privileged sandboxed code
+        string probe = "%requires reflection\n"
+            "auto sub nav(Namespace ns) { try { return map $1.getName(), ns.getGlobalVars(); } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err; } }";
         Namespace root = Namespace::forName(parent, "::");
+        # bare parse options without a SandboxManager are not subject to Program-navigation refusal (qore#7938)
+        Program po_only(BaseOptions | PO_NO_EXTERNAL_INFO);
+        po_only.parse(probe, "po-only");
+        assertEq(True, inlist("parent_secret", po_only.callFunction("nav", root)));
+        # a Program governed by a SandboxManager is refused
+        Program sandboxed(BaseOptions | PO_NO_EXTERNAL_INFO);
+        sandboxed.parse(probe, "sb");
+        sandboxed.setSandboxManager(new SandboxManager());
         assertEq("REFLECTION-ACCESS-ERROR", sandboxed.callFunction("nav", root));
     }
 
@@ -202,16 +208,38 @@ hash<auto> sub run_child(softint child_po, string probe_func) {
     }
 
     independentOtherStructure() {
-        # Missing the debugger capability no longer prevents structural inspection.
+        # Program-navigation checks apply only to code that a sandbox governs (qore#7938): an unsandboxed sibling
+        # without PO_ALLOW_DEBUGGER can inspect and read an independent Program, while a sandboxed sibling with the
+        # same SandboxManager can inspect structure but cannot read values, and a differently-sandboxed one cannot do
+        # either.
         Program pgm = independentProgram();
-        Program other(BaseOptions);
-        other.parse("%requires reflection\n"
-            "list<string> sub nav(Namespace ns) { return map $1.getName(), ns.getGlobalVars(); }\n"
+        string probe = "%requires reflection\n"
+            "auto sub nav(Namespace ns) { try { return map $1.getName(), ns.getGlobalVars(); } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
             "auto sub read(Namespace ns) { try { return ns.getGlobalVar('independent_var').getValue(); } "
-            "catch (hash<ExceptionInfo> ex) { return ex.err; } }", "other");
+            "catch (hash<ExceptionInfo> ex) { return ex.err; } }";
+        Program other(BaseOptions);
+        other.parse(probe, "other");
         Namespace root = Namespace::forName(pgm, "::");
         assertEq(("independent_var",), other.callFunction("nav", root));
-        assertEq("REFLECTION-ACCESS-ERROR", other.callFunction("read", root));
+        assertEq("independent-value", other.callFunction("read", root));
+        # under a SandboxManager, a differently-sandboxed sibling is refused both navigation and reads
+        Program sb_other(BaseOptions);
+        sb_other.parse(probe, "sb-other");
+        sb_other.setSandboxManager(new SandboxManager());
+        assertEq("REFLECTION-ACCESS-ERROR", sb_other.callFunction("nav", root));
+        assertEq("REFLECTION-ACCESS-ERROR", sb_other.callFunction("read", root));
+        # with the same SandboxManager, structural inspection succeeds while value reads without PO_ALLOW_DEBUGGER
+        # are refused
+        SandboxManager sm();
+        Program sb_pgm = independentProgram();
+        sb_pgm.setSandboxManager(sm);
+        Namespace sb_root = Namespace::forName(sb_pgm, "::");
+        Program sb_same(BaseOptions);
+        sb_same.parse(probe, "sb-same");
+        sb_same.setSandboxManager(sm);
+        assertEq(("independent_var",), sb_same.callFunction("nav", sb_root));
+        assertEq("REFLECTION-ACCESS-ERROR", sb_same.callFunction("read", sb_root));
     }
 
     privilegedAllowed() {

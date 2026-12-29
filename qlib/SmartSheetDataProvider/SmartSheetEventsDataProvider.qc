@@ -35,6 +35,9 @@ public class SmartSheetEventsDataProvider inherits SmartSheetDataProviderBase {
             "children_can_support_observers": True,
         };
 
+        #! The names of the options that belong to the connection; the actions of the events do not have them
+        const ConnectionOptions = keys SmartSheetDataProviderBase::BaseConstructorOptions;
+
         const ChildMap = {
             EVENT_SHEET_UPDATED: Class::forName("SmartSheetWatchSheetUpdatedDataProvider"),
             EVENT_ROW_CREATED: Class::forName("SmartSheetWatchRowCreatedDataProvider"),
@@ -53,10 +56,16 @@ public class SmartSheetEventsDataProvider inherits SmartSheetDataProviderBase {
         return keys ChildMap;
     }
 
+    #! Returns the given event provider or @ref nothing if the event is unknown
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.
+    */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (cls) {
-            return cls.newObject(rest);
+            return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions);
         }
     }
 

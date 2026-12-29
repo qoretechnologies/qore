@@ -175,6 +175,11 @@ w.writeInterchangeTrailer();
         */
         abstract private nothing writeOutput(string data);
 
+        #! Returns the preparation timestamp used for the UNB interchange header
+        private date getPreparationTime() {
+            return now_us();
+        }
+
         #! Writes an interchange header (UNB segment)
         /** @param info interchange header information
 
@@ -218,9 +223,9 @@ w.writeInterchangeHeader(<EdifactInterchangeInfo>{
             }
 
             # Date/time of preparation
-            date now = now_us();
+            date now = getPreparationTime();
             string date_str = format_date("YYMMDD", now);
-            string time_str = format_date("HHMM", now);
+            string time_str = format_date("HHmm", now);
             push elems, (date_str, time_str);
 
             # Interchange control reference

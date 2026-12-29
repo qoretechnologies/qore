@@ -63,16 +63,15 @@ public class SquarespaceWatchOrdersDataProvider inherits SquarespaceWatchDataPro
         return new SquarespaceOrderDataType();
     }
 
-    #! Fetches records modified since the given date
-    /** @param since the date to fetch records modified after
+    #! Fetches the records that were modified at or after the given date
+    /** @param since the start of the records
 
-        @note The Squarespace orders API does not allow combining cursor with modifiedAfter.
-        fetchAllPages() handles this correctly: the first request uses modifiedAfter,
-        subsequent requests use only the cursor parameter.
+        @note The Squarespace orders API accepts modifiedAfter only with modifiedBefore, and neither of them with a
+        cursor; the requests after the first one therefore have only the cursor (see fetchAllPages()).
     */
     private list<hash<auto>> fetchRecords(date since) {
         return fetchAllPages("1.0/commerce/orders", "result",
-            {"modifiedAfter": formatDateTime(since)});
+            getWatchParams(since));
     }
 
     #! Returns fake example data for orders

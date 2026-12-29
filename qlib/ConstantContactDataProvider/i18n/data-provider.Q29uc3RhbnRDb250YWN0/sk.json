@@ -840,8 +840,8 @@
           "message": "Aktualizovať existujúci kontakt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
-          "message": "Aktualizovať existujúci kontakt v službe Constant Contact.\n\nPolia, ktoré nevyplníte, si ponechajú svoje hodnoty, a pole vyplnené ako prázdne sa vyprázdni. Kontakt sa najprv načíta a potom sa odošle späť so zmenami, takže zmena vykonaná medzi oboma požiadavkami sa môže stratiť"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list of the contact; custom fields that are not in a filled list are kept, and an empty list removes all of them. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "Aktualizovať existujúci kontakt v službe Constant Contact.\n\nPolia, ktoré nevyplníte, si ponechajú svoje hodnoty, a pole vyplnené ako prázdne sa vyprázdni. Vyplnený zoznam telefónnych čísel, adries, zoznamov kontaktov alebo štítkov nahradí celý zoznam kontaktu; vlastné polia, ktoré vo vyplnenom zozname nie sú, zostanú zachované a prázdny zoznam odstráni všetky vlastné polia. Kontakt sa najprv načíta a potom sa odošle späť so zmenami, takže zmena vykonaná medzi oboma požiadavkami sa môže stratiť"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
@@ -3248,12 +3248,24 @@
           "message": "Interval sledovania"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Interval dopytovania v sekundách"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Ako často kontrolovať nové záznamy (minimálne 30 sekúnd)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dopytovania v sekundách (minimálne 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume a čase"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.display_name": {
           "source": "New email campaign",
@@ -3272,12 +3284,24 @@
           "message": "Interval sledovania"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Interval dopytovania v sekundách"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Ako často kontrolovať nové záznamy (minimálne 30 sekúnd)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dopytovania v sekundách (minimálne 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume a čase"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.display_name": {
           "source": "New contact list",
@@ -3296,12 +3320,24 @@
           "message": "Interval sledovania"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Interval dopytovania v sekundách"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Ako často kontrolovať nové záznamy (minimálne 30 sekúnd)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dopytovania v sekundách (minimálne 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume a čase"
         }
       }
     }

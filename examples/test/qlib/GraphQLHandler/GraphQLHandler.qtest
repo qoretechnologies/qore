@@ -607,6 +607,25 @@ class GraphQLHandlerTest inherits QUnit::Test {
             assertRegex("subscription limit", parse_json(mq.get(RecvTimeout)).payload[0].message);
         }
 
+        # --- a value of a wrong type is reported as an error, and the connection stays open (qore#10424) ---
+        {
+            hash<auto> c = wsConnect(p);
+            WebSocketClient wsc = c.client;
+            Queue mq = c.queue;
+            on_exit wsc.disconnect();
+            wsc.send(make_json({"type": "connection_init"}));
+            assertEq("connection_ack", parse_json(mq.get(RecvTimeout)).type);
+            foreach hash<auto> bad in ({"type": "subscribe", "payload": {"query": "{ a }"}},
+                    {"type": "subscribe", "id": "x", "payload": "text"}, {"type": "complete", "id": 1}) {
+                wsc.send(make_json(bad));
+                hash<auto> em = parse_json(mq.get(RecvTimeout));
+                assertEq(("error", bad.id), (em.type, em.id));
+                assertRegex("wrong type", em.payload[0].message);
+            }
+            wsc.send(make_json({"type": "ping"}));
+            assertEq("pong", parse_json(mq.get(RecvTimeout)).type);
+        }
+
         # --- an unrecognized message type is reported as an error (not silently ignored) ---
         {
             hash<auto> c = wsConnect(p);

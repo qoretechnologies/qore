@@ -171,14 +171,16 @@ class ModulePublicVarReadOnlyTest inherits QUnit::Test {
                 "reflection-" + ctx + ".global-get": "1",
                 # through an object that the module created, which binds the class to the module's Program; a Program
                 # with PO_NO_PROCESS_CONTROL has fewer privileges than the Program of a module that the host loaded,
-                # so reflection refuses it access to that Program, also for a module that it loaded first
-                # ("first-module", qore#6874)
+                # so reflection refuses it write access to that Program (Access::Write, qore#7938), also for a module
+                # that it loaded first ("first-module", qore#6874); reads are allowed without a SandboxManager
                 "reflection-" + ctx + ".obj-static-set": ctx == "sandbox" ? ModVarForms::ErrCode : ReflAccessErr,
                 "reflection-" + ctx + ".obj-global-set": ctx == "sandbox" ? ModVarForms::ErrCode : ReflAccessErr,
                 # a variable that the module does not export is not found by a sandboxed caller, which could not
-                # name it (qore#5692), so it cannot be written either (see ".state")
-                "reflection-" + ctx + ".obj-private-set": ctx == "sandbox" ? "UNKNOWN-GLOBAL-VAR" : ReflAccessErr,
-                "reflection-" + ctx + ".obj-global-get": ctx == "sandbox" ? "1" : ReflAccessErr,
+                # name it (qore#5692); bare PO_NO_PROCESS_CONTROL finds it, and writing it is refused by the write
+                # export boundary / cross-Program write check (REFLECTION-ACCESS-ERROR) (qore#7938)
+                "reflection-" + ctx + ".obj-private-set": ctx == "sandbox" ? "UNKNOWN-GLOBAL-VAR"
+                    : ReflAccessErr,
+                "reflection-" + ctx + ".obj-global-get": "1",
                 "reflection-" + ctx + ".state": ModVarForms::InitialState + ":0",
             };
         }
@@ -188,7 +190,7 @@ class ModulePublicVarReadOnlyTest inherits QUnit::Test {
             "binary-static-state": "5",
             # a library module has its own options, also when a Program with PO_NO_PROCESS_CONTROL loads it first
             # (qore#6874): that Program has fewer privileges than the module's Program, so reflection refuses it
-            # access to it, as for a module that the host loaded ("reflection-no-pc.obj-*")
+            # write access to it (Access::Write, qore#7938), as for a module that the host loaded ("reflection-no-pc.obj-*")
             "first-module.static-set": ReflAccessErr,
             "first-module.global-set": ReflAccessErr,
             "first-module.state": "0:1",

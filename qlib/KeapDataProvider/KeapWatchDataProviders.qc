@@ -109,12 +109,12 @@ public class KeapWatchContactsUpdatedDataProvider inherits KeapWatchDataProvider
         return fetchAllPages("contacts", "contacts", params, 1000);
     }
 
-    #! Returns the record timestamp (use last_updated for updated contacts)
+    #! Returns the date of the last change, or the one of the creation if there is none
+    /** The versions of the API have different names for it
+    */
     private *date getRecordTimestamp(hash<auto> record) {
-        *string ts = record.last_updated ?? record.date_created;
-        if (ts) {
-            return date(ts);
-        }
+        *string ts = record.last_updated ?? record.update_time;
+        return ts ? date(ts) : KeapWatchDataProviderBase::getRecordTimestamp(record);
     }
 
     #! Returns the event name
@@ -151,6 +151,7 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
                     "short_desc": "Optional tag ID to filter contacts by",
                     "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                     "desc": "If provided, only watch for contacts with this specific tag applied",
+                    "ref_data": "tags",
                 },
             },
         };
@@ -173,6 +174,15 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
     #! Returns the provider description
     *string getDesc() { return "Watch for tags applied to contacts in Keap"; }
 
+    #! Returns the values of the action that select the records of the feed
+    /** A position in the contacts of one tag says nothing about those of another one.
+
+        @since %KeapDataProvider 1.6
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return tag_id.val() ? {"tag_id": tag_id} : {};
+    }
+
     #! Fetches contacts with tag applied since the given date
     private list<hash<auto>> fetchRecords(date since) {
         string since_str = formatDateTime(since);
@@ -183,6 +193,14 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
             params.tag_id = tag_id;
         }
         return fetchAllPages("contacts", "contacts", params, 1000);
+    }
+
+    #! Returns the date of the contact as version 1 of the API gives it
+    /** Version 2 does not select contacts by a tag, so every new contact would be reported if its dates were read
+    */
+    private *date getRecordTimestamp(hash<auto> record) {
+        *string ts = record.date_created ?? record.created_at ?? record.last_updated;
+        return ts ? date(ts) : NOTHING;
     }
 
     #! Returns the event name
@@ -281,12 +299,20 @@ public class KeapWatchOrdersDataProvider inherits KeapWatchDataProviderBase {
 
     #! Fetches new orders since the given date
     private list<hash<auto>> fetchRecords(date since) {
+        date look = now_us();
         string since_str = formatDateTime(since);
         hash<auto> params = {
             "since": since_str,
         };
-        return fetchAllPages("orders", "orders", params, 1000);
+        return select fetchAllPages("orders", "orders", params, isExampleRequest() ? DefaultPageSize : NOTHING),
+            isOlderThanLook($1, look);
     }
+
+    #! An order without a creation date is reported by its ID
+    private string getUndatedRecords() { return WUR_CHANGED_LIST; }
+
+    #! Keap numbers its records; its documentation does not say that the numbers ascend
+    private bool hasAscendingIds() { return True; }
 
     #! Returns the event name
     private string getEventName() { return EVENT_ORDER_ADDED; }
@@ -332,12 +358,20 @@ public class KeapWatchTasksDataProvider inherits KeapWatchDataProviderBase {
 
     #! Fetches new tasks since the given date
     private list<hash<auto>> fetchRecords(date since) {
+        date look = now_us();
         string since_str = formatDateTime(since);
         hash<auto> params = {
             "since": since_str,
         };
-        return fetchAllPages("tasks", "tasks", params, 1000);
+        return select fetchAllPages("tasks", "tasks", params, isExampleRequest() ? DefaultPageSize : NOTHING),
+            isOlderThanLook($1, look);
     }
+
+    #! A task without a creation date is reported by its ID
+    private string getUndatedRecords() { return WUR_CHANGED_LIST; }
+
+    #! Keap numbers its records; its documentation does not say that the numbers ascend
+    private bool hasAscendingIds() { return True; }
 
     #! Returns the event name
     private string getEventName() { return EVENT_TASK_CREATED; }
@@ -369,9 +403,11 @@ public class KeapWatchNotesDataProvider inherits KeapWatchDataProviderBase {
             "constructor_options": WatchConstructorOptions + {
                 "contact_id": <DataProviderOptionInfo>{
                     "display_name": "Contact ID",
-                    "short_desc": "Contact ID to watch notes for",
-                    "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                    "desc": "Contact ID to watch notes for; required for the notes endpoint",
+                    "short_desc": "Contact to watch for new notes",
+                    "type": AbstractDataProviderType::get(SoftStringType),
+                    "desc": "The ID of the contact to watch for new notes; Keap returns notes by contact only",
+                    "required": True,
+                    "ref_data": "contacts",
                 },
             },
         };
@@ -394,11 +430,20 @@ public class KeapWatchNotesDataProvider inherits KeapWatchDataProviderBase {
     #! Returns the provider description
     *string getDesc() { return "Watch for new notes added to a contact in Keap"; }
 
+    #! Returns the values of the action that select the records of the feed
+    /** A position in the notes of one contact says nothing about those of another one.
+
+        @since %KeapDataProvider 1.6
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return contact_id.val() ? {"contact_id": contact_id} : {};
+    }
+
     #! Fetches new notes since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        if (!contact_id) {
-            # Notes endpoint requires a contact_id
-            return ();
+        # the notes are read by contact
+        if (!contact_id.val()) {
+            throw "KEAP-ERROR", "the \"contact_id\" option is required; it names the contact to watch";
         }
         string since_str = formatDateTime(since);
         hash<auto> params = {

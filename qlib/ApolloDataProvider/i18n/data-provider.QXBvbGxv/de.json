@@ -1259,6 +1259,30 @@
           "source": "Triggers when a new contact is created in Apollo",
           "message": "Wird ausgelöst, wenn ein neuer Kontakt in Apollo erstellt wird"
         },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
+        },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
           "message": "Kontakt aktualisiert"
@@ -1270,6 +1294,30 @@
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.desc": {
           "source": "Triggers when a contact is updated in Apollo",
           "message": "Wird ausgelöst, wenn ein Kontakt in Apollo aktualisiert wird"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.display_name": {
           "source": "Account created",
@@ -1283,6 +1331,30 @@
           "source": "Triggers when a new account is created in Apollo",
           "message": "Wird ausgelöst, wenn ein neuer Account in Apollo erstellt wird"
         },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
+        },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.display_name": {
           "source": "Deal created",
           "message": "Deal erstellt"
@@ -1294,6 +1366,30 @@
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.desc": {
           "source": "Triggers when a new deal is created in Apollo",
           "message": "Wird ausgelöst, wenn ein neuer Deal in Apollo erstellt wird"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         }
       }
     }

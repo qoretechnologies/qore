@@ -84,12 +84,20 @@ private:
     QoreProgram* pgm;
 };
 
-//! Checks that the caller may read or write values in the Program of a reflection object
+//! Checks that the caller may read values in the Program of a reflection object (Access::Value)
 /** See QoreReflectionCaller::checkProgramAccess() and design/reflection-caller-privilege.md
 
     @return 0 if allowed, -1 if REFLECTION-ACCESS-ERROR was raised
 */
 DLLLOCAL int reflection_check_program_access(const QoreReflectionCaller& caller, const QoreProgram* pgm,
+        const char* what, ExceptionSink* xsink);
+
+//! Checks that the caller may write values or execute code in the Program of a reflection object (Access::Write)
+/** Enforced for both sandboxed callers and parse-option-restricted callers without a sandbox (qore#7938).
+
+    @return 0 if allowed, -1 if REFLECTION-ACCESS-ERROR was raised
+*/
+DLLLOCAL int reflection_check_program_write_access(const QoreReflectionCaller& caller, const QoreProgram* pgm,
         const char* what, ExceptionSink* xsink);
 
 //! Checks declaration navigation without comparing explicitly-allowed domains
@@ -114,7 +122,7 @@ DLLLOCAL int reflection_check_class_call(const QoreReflectionCaller& caller, con
     @return 0 if allowed, -1 if REFLECTION-ACCESS-ERROR was raised
 */
 DLLLOCAL int reflection_check_class_export(const QoreReflectionCaller& caller, const QoreClass* cls,
-        const QoreProgram* target, ExceptionSink* xsink);
+        const QoreProgram* target, ExceptionSink* xsink, bool for_write = false);
 
 //! Returns true if the caller could name the typed hash in the language
 /** A system typed hash, or one declared in, imported into or inherited by the caller's Program (a module's exported
@@ -135,7 +143,7 @@ DLLLOCAL bool reflection_can_see_typed_hash(const QoreReflectionCaller& caller, 
     @return 0 if allowed, -1 if REFLECTION-ACCESS-ERROR was raised
 */
 DLLLOCAL int reflection_check_typed_hash_init(const QoreReflectionCaller& caller, const QoreProgram* target,
-        const TypedHashDecl* th, ExceptionSink* xsink);
+        const TypedHashDecl* th, ExceptionSink* xsink, bool for_write = false);
 
 //! Returns the functional domains of \a dom that the caller or the target Program does not allow
 /** For the errors that name the refused domains (qore#152); see QoreReflectionCaller::allowsDomain()

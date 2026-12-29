@@ -145,6 +145,9 @@ public class SseObservableBridge inherits DataProvider::Observer, HttpServerAsyn
 
         #! AsyncAPI channel name for validation
         *string asyncapi_channel;
+
+        #! Optional explicit AsyncAPI perspective override
+        *enum<AsyncApi::AsyncApiPerspective> asyncapi_perspective;
     }
 
     #! Create the bridge and subscribe it to the given Observable.
@@ -167,6 +170,10 @@ public class SseObservableBridge inherits DataProvider::Observer, HttpServerAsyn
         - \c asyncapi_channel: the AsyncAPI channel name to use with
           \c asyncapi or \c validator; required when either validation option
           is configured
+        - \c asyncapi_perspective: optional AsyncAPI perspective (\c "client"
+          or \c "server", see @ref asyncapi_perspective); overrides the
+          document's \c x-qore-perspective mark when set (since
+          %ServerSentEventHandler 1.9)
     */
     constructor(DataProvider::Observable source, *hash<auto> opts) {
         self.source = source;
@@ -510,6 +517,10 @@ public class SseObservableBridge inherits DataProvider::Observer, HttpServerAsyn
             }
             asyncapi_channel = opts.asyncapi_channel;
         }
+        if (exists opts.asyncapi_perspective) {
+            asyncapi_perspective = AsyncApi::AsyncApi3Schema::parsePerspective(opts.asyncapi_perspective,
+                "SSE-BRIDGE-OPTION-ERROR", "asyncapi_perspective");
+        }
         if (!asyncapi_validator && asyncapi_url) {
             asyncapi_validator = AsyncApi::AsyncApi3Loader::fromUrl(asyncapi_url);
         }
@@ -520,13 +531,17 @@ public class SseObservableBridge inherits DataProvider::Observer, HttpServerAsyn
         if (!asyncapi_validator && asyncapi_channel) {
             throw "SSE-BRIDGE-OPTION-ERROR", "Option \"asyncapi_channel\" requires \"asyncapi\" or \"validator\"";
         }
+        if (!asyncapi_validator && exists asyncapi_perspective) {
+            throw "SSE-BRIDGE-OPTION-ERROR", "Option \"asyncapi_perspective\" requires \"asyncapi\" or \"validator\"";
+        }
     }
 
     private hash<SseMessageInfo> validateOutgoingEvent(hash<auto> event) {
         if (asyncapi_validator && asyncapi_channel) {
             auto payload = exists event.data ? event.data : NOTHING;
             hash<auto> headers = getAsyncApiHeaders(event);
-            asyncapi_validator.validateOutgoingMessage(asyncapi_channel, \payload, \headers);
+            asyncapi_validator.validateServerOutgoingMessage(asyncapi_channel, \payload, \headers,
+                asyncapi_perspective);
             if (exists event.data) {
                 event.data = payload;
             }
@@ -565,7 +580,8 @@ public class SseObservableBridge inherits DataProvider::Observer, HttpServerAsyn
     - \c hdr (\c *hash): extra response headers to merge with the defaults
       (\c Content-Type, \c Cache-Control, \c X-Accel-Buffering)
     - \c code (\c *int): override the default HTTP status (200)
-    - \c asyncapi, \c validator, and \c asyncapi_channel: forwarded to
+    - \c asyncapi, \c validator, \c asyncapi_channel, and
+      \c asyncapi_perspective: forwarded to
       @ref SseObservableBridge::constructor() for outbound AsyncAPI
       validation
 

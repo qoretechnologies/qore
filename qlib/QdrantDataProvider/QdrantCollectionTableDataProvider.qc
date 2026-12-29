@@ -192,6 +192,27 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         return new QdrantSearchRecordIterator(rest, collection_name, where_cond, search_options);
     }
 
+    #! Checks the top-level fields of a point write
+    /** Custom fields belong inside \c payload. A search result can also contain read-only fields such as
+        \c score, which cannot be written to a point.
+
+        @param update when set, only the vector and payload can change
+
+        @throw QDRANT-CREATE-ERROR a field would be lost when writing the point
+        @throw QDRANT-UPDATE-ERROR a field cannot be updated
+    */
+    static validatePointFields(hash<auto> rec, bool update = False) {
+        foreach string field in (keys rec) {
+            if (field != "vector" && field != "payload" && (update || field != "id")) {
+                if (update) {
+                    throw "QDRANT-UPDATE-ERROR", sprintf("cannot update point field %y, only 'vector' and 'payload' "
+                        "can be updated", field);
+                }
+                throw "QDRANT-CREATE-ERROR", sprintf("unknown point field %y, put custom fields in 'payload'", field);
+            }
+        }
+    }
+
     #! Creates a new point in the collection
     /** @param rec the record to create; must contain <tt>id</tt> and <tt>vector</tt>, optionally <tt>payload</tt>
         @param create_options the create options after processing by validateCreateOptions()
@@ -199,6 +220,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         @return the record as created
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        validatePointFields(rec);
         hash<auto> point = {"id": rec.id, "vector": rec.vector};
         if (rec.payload) {
             point.payload = rec.payload;
@@ -228,6 +250,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         @return the number of points updated; points that do not exist are not counted
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        validatePointFields(set, True);
         list<auto> id_list = getPointIds(where_cond, "update");
 
         *hash<auto> payload_data = set.payload;
@@ -284,6 +307,28 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         string uri = buildWriteUri("/points/delete", search_options);
         rest.restPost(uri, {"points": id_list});
         return id_list.size();
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        string uri = buildWriteUri("/points", {"wait": True} + create_options);
+        QdrantCollectionBulkOperation op(self, rest, collection_name, NOTHING, uri);
+        on_error op.discard();
+        foreach hash<auto> point in (recs.contextIterator()) {
+            op.queueData(point);
+        }
+        op.flush();
+        hash<auto!> written;
+        foreach string field in (keys recs) {
+            written{field} = recs{field}.typeCode() == NT_LIST ? recs{field}
+                : AbstractDataProcessor::repeatValue(recs{field}, op.getRecordCount());
+        }
+        return written;
+    }
+
+    private *list<string> upsertRecordsBulkImpl(hash<auto> recs, *hash<auto> upsert_options) {
+        hash<auto> written = createRecordsBulkImpl(recs, upsert_options);
+        # As for a single point the API reports success without distinguishing replacement.
+        return map UpsertResultVerified, written.firstValue();
     }
 
     #! Returns a bulk insert operation object for this data provider

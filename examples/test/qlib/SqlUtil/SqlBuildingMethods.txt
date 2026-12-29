@@ -173,6 +173,7 @@ Sqlite3SqlUtil::Sqlite3Database method getDropSchemaSqlImpl(hash<auto> schema_ha
 Sqlite3SqlUtil::Sqlite3Database method getSqlIdentifier(string name) public
 PgsqlSqlUtilBase::PgsqlTable method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
 PgsqlSqlUtilBase::PgsqlTable method getAddPartitionSqlImpl(hash<::SqlUtil::PartitionSpec> spec, *hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getAliasSqlName(string alias) public
 PgsqlSqlUtilBase::PgsqlTable method getAlignSqlImpl(object<::SqlUtil::AbstractTable> table, *hash<auto> opt) private
 PgsqlSqlUtilBase::PgsqlTable method getColumnSqlName(string col) public
 PgsqlSqlUtilBase::PgsqlTable method getColumnSqlNames(softlist<auto> cols) public

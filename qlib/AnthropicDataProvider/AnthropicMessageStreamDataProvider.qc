@@ -235,8 +235,10 @@ public class AnthropicMessageStreamDataProvider inherits AnthropicDataProviderCo
             }
             stream = rest_client.openMessagesStream(req, ctx_info.extra_headers);
 
-            # accumulated message for context saving
-            *hash<auto> full_message;
+            # the content of the answer for the conversation context
+            list<auto> content = ();
+            hash<string, hash<auto>> open_blocks = {};
+            *string stop_reason;
 
             while (!stop_flag) {
                 *hash<SseMessageInfo> evt = stream.readEvent(1s);
@@ -249,13 +251,15 @@ public class AnthropicMessageStreamDataProvider inherits AnthropicDataProviderCo
                 hash<auto> payload = parseEventData(evt);
                 if (payload) {
                     notifyObservers(EVENT_ANTHROPIC_MESSAGE_STREAM, payload);
-                    # track message for context persistence
-                    if (payload.type == "message_start" && payload.message) {
-                        full_message = payload.message;
+                    if (payload.type == "message_delta") {
+                        stop_reason = payload.delta.stop_reason;
                     }
                     if (payload.type == "message_stop") {
-                        handleContextSave(full_message, ctx_info, ctx_store, req);
+                        handleContextSave({"content": content, "stop_reason": stop_reason}, ctx_info, ctx_store, req);
                         break;
+                    }
+                    if (ctx_store && ctx_info.ctx_key) {
+                        addContent(\content, \open_blocks, payload);
                     }
                 }
             }
@@ -289,16 +293,55 @@ public class AnthropicMessageStreamDataProvider inherits AnthropicDataProviderCo
         if (!ctx_store || !ctx_info.ctx_key) {
             return;
         }
-        # build context from messages + assistant response
-        hash<auto!> new_ctx = {
-            "messages": (ctx_info.messages ?? ()) + req.messages + (
-                {"role": "assistant", "content": full_message.content ?? ()},
-            ),
-        };
-        if (req.system) {
-            new_ctx.system = req.system;
+        ctx_store.saveContext(ctx_info.ctx_key,
+            AnthropicMessageCreateDataProvider::getConversationContext(req, full_message.content,
+                full_message.stop_reason));
+    }
+
+    #! Adds the content of an event to the content of the answer
+    /** A content block comes with its start event; what follows in its delta events is added to its fields, and the
+        block belongs to the answer when its stop event comes.  A tool call that stays open, or whose input is not
+        complete, is left out.
+
+        @param content the content of the answer
+        @param open_blocks the content blocks without a stop event by their index
+        @param event the event; it is ignored if it has no content
+    */
+    private static addContent(reference<list<auto>> content, reference<hash<string, hash<auto>>> open_blocks,
+            hash<auto> event) {
+        string index = event.index.toString();
+        if (event.type == "content_block_start") {
+            open_blocks{index} = event.content_block;
+            return;
         }
-        ctx_store.saveContext(ctx_info.ctx_key, new_ctx);
+        if (!open_blocks{index}) {
+            return;
+        }
+        if (event.type == "content_block_stop") {
+            hash<auto> block = remove open_blocks{index};
+            # the input of a tool comes as parts of a JSON text
+            *string input = remove block.partial_json;
+            if (input.val()) {
+                try {
+                    block.input = parse_json(input, json_peer_parse_options());
+                } catch () {
+                    return;
+                }
+            }
+            push content, block;
+            return;
+        }
+        if (event.type != "content_block_delta") {
+            return;
+        }
+        if (event.delta.citation) {
+            open_blocks{index}.citations = (open_blocks{index}.citations ?? ()) + event.delta.citation;
+        }
+        foreach string field in (("text", "thinking", "signature", "partial_json")) {
+            if (exists event.delta{field}) {
+                open_blocks{index}{field} = (open_blocks{index}{field} ?? "") + event.delta{field};
+            }
+        }
     }
 }
 }

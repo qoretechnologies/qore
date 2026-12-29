@@ -213,7 +213,11 @@ module Logger {
     @ref sandbox_registered_objects).  A custom appender that keeps state (events in a member, counters, a buffer)
     therefore shares itself (@ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" in its
     constructor) and changes that state only in an update scope of its own methods
-    (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"):
+    (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()").  Because
+    @ref Qore::SandboxManager::shareObject() "shareObject()" and
+    @ref Qore::SandboxManager::updateSharedObject() "updateSharedObject()" require code without a functional-domain
+    restriction (or a user module), a custom appender using the \c CaptureAppender pattern below must be defined in
+    code without a functional-domain restriction or in a user module:
 
     @code{.py}
 class CaptureAppender inherits LoggerAppenderWithLayout {

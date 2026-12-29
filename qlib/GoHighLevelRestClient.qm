@@ -244,6 +244,10 @@ public class GoHighLevelRestClientBase {
     All API calls require a \c locationId parameter for location-scoped operations. This client
     automatically appends the \c locationId query parameter to all requests. When using OAuth2,
     the location ID is automatically extracted from the token response.
+
+    @par Scopes:
+    The default scopes let a connection list conversations, but not read their messages; for this the connection needs
+    \c conversations/message.readonly in its option \c oauth2_scopes, and the app at the service must have it.
 */
 public class GoHighLevelRestClient inherits RestClient::RestClient, GoHighLevelRestClientBase {
     private {

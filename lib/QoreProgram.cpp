@@ -1656,8 +1656,8 @@ QoreProgram* qore_program_private::getReferencedProgram(const QoreProgram* p, qo
     return i->second->optRef() ? i->second : nullptr;
 }
 
-int QoreDeclaringProgramHelper::raiseDeleted(ExceptionSink* xsink) {
-    if (xsink) {
+int QoreDeclaringProgramHelper::raiseDeleted(qore_program_id_t id, ExceptionSink* xsink) {
+    if (xsink && !qore_refuse_deleted_module_program(id, xsink)) {
         xsink->raiseException("PROGRAM-ERROR", "the Program that declared the member initializer has already been "
             "deleted and therefore its code cannot be executed");
     }
@@ -1672,7 +1672,7 @@ int QoreDeclaringProgramHelper::enter(QoreProgram* p, qore_program_id_t id, std:
     // later Program at the same address
     int ctid;
     if (!qore_reference_program_needs_entry(p, ctid)) {
-        return p->getProgramId() == id ? 0 : raiseDeleted(xsink);
+        return p->getProgramId() == id ? 0 : raiseDeleted(id, xsink);
     }
     // a module's Program stays allocated while any code can run (module lifetime), as for a call of a module's
     // function from another Program (see QoreSourceProgramHolder::setVariant())
@@ -1681,7 +1681,7 @@ int QoreDeclaringProgramHelper::enter(QoreProgram* p, qore_program_id_t id, std:
     }
     QoreProgram* rp = qore_program_private::getReferencedProgram(p, id);
     if (!rp) {
-        return raiseDeleted(xsink);
+        return raiseDeleted(id, xsink);
     }
     if (qore_program_has_module_lifetime(rp)) {
         module_lifetime.store(true, std::memory_order_release);
@@ -1700,10 +1700,11 @@ int QoreDeclaringProgramHelper::enterReferenced(QoreProgram* p, ExceptionSink* x
     }
     int ctid = q_gettid();
     if (!qore_program_private::get(*p)->enterWithoutContext(ctid)) {
+        const qore_program_id_t id = p->getProgramId();
         // releasing the last reference deletes the Program, which needs a sink for its destructors
         ExceptionSink local_xsink;
         p->deref(xsink ? xsink : &local_xsink);
-        return raiseDeleted(xsink);
+        return raiseDeleted(id, xsink);
     }
     pgm = p;
     tid = ctid;

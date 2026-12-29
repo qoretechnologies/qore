@@ -52,24 +52,17 @@ getter handed-out-live:f lib/QoreLazyShared.cpp QoreLazySharedMap::get lazy-shar
 entry handed-out-live:f lib/QoreLazyShared.cpp QoreLazySharedValue::setPublicationClasses lazy-shared
 getter handed-out-live:c+code lib/QoreLib.cpp qore_get_app_registry app-registry
 getter handed-out-live:c+code lib/QoreLib.cpp qore_get_module_option module-options
-gate - lib/QoreObject.cpp qore_caller_may_share_objects
 gate - lib/QoreObject.cpp qore_object_private::checkOpenSharedUpdateScope
-gate - lib/QoreObject.cpp qore_object_private::checkSharedCallback
-gate - lib/QoreObject.cpp qore_object_private::checkSharedCopy
-gate - lib/QoreObject.cpp qore_object_private::checkSharedMethodChange
-gate - lib/QoreObject.cpp qore_object_private::checkSharedOwnerChange
-gate - lib/QoreObject.cpp qore_object_private::checkSharedSubmitChange
-gate - lib/QoreObject.cpp qore_object_private::checkSharedUpdateChange
-gate - lib/QoreObject.cpp qore_object_private::checkSharedRuleIntern
 gate - lib/QoreObject.cpp qore_object_private::raiseRegisteredChangeError
 gate - lib/QoreObject.cpp qore_object_private::registeredCallerDecision
 gate - lib/QoreObject.cpp qore_object_private::shareChecked
+gate - lib/QoreObject.cpp qore_shared_object_caller_desc  # decides only which text a SHARED-OBJECT-ERROR message has (qore#9015)
 gate - lib/QoreProgram.cpp qore_program_private::importClass
 gate - lib/QoreProgram.cpp qore_program_private::markSandboxedParse
 gate - lib/QoreProgram.cpp qore_program_private::qore_program_private
 gate - lib/QoreProgram.cpp qore_program_private_base::restrictForCreator
 entry never-handed-out+code lib/QoreProgram.cpp qore_register_exit_hook
-gate - lib/QoreReflection.cpp QoreReflectionCaller::canSeeClass  # decides only whether the export boundary of a class that its Program released applies (qore#9252)
+gate - lib/QoreReflection.cpp QoreReflectionCaller::canSeeClassImpl  # decides only whether the export boundary of a class that its Program released applies (qore#9252)
 gate - lib/QoreReflection.cpp QoreReflectionCaller::QoreReflectionCaller
 gate - lib/QoreSerializable.cpp QoreSerializationCaller::chainSandboxed
 gate - lib/QoreSerializable.cpp QoreSerializationCaller::decideReceiverCaller
@@ -126,6 +119,7 @@ gate - lib/thread.cpp qore_builtin_caller_is_library_code
 gate - lib/thread.cpp qore_builtin_caller_is_restricted
 gate - lib/thread.cpp qore_caller_cache_program
 gate - lib/thread.cpp qore_caller_created_object
+gate - lib/thread.cpp qore_caller_is_restricted_for_shared_objects
 gate - lib/thread.cpp qore_caller_is_restricted_or_untrusted
 gate - lib/thread.cpp qore_caller_is_untrusted_module_loader
 gate - lib/thread.cpp qore_caller_may_receive_host_secrets
@@ -138,6 +132,7 @@ gate - lib/thread.cpp qore_caller_tenant_isolated
 gate - lib/thread.cpp qore_calling_code_is_restricted
 gate - lib/thread.cpp qore_check_process_control
 gate - lib/thread.cpp qore_creation_records_provenance
+gate - lib/thread.cpp qore_current_frame_domain_restricted_pgm_id  # records the creator Program of an object made by a domain-restricted frame (qore#9015)
 gate - lib/thread.cpp qore_dbg_caller_code_mark_state
 gate - lib/thread.cpp qore_dbi_msg_restricted  # decides only whether the text of a database connection error names the values of the connection (qore#10174)
 gate - lib/thread.cpp qore_get_sandbox_visibility_intern
@@ -730,6 +725,7 @@ entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.q
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetLingeringCloseHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetRequestPlaceHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook
+entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetServerResumeDrainHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStopPhaseHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetPoolStopDoneHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStreamsClosedHook
@@ -741,6 +737,8 @@ gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoCo
 gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::handleHttp3Request  # whether the connection is sandboxed: decides only with whose authority its reading resumes (qore#9767)
 gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::registerServerBodyQueue  # decides only whether the server registers its own body queue directly or through its system-policy call (qore#9767)
 gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::resumeMultiplexedReadingWithServerAuthority  # decides only with whose authority the reading of a connection resumes (qore#9767)
+unchecked never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpTargetRegistry::add  # internal registry (private:internal members in namespace Priv); callbacks hold their controller weakly and ignore exceptions (qore#8116)
+unchecked never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpTargetRegistry::del  # internal registry (private:internal members in namespace Priv); callbacks hold their controller weakly and ignore exceptions (qore#8116)
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::claimHostDispatch
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::filtersRequestsFor
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::getRequestFilterOptionsFor
@@ -773,6 +771,8 @@ gate - qlib/Mapper.qm Mapper::getInputFromHashIntern
 gate - qlib/Mapper.qm Mapper::getOutputFromHashIntern
 gate - qlib/Mapper.qm Mapper::getOutputType
 gate - qlib/Mapper.qm Mapper::runTenantTypeBuild
+entry data-only qlib/Mime.qm MimeScanCounter::start
+entry data-only qlib/Mime.qm MimeScanCounter::stop
 entry never-handed-out+code qlib/MistralDataProvider/MistralDataProvider.qc MistralDataProvider::registerChild
 entry never-handed-out+code qlib/OllamaDataProvider/OllamaDataProvider.qc OllamaDataProvider::registerChild
 entry never-handed-out+code qlib/OneDriveDataProvider/OneDriveDataProvider.qc OneDriveDataProvider::registerChild

@@ -1,0 +1,272 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires SqlUtil
+%requires OracleSqlUtilBase
+%requires QUnit
+
+%exec-class OracleMixedCaseColumnRefusalTest
+
+#! Minimal mock AbstractDatasource returning canned Oracle catalog rows for columns
+class MockOracleColDatasource inherits AbstractDatasource {
+    private {
+        hash<string, hash<auto>> tab_rows;
+        hash<string, hash<string, list<auto>>> cols_by_table;
+        string user;
+        *string last_exec_sql;
+    }
+
+    constructor(hash<string, list<auto>> tables_and_cols, string user = "SCOTT") {
+        self.user = user;
+        foreach hash<auto> i in (tables_and_cols.pairIterator()) {
+            string tname = i.key;
+            list<auto> col_defs = i.value;
+            tab_rows{tname} = {"owner": user, "table_name": tname, "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"};
+            list<string> col_names = ();
+            list<string> data_types = ();
+            list<int> data_lengths = ();
+            list<*int> data_precisions = ();
+            list<*int> data_scales = ();
+            list<*string> data_defaults = ();
+            foreach auto cd in (col_defs) {
+                if (cd.typeCode() == NT_HASH) {
+                    col_names += cd.name;
+                    data_types += cd.type ?? "NUMBER";
+                    data_lengths += cd.len ?? 22;
+                    data_precisions += cd.hasKey("prec") ? cd.prec : 8;
+                    data_scales += cd.hasKey("scale") ? cd.scale : 2;
+                    data_defaults += cd.def;
+                } else {
+                    col_names += cd;
+                    data_types += "NUMBER";
+                    data_lengths += 22;
+                    data_precisions += 8;
+                    data_scales += 2;
+                    data_defaults += NOTHING;
+                }
+            }
+            int n = col_names.size();
+            cols_by_table{tname} = {
+                "column_name": col_names,
+                "data_type": data_types,
+                "data_length": data_lengths,
+                "data_precision": data_precisions,
+                "data_scale": data_scales,
+                "nullable": (map "Y", xrange(n)),
+                "data_default": data_defaults,
+                "char_length": data_lengths,
+                "char_used": (map "B", xrange(n)),
+                "comments": (map NOTHING, xrange(n)),
+            };
+        }
+    }
+
+    auto select(string sql, ...) { return vselect(sql, argv); }
+    auto selectRows(string sql, ...) { return vselectRows(sql, argv); }
+    *hash<auto> selectRow(string sql, ...) { return vselectRow(sql, argv); }
+    auto selectTyped(string sql, ...) { return vselect(sql, argv); }
+    auto selectRowsTyped(string sql, ...) { return vselectRows(sql, argv); }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return vselect(sql, vargs); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return vselectRows(sql, vargs); }
+
+    auto vselect(string sql, *softlist<auto> vargs) {
+        if (sql =~ /dba_tab_columns|all_tab_columns/i && vargs.size() >= 2) {
+            return cols_by_table{vargs[1]} ?? {};
+        }
+        return {};
+    }
+
+    auto vselectRows(string sql, *softlist<auto> vargs) {
+        if (sql =~ /from user_tables/i && vargs.size() >= 1 && tab_rows{vargs[0]}) {
+            return (tab_rows{vargs[0]},);
+        }
+        return ();
+    }
+
+    *hash<auto> vselectRow(string sql, *softlist<auto> vargs) {
+        if (sql =~ /from user_tables/i && vargs.size() >= 1) {
+            return tab_rows{vargs[0]};
+        }
+        if (sql =~ /from (?:dba|all)_tables/i && vargs.size() >= 2) {
+            return tab_rows{vargs[1]};
+        }
+        return NOTHING;
+    }
+
+    *string getLastExecSql() { return last_exec_sql; }
+    auto exec(string sql, ...) { last_exec_sql = sql; return NOTHING; }
+    auto vexec(string sql, *softlist<auto> vargs) { last_exec_sql = sql; return NOTHING; }
+    auto execRaw(string sql) { return NOTHING; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    string getDriverName() { return "oracle"; }
+    *string getUserName() { return user; }
+    *string getPassword() { return NOTHING; }
+    *string getDBName() { return "ORCL"; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF8"; }
+    *string getHostName() { return "localhost"; }
+    *int getPort() { return 1521; }
+    auto getServerVersion() { return "19.0.0.0.0"; }
+    auto getClientVersion() { return "19.0.0.0.0"; }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    hash<auto> getConfigHash() { return {"type": "oracle", "user": user, "db": "ORCL"}; }
+    string getConfigString() { return "oracle:SCOTT@ORCL"; }
+    AbstractSQLStatement getSQLStatement() { throw "UNSUPPORTED", "mock"; }
+    auto getOption(string opt) { return NOTHING; }
+    hash<auto> getOptionHash() { return {}; }
+}
+
+public class OracleMixedCaseColumnRefusalTest inherits QUnit::Test {
+    constructor() : QUnit::Test("OracleMixedCaseColumnRefusalTest", "1.0", \ARGV) {
+        addTestCase("Ordinary columns and column-less operations continue to work", \ordinaryColumnsWorkTest());
+        addTestCase("Naming a quoted mixed-case column raises COLUMN-ERROR in every operation", \quotedColumnRefusedTest());
+        addTestCase("Quoted lowercase column raises COLUMN-ERROR when named", \quotedLowercaseRefusedTest());
+        addTestCase("Ordinary column wins over same-folded quoted column in both orders", \ordinaryWinsOverSameFoldedQuotedTest());
+        set_return_value(main());
+    }
+
+    ordinaryColumnsWorkTest() {
+        # Table has ordinary ID, AMOUNT and one quoted mixed-case "Fee"
+        MockOracleColDatasource ds({"LEDGER": ("ID", "AMOUNT", "Fee")});
+        OracleTable t(ds, "ledger");
+
+        # describe() succeeds
+        Columns cols = t.describe();
+        assertEq(("id", "amount", "fee"), cols.keys());
+
+        # Operation without a column list (select *) works as before
+        list<auto> args;
+        string sel_all = t.getSelectSql({}, \args);
+        assertRegex("^select \\* from ", sel_all);
+
+        # Operations naming only ordinary columns (id, amount) work as before
+        string sel_ord = t.getSelectSql({"columns": ("id", "amount"), "where": {"id": 1}, "orderby": ("amount",)}, \args);
+        assertRegex("select id, amount from .* where id = %v order by amount", sel_ord);
+
+        hash<SqlCommandInfo> upd_ord = t.getUpdateSql({"amount": 42}, {"id": 1});
+        assertRegex("update .* set amount = %v where id = %v", upd_ord.sql);
+
+        # Insert naming only ordinary columns succeeds and emits expected SQL
+        t.insert({"id": 1, "amount": 42});
+        assertRegex("insert into .* \\(id,amount\\)", ds.getLastExecSql());
+    }
+
+    quotedColumnRefusedTest() {
+        MockOracleColDatasource ds({
+            "LEDGER": ("ID", "AMOUNT", "Fee"),
+            "OTHER": ("ID", "REF_ID"),
+        });
+        OracleTable t(ds, "ledger");
+        OracleTable o(ds, "other");
+        t.describe();
+        o.describe();
+        list<auto> args;
+
+        # 1. insert
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.insert({"id": 1, "fee": 5});
+        });
+        # 2. update (SET)
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getUpdateSql({"fee": 5}, {"id": 1});
+        });
+        # 3. update (WHERE)
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getUpdateSql({"amount": 5}, {"fee": 1});
+        });
+        # 4. upsert (with PK on ordinary column id)
+        {
+            OracleTable tu(ds, "ledger");
+            tu.describe();
+            tu.addPrimaryKey("pk_ledger", ("id",));
+            assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+                tu.getUpsertClosure({"id": 1, "fee": 5});
+            });
+        }
+        # 5. where
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getSelectSql({"columns": ("id",), "where": {"fee": 5}}, \args);
+        });
+        # 6. select columns list
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getSelectSql({"columns": ("id", "fee")}, \args);
+        });
+        # 7. orderby
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getSelectSql({"columns": ("id",), "orderby": ("fee",)}, \args);
+        });
+        # 8. join (on quoted column)
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            o.getSelectSql({"columns": ("id", "l.fee"), "join": join_inner(t, "l", {"ref_id": "id"})}, \args);
+        });
+        # 9. index
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getAddIndexSql("idx_fee", True, ("fee",));
+        });
+        # 10. unique constraint
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getAddUniqueConstraintSql("uk_fee", ("fee",));
+        });
+        # 11. primary key
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getAddPrimaryKeySql("pk_fee", ("fee",));
+        });
+        # 12. foreign constraint
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getAddForeignConstraintSql("fk_fee", ("fee",), "other", ("id",));
+        });
+
+        # Same with native_case: True
+        OracleTable tn(ds, "LEDGER", {"native_case": True});
+        tn.describe();
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            tn.getSelectSql({"columns": ("ID", "Fee")}, \args);
+        });
+    }
+
+    quotedLowercaseRefusedTest() {
+        MockOracleColDatasource ds({"LEDGER": ("ID", "fee")});
+        OracleTable t(ds, "ledger");
+        t.describe();
+        list<auto> args;
+        assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+            t.getSelectSql({"columns": ("id", "fee")}, \args);
+        });
+    }
+
+    ordinaryWinsOverSameFoldedQuotedTest() {
+        # Case 1: ID, FEE NUMBER(8,2), "Fee" VARCHAR2(7) default 'x' — in both orders, fee is described as number(8,2)
+        hash<auto> fee_num = {"name": "FEE", "type": "NUMBER", "len": 22, "prec": 8, "scale": 2, "def": NOTHING};
+        hash<auto> fee_str = {"name": "Fee", "type": "VARCHAR2", "len": 7, "prec": NOTHING, "scale": NOTHING, "def": "'x'"};
+        foreach list<auto> cols_order in ((("ID", fee_num, fee_str), ("ID", fee_str, fee_num))) {
+            MockOracleColDatasource ds({"LEDGER": cols_order});
+            OracleTable t(ds, "ledger");
+            Columns cols = t.describe();
+            assertEq(("id", "fee"), cols.keys());
+            assertEq("number", cols.fee.native_type);
+            assertEq(8, cols.fee.size);
+            assertEq(2, cols.fee.scale);
+            assertNothing(cols.fee.def_val);
+        }
+
+        # Case 2: ID, "fee", FEE — in both orders, select, where, and insert with fee work cleanly
+        foreach list<auto> cols_order in ((("ID", "fee", "FEE"), ("ID", "FEE", "fee"))) {
+            MockOracleColDatasource ds({"LEDGER": cols_order});
+            OracleTable t(ds, "ledger");
+            t.describe();
+            list<auto> args;
+            string sel = t.getSelectSql({"columns": ("id", "fee"), "where": {"fee": 5}}, \args);
+            assertRegex("select id, fee from .* where fee = %v", sel);
+            t.insert({"id": 1, "fee": 5});
+            assertRegex("insert into .* \\(id,fee\\)", ds.getLastExecSql());
+        }
+    }
+}

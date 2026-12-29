@@ -48,14 +48,14 @@
 %requires RestClientIo >= 1.6
 %requires HttpClientStreamingIo
 %requires ProducerClose
-%requires AsyncApi >= 1.0
+%requires AsyncApi >= 1.9
 
 %requires json
 
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.16";
+    version = "1.17";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -92,9 +92,6 @@ module ServerSentEventClient {
             "desc": "Receive a Server Sent Event (SSE) message",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SSE_DATA,
-            "options": DataProviderActionCatalog::getActionOptionFromFields(
-                ServerSentEventClientDataProviderBase::ConstructorOptions
-            ),
             "output_type": ServerSentEventClientEventDataType,
         });
     };
@@ -177,6 +174,13 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_17 Version 1.17
+    - AsyncAPI validation honors the document's \c x-qore-perspective mark so server-perspective SSE schemas with only
+      \c send operations validate incoming events directly (see @ref asyncapi_perspective;
+      <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - the form of the trigger for messages has no options any more: it showed those of the connection, such as the
+      address and the password, which the trigger did not use
 
     @subsection serversenteventclient_v1_16 Version 1.16
     - the \c headers option of the data providers declares which of its entries are sensitive (see

@@ -680,7 +680,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Formats a date for BigCommerce V2 API parameters (RFC 2822)
     static string formatDateTimeV2(date dt) {
-        return dt.format("Dy, DD Mon YYYY HH:mm:SS +0000");
+        return gmtime(dt).format("Dy, DD Mon YYYY HH:mm:SS") + " +0000";
     }
 }
 

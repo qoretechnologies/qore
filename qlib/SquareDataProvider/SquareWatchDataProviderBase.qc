@@ -50,8 +50,7 @@ public class SquareWatchDataProviderBase inherits SquareDataProviderBase,
     #! Creates the object with a REST client
     constructor(SquareRestClient::SquareRestClientIo rest, *hash<auto> options)
             : SquareDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread

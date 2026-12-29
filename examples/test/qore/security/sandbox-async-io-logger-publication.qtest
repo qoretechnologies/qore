@@ -556,6 +556,10 @@ string sub process_queue(object l) {
     object a = l.getAppenders()[0];
     return attempt(sub () { a.getQueue().process(); });
 }
+string sub set_level(object l) { return attempt(sub () { l.setLevel(LoggerLevel::getLevelDebug()); }); }
+string sub add_appender(object l) {
+    return attempt(sub () { l.addAppender(new LoggerAppenderNull(\"added\")); });
+}
 string sub set_socket_controller_logger(object l) {
     return attempt(sub () {
         AsyncSocketIoController c();
@@ -619,7 +623,7 @@ string sub set_socket_controller_logger(object l) {
             \unpublishedQueueTest());
         addTestCase("code of an isolation domain cannot take the events of a registered queue",
             \isolationDomainQueueTest());
-        addTestCase("code with restricting parse options and no sandbox processes a frozen queue",
+        addTestCase("code with restricting parse options and no sandbox logs to a frozen queue, but cannot process it",
             \parseOptionQueueTest());
         addTestCase("a logger of code with restricting parse options is published",
             \parseOptionLoggerTest());
@@ -1710,8 +1714,19 @@ object sub make_obj() {
         assertTrue(SandboxManager::isSharedObject(queue));
         assertEq("OK", p.callFunction("log_through", logger));
         assertEq(1, queue.size());
-        # parse options alone do not make code restricted for a shared object: it processes the events
-        assertEq("OK", p.callFunction("process_queue", logger));
+        # processing the queue takes its events, which is a change of the queue: code that parse options restrict in a
+        # functional domain cannot change a shared object that it did not create, also without a sandbox (qore#9015)
+        assertRegex("^SHARED-OBJECT-ERROR: code that is restricted in a functional domain cannot process the events of "
+            "an object of class 'LoggerAppenderQueue'", p.callFunction("process_queue", logger));
+        # nor can it configure the logger
+        assertRegex("^SHARED-OBJECT-ERROR: ", p.callFunction("set_level", logger));
+        assertRegex("^SHARED-OBJECT-ERROR: ", p.callFunction("add_appender", logger));
+        assertEq(LoggerLevel::getLevelInfo().getValue(), logger.getLevel().getValue());
+        assertEq(1, logger.getAppenders().size());
+        # it is refused before an event is taken: the event is still there, and the host processes it
+        assertEq(1, queue.size());
+        assertEq((), app.messages);
+        queue.process();
         assertEq(0, queue.size());
         assertEq(("logged with parse options",), app.messages);
     }

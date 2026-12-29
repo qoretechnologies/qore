@@ -126,7 +126,7 @@ class UpstreamService inherits AbstractHttpRequestHandler {
                     "body": make_json({"err": "UPSTREAM", "desc": sprintf("%s: bad token %s password=%s", Detail,
                         Token, Password)}),
                 };
-            # an upstream JSON error whose error code is a hash or a list, which RestClient throws as it is
+            # an upstream JSON error whose error code is a hash or a list, which is not the code of an exception
             case "direct-errhash":
                 return <HttpResponseInfo>{
                     "code": 400,
@@ -186,10 +186,13 @@ class McpServerHandlerUpstreamErrorMaskingTest inherits QUnit::Test {
         const MaxErrorText = 2048;
 
         #! the upstream paths whose bodies RestClient gives in the description of its exception
-        const DirectPaths = ("direct-text", "direct-html", "direct-errdesc");
+        const DirectPaths = ("direct-text", "direct-html", "direct-errdesc", "direct-errhash", "direct-errlist");
 
-        #! the upstream paths whose JSON errors have a hash or a list as the error code, which RestClient throws
-        const ErrCodePaths = ("direct-errhash", "direct-errlist");
+        #! the paths for which the application itself throws a hash or a list as the error code
+        const ErrCodes = {
+            "code-hash": {"error": "UPSTREAM", "access_token": Token},
+            "code-list": ("UPSTREAM", "access_token=" + Token),
+        };
 
         #! the modern protocol version and the client capabilities of a modern task call
         const ModernVersion = McpClient::McpVersion::V2026_07_28;
@@ -232,7 +235,7 @@ class McpServerHandlerUpstreamErrorMaskingTest inherits QUnit::Test {
         addTestCase("resource read error: JSON-RPC code and plain argument", \resourcePlainTest());
         addTestCase("protocol errors of a tool and a prompt", \protocolErrorTest());
         addTestCase("resource read error: body text in the argument", \resourceBodyArgTest());
-        addTestCase("upstream error codes that are hashes or lists", \errCodeTest());
+        addTestCase("error codes that are hashes or lists", \errCodeTest());
         addTestCase("integer error codes", \intCodeTest());
         addTestCase("a tool error with a hash description and a response body", \hashDescTest());
         addTestCase("body text below the top level of the argument", \nestedArgTest());
@@ -282,7 +285,7 @@ class McpServerHandlerUpstreamErrorMaskingTest inherits QUnit::Test {
             auto sub (auto args) {
                 return McpServerHandlerUpstreamErrorMaskingTest::getDirect(url, args.path);
             }, NOTHING, {"execution": {"taskSupport": McpClient::MCP_TaskSupportOptional}}, NOTHING);
-        foreach string path in (DirectPaths + ErrCodePaths) {
+        foreach string path in (DirectPaths + keys ErrCodes) {
             handler.registerResource("test://" + path, path, "upstream error from RestClient", "text/plain",
                 McpServerHandlerUpstreamErrorMaskingTest::getDirectReader(url, path));
             handler.registerPrompt(path, "upstream error from RestClient", NOTHING,
@@ -392,8 +395,11 @@ class McpServerHandlerUpstreamErrorMaskingTest inherits QUnit::Test {
         };
     }
 
-    #! calls the upstream service with RestClient and lets its exception go
+    #! calls the upstream service with RestClient and lets its exception go; throws the error of a path of ErrCodes
     static auto getDirect(string url, string path) {
+        if (exists ErrCodes{path}) {
+            throw ErrCodes{path}, "upstream failure";
+        }
         RestClient rc({"url": url, "timeout": HangGuard});
         on_exit rc.disconnect();
         return rc.get(path).body;
@@ -624,7 +630,7 @@ class McpServerHandlerUpstreamErrorMaskingTest inherits QUnit::Test {
     }
 
     errCodeTest() {
-        foreach string path in (ErrCodePaths) {
+        foreach string path in (keys ErrCodes) {
             # a tool's error result: the error code as a masked text
             hash<auto> err = parse_json(callTool("rest_direct", {"path": path}));
             checkClean(make_json(err), "tool " + path);
@@ -715,10 +721,10 @@ class McpServerHandlerUpstreamErrorMaskingTest inherits QUnit::Test {
         assertEq({"err": "HTTP-CLIENT-RECEIVE-ERROR", "desc": masked}, err, "tool: the error code only");
         err = parse_json(callTool("int_code", {}));
         assertEq({"err": 401, "desc": masked}, err, "tool: an integer error code only");
-        err = parse_json(callTool("rest_direct", {"path": "direct-errhash"}));
-        checkClean(make_json(err), "tool direct-errhash");
-        checkErrCode(err.err, "default tool direct-errhash");
-        assertEq(masked, err.desc, "tool direct-errhash: the masked description");
+        err = parse_json(callTool("rest_direct", {"path": "code-hash"}));
+        checkClean(make_json(err), "tool code-hash");
+        checkErrCode(err.err, "default tool code-hash");
+        assertEq(masked, err.desc, "tool code-hash: the masked description");
 
         foreach string uri in ("test://json", "test://io-shape", "test://nested", "test://status-msg") {
             hash<auto> r = post({"jsonrpc": "2.0", "id": 140, "method": "resources/read", "params": {"uri": uri}});
@@ -782,7 +788,8 @@ class McpServerHandlerUpstreamErrorMaskingTest inherits QUnit::Test {
         } else {
             # the body in the description: a summary of the response instead
             assertEq("REST-RESPONSE-ERROR", err, label + ": the error code");
-            assertRegex("^HTTP (401|500) .* response received; its body is not given \\(text/(plain|html)",
+            assertRegex("^HTTP (400|401|500) .* response received; its body is not given "
+                "\\((text/(plain|html)|application/json)",
                 desc ?? "", label + ": the summary of the response");
         }
     }

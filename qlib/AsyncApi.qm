@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.7";
+    version = "1.9";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,29 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_9 AsyncApi v1.9
+    - @ref AsyncApi::AsyncApiSchemaGenerator::generate() "AsyncApiSchemaGenerator::generate()" only emits the generic
+      \c subscribeToEvents and \c receiveEvents operations and their generic component messages/schemas when a channel
+      defines no messages of its own, so generated schemas always have resolvable \c $ref targets; also marks generated
+      documents with <tt>"x-qore-perspective": "client"</tt> and populates \c required for non-optional fields in
+      message and \c \@info schemas (validators created from regenerated schemas now refuse messages missing those
+      fields, whereas previously they were accepted)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - added @ref AsyncApi::AsyncApiPerspective "AsyncApiPerspective", the \c x-qore-perspective document extension
+      (@ref AsyncApi::AsyncApi3Schema::getPerspective() "getPerspective()"), and perspective-aware server/client
+      validation helpers including JSON text-frame validation with \c json_peer_parse_options()
+      (see @ref asyncapi_perspective;
+      <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - on raw WebSocket text frames, a \c string payload schema with a JSON content type (\c application/json,
+      \c *+json, or a document \c defaultContentType of JSON) now requires a JSON-encoded string in quotes (bare text
+      is refused); when a message has no content type and its schema accepts both strings and non-strings, a text that
+      parses as a JSON object or JSON array that does not match the schema is refused (while non-matching JSON scalars
+      such as \c 42, \c true, \c null, or empty/whitespace text fall back to raw text)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - component schemas that refer to themselves or to each other through \c properties, \c items, or
+      \c additionalProperties are supported
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @section asyncapi_1_7 AsyncApi v1.7
     - JSON messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -178,6 +201,47 @@ hash<auto> opts = {
 WebSocketClient wsc(sub (data msg) { printf("Received: %y\n", msg); }, opts);
 wsc.setAsyncApiValidator(asyncapi, "myChannel");
     @endcode
+
+    @section asyncapi_perspective Message Perspective and Text-Frame Validation
+
+    The AsyncAPI 3.0 specification defines \c send and \c receive actions from the perspective of the application
+    described by the document, and leaves that point of view to the document.  A document can declare its perspective
+    explicitly with the top-level vendor extension \c x-qore-perspective (set to \c "client" or \c "server", see
+    @ref AsyncApi::AsyncApiPerspective "AsyncApiPerspective");
+    @ref AsyncApi::AsyncApiSchemaGenerator::generate() "AsyncApiSchemaGenerator::generate()" writes
+    <tt>"x-qore-perspective": "client"</tt>.
+
+    |!Endpoint Role|!Effective Perspective|!Outgoing Messages Check|!Incoming Messages Check
+    |Client|\c "client" (default when unmarked)|\c send operations|\c receive operations
+    |Client|\c "server" (from \c x-qore-perspective)|\c receive operations|\c send operations
+    |Server|\c "server" (default when unmarked)|\c send operations|\c receive operations
+    |Server|\c "client" (from \c asyncapi_perspective or \c x-qore-perspective)|\c receive operations|\c send operations
+
+    Server modules (@ref WebSocketHandler::WebSocketHandler "WebSocketHandler",
+    @ref ServerSentEventHandler::ServerSentEventHandler "ServerSentEventHandler", and
+    @ref ServerSentEventHandler::SseObservableBridge "SseObservableBridge") accept the \c asyncapi_perspective option
+    (\c "client" or \c "server").  The effective server perspective is resolved in order: the explicit
+    \c asyncapi_perspective option, then the document's \c x-qore-perspective extension, then \c "server".  Client
+    modules (@ref WebSocketClient::WebSocketClient "WebSocketClient",
+    @ref HttpClientStreamingIo::SseObservable "SseObservable",
+    @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient",
+    @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo", and
+    @ref AsyncApiDataProvider::AsyncApiDataProvider "AsyncApiDataProvider") use \c "client" unless the document is
+    marked <tt>"x-qore-perspective": "server"</tt>, in which case they swap \c send and \c receive so a single schema
+    can validate both sides.
+
+    When validating raw WebSocket text frames, the effective content type is the candidate message's \c contentType,
+    falling back to the document's declared \c defaultContentType if present.  If the effective content type is JSON
+    (\c application/json or \c *+json), the frame is always parsed with \c json_peer_parse_options() (at most 224
+    nesting levels) before schema validation; empty or whitespace-only text is not valid JSON and is refused.  If the
+    effective content type is non-JSON, the raw text is validated directly.  When neither the message nor the document
+    declares a content type, a payload schema that accepts only strings validates the raw text directly; a schema that
+    accepts no strings (e.g. \c object, \c array, \c integer, \c number, \c boolean, or a composition of non-strings)
+    always parses the frame as JSON; a schema that accepts both (e.g. \c oneOf / \c anyOf with string and object, or an
+    untyped schema) parses the frame as JSON and falls back to raw text if the text is empty/whitespace, is not valid
+    JSON, or parses to a non-matching JSON scalar (neither a hash nor a list) — a JSON object or array that fails the
+    schema stays refused.  Invalid or over-nested JSON is refused with \c SCHEMA-VALIDATION-ERROR without including
+    peer text in the error message, and the original wire text is preserved for message handlers and sends.
 
     @section asyncapi_check_limit Limit of the Checks of a Value
 
@@ -393,6 +457,38 @@ public const ValidStringFormatsHash = map {$1: True}, ValidStringFormats;
 public const ValidActions = ("send", "receive");
 #! A hash of valid AsyncAPI operation actions
 public const ValidActionsHash = map {$1: True}, ValidActions;
+
+#! Perspective of an AsyncAPI 3.0 document's \c send and \c receive actions
+/** The AsyncAPI 3.0 specification defines \c send and \c receive actions from the perspective of the application
+    described by the document, and leaves that point of view to the document.
+
+    @see @ref asyncapi_perspective
+    @since AsyncApi 1.9
+*/
+public enum AsyncApiPerspective : string {
+    #! Actions are written from the client's perspective (\c send = client to server, \c receive = server to client)
+    Client = "client",
+    #! Actions are written from the server's perspective (\c send = server to client, \c receive = client to server)
+    Server = "server",
+}
+
+#! Top-level vendor extension name recording the perspective of an AsyncAPI 3.0 document
+/** @since AsyncApi 1.9
+*/
+public const AsyncApiPerspectiveExtension = "x-qore-perspective";
+
+#! Valid AsyncAPI perspective values
+/** @since AsyncApi 1.9
+*/
+public const ValidPerspectives = (AsyncApiPerspective::Client, AsyncApiPerspective::Server);
+
+#! Hash mapping valid perspective strings to their @ref AsyncApiPerspective enum values
+/** @since AsyncApi 1.9
+*/
+public const ValidPerspectivesHash = {
+    AsyncApiPerspective::Client: AsyncApiPerspective::Client,
+    AsyncApiPerspective::Server: AsyncApiPerspective::Server,
+};
 
 #! Yaml serialization
 const YamlSerialization = {
@@ -878,6 +974,10 @@ public class MessageObject inherits ObjectBase {
     private {
         #! Reference to parent schema for $ref resolution
         AsyncApi3Schema asyncapi;
+
+        #! Cached text-frame handling mode computed once at construction
+        /** 0 = raw text, 1 = always JSON, 2 = JSON with raw-text fallback */
+        *int text_frame_mode;
     }
 
     #! Constructor
@@ -916,6 +1016,21 @@ public class MessageObject inherits ObjectBase {
                 }
             }
         }
+
+        text_frame_mode = computeTextFrameMode();
+    }
+
+    #! Returns True if the given content type is JSON (\c application/json or \c *+json)
+    /** @since AsyncApi 1.9
+    */
+    static bool isJsonContentType(*string ct) {
+        if (!ct.val()) {
+            return False;
+        }
+        string media = ct;
+        media =~ s/;.*$//;
+        media = trim(media).lwr();
+        return media == "application/json" || media =~ /^[^\/\s]+\/[^\/\s]+\+json$/;
     }
 
     #! Validates a message payload against this schema
@@ -923,6 +1038,160 @@ public class MessageObject inherits ObjectBase {
         if (payload) {
             payload.check(True, True, channel, operation, "payload", \msg);
         }
+    }
+
+    #! Computes the text-frame handling mode once for this message
+    /** @return 0 = raw text, 1 = always parse JSON, 2 = parse JSON with raw-text fallback
+    */
+    private int computeTextFrameMode() {
+        *string effective_ct = contentType.val() ? contentType : asyncapi.getDeclaredDefaultContentType();
+        if (effective_ct.val()) {
+            return isJsonContentType(effective_ct) ? 1 : 0;
+        }
+        if (!payload) {
+            return 2;
+        }
+        hash<string, int> memo = {};
+        hash<string, bool> visiting = {};
+        int mask = collectTextFrameAcceptance(payload, \memo, \visiting);
+        if (mask == 0x1) {
+            return 0;
+        }
+        if (!(mask & 0x1)) {
+            return 1;
+        }
+        return 2;
+    }
+
+    #! Returns a bitmask describing whether the given schema accepts string and/or non-string values
+    /** Bit 0x1: accepts string values; Bit 0x2: accepts non-string values.
+        Memoizes each visited @ref SchemaObject by object identity so DAGs with shared \c $ref nodes are visited
+        linearly; a schema currently being visited (cycle) conservatively counts as accepting both (0x3).
+    */
+    private int collectTextFrameAcceptance(SchemaObject s, reference<hash<string, int>> memo,
+            reference<hash<string, bool>> visiting) {
+        string key = get_object_unique_hash(s);
+        if (memo.hasKey(key)) {
+            return memo{key};
+        }
+        if (visiting{key}) {
+            return 0x3;
+        }
+        visiting{key} = True;
+        on_exit remove visiting{key};
+
+        int mask;
+        if (exists s.constValue) {
+            mask = s.constValue.typeCode() == NT_STRING ? 0x1 : 0x2;
+        } else {
+            if (s.type == "string") {
+                mask = 0x1;
+            } else if (s.type == "any") {
+                mask = 0x3;
+            } else {
+                mask = 0x2;
+            }
+            if (s.allOf) {
+                foreach SchemaObject sub_schema in (s.allOf) {
+                    mask &= collectTextFrameAcceptance(sub_schema, \memo, \visiting);
+                }
+            }
+            if (s.oneOf) {
+                int union_mask = 0;
+                foreach SchemaObject sub_schema in (s.oneOf) {
+                    union_mask |= collectTextFrameAcceptance(sub_schema, \memo, \visiting);
+                }
+                mask &= union_mask;
+            }
+            if (s.anyOf) {
+                int union_mask = 0;
+                foreach SchemaObject sub_schema in (s.anyOf) {
+                    union_mask |= collectTextFrameAcceptance(sub_schema, \memo, \visiting);
+                }
+                mask &= union_mask;
+            }
+            if (s.notSchema && s.notSchema.type == "string" && !s.notSchema.minLength && !s.notSchema.maxLength
+                    && !s.notSchema.pattern && !s.notSchema.enumValues && !exists s.notSchema.constValue
+                    && !s.notSchema.format && !s.notSchema.allOf && !s.notSchema.oneOf && !s.notSchema.anyOf
+                    && !s.notSchema.notSchema) {
+                mask &= ~0x1;
+            }
+        }
+        memo{key} = mask;
+        return mask;
+    }
+
+    #! Validates a raw text-frame message payload against this schema without modifying the wire text
+    /** Applies JSON parsing with \c json_peer_parse_options() according to the message's effective content type and
+        payload schema string acceptance.  Invalid or over-nested JSON is refused with \c SCHEMA-VALIDATION-ERROR
+        without echoing peer text in the error message.
+
+        @since AsyncApi 1.9
+    */
+    validateTextFramePayload(string channel, string operation, string msg) {
+        int mode = text_frame_mode ?? computeTextFrameMode();
+
+        if (mode == 0) {
+            auto val = msg;
+            validatePayload(channel, operation, \val);
+            return;
+        }
+
+        # Empty or whitespace-only text is not valid JSON (parse_json("") returns NOTHING without throwing)
+        if (msg =~ /^[ \t\r\n]*$/) {
+            if (mode == 1) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Message payload for channel %y and operation %y is not "
+                    "valid JSON", channel, operation);
+            }
+            auto raw_val = msg;
+            validatePayload(channel, operation, \raw_val);
+            return;
+        }
+
+        auto parsed;
+        bool parsed_ok = False;
+        try {
+            parsed = parse_json(msg, json_peer_parse_options());
+            parsed_ok = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "JSON-PARSE-ERROR") {
+                rethrow;
+            }
+            if (mode == 1) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Message payload for channel %y and operation %y is not "
+                    "valid JSON", channel, operation);
+            }
+            # In fallback mode, still refuse JSON nesting depth limit violations rather than falling back to raw text
+            if (ex.desc =~ /^maximum nesting depth /) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Message payload for channel %y and operation %y exceeds "
+                    "the maximum JSON nesting depth", channel, operation);
+            }
+        }
+
+        if (!parsed_ok) {
+            auto raw_val = msg;
+            validatePayload(channel, operation, \raw_val);
+            return;
+        }
+
+        if (mode == 1) {
+            validatePayload(channel, operation, \parsed);
+            return;
+        }
+
+        try {
+            validatePayload(channel, operation, \parsed);
+            return;
+        } catch (hash<ExceptionInfo> ex) {
+            # If the text parsed as a non-matching JSON scalar (neither hash nor list), also check raw text;
+            # a JSON object or array that fails the schema stays refused, and non-validation errors are rethrown
+            if (ex.err != "SCHEMA-VALIDATION-ERROR"
+                    || parsed.typeCode() == NT_HASH || parsed.typeCode() == NT_LIST) {
+                rethrow;
+            }
+        }
+        auto raw_val = msg;
+        validatePayload(channel, operation, \raw_val);
     }
 
     #! Validates message headers against this schema
@@ -1141,13 +1410,16 @@ public class OperationObject inherits ObjectBase {
         @note An operation with no messages leaves the payload and headers unchanged.
         @see validateMessageAndGetSchema()
     */
-    validateMessage(reference<auto> msg, reference<hash<auto>> headers) {
-        validateMessageAndGetSchema(\msg, \headers);
+    validateMessage(reference<auto> msg, reference<hash<auto>> headers, bool raw_text_frame = False) {
+        validateMessageAndGetSchema(\msg, \headers, raw_text_frame);
     }
 
     #! Validates a message and returns its unique matching message schema
-    /** @param msg reference to the payload; updated only after successful validation
+    /** @param msg reference to the payload; updated only after successful validation (preserved unchanged when
+        \a raw_text_frame is @ref True and \a msg is a string)
         @param headers reference to the headers; updated only after successful validation
+        @param raw_text_frame when @ref True and \a msg is a string, parses JSON text frames according to each
+        candidate message's \c contentType and payload schema without replacing the wire text
 
         @return the matching message schema, or NOTHING if the operation has no messages
 
@@ -1163,10 +1435,12 @@ hash<auto> headers = {};
 *MessageObject message = api.getOperation("receiveOrder").validateMessageAndGetSchema(\order, \headers);
         @endcode
     */
-    *MessageObject validateMessageAndGetSchema(reference<auto> msg, reference<hash<auto>> headers) {
+    *MessageObject validateMessageAndGetSchema(reference<auto> msg, reference<hash<auto>> headers,
+            bool raw_text_frame = False) {
         if (!messages) {
             return;
         }
+        bool is_raw_text = raw_text_frame && msg.typeCode() == NT_STRING;
         *MessageObject matched;
         auto matchedMsg;
         # the headers can be unset
@@ -1176,9 +1450,15 @@ hash<auto> headers = {};
             auto candidateMsg = msg;
             *hash<auto> candidateHeaders = headers;
             try {
-                msgSchema.validatePayload(channelName ?? "", operationId ?? "", \candidateMsg);
+                if (is_raw_text) {
+                    msgSchema.validateTextFramePayload(channelName ?? "", operationId ?? "", candidateMsg);
+                } else {
+                    msgSchema.validatePayload(channelName ?? "", operationId ?? "", \candidateMsg);
+                }
                 if (candidateHeaders) {
-                    msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \candidateHeaders);
+                    hash<auto> check_headers = candidateHeaders;
+                    msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \check_headers);
+                    candidateHeaders = check_headers;
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # the end of the check says nothing about the message
@@ -1199,7 +1479,9 @@ hash<auto> headers = {};
         if (!matched && lastEx) {
             throw lastEx.err, lastEx.desc, lastEx.arg;
         }
-        msg = matchedMsg;
+        if (!is_raw_text) {
+            msg = matchedMsg;
+        }
         if (exists matchedHeaders) {
             headers = matchedHeaders;
         }
@@ -1267,6 +1549,21 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         *list<auto> reqList;
         if (optional_field(obj_type, oh, "required", NT_LIST, \reqList)) {
             required = map {$1.toString(): True}, reqList;
+        }
+
+        # Default type to "any" if not specified
+        if (!type) {
+            type = "any";
+        }
+
+        # Register component schemas in the cache before reading child schemas so self-referential and
+        # mutually recursive schemas resolve to this instance; inline child schemas do not consume the name
+        *Priv::SchemaLoadContext load_ctx = Priv::schema_load_ctx;
+        bool in_component_load = load_ctx && load_ctx.owner_id == get_object_unique_hash(asyncapi);
+        if (in_component_load && exists load_ctx.pending_component_name) {
+            string comp_name = remove load_ctx.pending_component_name;
+            (load_ctx.register_schema)(comp_name, self);
+            push load_ctx.cached_names, comp_name;
         }
 
         # Parse items for arrays
@@ -1358,11 +1655,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        # Default type to "any" if not specified
-        if (!type) {
-            type = "any";
+        # Defer checksPartsAgain() while component schemas are still being loaded so it never inspects a
+        # half-read referenced schema
+        if (in_component_load) {
+            push load_ctx.finalizers, sub () {
+                checks_parts_again = checksPartsAgain();
+            };
+        } else {
+            checks_parts_again = checksPartsAgain();
         }
-        checks_parts_again = checksPartsAgain();
     }
 
     #! Runs check() for a value that is not a part of another value and returns the normalized value
@@ -1439,7 +1740,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle const
         if (exists constValue && value != constValue) {
-            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must equal %y; got: %y", pname, constValue, value);
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must equal %y", pname, constValue);
         }
 
         *ValueCheckAccess budget;
@@ -1544,8 +1845,35 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle object type
         if (type == "object" && value.typeCode() == NT_HASH) {
+            *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
+            delete Priv::wrapping_arrays;
+            on_exit Priv::wrapping_arrays = prev_wrap;
             checkObjectValue(serialize, request, channel, operation, pname, \value);
             return;
+        }
+
+        # Handle array type: allow single-value-to-list promotion as in RestSchemaValidator, but refuse if this
+        # same array schema wraps again without an intervening real list or hash value
+        if (type == "array") {
+            if (value.typeCode() == NT_LIST) {
+                *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
+                delete Priv::wrapping_arrays;
+                on_exit Priv::wrapping_arrays = prev_wrap;
+                SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
+                return;
+            }
+            if (exists value) {
+                string self_key = get_object_unique_hash(self);
+                if (Priv::wrapping_arrays{self_key}) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y has invalid type %y (should be \"array\")",
+                        pname, value.type());
+                }
+                *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
+                Priv::wrapping_arrays{self_key} = True;
+                on_exit Priv::wrapping_arrays = prev_wrap;
+                SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
+                return;
+            }
         }
 
         # Delegate to base class for type checking
@@ -1708,6 +2036,12 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
         #! the raw parsed definitions; used for resolving out-of-order references
         *hash<auto> source_definition_hash;
+
+        #! Document perspective from top-level x-qore-perspective, if declared
+        *enum<AsyncApiPerspective> perspective;
+
+        #! Top-level defaultContentType if explicitly declared in the document
+        *string declared_default_content_type;
     }
 
     #! Constructor
@@ -1766,7 +2100,25 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         info = new InfoObject(infoObj);
 
         # Parse default content type
-        optional_field(obj_type, oh, "defaultContentType", NT_STRING, \defaultContentType);
+        if (optional_field(obj_type, oh, "defaultContentType", NT_STRING, \defaultContentType)) {
+            declared_default_content_type = defaultContentType;
+        }
+
+        # Parse optional top-level perspective mark (x-qore-perspective)
+        if (oh.hasKey(AsyncApiPerspectiveExtension)) {
+            auto pv = oh{AsyncApiPerspectiveExtension};
+            if (pv.typeCode() != NT_STRING) {
+                throw "INVALID-FIELD-TYPE", sprintf("%s Object: %y field has invalid type %y; expected \"string\"",
+                    obj_type, AsyncApiPerspectiveExtension, pv.type());
+            }
+            *enum<AsyncApiPerspective> parsed_perspective = ValidPerspectivesHash{pv};
+            if (!parsed_perspective) {
+                throw "INVALID-FIELD-VALUE", sprintf("%s Object: %y field must be %y or %y; got: %y",
+                    obj_type, AsyncApiPerspectiveExtension, AsyncApiPerspective::Client,
+                    AsyncApiPerspective::Server, pv);
+            }
+            perspective = parsed_perspective;
+        }
 
         # Initialize components
         components = new ComponentsObject();
@@ -1778,13 +2130,30 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             # Parse schemas
             if (comp.hasKey("schemas") && comp.schemas.typeCode() == NT_HASH) {
                 source_definition_hash = comp.schemas;
+                *Priv::SchemaLoadContext prev_ctx = Priv::schema_load_ctx;
+                Priv::SchemaLoadContext ctx(get_object_unique_hash(self),
+                    sub (string sname, SchemaObject sobj) {
+                        schema_cache{sname} = sobj;
+                    });
+                Priv::schema_load_ctx = ctx;
+                on_exit {
+                    Priv::schema_load_ctx = prev_ctx;
+                    delete ctx.finalizers;
+                    delete ctx.register_schema;
+                    delete source_definition_hash;
+                }
+                on_error {
+                    delete schema_cache;
+                    delete components.schemas;
+                }
                 foreach hash<auto> item in (comp.schemas.pairIterator()) {
                     if (item.value.typeCode() == NT_HASH) {
-                        components.schemas{item.key} = new SchemaObject(item.key, item.value, self);
-                        schema_cache{item.key} = components.schemas{item.key};
+                        components.schemas{item.key} = loadComponentSchema(item.key, item.value, ctx);
                     }
                 }
-                delete source_definition_hash;
+                foreach code<nothing()> fin in (ctx.finalizers) {
+                    fin();
+                }
             }
 
             # Parse messages
@@ -1869,6 +2238,50 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         return result;
     }
 
+    #! Loads a component schema once, rolling back any schemas cached during a failed load
+    private SchemaObject loadComponentSchema(string schemaName, hash<auto> def, Priv::SchemaLoadContext ctx) {
+        if (schema_cache{schemaName}) {
+            return schema_cache{schemaName};
+        }
+        int cache_mark = ctx.cached_names.size();
+        int fin_mark = ctx.finalizers.size();
+        *string prev_pending = ctx.pending_component_name;
+        ctx.pending_component_name = schemaName;
+        on_exit {
+            ctx.pending_component_name = prev_pending;
+        }
+        on_error {
+            while (ctx.cached_names.size() > cache_mark) {
+                string cname = pop ctx.cached_names;
+                remove schema_cache{cname};
+            }
+            if (ctx.finalizers.size() > fin_mark) {
+                splice ctx.finalizers, fin_mark;
+            }
+        }
+        return new SchemaObject(schemaName, def, self);
+    }
+
+    #! Loads a component schema in a fresh load context when none is active for this schema
+    private SchemaObject loadComponentSchemaWithContext(string schemaName, hash<auto> def) {
+        *Priv::SchemaLoadContext prev_ctx = Priv::schema_load_ctx;
+        Priv::SchemaLoadContext ctx(get_object_unique_hash(self),
+            sub (string sname, SchemaObject sobj) {
+                schema_cache{sname} = sobj;
+            });
+        Priv::schema_load_ctx = ctx;
+        on_exit {
+            Priv::schema_load_ctx = prev_ctx;
+            delete ctx.finalizers;
+            delete ctx.register_schema;
+        }
+        SchemaObject rv = loadComponentSchema(schemaName, def, ctx);
+        foreach code<nothing()> fin in (ctx.finalizers) {
+            fin();
+        }
+        return rv;
+    }
+
     #! Resolves a schema reference
     *SchemaObject resolveSchemaRef(string ref) {
         # Handle local references like "#/components/schemas/MySchema"
@@ -1878,10 +2291,12 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                 return schema_cache{schemaName};
             }
             # Check if we have the source definition
-            if (source_definition_hash{schemaName}) {
-                SchemaObject schema = new SchemaObject(schemaName, source_definition_hash{schemaName}, self);
-                schema_cache{schemaName} = schema;
-                return schema;
+            if (source_definition_hash{schemaName} && source_definition_hash{schemaName}.typeCode() == NT_HASH) {
+                *Priv::SchemaLoadContext ctx = Priv::schema_load_ctx;
+                if (ctx && ctx.owner_id == get_object_unique_hash(self)) {
+                    return loadComponentSchema(schemaName, source_definition_hash{schemaName}, ctx);
+                }
+                return loadComponentSchemaWithContext(schemaName, source_definition_hash{schemaName});
             }
         }
         return NOTHING;
@@ -1906,32 +2321,103 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         return NOTHING;
     }
 
-    #! Validates an outgoing message
-    /** @param channel the channel name
-        @param msg reference to the message to validate (may be modified)
-        @param headers reference to headers (may be modified)
+    #! Returns the document perspective declared by \c x-qore-perspective, or @ref nothing if unmarked
+    /** @since AsyncApi 1.9
     */
-    validateOutgoingMessage(string channel, reference<auto> msg, reference<hash<auto>> headers) {
-        # Find send operations for this channel - try all and succeed if any validates
+    *enum<AsyncApiPerspective> getPerspective() {
+        if (exists perspective) {
+            return perspective;
+        }
+        if (vendorExtensions.hasKey(AsyncApiPerspectiveExtension)) {
+            auto pv = vendorExtensions{AsyncApiPerspectiveExtension};
+            if (pv.typeCode() == NT_STRING) {
+                return ValidPerspectivesHash{pv};
+            }
+        }
+        return NOTHING;
+    }
+
+    #! Returns the \c defaultContentType declared in the document, or @ref nothing if omitted
+    /** @since AsyncApi 1.9
+    */
+    *string getDeclaredDefaultContentType() {
+        return declared_default_content_type;
+    }
+
+    #! Validates and parses a perspective option value (\c "client" or \c "server")
+    /** @param val the option value to validate
+        @param err the exception error code to throw if invalid
+        @param opt_name the option name for error messages
+
+        @return the validated @ref AsyncApiPerspective enum value
+
+        @since AsyncApi 1.9
+    */
+    static enum<AsyncApiPerspective> parsePerspective(auto val, string err = "ASYNCAPI-OPTION-ERROR",
+            string opt_name = "asyncapi_perspective") {
+        if (val.typeCode() != NT_STRING) {
+            throw err, sprintf("option %y has type %y; expecting \"string\" (%y or %y)",
+                opt_name, val.fullType(), AsyncApiPerspective::Client, AsyncApiPerspective::Server);
+        }
+        *enum<AsyncApiPerspective> parsed = ValidPerspectivesHash{val};
+        if (!parsed) {
+            throw err, sprintf("option %y has invalid value %s; expecting %y or %y",
+                opt_name, DataProvider::AbstractDataProvider::getErrorValue(val),
+                AsyncApiPerspective::Client, AsyncApiPerspective::Server);
+        }
+        return parsed;
+    }
+
+    #! Resolves the effective perspective for a server endpoint
+    /** Order: explicit option, then document \c x-qore-perspective mark, then @ref AsyncApiPerspective::Server.
+
+        @since AsyncApi 1.9
+    */
+    enum<AsyncApiPerspective> resolveServerPerspective(*enum<AsyncApiPerspective> explicit_perspective) {
+        return explicit_perspective ?? getPerspective() ?? AsyncApiPerspective::Server;
+    }
+
+    #! Resolves the effective perspective for a client endpoint
+    /** Order: document \c x-qore-perspective mark, then @ref AsyncApiPerspective::Client.
+
+        @since AsyncApi 1.9
+    */
+    enum<AsyncApiPerspective> resolveClientPerspective() {
+        return getPerspective() ?? AsyncApiPerspective::Client;
+    }
+
+    #! Validates a message against operations matching the given channel and action
+    private validateMessageForAction(string channel, string action, reference<auto> msg,
+            reference<hash<auto>> headers, bool raw_text_frame = False) {
         *hash<ExceptionInfo> lastEx;
         foreach hash<auto> op in (operations.pairIterator()) {
-            if (op.value.channelName == channel && op.value.isSend()) {
+            if (op.value.channelName == channel && op.value.action == action) {
                 try {
-                    op.value.validateMessage(\msg, \headers);
-                    return;  # Success - message validated
+                    op.value.validateMessage(\msg, \headers, raw_text_frame);
+                    return;
                 } catch (hash<ExceptionInfo> ex) {
                     # the end of the check says nothing about the message
                     if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         rethrow;
                     }
-                    lastEx = ex;  # Store the error and try next operation
+                    lastEx = ex;
                 }
             }
         }
         if (lastEx) {
             throw lastEx.err, lastEx.desc;
         }
-        throw "ASYNCAPI-VALIDATION-ERROR", sprintf("No send operation found for channel %y", channel);
+        throw "ASYNCAPI-VALIDATION-ERROR", sprintf("No %s operation found for channel %y (check the "
+            "'asyncapi_perspective' option if the schema uses the opposite perspective)", action, channel);
+    }
+
+    #! Validates an outgoing message
+    /** @param channel the channel name
+        @param msg reference to the message to validate (may be modified)
+        @param headers reference to headers (may be modified)
+    */
+    validateOutgoingMessage(string channel, reference<auto> msg, reference<hash<auto>> headers) {
+        validateMessageForAction(channel, "send", \msg, \headers, False);
     }
 
     #! Validates an incoming message
@@ -1940,27 +2426,102 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         @param headers the message headers
     */
     validateIncomingMessage(string channel, reference<auto> msg, hash<auto> headers) {
-        # Find receive operations for this channel - try all and succeed if any validates
-        *hash<ExceptionInfo> lastEx;
-        foreach hash<auto> op in (operations.pairIterator()) {
-            if (op.value.channelName == channel && op.value.isReceive()) {
-                try {
-                    hash<auto> hdrs = headers;
-                    op.value.validateMessage(\msg, \hdrs);
-                    return;  # Success - message validated
-                } catch (hash<ExceptionInfo> ex) {
-                    # the end of the check says nothing about the message
-                    if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
-                        rethrow;
-                    }
-                    lastEx = ex;  # Store the error and try next operation
-                }
-            }
+        hash<auto> hdrs = headers;
+        validateMessageForAction(channel, "receive", \msg, \hdrs, False);
+    }
+
+    #! Validates a message received by a server endpoint using the resolved server perspective
+    /** @param channel the channel name
+        @param msg reference to the message to validate
+        @param headers optional message headers
+        @param explicit_perspective optional explicit perspective overriding the document mark
+        @param raw_text_frame when @ref True and \a msg is a string, validates raw text frames (parsing JSON when
+        appropriate without replacing the wire string)
+
+        @since AsyncApi 1.9
+    */
+    validateServerIncomingMessage(string channel, reference<auto> msg, hash<auto> headers = {},
+            *enum<AsyncApiPerspective> explicit_perspective, bool raw_text_frame = False) {
+        if (resolveServerPerspective(explicit_perspective) == AsyncApiPerspective::Client) {
+            hash<auto> hdrs = headers;
+            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame);
+            return;
         }
-        if (lastEx) {
-            throw lastEx.err, lastEx.desc;
+        if (!raw_text_frame) {
+            validateIncomingMessage(channel, \msg, headers);
+            return;
         }
-        throw "ASYNCAPI-VALIDATION-ERROR", sprintf("No receive operation found for channel %y", channel);
+        hash<auto> hdrs = headers;
+        validateMessageForAction(channel, "receive", \msg, \hdrs, True);
+    }
+
+    #! Validates a message sent by a server endpoint using the resolved server perspective
+    /** @param channel the channel name
+        @param msg reference to the message to validate
+        @param headers reference to headers
+        @param explicit_perspective optional explicit perspective overriding the document mark
+        @param raw_text_frame when @ref True and \a msg is a string, validates raw text frames (parsing JSON when
+        appropriate without replacing the wire string)
+
+        @since AsyncApi 1.9
+    */
+    validateServerOutgoingMessage(string channel, reference<auto> msg, reference<hash<auto>> headers,
+            *enum<AsyncApiPerspective> explicit_perspective, bool raw_text_frame = False) {
+        if (resolveServerPerspective(explicit_perspective) == AsyncApiPerspective::Client) {
+            validateMessageForAction(channel, "receive", \msg, \headers, raw_text_frame);
+            return;
+        }
+        if (!raw_text_frame) {
+            validateOutgoingMessage(channel, \msg, \headers);
+            return;
+        }
+        validateMessageForAction(channel, "send", \msg, \headers, True);
+    }
+
+    #! Validates a message received by a client endpoint using the resolved client perspective
+    /** @param channel the channel name
+        @param msg reference to the message to validate
+        @param headers optional message headers
+        @param raw_text_frame when @ref True and \a msg is a string, validates raw text frames (parsing JSON when
+        appropriate without replacing the wire string)
+
+        @since AsyncApi 1.9
+    */
+    validateClientIncomingMessage(string channel, reference<auto> msg, hash<auto> headers = {},
+            bool raw_text_frame = False) {
+        if (resolveClientPerspective() == AsyncApiPerspective::Server) {
+            hash<auto> hdrs = headers;
+            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame);
+            return;
+        }
+        if (!raw_text_frame) {
+            validateIncomingMessage(channel, \msg, headers);
+            return;
+        }
+        hash<auto> hdrs = headers;
+        validateMessageForAction(channel, "receive", \msg, \hdrs, True);
+    }
+
+    #! Validates a message sent by a client endpoint using the resolved client perspective
+    /** @param channel the channel name
+        @param msg reference to the message to validate
+        @param headers reference to headers
+        @param raw_text_frame when @ref True and \a msg is a string, validates raw text frames (parsing JSON when
+        appropriate without replacing the wire string)
+
+        @since AsyncApi 1.9
+    */
+    validateClientOutgoingMessage(string channel, reference<auto> msg, reference<hash<auto>> headers,
+            bool raw_text_frame = False) {
+        if (resolveClientPerspective() == AsyncApiPerspective::Server) {
+            validateMessageForAction(channel, "receive", \msg, \headers, raw_text_frame);
+            return;
+        }
+        if (!raw_text_frame) {
+            validateOutgoingMessage(channel, \msg, \headers);
+            return;
+        }
+        validateMessageForAction(channel, "send", \msg, \headers, True);
     }
 
     #! Parses and validates a message
@@ -2280,6 +2841,7 @@ public class AsyncApiSchemaTokenizer {
         string info_section = info_match[0];
 
         hash<auto> root_props;
+        list<string> root_required = ();
         list<string> lines = info_section.split("\n");
 
         # Stack to track parent fields: each entry has {indent, schema_ref, is_array}
@@ -2310,6 +2872,7 @@ public class AsyncApiSchemaTokenizer {
             string field_name = field_match[1];
             string field_type = field_match[2];
             *string field_desc = field_match[3];
+            bool is_required = !AsyncApiTypeMapper::isNullable(field_type);
 
             hash<auto> field_schema = AsyncApiTypeMapper::mapType(field_type);
             if (field_desc) {
@@ -2324,6 +2887,9 @@ public class AsyncApiSchemaTokenizer {
             if (!stack) {
                 # Top-level field
                 root_props{field_name} = field_schema;
+                if (is_required) {
+                    push root_required, field_name;
+                }
 
                 # If this field can have nested fields (array or object), push to stack
                 if (field_schema.type == "array" || field_schema.type == "object") {
@@ -2350,6 +2916,12 @@ public class AsyncApiSchemaTokenizer {
                         };
                     }
                     parent_props{parent_name}.items.properties{field_name} = field_schema;
+                    if (is_required) {
+                        if (!parent_props{parent_name}.items.required) {
+                            parent_props{parent_name}.items.required = ();
+                        }
+                        push parent_props{parent_name}.items.required, field_name;
+                    }
 
                     # If this nested field can have further nesting, push to stack
                     if (field_schema.type == "array" || field_schema.type == "object") {
@@ -2366,6 +2938,12 @@ public class AsyncApiSchemaTokenizer {
                         parent_props{parent_name}.properties = {};
                     }
                     parent_props{parent_name}.properties{field_name} = field_schema;
+                    if (is_required) {
+                        if (!parent_props{parent_name}.required) {
+                            parent_props{parent_name}.required = ();
+                        }
+                        push parent_props{parent_name}.required, field_name;
+                    }
 
                     # If this nested field can have further nesting, push to stack
                     if (field_schema.type == "array" || field_schema.type == "object") {
@@ -2380,10 +2958,14 @@ public class AsyncApiSchemaTokenizer {
             }
         }
 
-        return {
+        hash<auto> result = {
             "type": "object",
             "properties": root_props,
         };
+        if (root_required) {
+            result.required = root_required;
+        }
+        return result;
     }
 
     #! Parse \@example JSON blocks (payload examples)
@@ -2855,6 +3437,7 @@ public class AsyncApiSchemaTokenizer {
             string field_name = field_match[1];
             string field_type = field_match[2];
             *string field_desc = field_match[3];
+            bool is_required = !AsyncApiTypeMapper::isNullable(field_type);
 
             hash<auto> field_schema = AsyncApiTypeMapper::mapType(field_type);
             if (field_desc) {
@@ -2868,6 +3451,12 @@ public class AsyncApiSchemaTokenizer {
 
             if (!stack) {
                 schema.properties{field_name} = field_schema;
+                if (is_required) {
+                    if (!schema.required) {
+                        schema.required = ();
+                    }
+                    push schema.required, field_name;
+                }
                 if (field_schema.type == "array" || field_schema.type == "object") {
                     push stack, {
                         "indent": indent,
@@ -2889,6 +3478,12 @@ public class AsyncApiSchemaTokenizer {
                         };
                     }
                     parent_props{parent_name}.items.properties{field_name} = field_schema;
+                    if (is_required) {
+                        if (!parent_props{parent_name}.items.required) {
+                            parent_props{parent_name}.items.required = ();
+                        }
+                        push parent_props{parent_name}.items.required, field_name;
+                    }
                     if (field_schema.type == "array" || field_schema.type == "object") {
                         push stack, {
                             "indent": indent,
@@ -2902,6 +3497,12 @@ public class AsyncApiSchemaTokenizer {
                         parent_props{parent_name}.properties = {};
                     }
                     parent_props{parent_name}.properties{field_name} = field_schema;
+                    if (is_required) {
+                        if (!parent_props{parent_name}.required) {
+                            parent_props{parent_name}.required = ();
+                        }
+                        push parent_props{parent_name}.required, field_name;
+                    }
                     if (field_schema.type == "array" || field_schema.type == "object") {
                         push stack, {
                             "indent": indent,
@@ -3198,6 +3799,7 @@ public class AsyncApiSchemaGenerator {
         hash<auto> asyncapi = {
             "asyncapi": "3.0.0",
             "defaultContentType": "application/json",
+            AsyncApiPerspectiveExtension: AsyncApiPerspective::Client,
             "info": {
                 "title": api_info.title ?? "Event API",
                 "version": api_info.version ?? "1.0.0",
@@ -3228,7 +3830,8 @@ public class AsyncApiSchemaGenerator {
         hash<string, list<string>> channel_publish_msgs;
         hash<auto> channel_subscribe_operation_bindings;
         hash<auto> channel_publish_operation_bindings;
-        hash<auto> message_components = generateMessageComponents();
+        hash<string, bool> generic_channels;
+        hash<auto> message_components = {};
 
         if (channels) {
             foreach hash<auto> ch in (channels.pairIterator()) {
@@ -3285,6 +3888,7 @@ public class AsyncApiSchemaGenerator {
                     channel_messages.event = {"\$ref": "#/components/messages/EventMessage"};
                     subscribe_keys += "subscribe";
                     publish_keys += "event";
+                    generic_channels{channel_name} = True;
                 }
 
                 channel_subscribe_msgs{channel_name} = subscribe_keys;
@@ -3316,6 +3920,17 @@ public class AsyncApiSchemaGenerator {
             };
             channel_subscribe_msgs.events = ("subscribe",);
             channel_publish_msgs.events = ("event",);
+            generic_channels.events = True;
+        }
+
+        bool used_generic_messages = boolean(generic_channels);
+        if (used_generic_messages) {
+            hash<auto> generic_msgs = generateMessageComponents();
+            foreach hash<auto> gm in (generic_msgs.pairIterator()) {
+                if (!message_components.hasKey(gm.key)) {
+                    message_components{gm.key} = gm.value;
+                }
+            }
         }
 
         # Add operations
@@ -3353,26 +3968,26 @@ public class AsyncApiSchemaGenerator {
 
         if (asyncapi.channels) {
             string first_channel = asyncapi.channels.firstKey();
-            asyncapi.operations.subscribeToEvents = {
-                "action": "send",
-                "channel": {"\$ref": "#/channels/" + first_channel},
-                "summary": "Subscribe to event stream",
-                "messages": ({"\$ref": "#/channels/" + first_channel + "/messages/"
-                    + (channel_subscribe_msgs{first_channel} ? channel_subscribe_msgs{first_channel}[0] : "subscribe")},),
-            };
-            asyncapi.operations.receiveEvents = {
-                "action": "receive",
-                "channel": {"\$ref": "#/channels/" + first_channel},
-                "summary": "Receive event notifications",
-                "messages": ({"\$ref": "#/channels/" + first_channel + "/messages/"
-                    + (channel_publish_msgs{first_channel} ? channel_publish_msgs{first_channel}[0] : "event")},),
-            };
+            if (generic_channels{first_channel}) {
+                asyncapi.operations.subscribeToEvents = {
+                    "action": "send",
+                    "channel": {"\$ref": "#/channels/" + first_channel},
+                    "summary": "Subscribe to event stream",
+                    "messages": ({"\$ref": "#/channels/" + first_channel + "/messages/subscribe"},),
+                };
+                asyncapi.operations.receiveEvents = {
+                    "action": "receive",
+                    "channel": {"\$ref": "#/channels/" + first_channel},
+                    "summary": "Receive event notifications",
+                    "messages": ({"\$ref": "#/channels/" + first_channel + "/messages/event"},),
+                };
+            }
         }
 
         # Add components
         asyncapi.components = {
             "messages": message_components,
-            "schemas": generateSchemaComponents(),
+            "schemas": generateSchemaComponents(used_generic_messages),
         };
 
         return asyncapi;
@@ -3529,89 +4144,95 @@ public class AsyncApiSchemaGenerator {
     }
 
     #! Generate schema component definitions
-    private hash<auto> generateSchemaComponents() {
-        hash<auto> event_data_properties = {
-            "id": {
-                "type": "integer",
-                "format": "int64",
-                "description": "Unique event sequence ID",
-            },
-            "time": {
-                "type": "string",
-                "format": "date-time",
-                "description": "Event timestamp",
-            },
-            "event": {
-                "type": "string",
-                "description": "Event name",
-            },
-            "severity": {
-                "type": "string",
-                "enum": ("INFO", "WARNING", "MINOR", "MAJOR", "FATAL"),
-                "description": "Event severity",
-            },
-            "info": {
-                "type": "object",
-                "description": "Event-specific payload",
-            },
-        };
-        if (event_data_fields) {
-            event_data_properties += event_data_fields;
-        }
-        list<string> event_data_required_fields = ("id", "time", "event");
-        if (event_data_required) {
-            event_data_required_fields += event_data_required;
+    private hash<auto> generateSchemaComponents(bool include_generic_messages = True) {
+        hash<auto> component_schemas = schemas;
+
+        if (include_generic_messages) {
+            component_schemas += {
+                "SubscribePayload": {
+                    "type": "object",
+                    "required": ("action", "args"),
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "const": "subscribe",
+                            "description": "Action type",
+                        },
+                        "args": {"\$ref": "#/components/schemas/SubscribeArgs"},
+                    },
+                },
+                "SubscribeArgs": {
+                    "type": "object",
+                    "required": ("match_events",),
+                    "properties": {
+                        "match_events": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Events to subscribe to. Use [\"*\"] for all events.",
+                        },
+                        "filter": {
+                            "type": "object",
+                            "description": "Optional filter expression",
+                        },
+                        "history": {
+                            "type": "integer",
+                            "description": "Number of historical events to retrieve",
+                        },
+                    },
+                },
+                "EventPayload": {
+                    "type": "object",
+                    "required": ("name", "data"),
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "description": "Event name",
+                        },
+                        "data": {"\$ref": "#/components/schemas/EventData"},
+                    },
+                },
+            };
         }
 
-        hash<auto> component_schemas = schemas + {
-            "SubscribePayload": {
-                "type": "object",
-                "required": ("action", "args"),
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "const": "subscribe",
-                        "description": "Action type",
-                    },
-                    "args": {"\$ref": "#/components/schemas/SubscribeArgs"},
+        if (include_generic_messages || events || event_data_fields || event_data_required) {
+            hash<auto> event_data_properties = {
+                "id": {
+                    "type": "integer",
+                    "format": "int64",
+                    "description": "Unique event sequence ID",
                 },
-            },
-            "SubscribeArgs": {
-                "type": "object",
-                "required": ("match_events",),
-                "properties": {
-                    "match_events": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Events to subscribe to. Use [\"*\"] for all events.",
-                    },
-                    "filter": {
-                        "type": "object",
-                        "description": "Optional filter expression",
-                    },
-                    "history": {
-                        "type": "integer",
-                        "description": "Number of historical events to retrieve",
-                    },
+                "time": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Event timestamp",
                 },
-            },
-            "EventPayload": {
-                "type": "object",
-                "required": ("name", "data"),
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "description": "Event name",
-                    },
-                    "data": {"\$ref": "#/components/schemas/EventData"},
+                "event": {
+                    "type": "string",
+                    "description": "Event name",
                 },
-            },
-            "EventData": {
+                "severity": {
+                    "type": "string",
+                    "enum": ("INFO", "WARNING", "MINOR", "MAJOR", "FATAL"),
+                    "description": "Event severity",
+                },
+                "info": {
+                    "type": "object",
+                    "description": "Event-specific payload",
+                },
+            };
+            if (event_data_fields) {
+                event_data_properties += event_data_fields;
+            }
+            list<string> event_data_required_fields = ("id", "time", "event");
+            if (event_data_required) {
+                event_data_required_fields += event_data_required;
+            }
+            component_schemas.EventData = {
                 "type": "object",
                 "required": event_data_required_fields,
                 "properties": event_data_properties,
-            },
-        };
+            };
+        }
 
         # Add event-specific info schemas
         foreach hash<auto> ev in (events.pairIterator()) {
@@ -3645,6 +4266,37 @@ public class AsyncApiSchemaGenerator {
 
 # private namespace for internal definitions
 namespace Priv {
+#! State tracked on the current thread while an AsyncApi3Schema is loading its component schemas
+class SchemaLoadContext {
+    public {
+        #! Unique identity of the AsyncApi3Schema currently loading its component schemas
+        string owner_id;
+
+        #! Component schema name to be registered by the next top-level SchemaObject constructor
+        *string pending_component_name;
+
+        #! Component schema names added to schema_cache during this load (for rollback on error)
+        list<string> cached_names = ();
+
+        #! Post-load callbacks that finalize derived fields once all component schemas are populated
+        list<code<nothing()>> finalizers = ();
+
+        #! Callback inserting a schema into the owning AsyncApi3Schema's schema_cache
+        *code<nothing(string, AsyncApi::SchemaObject)> register_schema;
+    }
+
+    constructor(string owner_id, code<nothing(string, AsyncApi::SchemaObject)> register_schema) {
+        self.owner_id = owner_id;
+        self.register_schema = register_schema;
+    }
+}
+
+#! Active component schema load context for the current thread
+thread_local *SchemaLoadContext schema_load_ctx;
+
+#! Array schemas that have promoted a non-list value since the last real list or hash value
+thread_local *hash<string, bool> wrapping_arrays;
+
 #! The access to the count of the checks of a value, for the code of this module only (see get_check_access())
 our *ValueCheckAccess shared_check_access;
 

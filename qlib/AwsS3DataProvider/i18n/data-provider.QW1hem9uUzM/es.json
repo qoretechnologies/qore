@@ -2076,8 +2076,8 @@
           "message": "No reportar nada anterior a esto"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "No reportar nada anterior a esta fecha.\n\nSi no se establece, la supervisión reporta solo lo que aparece después de que se inicia, de modo que un bucket existente no genera una avalancha de eventos la primera vez que se ejecuta"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "No reportar nada anterior a esta fecha.\n\nSi no se establece, la supervisión reporta solo lo que aparece después de que se inicia, de modo que un bucket existente no genera una avalancha de eventos la primera vez que se ejecuta.\n\nUna vez que el disparador ha entregado algo, continúa desde ese punto: una fecha posterior no omite nada; una fecha anterior, o indicada por primera vez, lo hace volver una vez a esa fecha."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.display_name": {
           "source": "New or updated file",
@@ -2124,8 +2124,8 @@
           "message": "No reportar nada anterior a esto"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "No reportar nada anterior a esta fecha.\n\nSi no se establece, la supervisión reporta solo lo que aparece después de que se inicia, de modo que un bucket existente no genera una avalancha de eventos la primera vez que se ejecuta"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "No reportar nada anterior a esta fecha.\n\nSi no se establece, la supervisión reporta solo lo que aparece después de que se inicia, de modo que un bucket existente no genera una avalancha de eventos la primera vez que se ejecuta.\n\nUna vez que el disparador ha entregado algo, continúa desde ese punto: una fecha posterior no omite nada; una fecha anterior, o indicada por primera vez, lo hace volver una vez a esa fecha."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cHJlZml4.display_name": {
           "source": "Prefix",

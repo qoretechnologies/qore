@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the messages of the types that the options of an action reach do not depend on the order of the options
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%exec-class TypeMessagesOptionOrderTest
+
+class TypeMessagesOptionOrderTest inherits QUnit::Test {
+    private {
+        const App = {
+            "name": "OptionOrderApp",
+            "display_name": "Option Order App",
+            "short_desc": "An app",
+            "desc": "An app",
+        };
+
+        const Action = "action";
+
+        # the fields of the types X and T, which refer to each other
+        const AllFields = ("T.tx", "X.xs", "X.xt");
+    }
+
+    constructor() : Test("TypeMessagesOptionOrder", "1.0") {
+        addTestCase("one option", \oneTest());
+        addTestCase("the option with the other type is first", \firstTest());
+        addTestCase("the option with the other type is last", \lastTest());
+        addTestCase("a type in an alternative of a union", \unionTest());
+        addTestCase("a type that is the element type of a list", \listTest());
+        addTestCase("two options with the same type", \sameTest());
+        set_return_value(main());
+    }
+
+    oneTest() {
+        hash<string, HashDataType> types = getTypes();
+        assertEq(AllFields, getFieldsWithMessages(types, {"option_2": types.Y}));
+    }
+
+    firstTest() {
+        hash<string, HashDataType> types = getTypes();
+        assertEq(AllFields, getFieldsWithMessages(types, {"option_1": types.X, "option_2": types.Y}));
+    }
+
+    lastTest() {
+        hash<string, HashDataType> types = getTypes();
+        assertEq(AllFields, getFieldsWithMessages(types, {"option_1": types.Y, "option_2": types.X}));
+    }
+
+    unionTest() {
+        hash<string, HashDataType> types = getTypes(AbstractDataProviderType sub (HashDataType t) {
+            return new QoreUnionDataType((t, AbstractDataProviderType::get("string")));
+        });
+        assertEq(AllFields, getFieldsWithMessages(types, {"option_1": types.X, "option_2": types.Y}));
+        assertEq(AllFields, getFieldsWithMessages(types, {"option_1": types.Y, "option_2": types.X}));
+    }
+
+    listTest() {
+        hash<string, HashDataType> types = getTypes(AbstractDataProviderType sub (HashDataType t) {
+            return new ListDataType("list<T>", t);
+        });
+        assertEq(AllFields, getFieldsWithMessages(types, {"option_1": types.X, "option_2": types.Y}));
+        assertEq(AllFields, getFieldsWithMessages(types, {"option_1": types.Y, "option_2": types.X}));
+    }
+
+    sameTest() {
+        hash<string, HashDataType> types = getTypes();
+        assertEq(AllFields, getFieldsWithMessages(types, {"option_1": types.Y, "option_2": types.Y}));
+        # the second option adds no message of a type
+        assertEq(getTypeMessages({"option_1": types.Y}), getTypeMessages({"option_1": types.Y, "option_2": types.Y}));
+    }
+
+    #! Returns the types X and T, which refer to each other, and Y, which refers to T
+    /** @param wrap returns the type that the field of Y has; the default is T
+    */
+    private static hash<string, HashDataType> getTypes(*code wrap) {
+        HashDataType x("X");
+        x.setSchemaIdentity("#/X");
+        HashDataType t("T");
+        t.setSchemaIdentity("#/T");
+        t.addField(new QoreDataField("tx", "text of T.tx", x));
+        x.addField(new QoreDataField("xs", "text of X.xs", AbstractDataProviderType::get("string")));
+        x.addField(new QoreDataField("xt", "text of X.xt", t));
+        HashDataType y("Y");
+        y.setSchemaIdentity("#/Y");
+        y.addField(new QoreDataField("yt", "text of Y.yt", wrap ? wrap(t) : t));
+        return {"X": x, "T": t, "Y": y};
+    }
+
+    #! Returns the sorted names of the fields of X and T that have a message of their type
+    private static list<string> getFieldsWithMessages(hash<string, HashDataType> types,
+            hash<string, AbstractDataProviderType> options) {
+        hash<string, string> messages = TypeMessagesOptionOrderTest::getTypeMessages(options);
+        list<string> rv = ();
+        foreach string type_name in ("T", "X") {
+            string identity = DataProviderPresentation::actionTypePresentationIdentity(Action, types{type_name});
+            foreach string field_name in (sort(keys types{type_name}.getFields())) {
+                string id = DataProviderPresentation::typeFieldMessageId(App.name, identity, field_name, "desc");
+                if (messages{id} == sprintf("text of %s.%s", type_name, field_name)) {
+                    push rv, type_name + "." + field_name;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the messages that belong to a type and not to an option: ID -> text, sorted by ID
+    private static hash<string, string> getTypeMessages(hash<string, AbstractDataProviderType> options) {
+        hash<auto> action = {
+            "app": App.name,
+            "action": Action,
+            "display_name": "Action",
+            "short_desc": "An action",
+            "desc": "An action",
+            "options": map {$1.key: {
+                "display_name": $1.key,
+                "short_desc": $1.key,
+                "desc": $1.key,
+                "type": $1.value,
+            }}, options.pairIterator(),
+        };
+        hash<string, string> rv = {};
+        foreach hash<auto> catalog in (DataProviderPresentation::buildSourceCatalogs(App, (action,)).iterator()) {
+            hash<auto> messages = catalog.locales{DataProviderPresentation::RootLocale}.messages;
+            foreach string id in (sort(keys messages)) {
+                if (id.find(".type.") >= 0) {
+                    rv{id} = messages{id}.source ?? messages{id}.message;
+                }
+            }
+        }
+        return rv;
+    }
+}

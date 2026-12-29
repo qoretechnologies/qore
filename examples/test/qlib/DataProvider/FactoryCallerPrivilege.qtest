@@ -169,8 +169,11 @@ class FactoryCallerPrivilegeTest inherits QUnit::Test {
             assertThrows("REFLECTION-ACCESS-ERROR", NOTHING, \ReflectionAccessProbe::construct(),
                 (ReflectionFactoryProvider::Factory::builtinClass(), operation, (PO_ALLOW_DEBUGGER,)));
         }
-        assertThrows("REFLECTION-ACCESS-ERROR", NOTHING, \ReflectionAccessProbe::read(),
-            (ReflectionFactoryProvider::Factory::secretVar(),));
+        # under a SandboxManager, reading a module's private global variable is refused (qore#7938)
+        Program sb = reader(True, 0, new SandboxManager(),
+            "auto sub read_var(GlobalVar v) { return ReflectionAccessProbe::read(v); }\n");
+        assertThrows("REFLECTION-ACCESS-ERROR", NOTHING, \sb.callFunction(),
+            ("read_var", ReflectionFactoryProvider::Factory::secretVar()));
     }
 
     foreignProgram() {

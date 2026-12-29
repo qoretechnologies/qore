@@ -914,7 +914,9 @@ public class PaddleManifest {
                     "`address_id` where tax depends on location, for anything the customer is meant to "
                     "settle.\n\n"
                     "Set `include` to `totals` to get the calculated amounts back in the same response, "
-                    "which is the cheapest way to see what a transaction actually comes to.",
+                    "which is the cheapest way to see what a transaction actually comes to.\n\n"
+                    "If Paddle's answer is lost, for example with a timeout, the transaction can exist all the "
+                    "same: look for it with \"List transactions\" before you create it again.",
                 "groups": (GroupTransactions,),
                 "field_order": ("items", "customer_id", "status", "currency_code", "collection_mode",
                     "address_id", "business_id", "discount_id", "subscription_id", "billing_period",

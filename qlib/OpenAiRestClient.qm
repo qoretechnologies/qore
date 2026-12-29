@@ -45,7 +45,7 @@
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.14";
+    version = "1.15";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -143,6 +143,15 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_15 OpenAiRestClient v1.15
+    - requests that turn reasoning off use the Responses API for \c gpt-5.3-codex, which OpenAI offers only there, and
+      for each other model whose name says that it is a Codex model; before, they went to Chat Completions and were
+      refused
+    - the same requests turn reasoning off for \c gpt-6.1-terra; before, they had no reasoning effort, and the model
+      reasoned with its own.  They use the Responses API as well, as the model calls functions only there
+    - a schema given with the \c openapi3 option is used also with \c use_schema; before,
+      @ref OpenAiRestClient::OpenAiRestClientIo "OpenAiRestClientIo" refused the two options together
 
     @subsection OpenAiRestClientv1_14 OpenAiRestClient v1.14
     - OpenAI's servers for Australia, Canada, India, Japan, Singapore, South Korea, the United Arab Emirates, and the
@@ -394,7 +403,7 @@ public class OpenAiRestClientBase {
     static hash<auto> getOptions(hash<auto> opts0) {
         # a caller's option hash may be narrowed (ex: hash<string, bool>), and adding the schema path would throw
         hash<auto!> opts = opts0;
-        if (!opts.swagger && !opts.validator && opts.use_schema) {
+        if (opts.use_schema && !opts.swagger && !opts.openapi3 && !opts.validator) {
             string path = dirname(get_module_hash().OpenAiRestClient.filename)
                 + "/OpenAiDataProvider/openai-swagger-2.0.yaml";
             if (is_file(path)) {
@@ -2057,8 +2066,8 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         }
         bool native_openai = isNativeOpenAiEndpoint();
         bool modern_model = body.model.val() && openAiModelUsesMaxCompletionTokens(body.model);
-        bool responses = api == "responses" || (api == "auto" && native_openai
-            && modern_model && body.reasoning_effort != "none");
+        bool responses = api == "responses" || (api == "auto" && native_openai && modern_model
+            && (body.reasoning_effort != "none" || needsResponsesApi(body.model)));
         auto effort = responses && body.reasoning.typeCode() == NT_HASH && body.reasoning.hasKey("effort")
             ? body.reasoning.effort : body.reasoning_effort;
         if ((native_openai || api == "responses") && effort == "none" && body.model.val()) {
@@ -2069,6 +2078,18 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
             }
         }
         return responses;
+    }
+
+    #! Returns @ref True for a model that OpenAI offers in the Responses API alone, or with functions only there
+    /** Documentation:
+        - https://developers.openai.com/api/docs/models/gpt-5.3-codex: Chat Completions is &ldquo;not supported&rdquo;;
+          the pages of the other Codex models say the same
+        - https://developers.openai.com/api/docs/models/gpt-6.1-terra: &ldquo;Tool calling requires the Responses
+          API&rdquo;
+    */
+    private static bool needsResponsesApi(string model) {
+        return regex_subst(model.lwr(), "^models/", "")
+            =~ /^(gpt-5(\.[0-9]+)?-codex(-max|-mini)?|gpt-6\.1-terra)(-[0-9]{4}-[0-9]{2}-[0-9]{2})?$/;
     }
 
     private hash<auto> prepareOpenAiWireRequest(hash<auto> body) {
@@ -2695,6 +2716,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
     /** Evidence, measured on api.openai.com on 2026-10-12: \c gpt-5.1, \c gpt-5.2, \c gpt-5.3-codex, \c gpt-5.4,
         \c gpt-5.4-mini, \c gpt-5.4-nano, \c gpt-5.5, \c gpt-5.6-luna, \c gpt-5.6-sol, \c gpt-5.6-terra,
         \c gpt-6-luna and \c gpt-6-sol accept the reasoning effort \c "none" and spend no reasoning tokens with it;
+        https://developers.openai.com/api/docs/models/gpt-6.1-terra documents \c "none" for \c gpt-6.1-terra;
         https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/reasoning documents \c "none" for
         \c gpt-5.1-codex, \c gpt-5.1-codex-max and \c gpt-5.1-codex-mini.  The models that do not accept
         \c "none" get their lowest effort (@ref getLowestReasoningEffort()).  Other models, including models that do
@@ -2716,7 +2738,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         id = regex_subst(id, "-[0-9]{4}-[0-9]{2}-[0-9]{2}$", "");
         if (inlist(id, ("gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "gpt-5.2",
                 "gpt-5.3-codex", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.5", "gpt-5.6-luna", "gpt-5.6-sol",
-                "gpt-5.6-terra", "gpt-6-luna", "gpt-6-sol"))) {
+                "gpt-5.6-terra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra"))) {
             return "none";
         }
         return getLowestReasoningEffort(model);

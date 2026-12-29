@@ -8467,6 +8467,30 @@
           "source": "Fires when a new contact is created in Insightly",
           "message": "Fires when a new contact is created in Insightly"
         },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Polling interval in seconds (minimum 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.display_name": {
           "source": "New organisation",
           "message": "New organisation"
@@ -8478,6 +8502,30 @@
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.desc": {
           "source": "Fires when a new organisation is created in Insightly",
           "message": "Fires when a new organisation is created in Insightly"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Polling interval in seconds (minimum 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         },
         "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.display_name": {
           "source": "New lead",
@@ -8491,6 +8539,30 @@
           "source": "Fires when a new lead is created in Insightly",
           "message": "Fires when a new lead is created in Insightly"
         },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Polling interval in seconds (minimum 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.display_name": {
           "source": "New opportunity",
           "message": "New opportunity"
@@ -8503,6 +8575,30 @@
           "source": "Fires when a new opportunity is created in Insightly",
           "message": "Fires when a new opportunity is created in Insightly"
         },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Polling interval in seconds (minimum 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
+        },
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.display_name": {
           "source": "New task",
           "message": "New task"
@@ -8514,6 +8610,30 @@
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.desc": {
           "source": "Fires when a new task is created in Insightly",
           "message": "Fires when a new task is created in Insightly"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "How often to poll for new records (seconds)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Polling interval in seconds (minimum 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Only report events from this date/time on"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Only report events from this date/time on. If not provided, starts from now."
         }
       }
     }

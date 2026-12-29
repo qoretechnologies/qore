@@ -2596,8 +2596,8 @@
           "message": "Інтервал опитування в секундах"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "Інтервал опитування в секундах (мінімум `30`, за замовчуванням `60`)"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "Інтервал опитування в секундах (мінімум `30`, за замовчуванням `60`).\n\nЯкщо Tally зберігає часткові подання форми, кожне опитування знову зчитує подання, починаючи з найдавнішого незавершеного, щонайбільше за тиждень. Для форми з тисячами подань на тиждень використовуйте довший інтервал."
         }
       }
     }

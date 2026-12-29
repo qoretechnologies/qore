@@ -2259,6 +2259,30 @@
           "source": "Fires when a new customer is detected or an existing customer is modified via polling.",
           "message": "Спрацьовує при виявленні нового клієнта або зміні наявного клієнта за допомогою опитування."
         },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Інтервал опитування в секундах"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Інтервал опитування в секундах (мінімум 30, типово 120)"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Повертати записи, змінені з цієї дати"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Повертати лише записи, змінені після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+        },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.display_name": {
           "source": "New sales order",
           "message": "Нове замовлення на продаж"
@@ -2270,6 +2294,30 @@
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.desc": {
           "source": "Fires when a new sales order is detected or an existing sales order is modified via polling.",
           "message": "Спрацьовує при виявленні нового замовлення на продаж або зміні наявного замовлення на продаж за допомогою опитування."
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Інтервал опитування в секундах"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "Інтервал опитування в секундах (мінімум 30, типово 120)"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Повертати записи, змінені з цієї дати"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Повертати лише записи, змінені після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         }
       }
     }

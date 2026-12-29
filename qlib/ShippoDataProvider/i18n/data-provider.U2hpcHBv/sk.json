@@ -2879,6 +2879,30 @@
           "source": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details including dimensions and weight.",
           "message": "Spustí sa, keď sa v Shippo pomocou cyklického dopytovania zistí nový balík. Poskytuje podrobnosti o balíku vrátane rozmerov a hmotnosti."
         },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dopytovania v sekundách (minimálne 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume a čase"
+        },
         "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.display_name": {
           "source": "New shipment",
           "message": "Nová zásielka"
@@ -2890,6 +2914,30 @@
         "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.desc": {
           "source": "Fires when a new shipment is detected in Shippo via polling. Provides shipment details including addresses, parcels, and available rates.",
           "message": "Spustí sa, keď sa v Shippo pomocou cyklického dopytovania zistí nová zásielka. Poskytuje podrobnosti o zásielke vrátane adries, balíkov a dostupných sadzieb."
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dopytovania v sekundách (minimálne 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume a čase"
         },
         "app.U2hpcHBv.action.bmV3LWxhYmVs.display_name": {
           "source": "New shipping label",
@@ -2903,6 +2951,30 @@
           "source": "Fires when a new shipping label (transaction) is detected in Shippo via polling. Provides label details including tracking number and label URL.",
           "message": "Spustí sa, keď sa v Shippo pomocou cyklického dopytovania zistí nový prepravný štítok (transakcia). Poskytuje podrobnosti o štítku vrátane sledovacieho čísla a adresy URL štítku."
         },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dopytovania v sekundách (minimálne 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume a čase"
+        },
         "app.U2hpcHBv.action.bmV3LW9yZGVy.display_name": {
           "source": "New order",
           "message": "Nová objednávka"
@@ -2914,6 +2986,30 @@
         "app.U2hpcHBv.action.bmV3LW9yZGVy.desc": {
           "source": "Fires when a new order is detected in Shippo via polling. Provides order details including shipping address, line items, and order status.",
           "message": "Spustí sa, keď sa v Shippo pomocou cyklického dopytovania zistí nová objednávka. Poskytuje podrobnosti o objednávke vrátane dodacej adresy, položiek a stavu objednávky."
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dopytovania v sekundách (minimálne 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zisťovať iba záznamy vytvorené po tomto dátume a čase"
         }
       }
     }

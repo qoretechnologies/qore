@@ -201,14 +201,27 @@ FunctionEntry* FunctionList::add(QoreFunction* func, qore_ns_private* ns) {
     return n;
 }
 
+FunctionEntry* FunctionList::addImported(QoreFunction* func, const char* name, qore_ns_private* ns) {
+    SimpleRefHolder<QoreFunction> f(func);
+    // the other Program can be deleted as soon as the function can be found here
+    f->refImportedDecls();
+    FunctionEntry* fe = new FunctionEntry(name, *f, ns);
+    f.release();
+    try {
+        insert(fl_map_t::value_type(fe->getName(), fe));
+    } catch (...) {
+        fe->deref();
+        throw;
+    }
+    return fe;
+}
+
 FunctionEntry* FunctionList::import(QoreFunction* func, qore_ns_private* ns) {
     QORE_TRACE("FunctionList::import()");
     assert(!findNode(func->getName()));
 
     // copy function entry for import and insert into map
-    FunctionEntry* fe = new FunctionEntry(new QoreFunction(*func, 0), ns);
-    insert(fl_map_t::value_type(fe->getName(), fe));
-    return fe;
+    return addImported(new QoreFunction(*func, 0), func->getName(), ns);
 }
 
 FunctionEntry* FunctionList::import(const char* new_name, QoreFunction* func, qore_ns_private* ns, bool inject) {
@@ -217,9 +230,7 @@ FunctionEntry* FunctionList::import(const char* new_name, QoreFunction* func, qo
     assert(!findNode(new_name));
 
     // copy function entry for import and insert into map
-    FunctionEntry* fe = new FunctionEntry(new_name, new QoreFunction(*func, 0, true, inject), ns);
-    insert(std::make_pair(fe->getName(), fe));
-    return fe;
+    return addImported(new QoreFunction(*func, 0, true, inject), new_name, ns);
 }
 
 FunctionEntry* FunctionList::findNode(const char* name, bool runtime) const {

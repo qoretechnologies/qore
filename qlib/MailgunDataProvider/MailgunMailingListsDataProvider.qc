@@ -89,7 +89,7 @@ public class MailgunMailingListsDataProvider inherits MailgunDataProviderBase {
         if (exists search_options.limit && search_options.limit == 0) {
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: search_options=%y", http_mask_value(search_options)));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: with search options: %y", (keys search_options) ?? ()));
 
         list<hash<auto>> records = fetchAllPagesPaging(ApiV3 + "/lists/pages", NOTHING, where_cond, search_options,
             recordType.getFields());

@@ -225,6 +225,10 @@ sub call(code c) {
         # does not wait for it
         Counter released(2);
         Counter go(1);
+        # also if the case fails: the module waits for its threads when it is unloaded
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
         ApplicationDelivery d();
         for (int i = 0; i < 2; ++i) {
             d.submit(sub () { held_data = new HeldData(released, go); }, sub () {});
@@ -243,7 +247,7 @@ sub call(code c) {
         d1.submit(sub () { begun.push("new"); }, sub () {});
         string str = begun.get(HangGuard);
         go.dec();
-        ended.waitForZero();
+        assertEq(0, ended.waitForZero(HangGuard));
         assertEq(0, rc, "the deletion does not wait");
         assertEq("new", str);
     }

@@ -116,7 +116,7 @@ public class MailgunDomainsDataProvider inherits MailgunDataProviderBase {
             params.state = search_options.state;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: with values: %y", (keys params) ?? ()));
 
         list<hash<auto>> records = fetchAllPagesSkip(ApiV3 + "/domains", params, where_cond, search_options,
             recordType.getFields());

@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%enable-all-warnings
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DbDataProvider
+%requires SqlUtil
+%requires ./PgsqlTestIsolation.qm
+%requires ./MysqlTestIsolation.qm
+%requires ./OracleTestIsolation.qm
+
+%exec-class LiteralTextMatch
+
+class LiteralTextMatch inherits QUnit::Test {
+    constructor() : Test("LiteralTextMatch", "1.0", \ARGV) {
+        addTestCase("SQLite", \sqlite());
+        addTestCase("PostgreSQL", \pgsql());
+        addTestCase("MySQL", \mysql());
+        addTestCase("Oracle", \oracle());
+        set_return_value(main());
+    }
+
+    private requireDriver(string driver) {
+        try {
+            load_module(driver);
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("no " + driver + " driver");
+        }
+    }
+
+    sqlite() {
+        requireDriver("sqlite3");
+        runTable(new Datasource("sqlite3:@:memory:"));
+    }
+
+    pgsql() {
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("no PostgreSQL database");
+        }
+        requireDriver("pgsql");
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "LiteralTextMatch");
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        foreach string mode in (("on", "off")) {
+            ds.execRaw("set standard_conforming_strings = " + mode);
+            runTable(ds);
+        }
+    }
+
+    mysql() {
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("no MySQL database");
+        }
+        requireDriver("mysql");
+        string conn = MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL, "LiteralTextMatch");
+        on_exit MysqlRunDatabase::teardown();
+        runTable(new Datasource(conn));
+    }
+
+    oracle() {
+        if (!ENV.QORE_DB_CONNSTR_ORACLE) {
+            testSkip("no Oracle database");
+        }
+        requireDriver("oracle");
+        string conn = OracleRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_ORACLE, "LiteralTextMatch");
+        on_exit OracleRunSchema::teardown();
+        Datasource ds(conn);
+        runTable(ds);
+        string name = sprintf("lit_clob_%d", getpid());
+        ds.execRaw("create table " + name + " (id integer primary key, txt varchar(50), needle clob)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values (1, 'a_b', 'a_b')");
+        ds.execRaw("insert into " + name + " values (2, 'axb', 'a_b')");
+        ds.execRaw("insert into " + name + " values (3, 'axb', null)");
+        ds.commit();
+        AbstractDataProvider dp = new DbDataProvider(ds).getChildProviderPath("tables/" + name);
+        foreach string op in ((DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS)) {
+            hash<DataProviderExpression> cond = <DataProviderExpression>{"exp": op,
+                "args": (<DataProviderFieldReference>{"field": "txt"}, <DataProviderFieldReference>{"field": "needle"})};
+            assertEq((1,), (map $1.id.toInt(), dp.searchRecords(cond)), op);
+        }
+    }
+
+    private runTable(Datasource ds) {
+        string name = sprintf("lit_%d", getpid());
+        ds.execRaw("create table " + name + " (id integer primary key, txt varchar(50), needle varchar(50),"
+            " changed integer)");
+        ds.commit();
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        AbstractDataProvider dp = new DbDataProvider(ds).getChildProviderPath("tables/" + name);
+        hash<DataProviderFieldReference> field = <DataProviderFieldReference>{"field": "needle"};
+        foreach string ch in (("_", "%", "\\", "[a]", "!", "!_%")) {
+            string needle = "T" + ch;
+            list<hash<auto>> rows = ();
+            ds.execRaw("delete from " + name);
+            foreach auto text in ((needle + "x", "x" + needle, "x" + needle + "x", needle.lwr(), "Ta", "T", "Tx",
+                    NOTHING)) {
+                int id = rows.size() + 1;
+                push rows, {"id": id, "txt": text, "needle": needle};
+                ds.exec("insert into " + name + " values (%v, %v, %v, 0)", id, text, needle);
+            }
+            ds.execRaw("insert into " + name + " values (99, 'other', null, 0)");
+            ds.commit();
+            foreach string op in ((DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS)) {
+                foreach bool ic in ((False, True)) {
+                    foreach auto arg in ((needle, field, <DataProviderExpression>{"exp": DP_FUNC_TRIM,
+                            "args": (field,)})) {
+                        hash<DataProviderExpression> cond = <DataProviderExpression>{"exp": op,
+                            "args": (<DataProviderFieldReference>{"field": "txt"}, arg, ic)};
+                        list<auto> ids = map $1.id, rows, exists $1.txt
+                            && AbstractDataProvider::evalGenericExpression($1, cond);
+                        string label = sprintf("%s %y %y %y", op, ch, ic, arg);
+                        assertEq(ids, (map $1.id, dp.searchRecords(cond, {"orderby": "id"})), label);
+                        {
+                            ds.beginTransaction();
+                            on_exit ds.rollback();
+                            assertEq(ids.size(), dp.updateRecords({"changed": 1}, cond), label);
+                            assertEq(ids, ds.select("select id from " + name + " where changed = 1 order by id").id,
+                                label);
+                        }
+                        {
+                            ds.beginTransaction();
+                            on_exit ds.rollback();
+                            assertEq(ids.size(), dp.deleteRecords(cond), label);
+                            assertEq((map $1.id, rows, !inlist($1.id, ids)) + (99,),
+                                ds.select("select id from " + name + " order by id").id, label);
+                        }
+                    }
+                }
+            }
+        }
+        # The pattern operators keep their wildcards. The fixture contains "Ta" with id 5.
+        hash<DataProviderFieldReference> txt = <DataProviderFieldReference>{"field": "txt"};
+        hash<DataProviderExpression> pattern = <DataProviderExpression>{"exp": DP_OP_LIKE, "args": (txt, "T_")};
+        assertTrue(inlist(5, (map $1.id.toInt(), dp.searchRecords(pattern))));
+        assertTrue(inlist(5, (map $1.id.toInt(), dp.searchRecords({"txt": op_like("T_")}))));
+        foreach string op in ((DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS)) {
+            hash<DataProviderExpression> missing = <DataProviderExpression>{"exp": op, "args": (txt, NOTHING)};
+            assertEq((), (map $1.id, dp.searchRecords(missing)), op);
+        }
+
+        # Numeric values and columns used to be converted to text by concatenation.
+        ds.execRaw("insert into " + name + " values (12, '12abc12', null, 0)");
+        ds.commit();
+        hash<DataProviderFieldReference> id_field = <DataProviderFieldReference>{"field": "id"};
+        foreach string op in ((DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS)) {
+            # contains accepts a field reference but requires a string for a literal.
+            foreach auto value in (op == DP_OP_CONTAINS ? (id_field,) : (id_field, 12)) {
+                hash<DataProviderExpression> numeric = <DataProviderExpression>{"exp": op, "args": (txt, value)};
+                assertEq((12,), (map $1.id.toInt(), dp.searchRecords(numeric)), op);
+            }
+        }
+    }
+}

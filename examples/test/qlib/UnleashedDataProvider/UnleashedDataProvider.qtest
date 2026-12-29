@@ -50,6 +50,12 @@ class FakeUnleashedHandler inherits AbstractHttpRequestHandler {
     public {
         #! the requests received
         list<hash<auto>> requests = ();
+
+        #! the answer to all requests, if set
+        *hash<auto> answer;
+
+        #! the status code of the answer
+        int code = 200;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -64,6 +70,13 @@ class FakeUnleashedHandler inherits AbstractHttpRequestHandler {
             "client_type": hdr."client-type",
             "body": body ? parse_json(body.toString()) : NOTHING,
         };
+        if (answer) {
+            return <HttpResponseInfo>{
+                "code": code,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(answer),
+            };
+        }
         if (hdr.path =~ /Customers\/missing$/) {
             return <HttpResponseInfo>{
                 "code": 404,
@@ -83,6 +96,56 @@ class FakeUnleashedHandler inherits AbstractHttpRequestHandler {
             "hdr": {"Content-Type": MimeTypeJson},
             "body": make_json({"Items": ({"Guid": "g1", "CustomerCode": "C1", "CustomerName": "Acme Co"},)}),
         };
+    }
+}
+
+#! Records the events of a trigger
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+
+        #! the ID of a record that cannot be handled
+        *string refused;
+
+        #! called while a record is handled
+        *code meanwhile;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (refused && data_.Guid == refused) {
+            throw "TEST-ERROR", "refused";
+        }
+        records += data_;
+        if (meanwhile) {
+            meanwhile();
+        }
+    }
+
+    #! Returns the events since the last call
+    list<auto> take() {
+        on_exit records = ();
+        return records;
+    }
+}
+
+class LookUnleashedNewCustomerEventDataProvider inherits UnleashedDataProvider::UnleashedNewCustomerEventDataProvider {
+    constructor(UnleashedRestClient::UnleashedRestClientIo rest, *hash<auto> options)
+            : UnleashedNewCustomerEventDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class LookUnleashedNewSalesOrderEventDataProvider inherits
+        UnleashedDataProvider::UnleashedNewSalesOrderEventDataProvider {
+    constructor(UnleashedRestClient::UnleashedRestClientIo rest, *hash<auto> options)
+            : UnleashedNewSalesOrderEventDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
     }
 }
 
@@ -124,6 +187,8 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         addTestCase("corner case tests", \cornerCaseTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("changed records", \changedRecordsTest());
+        addTestCase("the start date of the form", \startDateTest());
         addTestCase("action catalog tests", \actionCatalogTests());
 
         # Integration tests (require UNLEASHED_API_ID and UNLEASHED_API_KEY)
@@ -979,6 +1044,408 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         }
     }
 
+    #! The start date of the form is stored in the position, and an earlier one takes the trigger back once
+    startDateTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeUnleashedHandler handler();
+        server.setHandler("test", "", NOTHING, handler);
+        server.setDefaultHandler("test", handler);
+        UnleashedRestClient::UnleashedRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "api_id": "test-id",
+            "apikey": "test-key",
+        });
+        code record = hash<auto> sub (string id, date changed) {
+            return {"Guid": id, "LastModifiedOn": sprintf("/Date(%d000)/", get_epoch_seconds(changed))};
+        };
+        *hash<auto> position;
+        code saver = sub (hash<auto> checkpoint) { position = checkpoint; };
+        WatchObserver obs();
+        # starts the trigger with the start date of its form, and returns the IDs of the records that one look reports
+        code start = list<auto> sub (auto since, list<auto> records) {
+            DataProviderDataContextHelper dch({"since": since});
+            LookUnleashedNewCustomerEventDataProvider watch(rest, {"since": since});
+            # the position is found again, also with a date that is computed at each start
+            assertEq({"since": NOTHING}, watch.getWatchStreamIdentity(), sprintf("%y", since));
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(position, saver);
+            handler.answer = {"Items": records};
+            watch.look();
+            return map $1.Guid, obs.take();
+        };
+        code requested = *string sub () {
+            return (decode_url(handler.requests.last().path) =~ x/odifiedSince=([-0-9T:]+)/)[0];
+        };
+        date d = 2026-04-01T10:00:00Z;
+        hash<auto> g1 = record("g1", d + 1h);
+        hash<auto> g2 = record("g2", d + 2h);
+
+        # a position from before the date was used: the trigger goes on there
+        hash<auto> earlier = {"version": 1, "since": d + 3h, "seen_ids": ("g1",)};
+        foreach date since in (d - 10D, d + 2h, d + 5h) {
+            position = earlier;
+            assertEq(("g2",), start(since, (g1, g2)), sprintf("%y", since));
+            assertEq("2026-04-01", requested(), sprintf("%y", since));
+            assertEq(since, position.start_date);
+        }
+
+        # an earlier version could store an empty ID, for a record that had none
+        position = earlier + {"seen_ids": ("", "g1")};
+        assertEq(("g2",), start(d, (g1, g2)));
+        assertEq((), start(d, (g1, g2)), "next start");
+
+        # the same or a later date changes nothing, however often the trigger is started
+        position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": d};
+        foreach date since in (d, d + 1D, d + 2D, 2026-04-01T13:00:00+02:00) {
+            assertEq((), start(since, (g1,)), sprintf("%y", since));
+            assertGt(d + 1D, position.since, sprintf("%y", since));
+        }
+
+        # an earlier date takes the trigger back once: the records that it has reported are still known
+        foreach *date stored in ((d, NOTHING)) {
+            position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": stored};
+            hash<auto> old = record("old", d - 2D);
+            hash<auto> before = record("before", d - 3D - 1h);
+            assertEq(("old",), start(d - 3D, (before, old, g1)), sprintf("%y", stored));
+            assertEq("2026-03-29", requested(), sprintf("%y", stored));
+            assertEq((), start(d - 3D, (before, old, g1)), sprintf("%y, next start", stored));
+            assertGt(d + 1D, date(requested() + "T00:00:00Z"), sprintf("%y, next start", stored));
+        }
+
+        # records that changed before a date that is computed anew are not left out after a long pause
+        position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": d};
+        assertEq(("g2",), start(d + 20D, (g1, g2)));
+
+        # what version 1.3 reported is not known with its change: it is learned when an earlier date takes the trigger
+        # back, and not reported again; the next change is
+        position = earlier + {"seen_ids": ("g1", "g2")};
+        assertEq((), start(d, ()));
+        assertEq(("", ""), position.seen_changes);
+        assertEq((), start(d - 3D, (g1, g2)));
+        assertEq(("g1",), start(d - 3D, (record("g1", d + 6h), g2)));
+        # the same without an earlier date: the change is new
+        position = earlier + {"seen_ids": ("g1", "g2"), "seen_changes": ("", ""), "start_date": d};
+        assertEq(("g1",), start(d, (g1,)));
+
+        # records that were found but not reported are reported when an earlier date takes the trigger back
+        {
+            # without a date, the trigger learns what was changed on the day of its first poll
+            position = NOTHING;
+            assertEq((), start(NOTHING, (g1, g2)));
+            assertEq((), start(NOTHING, (g1, g2)));
+            assertEq(("g1", "g2"), start(d, (g1, g2)));
+            assertEq((), start(d, (g1, g2)));
+            # what was changed on the day of the start date, but before it
+            hash<auto> g0 = record("g0", d - 2h);
+            position = NOTHING;
+            assertEq(("g1",), start(d, (g0, g1)));
+            assertEq((), start(d, (g0, g1)));
+            hash<auto> not_reported = position;
+            assertEq(("g0",), start(d - 3D, (g0, g1)));
+            assertEq((), start(d - 3D, (g0, g1)));
+            # its next change is reported without an earlier date
+            position = not_reported;
+            assertEq(("g0",), start(d, (record("g0", d + 5h), g1)));
+            # and an earlier date does not repeat that
+            assertEq((), start(d - 3D, (record("g0", d + 5h), g1)));
+        }
+
+        # a new trigger; the date can be a text
+        foreach auto since in ((d, "2026-04-01T10:00:00Z", "2026-04-01T12:00:00+02:00")) {
+            position = NOTHING;
+            assertEq(("g1", "g2"), start(since, (g1, g2)), sprintf("%y", since));
+            assertEq("2026-04-01", requested(), sprintf("%y", since));
+            assertEq(d, position.start_date, sprintf("%y", since));
+        }
+
+        # a date that is still to come is waited for
+        position = NOTHING;
+        date next = now_us() + 7D;
+        for (int i = 0; i < 2; ++i) {
+            assertEq((), start(next, ()));
+            assertEq(next, position.since);
+        }
+        # another date takes its place, also a later one; without a date, the trigger starts from now
+        foreach date since in (next + 1D, next + 2D, next + 1h) {
+            assertEq((), start(since, (g1,)));
+            assertEq((since, since), (position.since, position.start_date));
+        }
+        # the first poll then learns what was changed on its day, also after a restart
+        for (int i = 0; i < 2; ++i) {
+            assertEq((), start(NOTHING, (g1, g2)));
+            assertLt(next - 5D, date(requested() + "T00:00:00Z"));
+            assertLt(next, position.since);
+            assertNothing(position.start_date);
+        }
+
+        # a date that is not from a form is part of the identity
+        {
+            LookUnleashedNewCustomerEventDataProvider watch(rest, {"since": d});
+            assertEq({"since": d}, watch.getWatchStreamIdentity());
+            DataProviderDataContextHelper dch({"since": d + 1D});
+            assertEq({"since": d},
+                (new LookUnleashedNewCustomerEventDataProvider(rest, {"since": d})).getWatchStreamIdentity());
+        }
+        assertThrows("WATCH-CHECKPOINT-ERROR", "absolute date/time value", sub () {
+            new LookUnleashedNewCustomerEventDataProvider(rest, {"since": "last week"});
+        });
+    }
+
+    #! A trigger for changes reports each change of a record once, also when it is started again
+    changedRecordsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeUnleashedHandler handler();
+        server.setHandler("unleashed", "", NOTHING, handler);
+        server.setDefaultHandler("unleashed", handler);
+        UnleashedRestClient::UnleashedRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "api_id": "test-id",
+            "apikey": "test-key",
+        });
+        code record = hash<auto> sub (string id, int n) {
+            return {"Guid": id, "CustomerCode": "C1", "LastModifiedOn": "/Date(177503760" + n + "000)/"};
+        };
+        hash<string, hash<auto>> watches = {
+            "new customer": {
+                "watch": object sub (*hash<auto> o) {
+                    return new LookUnleashedNewCustomerEventDataProvider(rest, o);
+                },
+                "list": "Items",
+                "path": "Customers",
+            },
+            "new sales order": {
+                "watch": object sub (*hash<auto> o) {
+                    return new LookUnleashedNewSalesOrderEventDataProvider(rest, o);
+                },
+                "list": "Items",
+                "path": "SalesOrders",
+            },
+        };
+        hash<auto> old_checkpoint = {"version": 1, "since": 2026-04-01T10:00:00Z, "seen_ids": ("g1",)};
+        hash<auto> new_checkpoint = old_checkpoint + {"seen_ids": ()};
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) { saved += checkpoint; };
+
+        foreach hash<auto> i in (watches.pairIterator()) {
+            code answer = sub () { handler.answer = {i.value.list: argv}; };
+            object watch = i.value.watch();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(new_checkpoint, saver);
+
+            # three changes are three events; a record without a change is not reported again
+            foreach int n in (1, 2, 3) {
+                answer(record("g1", n));
+                watch.look();
+                assertEq((record("g1", n),), obs.take(), i.key + ": change " + n);
+                watch.look();
+                assertEq((), obs.take(), i.key + ": no change after " + n);
+            }
+            assertRegex("^" + i.value.path + "\\?", handler.requests.last().path, i.key);
+            assertGt(new_checkpoint.since, saved.last().since, i.key);
+
+            # a restart repeats nothing and loses nothing
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((), obs.take(), i.key + ": no change after a restart");
+            answer(record("g1", 4), record("g2", 1), record("g3", 1));
+
+            # a look that ends early: the first record is stored as reported, the others are read again
+            date since = saved.last().since;
+            obs.refused = "g2";
+            assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.look(), NOTHING, i.key);
+            assertEq((record("g1", 4),), obs.take(), i.key);
+            assertEq(since, saved.last().since, i.key);
+            obs.refused = NOTHING;
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g2", 1), record("g3", 1)), obs.take(), i.key + ": the rest after a restart");
+            assertGt(since, saved.last().since, i.key);
+
+            # a checkpoint of an earlier version has no changes: the first look learns them
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(old_checkpoint + {"seen_ids": saved.last().seen_ids}, saver);
+            watch.look();
+            assertEq((), obs.take(), i.key + ": old checkpoint");
+            answer(record("g1", 5));
+            watch.look();
+            assertEq((record("g1", 5),), obs.take(), i.key + ": change after an old checkpoint");
+
+            # the first look does not find all known records: the first change of the others is reported as well
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(old_checkpoint + {"seen_ids": ("g1", "g2", "g3")}, saver);
+            answer(record("g2", 1), record("g4", 1), record("g5", 1));
+            # it fails first: the changes are still learned after a restart
+            obs.refused = "g5";
+            assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.look(), NOTHING, i.key);
+            assertEq((record("g4", 1),), obs.take(), i.key);
+            assertNothing(saved.last().seen_changes, i.key);
+            obs.refused = NOTHING;
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g5", 1),), obs.take(), i.key + ": first look with an old checkpoint");
+            answer(record("g1", 2));
+            watch.look();
+            assertEq((record("g1", 2),), obs.take(), i.key + ": a record that the first look did not find");
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            answer(record("g1", 2), record("g3", 2));
+            watch.look();
+            assertEq((record("g3", 2),), obs.take(), i.key + ": the same after a restart");
+
+            # the thread of a look is cancelled while it reports a record: this record is stored as reported, too
+            obs.meanwhile = sub () {
+                int tid = gettid();
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    cancel_thread(tid, "test");
+                }();
+                done.waitForZero();
+            };
+            answer(record("g1", 6), record("g2", 6), record("g3", 6));
+            Queue ended();
+            background sub () {
+                try {
+                    watch.look();
+                    ended.push("not cancelled");
+                } catch (hash<ExceptionInfo> ex) {
+                    ended.push(ex.err);
+                }
+            }();
+            assertEq("THREAD-CANCELLED", ended.get(30s), i.key);
+            obs.meanwhile = NOTHING;
+            assertEq((record("g1", 6),), obs.take(), i.key);
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g2", 6), record("g3", 6)), obs.take(), i.key + ": the rest after a cancelled look");
+
+            # polling is stopped while a record is reported: the others are left for the time after the restart
+            answer(record("g1", 7), record("g2", 7), record("g3", 7));
+            obs.meanwhile = sub () { watch.stopEvents(); };
+            watch.look();
+            obs.meanwhile = NOTHING;
+            assertEq((record("g1", 7),), obs.take(), i.key + ": stopped");
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g2", 7), record("g3", 7)), obs.take(), i.key + ": the rest after a stop");
+
+            # a new trigger: the service lists the whole day, and the first look that succeeds reports nothing
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            int count = saved.size();
+            handler.answer = {"Description": "try again"};
+            handler.code = 500;
+            assertThrows("REST-RESPONSE-ERROR", \watch.look(), NOTHING, i.key);
+            handler.code = 200;
+            assertEq(count, saved.size(), i.key);
+            answer(record("g1", 1), record("g2", 1));
+            watch.look();
+            assertEq((), obs.take(), i.key + ": first look of a new trigger");
+            assertEq(("g1", "g2"), saved.last().seen_ids, i.key);
+            answer(record("g1", 1), record("g2", 2), record("g3", 1));
+            watch.look();
+            assertEq((record("g2", 2), record("g3", 1)), obs.take(), i.key + ": second look of a new trigger");
+            # with a start date, the first look reports what it finds
+            watch = i.value.watch({"since": 2026-04-01T00:00:00Z});
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            watch.look();
+            assertEq(3, obs.take().size(), i.key + ": a new trigger with a start date");
+            # the service lists the whole day: what was changed before the start date is not reported, a later change is
+            hash<auto> no_time = record("g4", 1) + {"LastModifiedOn": "/Date(unknown)/"};
+            answer(record("g1", 1), record("g2", 2), record("g3", 3), no_time);
+            watch = i.value.watch({"since": 2026-04-01T10:00:02Z});
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            watch.look();
+            assertEq((record("g2", 2), record("g3", 3), no_time), obs.take(), i.key + ": start inside a day");
+            watch.look();
+            assertEq((), obs.take(), i.key + ": start inside a day, second look");
+            answer(record("g1", 4), record("g2", 2), record("g3", 3), no_time);
+            watch.look();
+            assertEq((record("g1", 4),), obs.take(), i.key + ": change after the start");
+
+            # the day is sent in UTC: the same time written in three time zones
+            foreach date time in (2026-03-31T23:30:15Z, 2026-04-01T01:30:15+02:00, 2026-03-31T12:30:15-11:00) {
+                watch = i.value.watch();
+                watch.setCheckpointPersistence(new_checkpoint + {"since": time}, saver);
+                watch.look();
+                assertRegex("modifiedSince=2026-03-31(&|$)", handler.requests.last().path, time.format("Z"));
+            }
+        }
+
+        # a record without a time of the change or without an ID is recognized by its contents
+        {
+            object watch = watches.firstValue().watch();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(new_checkpoint, saver);
+            list<auto> records = (record("g1", 1) - "LastModifiedOn", record("", 1), record("", 2));
+            handler.answer = {watches.firstValue().list: records};
+            watch.look();
+            assertEq(records, obs.take());
+            watch.look();
+            assertEq((), obs.take());
+            records[0].Note = "changed";
+            handler.answer = {watches.firstValue().list: records};
+            watch.look();
+            assertEq((records[0],), obs.take());
+            watches.firstValue().watch().setCheckpointPersistence(saved.last(), saver);
+        }
+
+        # an earlier version stored an empty ID for records without an ID; it is left out
+        object old_watch = watches.firstValue().watch();
+        old_watch.setCheckpointPersistence(old_checkpoint + {"seen_ids": ("", "g1")}, saver);
+        handler.answer = {watches.firstValue().list: (record("g1", 1),)};
+        old_watch.look();
+        assertEq(("g1",), saved.last().seen_ids);
+        assertThrows("WATCH-CHECKPOINT-ERROR", \old_watch.setCheckpointPersistence(),
+            (old_checkpoint + {"seen_ids": ("", "g1"), "seen_changes": ("", "")}, saver));
+
+        # an invalid checkpoint is refused
+        object watch = watches.firstValue().watch();
+        foreach auto changes in ("x", (), (1,), ("a", "b")) {
+            assertThrows("WATCH-CHECKPOINT-ERROR", \watch.setCheckpointPersistence(),
+                (old_checkpoint + {"seen_changes": changes}, saver));
+        }
+
+        # above 10,000 records, the ones that were not found for the longest time are dropped
+        hash<auto> first = watches.firstValue();
+        watch.setCheckpointPersistence(new_checkpoint, saver);
+        handler.answer = {first.list: (map record("g" + $1, 1), xrange(10000))};
+        watch.look();
+        assertEq(10000, saved.last().seen_ids.size());
+        handler.answer = {first.list: (record("g0", 1), record("new", 1))};
+        watch.look();
+        assertEq(5001, saved.last().seen_ids.size());
+        assertEq(5001, saved.last().seen_changes.size());
+        assertEq(("g0", "new"), saved.last().seen_ids[4999..]);
+        assertEq("g5001", saved.last().seen_ids[0]);
+    }
+
     #! Requests against a local server
     localServerTests() {
         HttpServer server(<HttpServerOptionInfo>{
@@ -1011,6 +1478,19 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         assertEq(hmac("sha256", "customerName=Acme%20Co&pageSize=200", "test-key").toBase64(),
             handler.requests[0].signature);
         assertEq(UnleashedRestClient::UnleashedRestClientBase::DefaultClientType, handler.requests[0].client_type);
+
+        # the day of a change is sent in UTC, and the day of a document as it is
+        foreach string name in ("customers", "sales-orders", "products", "credit-notes") {
+            object child = provider.getChildProviderEx(name);
+            map $1, child.searchRecords(NOTHING, {"modifiedSince": 2026-04-01T01:30:15+02:00});
+            assertRegex("[?&]modifiedSince=2026-03-31(&|$)", handler.requests.last().path, name);
+            if (child.getInfo().search_options.startDate) {
+                map $1, child.searchRecords(NOTHING, {"startDate": 2026-04-01T00:00:00+02:00});
+                assertRegex("[?&]startDate=2026-04-01(&|$)", handler.requests.last().path, name);
+                map $1, child.searchRecords(NOTHING, {"endDate": 2026-04-30T00:00:00+02:00});
+                assertRegex("[?&]endDate=2026-04-30(&|$)", handler.requests.last().path, name);
+            }
+        }
 
         # a POST request without a query string is signed with the HMAC-SHA256 of an empty string and sends the
         # body

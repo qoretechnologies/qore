@@ -1,0 +1,197 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# a list or hash whose weak reference comes before its strong holder in serialized data keeps its contents (qore#10042)
+%modern
+%allow-weak-references
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class WeakReferenceFirstTest
+
+hashdecl WeakFirstRecord {
+    *hash<auto> weak;
+    *list<auto> weak_list;
+    *hash<auto> strong;
+    *list<auto> strong_list;
+}
+
+class WeakFirstHolder inherits Serializable {
+    public {
+        hash<auto> data = {};
+    }
+}
+
+class WeakReferenceFirstTest inherits QUnit::Test {
+    constructor() : Test("Weak references before the strong holder in serialized data", "1.0") {
+        addTestCase("hash", \hashTest());
+        addTestCase("list", \listTest());
+        addTestCase("several weak references", \severalTest());
+        addTestCase("strong holder in a nested container", \nestedTest());
+        addTestCase("hashdecl members", \hashdeclTest());
+        addTestCase("containers in an object", \objectTest());
+        addTestCase("weak reference after the strong holder", \weakLastTest());
+        addTestCase("a new holder gets a copy", \newHolderTest());
+        addTestCase("invalid data after a weak reference", \invalidDataTest());
+        set_return_value(main());
+    }
+
+    #! returns \a v read from its serialized binary data and from its serialized hash
+    private list<auto> readAll(auto v) {
+        return (
+            Serializable::deserialize(Serializable::serialize(v)),
+            Serializable::deserialize(Serializable::serializeToData(v)),
+        );
+    }
+
+    #! checks that a value that was read has the same containers, shared in the same way, as \a v
+    private checkIndex(auto v, auto r, string label) {
+        hash<auto> expected = Serializable::serializeToData(v);
+        hash<auto> actual = Serializable::serializeToData(r);
+        assertEq(expected._index, actual._index, label + ": index");
+        assertEq(expected._data, actual._data, label + ": data");
+    }
+
+    private hashTest() {
+        hash<auto> h = {};
+        h.w = NOTHING;
+        h.t = {"a": 1, "b": 2};
+        h.w := h.t;
+        foreach auto r in (readAll(h)) {
+            string label = sprintf("form %d", $#);
+            assertEq({"a": 1, "b": 2}, r.w, label + ": weak");
+            assertEq({"a": 1, "b": 2}, r.t, label + ": strong");
+            checkIndex(h, r, label);
+        }
+    }
+
+    private listTest() {
+        hash<auto> h = {};
+        h.w = NOTHING;
+        h.t = (1, "two", 3.0);
+        h.w := h.t;
+        foreach auto r in (readAll(h)) {
+            string label = sprintf("form %d", $#);
+            assertEq((1, "two", 3.0), r.w, label + ": weak");
+            assertEq((1, "two", 3.0), r.t, label + ": strong");
+            checkIndex(h, r, label);
+        }
+
+        # as elements of a list
+        list<auto> l = ();
+        push l, NOTHING;
+        push l, (4, 5);
+        l[0] := l[1];
+        foreach auto r in (readAll(l)) {
+            string label = sprintf("list form %d", $#);
+            assertEq((4, 5), r[0], label + ": weak");
+            assertEq((4, 5), r[1], label + ": strong");
+            checkIndex(l, r, label);
+        }
+    }
+
+    private severalTest() {
+        hash<auto> h = {};
+        h.w0 = NOTHING;
+        h.w1 = NOTHING;
+        h.t = {"a": 1};
+        h.w2 = NOTHING;
+        h.w0 := h.t;
+        h.w1 := h.t;
+        h.w2 := h.t;
+        foreach auto r in (readAll(h)) {
+            string label = sprintf("form %d", $#);
+            map assertEq({"a": 1}, r{$1}, label + ": " + $1), ("w0", "w1", "t", "w2");
+            checkIndex(h, r, label);
+        }
+    }
+
+    private nestedTest() {
+        hash<auto> h = {};
+        h.w = NOTHING;
+        h.n = {"l": (0, {"a": 1})};
+        h.w := h.n.l[1];
+        foreach auto r in (readAll(h)) {
+            string label = sprintf("form %d", $#);
+            assertEq({"a": 1}, r.w, label + ": weak");
+            assertEq({"l": (0, {"a": 1})}, r.n, label + ": strong");
+            checkIndex(h, r, label);
+        }
+    }
+
+    private hashdeclTest() {
+        hash<WeakFirstRecord> h();
+        h.weak = NOTHING;
+        h.weak_list = NOTHING;
+        h.strong = {"a": 1};
+        h.strong_list = (1, 2);
+        h.weak := h.strong;
+        h.weak_list := h.strong_list;
+        foreach auto r in (readAll(h)) {
+            string label = sprintf("form %d", $#);
+            assertEq("hash<WeakFirstRecord>", r.fullType(), label);
+            assertEq({"a": 1}, r.weak, label + ": weak");
+            assertEq((1, 2), r.weak_list, label + ": weak list");
+            assertEq({"a": 1}, r.strong, label + ": strong");
+            assertEq((1, 2), r.strong_list, label + ": strong list");
+            checkIndex(h, r, label);
+        }
+    }
+
+    private objectTest() {
+        WeakFirstHolder o();
+        o.data.w = NOTHING;
+        o.data.t = {"a": 1};
+        o.data.w := o.data.t;
+        foreach auto r in (readAll(o)) {
+            string label = sprintf("form %d", $#);
+            assertEq({"a": 1}, r.data.w, label + ": weak");
+            assertEq({"a": 1}, r.data.t, label + ": strong");
+        }
+    }
+
+    private weakLastTest() {
+        hash<auto> h = {};
+        h.t = {"a": 1};
+        h.w := h.t;
+        foreach auto r in (readAll(h)) {
+            string label = sprintf("form %d", $#);
+            assertEq({"a": 1}, r.w, label + ": weak");
+            assertEq({"a": 1}, r.t, label + ": strong");
+            checkIndex(h, r, label);
+        }
+    }
+
+    #! the weak references count once the data has been read: a list or hash that one designates is not shared
+    private newHolderTest() {
+        hash<auto> h = {};
+        h.w = NOTHING;
+        h.t = {"a": 1};
+        h.w := h.t;
+        auto r = Serializable::deserialize(Serializable::serialize(h));
+        # the original and the value that was read have the same containers with a new holder: the outer hash and "n",
+        # "h", "t" and the copy
+        hash<auto> original = {"h": h, "n": {"x": h.t}};
+        hash<auto> read = {"h": r, "n": {"x": r.t}};
+        assertEq({"a": 1}, read.n.x);
+        assertEq(Serializable::serializeToData(original)._index.size(),
+            Serializable::serializeToData(read)._index.size());
+    }
+
+    #! an exception while the lists and hashes are read releases them and the weak references
+    private invalidDataTest() {
+        hash<auto> h = {};
+        h.w = NOTHING;
+        h.t = {"a": 1};
+        h.w := h.t;
+        hash<SerializationInfo> state = Serializable::serializeToData(h);
+        int changed = 0;
+        foreach string key in (keys state._index) {
+            if (state._index{key}._members.hasKey("w")) {
+                state._index{key}._members.x = {"_index": "none"};
+                ++changed;
+            }
+        }
+        assertEq(1, changed);
+        assertThrows("DESERIALIZATION-ERROR", "'none' is invalid", \Serializable::deserialize(), (state,));
+    }
+}

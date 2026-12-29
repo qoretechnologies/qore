@@ -51,11 +51,16 @@ class ClosingServer {
         on_exit done.dec();
         while (!stop) {
             try {
-                *Socket s = tls ? listener.acceptSSL(100ms) : listener.accept(100ms);
+                # the short time to wait for a connection must not limit the TLS handshake, which takes longer on a busy
+                # host: the client then sent its request, and the server closed the connection without reading it
+                *Socket s = listener.accept(100ms);
                 if (!s) {
                     continue;
                 }
                 on_exit s.close();
+                if (tls) {
+                    s.upgradeServerToSSL(10s);
+                }
                 s.readHTTPHeader(5s);
                 requests.inc();
             } catch (hash<ExceptionInfo> ex) {

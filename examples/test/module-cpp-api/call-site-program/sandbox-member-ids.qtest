@@ -1,0 +1,181 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "callsiteprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires callsiteprobe
+%requires QUnit
+%requires Util
+
+%exec-class SandboxMemberIdsTest
+
+#! qore_sandbox_member_ids(): a number for each sandbox that governs the calling code
+class SandboxMemberIdsTest inherits QUnit::Test {
+    public {
+        const TenantCode = "%modern
+%requires callsiteprobe
+list<auto> sub ids() {
+    return CallSiteProbe::sandboxIds();
+}
+auto sub run(code c) {
+    return c();
+}
+our hash<string, Program> programs;
+our string source;
+sub add(string name, *SandboxManager sm) {
+    if (!sm) {
+        sm = new SandboxManager();
+        sm.setUncontrolledApiPolicy(True);
+    }
+    Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+    p.setSandboxManager(sm);
+    p.parse(source, name);
+    p.setGlobalVarValue('source', source);
+    programs{name} = p;
+}
+Program sub get_plain() {
+    Program p(PO_MODERN);
+    p.parse(source, 'plain');
+    return p;
+}
+auto sub made(string name, string f) {
+    return programs{name}.callFunction(f);
+}
+sub add_inner() {
+    add('inner');
+}
+list<auto> sub inner_ids() {
+    return made('inner', 'ids');
+}
+list<auto> sub in_thread() {
+    Queue q();
+    background sub () { q.push(CallSiteProbe::sandboxIds()); }();
+    return q.get();
+}
+";
+    }
+
+    constructor() : Test("qore_sandbox_member_ids()", "1.0", \ARGV) {
+        addTestCase("code that no sandbox governs", \noneTest());
+        addTestCase("one sandbox", \oneTest());
+        addTestCase("sandboxes that govern the code together", \nestedTest());
+        addTestCase("the number of a deleted sandbox", \deletedTest());
+        set_return_value(main());
+    }
+
+    noneTest() {
+        assertEq((), CallSiteProbe::sandboxIds());
+        assertEq((), CallSiteProbe::sandboxIds(True));
+        # also while a sandbox exists that governs other code
+        Program p = getTenant();
+        assertEq(1, p.callFunction("ids").size());
+        assertEq((), CallSiteProbe::sandboxIds());
+        # restricted code without a sandbox has none
+        Program r(PO_MODERN | PO_NO_FILESYSTEM);
+        r.parse(TenantCode, "restricted");
+        assertEq((), r.callFunction("ids"));
+    }
+
+    oneTest() {
+        Program p = getTenant();
+        list<auto> ids = p.callFunction("ids");
+        assertEq(1, ids.size());
+        assertGt(0, ids[0]);
+        # the same in each call and in each thread
+        assertEq(ids, p.callFunction("ids"));
+        assertEq(ids, p.callFunction("in_thread"));
+        # host code that the sandboxed code calls works for that sandbox; behind a policy barrier, it has no policy of
+        # that sandbox, but the work still counts for it
+        assertEq(ids, p.callFunction("run", auto sub () { return CallSiteProbe::sandboxIds(); }));
+        assertEq(ids, p.callFunction("run", auto sub () { return CallSiteProbe::sandboxIds(True); }));
+        # nor does a directory for one call add a sandbox
+        code below_root = auto sub () {
+            return SandboxManager::callWithFilesystemRoot(normalize_dir(get_script_dir()), QSEC_READ, auto sub () {
+                return CallSiteProbe::sandboxIds();
+            });
+        };
+        assertEq((), below_root());
+        assertEq(ids, p.callFunction("run", below_root));
+        # another sandbox has another number
+        list<auto> other = getTenant().callFunction("ids");
+        assertEq(1, other.size());
+        assertNeq(ids, other);
+        # Programs with the same sandbox have the same number
+        SandboxManager sm();
+        assertEq(getTenant(sm).callFunction("ids"), getTenant(sm).callFunction("ids"));
+    }
+
+    nestedTest() {
+        # a sandbox that sandboxed code gives to a Program that it creates adds to its own
+        SandboxManager outer();
+        outer.setUncontrolledApiPolicy(True);
+        Program a = getTenant(outer);
+        int ia = a.callFunction("ids")[0];
+        a.callFunction("add", "one");
+        a.callFunction("add", "two");
+        list<auto> one = a.callFunction("made", "one", "ids");
+        list<auto> two = a.callFunction("made", "two", "ids");
+        assertEq(2, one.size());
+        assertEq(2, two.size());
+        assertEq(ia, one[0], "ascending");
+        assertEq(ia, two[0]);
+        assertGt(one[1], two[1], "the inner ones are two sandboxes");
+        # the combination is made for each lookup: the numbers are those of its members, each time
+        for (int i = 0; i < 3; ++i) {
+            assertEq(one, a.callFunction("made", "one", "ids"));
+        }
+        assertEq(one, a.callFunction("made", "one", "in_thread"));
+        # three levels
+        a.callFunction("made", "one", "add_inner");
+        list<auto> three = a.callFunction("made", "one", "inner_ids");
+        assertEq(3, three.size());
+        assertEq(one, three[0..1]);
+        # a Program that gets the sandbox that governs it already: each number once
+        a.callFunction("add", "same", outer);
+        assertEq((ia,), a.callFunction("made", "same", "ids"));
+        # a Program that has no sandbox of its own has that of the code that created it, also if host code calls it
+        Program plain = a.callFunction("get_plain");
+        assertEq((ia,), plain.callFunction("ids"));
+        assertEq((ia,), plain.callFunction("in_thread"));
+        # and alone again
+        assertEq((ia,), a.callFunction("ids"));
+    }
+
+    deletedTest() {
+        # numbers are not given again, also where the memory of a deleted sandbox is used again
+        hash<string, bool> seen = {};
+        for (int i = 0; i < 50; ++i) {
+            Program t = getTenant();
+            string id = t.callFunction("ids")[0].toString();
+            assertFalse(seen.hasKey(id));
+            seen{id} = True;
+            delete t;
+        }
+        assertEq(50, seen.size());
+        # a Program that sandboxed code has created keeps the number of that code, also without it
+        Program p = getTenant();
+        list<auto> ids = p.callFunction("ids");
+        Program plain = p.callFunction("get_plain");
+        delete p;
+        assertEq(ids, plain.callFunction("ids"));
+    }
+
+    private Program getTenant(*SandboxManager sm) {
+        if (!sm) {
+            sm = new SandboxManager();
+            sm.setUncontrolledApiPolicy(True);
+        }
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(TenantCode, "tenant");
+        p.setGlobalVarValue("source", TenantCode);
+        return p;
+    }
+}

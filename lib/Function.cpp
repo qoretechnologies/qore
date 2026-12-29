@@ -10173,6 +10173,33 @@ QoreValue QoreFunction::evalDynamicTmpArgs(QoreListNode* args, QoreProgram* pgm,
     return evalDynamicTmpArgsImpl<true>(args, pgm, rc, xsink, explicit_type_param_instantiation, invocation_policy);
 }
 
+void QoreFunction::refImportedDecls() {
+    std::shared_ptr<QoreTypeDeclRefs> refs;
+    for (const AbstractQoreFunctionVariant* v : vlist) {
+        const UserVariantBase* uvb = v->getUserVariantBase();
+        if (!uvb) {
+            continue;
+        }
+        if (!refs) {
+            refs = std::make_shared<QoreTypeDeclRefs>();
+        }
+        const UserSignature* sig = uvb->getUserSignature();
+        refs->addMortalParts(sig->getReturnTypeInfo());
+        for (unsigned i = 0, e = sig->numParams(); i < e; ++i) {
+            refs->addMortalParts(sig->getParamTypeInfo(i));
+        }
+        // the type of a type parameter does not lead to its default type and its bound
+        for (size_t i = 0, e = sig->getTypeParameterCount(); i < e; ++i) {
+            refs->addMortalParts(sig->getTypeParameterDefaultTypeInfo(i));
+            refs->addMortalParts(sig->getTypeParameterBoundTypeInfo(i));
+        }
+    }
+    if (refs && refs->empty()) {
+        refs.reset();
+    }
+    imported_decl_refs = std::move(refs);
+}
+
 void QoreFunction::addBuiltinVariant(AbstractQoreFunctionVariant* variant) {
     assert(variant->getCallType() == CT_BUILTIN);
     // Check for duplicate parameter signatures — can happen when a binary module's init()

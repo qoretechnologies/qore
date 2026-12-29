@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.25";
+    version = "2.26";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,11 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_26 Swagger v2.26
+    - if sandboxed code is the first to ask for a response type of a published document (one that every %Program in the
+      process shares), it gets a type of its own, which the document no longer keeps: the document could not publish
+      its types any more then (\c DATA-PROVIDER-REGISTRATION-DENIED)
 
     @section swagger_2_25 Swagger v2.25
     - a message body of binary data, or a string for a \c text type, is sent as it is, with the type that the operation
@@ -2070,19 +2075,73 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             });
         }
         return update_shared_cache(self, AbstractDataProviderType sub () {
-            # the copies are made in a copy of the cache, which replaces it only when they are complete: a copy is
-            # added to the hash that it is given before its fields are, so a copy whose making fails, such as one
-            # that a tenant's code is refused to complete, would otherwise stay in the document's copies, incomplete
-            # and not frozen, and be returned to every later caller (qore#8966)
+            # the copies are made in a copy of the cache, and are added to the cache only when they are complete: a
+            # copy is added to the hash that it is given before its fields are, so a copy whose making fails, such as
+            # one that a tenant's code is refused to complete, would otherwise stay in the document's copies,
+            # incomplete and not frozen, and be returned to every later caller (qore#8966)
             hash<string, AbstractDataProviderType> copies = response_types;
-            AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \copies);
+            int known = copies.size();
+            # with the copies that an earlier action of the publication batch in progress made (see
+            # getBuiltCachedType())
+            AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \copies, self);
             if (SandboxManager::isSharedObject(self)) {
                 # a type of the tenant of an isolation domain cannot be frozen (qore#8966)
                 rv.freeze();
             }
-            response_types = copies;
+            # each copy is a write of the type build, as the types of the document are: a build whose types the
+            # document must not keep, such as one of sandboxed code in a published document, takes back its own
+            # copies and no others, and the copies of any other build are published with its types.  A hash keeps the
+            # order in which its keys were added, so the new copies are the last ones
+            code restore = getResponseUndoRestore();
+            code apply = getResponseApply();
+            foreach string key in ((keys copies)[known..]) {
+                if (response_types.hasKey(key)) {
+                    continue;
+                }
+                AbstractDataProviderType copy = copies{key};
+                recordTypeBuildCache(copy);
+                recordTypeBuildUndo({
+                    "restore": restore,
+                    "apply": apply,
+                    "val": copy,
+                    "stage_kind": "response",
+                    "stage_key": key,
+                    "key": key,
+                });
+                response_types{key} = copy;
+            }
             return rv;
         });
+    }
+
+    #! Returns the code that restores a record of getResponseDataType(); it binds no variable of a caller
+    private:internal code getResponseUndoRestore() {
+        return sub (hash<auto> record) { undoResponseType(record); };
+    }
+
+    #! Returns the code that commits a deferred record of getResponseDataType(); it binds no variable of a caller
+    private:internal code getResponseApply() {
+        return sub (hash<auto> record) { applyResponseType(record); };
+    }
+
+    #! Commits a response copy after the enclosing publication batch succeeded; see applyCachedType()
+    private:internal applyResponseType(hash<auto> record) {
+        if (!isCommittingTypeBuild(record.build) || !SandboxManager::isRegisteredObject(record.val)) {
+            return;
+        }
+        update_shared_cache(self, sub () {
+            if (!response_types.hasKey(record.key)) {
+                response_types{record.key} = record.val;
+            }
+        });
+    }
+
+    #! Removes a response copy that the type build made, when the writes of the build are undone
+    private:internal undoResponseType(hash<auto> record) {
+        if (!isUndoingTypeBuild(record.build)) {
+            return;
+        }
+        update_shared_cache(self, sub () { remove response_types{record.key}; });
     }
 
     #! Returns the response copy of a type for the tenant of an isolation domain in a document that it owns
@@ -5499,29 +5558,35 @@ public class SwaggerHashDataType inherits HashDataType {
 
         @param type a type that a schema built; it is never modified
         @param copies the copies already made, by the unique hash of the type they copy; updated
+        @param doc the document whose type build makes the copies, if any: the copies that it made earlier in the
+        publication batch in progress are used, too
 
         @return the type of a response value
     */
     static AbstractDataProviderType forResponse(AbstractDataProviderType type,
-            reference<hash<string, AbstractDataProviderType>> copies) {
-        return SwaggerHashDataType::copyResponse(type, \copies);
+            reference<hash<string, AbstractDataProviderType>> copies, *SwaggerSchema doc) {
+        return SwaggerHashDataType::copyResponse(type, \copies, doc);
     }
 
     private static AbstractDataProviderType copyResponse(AbstractDataProviderType type,
-            reference<hash<string, AbstractDataProviderType>> copies) {
+            reference<hash<string, AbstractDataProviderType>> copies, *SwaggerSchema doc) {
         string id = get_object_unique_hash(type);
         if (copies{id}) {
             return copies{id};
         }
+        if (doc && (*AbstractDataProviderType staged = doc.getStagedBatchValue("response", id))) {
+            copies{id} = staged;
+            return staged;
+        }
         AbstractDataProviderType result = type;
         if (type instanceof QoreUnionDataType) {
             result = cast<QoreUnionDataType>(type).copyWithUnionTypes(
-                map SwaggerHashDataType::copyResponse($1, \copies), cast<QoreUnionDataType>(type).getUnionTypes());
+                map SwaggerHashDataType::copyResponse($1, \copies, doc), cast<QoreUnionDataType>(type).getUnionTypes());
         } else if (type instanceof ListDataType) {
             if (*AbstractDataProviderType element = type.getElementType()) {
                 result = type.copy();
                 copies{id} = result;
-                cast<ListDataType>(result).updateElementType(SwaggerHashDataType::copyResponse(element, \copies));
+                cast<ListDataType>(result).updateElementType(SwaggerHashDataType::copyResponse(element, \copies, doc));
             }
         } else if (type instanceof HashDataType) {
             result = type.copy();
@@ -5535,13 +5600,13 @@ public class SwaggerHashDataType inherits HashDataType {
             foreach AbstractDataField original in (RestSchemaValidator::AbstractRestSchemaObject::getResponseFieldList(
                     type.getFields(), response_fields)) {
                 QoreDataField field = cast<QoreDataField>(original.copy());
-                field.updateFieldType(SwaggerHashDataType::copyResponse(original.getType(), \copies));
+                field.updateFieldType(SwaggerHashDataType::copyResponse(original.getType(), \copies, doc));
                 fields += field;
             }
             HashDataType object_type = cast<HashDataType>(result);
             object_type.setFieldList(fields);
             if (*AbstractDataProviderType additional = object_type.getDefaultOtherFieldType()) {
-                object_type.setDefaultOtherFieldType(SwaggerHashDataType::copyResponse(additional, \copies));
+                object_type.setDefaultOtherFieldType(SwaggerHashDataType::copyResponse(additional, \copies, doc));
             }
         }
         copies{id} = result;

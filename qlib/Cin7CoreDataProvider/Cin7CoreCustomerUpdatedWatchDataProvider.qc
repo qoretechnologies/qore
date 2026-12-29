@@ -80,6 +80,11 @@ public class Cin7CoreCustomerUpdatedWatchDataProvider inherits Cin7CoreWatchData
         return record.ID ?? "";
     }
 
+    #! Returns the last change of the record: each change is an event
+    private string getRecordChange(hash<auto> record) {
+        return getLastChange(record);
+    }
+
     #! Get the event name
     string getEventName() {
         return EVENT_CUSTOMER_UPDATED;

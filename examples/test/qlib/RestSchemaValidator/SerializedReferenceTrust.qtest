@@ -790,8 +790,8 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         # serialized data never holds the key
         assertEq(-1, Serializable::serialize(build("OpenApi3")).find(key));
         assertEq(-1, Serializable::serialize(build("Swagger")).find(key));
-        # reflection of sandboxed code and of restricted code cannot read it: the code is refused when it is parsed
-        # or when it runs
+        # reflection of sandboxed code cannot read the key or mutate internal state; code with restricting parse
+        # options without a SandboxManager may read but cannot write or call non-public members/methods (qore#7938)
         foreach bool sandboxed in (True, False) {
             Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | (sandboxed ? 0 : PO_NO_FILESYSTEM));
             if (sandboxed) {
@@ -802,8 +802,8 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
             hash<string, string> r = p.callFunction("read_key", refs);
             assertEq(7, r.size());
             foreach hash<auto> i in (r.pairIterator()) {
-                assertEq("REFLECTION-ACCESS-ERROR", i.value, sprintf("%s: %s", sandboxed ? "sandboxed" : "restricted",
-                    i.key));
+                string expected = (!sandboxed && i.key == "read key") ? "done" : "REFLECTION-ACCESS-ERROR";
+                assertEq(expected, i.value, sprintf("%s: %s", sandboxed ? "sandboxed" : "restricted", i.key));
             }
             # the references are unchanged
             assertTrue(refs.isTrusted());

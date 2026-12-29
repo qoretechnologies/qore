@@ -1,19 +1,9 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # getInfo() and getInputInfo() describe a type as a tree, in which a type is described again at each place that refers
 # to it.  The number of the type descriptions that are made for one description has a limit; getInfoGraph() describes
 # each type once and has none.  An answer with several types has a shortened description of a type above the limit.
-
-%modern
-%enable-all-warnings
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires DataProvider
-
-%exec-class TypeInfoLimitTest
 
 #! The most descriptions of types that are made for one description, as documented for getInfo()
 const MadeLimit = 10000;
@@ -54,24 +44,39 @@ class CancellingType inherits HashDataType {
     }
 }
 
-public class TypeInfoLimitTest inherits QUnit::Test {
-    constructor() : Test("TypeInfoLimitTest", "1.0") {
-        addTestCase("a description within the limit is complete", \withinTest());
-        addTestCase("too many descriptions of types are refused", \madeTest());
-        addTestCase("a type that is used at many places counts once", \sharedTest());
-        addTestCase("a record with more fields of one type than the limit", \oneTypeTest());
-        addTestCase("the error names the type that is described", \errorTest());
-        addTestCase("the text of an error in a description", \errorTextTest());
-        addTestCase("the alternatives of a union and the type of other fields count", \partsTest());
-        addTestCase("a type is described after a refused description", \countTest());
-        addTestCase("an answer with a type above the limit has all others", \answerTest());
-        addTestCase("the types of expressions, events and messages in an answer", \answerMembersTest());
-        addTestCase("the types of one answer share a number of descriptions", \answerShareTest());
-        addTestCase("any other error ends an answer", \answerErrorTest());
-        addTestCase("a type graph has no limit", \graphTest());
-        addTestCase("a description can be cancelled at each alternative", \cancelTest());
+/** Each TypeInfoLimit-<part>.qtest runs a part of the cases (see addPartCase())
+*/
+class TypeInfoLimitBase inherits QUnit::Test {
+    private {
+        #! The part of the cases that this test runs
+        int part;
+    }
+
+    constructor(string name, int part) : Test(name, "1.0") {
+        self.part = part;
+        addPartCase(1, "a description within the limit is complete", \withinTest());
+        addPartCase(2, "too many descriptions of types are refused", \madeTest());
+        addPartCase(1, "a type that is used at many places counts once", \sharedTest());
+        addPartCase(3, "a record with more fields of one type than the limit", \oneTypeTest());
+        addPartCase(4, "the error names the type that is described", \errorTest());
+        addPartCase(5, "the text of an error in a description", \errorTextTest());
+        addPartCase(6, "the alternatives of a union and the type of other fields count", \partsTest());
+        addPartCase(3, "a type is described after a refused description", \countTest());
+        addPartCase(7, "an answer with a type above the limit has all others", \answerTest());
+        addPartCase(9, "the types of expressions, events and messages in an answer", \answerMembersTest());
+        addPartCase(8, "the types of one answer share a number of descriptions", \answerShareTest());
+        addPartCase(4, "any other error ends an answer", \answerErrorTest());
+        addPartCase(5, "a type graph has no limit", \graphTest());
+        addPartCase(4, "a description can be cancelled at each alternative", \cancelTest());
 
         set_return_value(main());
+    }
+
+    #! Adds a case if it is in the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! A record with the given number of fields whose types are different objects

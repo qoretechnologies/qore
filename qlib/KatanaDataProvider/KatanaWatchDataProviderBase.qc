@@ -29,10 +29,9 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Start watching from this date",
+                "short_desc": "Only report events from this date/time on",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only emit events for records seen on or after this UTC timestamp "
-                    "(default: now at construction time)",
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
             },
         };
     }
@@ -82,11 +81,14 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
     private auto getExampleEventDataImpl(string event_id) {
         try {
             # the example data is requested once, without retries
-            list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
-                return fetchRecords(now_us() - 30D);
-            });
-            if (records) {
-                return records[0];
+            # all pages are read, so the longer time is asked for only if the last day has no record
+            foreach date period in ((1D, 30D)) {
+                list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
+                    return fetchRecords(now_us() - period);
+                });
+                if (records) {
+                    return records[0];
+                }
             }
         } catch () {
         }
@@ -106,6 +108,34 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
                 log_get_masked_exception_summary(ex));
             return ();
         }
+    }
+
+    #! Returns the records changed since the given date that have a value in the given field
+    /** The service cannot select records by such a field, so all changed records are read.  If they need more than one
+        page, the next look starts at the newest of them, whether it has a value in the field or not; otherwise it
+        starts at the last event, because the service does not document that every event counts as a change.  An event
+        that comes while the pages are read is left to the next look
+
+        @param field the field that has a value if the event has happened
+        @param since the date and time from which changed records are listed
+        @param params more query parameters
+    */
+    private list<hash<auto>> fetchChangedRecordsWith(string field, date since, *hash<auto> params) {
+        date look = now_us();
+        list<hash<auto>> records = fetchAllPages(getEndpoint(), {
+            "updated_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
+        } + params, isExampleRequest() ? MaxPageSize : NOTHING);
+        if (records.size() > MaxPageSize) {
+            date newest = date(records[0].updated_at);
+            foreach hash<auto> record in (records) {
+                date updated = date(record.updated_at);
+                if (updated > newest) {
+                    newest = updated;
+                }
+            }
+            setScanDate(newest);
+        }
+        return select records, $1{field}.val() && isOlderThanLook($1, look);
     }
 
     #! Returns the timestamp field on records used to advance \c last_check.

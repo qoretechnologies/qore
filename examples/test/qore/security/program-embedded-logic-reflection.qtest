@@ -203,8 +203,28 @@ hash<auto> sub t(hash<auto> h) {
     };
 }
 ";
-        # restricted: the declarations, not the values or the code
+        # bare PO_NO_EMBEDDED_LOGIC without a SandboxManager is allowed declaration navigation and reads on handed-out
+        # handles, while writes and calls keep the base condition and are refused with REFLECTION-ACCESS-ERROR
+        # (qore#7938; apis() above still refuses QDOM_EMBEDDED_LOGIC builtins with INVALID-FUNCTION-ACCESS)
         hash<auto> r = child(True, code).callFunction("t", h);
+        assertEq("g", r.name);
+        assertEq("int", r.type);
+        assertEq("f", r.fname);
+        assertEq(1, r.value);
+        assertEq("REFLECTION-ACCESS-ERROR", r.set.err);
+        assertEq("REFLECTION-ACCESS-ERROR", r.call.err);
+        assertEq(2, r.static);
+        assertEq(3, r."const");
+        assertEq(1, t.getGlobalVariable("g"));
+
+        # under a SandboxManager (same manager as target), PO_NO_EMBEDDED_LOGIC allows declarations only, not values
+        # or code
+        SandboxManager sm();
+        Program sbt = target(True);
+        sbt.setSandboxManager(sm);
+        Program sbc = child(True, code);
+        sbc.setSandboxManager(sm);
+        r = sbc.callFunction("t", handles(sbt));
         assertEq("g", r.name);
         assertEq("int", r.type);
         assertEq("f", r.fname);
@@ -215,11 +235,11 @@ hash<auto> sub t(hash<auto> h) {
             assertRegex("EMBEDDED_LOGIC", v.desc, k);
         }
         # the value of the global is not changed
-        assertEq(1, t.getGlobalVariable("g"));
+        assertEq(1, sbt.getGlobalVariable("g"));
 
-        # a Program with fewer restrictions than the code: refused as a more privileged Program
+        # a Program with fewer restrictions than the sandboxed code: refused as a more privileged Program
         Program u = target();
-        r = child(True, code).callFunction("t", handles(u));
+        r = sbc.callFunction("t", handles(u));
         assertEq("g", r.name);
         assertEq("REFLECTION-ACCESS-ERROR", r.value.err);
         assertEq(1, u.getGlobalVariable("g"));
@@ -256,7 +276,17 @@ hash<auto> sub t(Namespace ns) {
     };
 }
 ";
+        # bare PO_NO_EMBEDDED_LOGIC without a SandboxManager is not refused Program navigation (qore#7938)
         hash<auto> r = child(True, code).callFunction("t", Namespace::forName(t, "N"));
+        assertEq(("X",), r.names);
+        assertEq(1, r.value);
+        # under a SandboxManager (same manager as target), PO_NO_EMBEDDED_LOGIC allows namespace declarations only
+        SandboxManager sm();
+        Program sbt = target(True);
+        sbt.setSandboxManager(sm);
+        Program sbc = child(True, code);
+        sbc.setSandboxManager(sm);
+        r = sbc.callFunction("t", Namespace::forName(sbt, "N"));
         assertEq(("X",), r.names);
         assertEq("hash<ExceptionInfo>", r.value.fullType());
         assertEq("REFLECTION-ACCESS-ERROR", r.value.err);
