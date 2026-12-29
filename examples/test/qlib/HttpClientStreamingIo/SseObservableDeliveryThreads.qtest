@@ -55,14 +55,14 @@ class TestStream inherits Http1ClientStreamHandle {
     }
 }
 
-#! A stream without data for a long time, whose connection answers the first idle check only later
+#! A stream without data for longer than the idle time, whose connection answers the first idle check only later
 class LateStream inherits TestStream {
     public {
         Sequence checks(1);
     }
 
     int getLastDataUs() {
-        return clock_get_monotonic_us() - 3600000000;
+        return LateObservable::getEventUs();
     }
 
     bool isIdle(int since_us, int idle_us) {
@@ -70,11 +70,17 @@ class LateStream inherits TestStream {
     }
 }
 
-#! An observable whose last event is an hour old
+#! An observable whose last event is older than its idle time
 class LateObservable inherits SseObservable {
     public {
         #! much longer than the hang guard, also a half of it
         const IdleTime = 120s;
+
+        #! the age of the last event, a little more than the idle time
+        /** The monotonic clock can begin when the machine starts, and a CI job can run in a virtual machine that was
+            started for it: the time of the event must be after that, as 0 means that there was no event
+        */
+        const EventAge = IdleTime + 1s;
     }
 
     constructor() : SseObservable(new HttpClientConnectionManager(), "http://127.0.0.1:1", "GET", "/", NOTHING,
@@ -93,8 +99,13 @@ class LateObservable inherits SseObservable {
         return getStartId();
     }
 
+    #! Returns the time of the last event
+    static int getEventUs() {
+        return clock_get_monotonic_us() - EventAge.durationMicroseconds();
+    }
+
     private bool drainEvents(int id, int start_us) {
-        last_event_us = clock_get_monotonic_us() - 3600000000;
+        last_event_us = getEventUs();
         return SseObservable::drainEvents(id, start_us);
     }
 }
@@ -336,6 +347,7 @@ sub raise_in_event(string name, string event) {
     /** If not, the next check would come only after a half of the idle time
     */
     idleCheckTest() {
+        assertGt(0, LateObservable::getEventUs(), "the machine was started before the last event");
         LateObservable o();
         ClosedObserver closed();
         o.registerObserver(closed);
