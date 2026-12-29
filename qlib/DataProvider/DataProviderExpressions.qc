@@ -972,7 +972,7 @@ hash<auto> sub dp_add_value_args(hash<auto> impls) {
         # a constant is its own value
         auto value = args[i];
         if (value.typeCode() == NT_HASH) {
-            value = dp_eval_arg(rec, exp, i, tc);
+            value = AbstractDataProvider::evalGenericExpressionValue(rec, value, tc);
         }
         if (!exists value || value === NULL) {
             # "no value" that is written for the source is a mistake in the condition: the operator raises its error
@@ -1013,17 +1013,19 @@ auto sub dp_eval_arg3(hash<auto> rec, hash<DataProviderExpression> exp, int inde
     if (arg instanceof hash<DataProviderFieldReference>) {
         return AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
     }
-    return dp_eval_in_condition(rec, arg, dp_condition_context(tc));
+    if (!tc{DpConditionKey}) {
+        tc = dp_condition_context(tc);
+    }
+    return arg instanceof hash<DataProviderExpression>
+        ? AbstractDataProvider::evalExpressionInCondition(rec, arg, tc)
+        : AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
 }
 
 #! Evaluates a part of a condition; the result of a condition is @ref nothing "NOTHING" if it is unknown
 auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
-    if (!(arg instanceof hash<DataProviderExpression>)) {
-        return AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
-    }
-    return AbstractDataProvider::isGenericCondition(arg)
-        ? AbstractDataProvider::evalConditionPart(rec, arg, tc)
-        : AbstractDataProvider::evalGenericExpression(rec, arg, tc);
+    return arg instanceof hash<DataProviderExpression>
+        ? AbstractDataProvider::evalExpressionInCondition(rec, arg, tc)
+        : AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
 }
 
 #! Evaluates "not"; one without an argument is not an unknown condition, but an error
@@ -1099,14 +1101,16 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
 /** @param impl the code that compares; it is called with the values in place of the arguments
 */
 *bool sub dp_cond_text(code impl, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-    # the list of the arguments can be declared for expressions only
-    list<auto> args = map $1, exp.args;
+    # an expression without a list of arguments is an error
+    list<auto> args = exp.args;
     list<auto> values = ();
     *hash<auto> fields;
     foreach int i in (0, 1) {
         auto value = args[i];
         if (value.typeCode() == NT_HASH) {
-            value = dp_eval_arg3(rec, exp, i, tc);
+            value = value instanceof hash<DataProviderFieldReference>
+                ? AbstractDataProvider::evalGenericExpressionValue(rec, value, tc)
+                : dp_eval_arg3(rec, exp, i, tc);
         }
         if (!exists value || value === NULL) {
             return;
@@ -1114,8 +1118,12 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
         # a hash is no text; the comparison raises its own error for it
         push values, value.typeCode() == NT_HASH ? dp_add_literal(value, i, \fields) : value;
     }
+    if (args.size() > 2) {
+        # the list of the arguments can be declared for expressions only
+        values += (map $1, args)[2..];
+    }
     return impl(fields ? dp_add_fields(rec, fields) : rec,
-        <DataProviderExpression>{"exp": exp.exp, "args": values + args[2..]},
+        <DataProviderExpression>{"exp": exp.exp, "args": values},
         tc{DpConditionKey} ? tc : dp_condition_context(tc));
 }
 

@@ -1606,6 +1606,13 @@ public class MissingValuesTest inherits QUnit::Test {
         # a hash that is no expression is no condition
         assertThrows("INVALID-OPERATION", \AbstractDataProvider::evalGenericCondition(),
             ({"n": 5}, op(DP_OP_OR, ({"n": 5}, eq))));
+        # a comparison of text without a list of arguments is an error; with an empty one it is unknown
+        foreach string name in ((DP_OP_LIKE, DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS, DP_OP_CONTAINS_ANY,
+            DP_OP_REGEX_MATCH, DP_OP_REGEX_NMATCH)) {
+            assertThrows("RUNTIME-TYPE-ERROR", \AbstractDataProvider::evalGenericCondition(),
+                ({"n": "a"}, <DataProviderExpression>{"exp": name}), name);
+            assertNothing(AbstractDataProvider::evalGenericCondition({"n": "a"}, op(name, ())), name);
+        }
     }
 
     mutationTemplates() {

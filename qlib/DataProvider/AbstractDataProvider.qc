@@ -7446,7 +7446,13 @@ if (provider.supportsRequestObservation()) {
     */
     static auto evalGenericExpression(hash<auto> rec, hash<DataProviderExpression> exp,
             *hash<auto> template_context) {
-        hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(exp);
+        return AbstractDataProvider::getExpressionResult(AbstractDataProvider::getExpressionImplementation(exp), rec,
+            exp, template_context);
+    }
+
+    #! Calls the implementation of an expression and returns its result with the type of the expression
+    private static auto getExpressionResult(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp,
+            *hash<auto> template_context) {
         # in a condition, a function or an operator without a value that it needs has no result
         if (template_context{DpConditionKey}
             && (expinfo.value_args || expinfo.has_source || expinfo.option_args || expinfo.ternary)) {
@@ -7455,15 +7461,11 @@ if (provider.supportsRequestObservation()) {
             if (!exists args) {
                 return;
             }
-            return AbstractDataProvider::getExpressionResult(expinfo, fields ? dp_add_fields(rec, fields) : rec,
-                <DataProviderExpression>{"exp": exp.exp, "args": args}, template_context);
+            if (fields) {
+                rec = dp_add_fields(rec, fields);
+            }
+            exp = <DataProviderExpression>{"exp": exp.exp, "args": args};
         }
-        return AbstractDataProvider::getExpressionResult(expinfo, rec, exp, template_context);
-    }
-
-    #! Calls the implementation of an expression and returns its result with the type of the expression
-    private static auto getExpressionResult(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp,
-            *hash<auto> template_context) {
         # an error that evaluating the expression raises keeps its own description; only a result that the return
         # type does not accept is an error in the return value type
         auto rv = expinfo.custom ? (dp_eval_replaced(expinfo, rec, exp, template_context) ?? False)
@@ -7532,17 +7534,25 @@ if (provider.supportsRequestObservation()) {
             : impl;
     }
 
-    #! Returns @ref True if the expression is a condition whose result can be unknown
-    static bool isGenericCondition(hash<DataProviderExpression> exp) {
-        # a comparison is one, without any other step unless the application replaces it (see evalConditionPart())
+    #! Evaluates an expression that is a part of a condition; this is internal to the module
+    /** @param rec the record hash to evaluate against
+        @param exp the expression
+        @param tc the evaluation context, with @ref DpConditionKey
+
+        @return the value of the expression; for one that is a condition, see evalGenericCondition()
+    */
+    static auto evalExpressionInCondition(hash<auto> rec, hash<DataProviderExpression> exp, hash<auto> tc) {
+        # a comparison is a condition, without any other step unless the application replaces it
         if (exp.exp.typeCode() == NT_STRING && exp.exp.isEncodingValid() && PlainComparisonOps{exp.exp}
             && !get_app_registry("dp-custom-expressions"){exp.exp}) {
-            return True;
+            return AbstractDataProvider::evalConditionPart(rec, exp, tc);
         }
         hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(exp);
         # "value" and "template" stand for their argument: they are a condition only if that is an expression
         return exists expinfo.condition
-            && (!expinfo.stands_for_argument || exp.args[0] instanceof hash<DataProviderExpression>);
+            && (!expinfo.stands_for_argument || exp.args[0] instanceof hash<DataProviderExpression>)
+            ? AbstractDataProvider::evalConditionPart(rec, exp, tc)
+            : AbstractDataProvider::getExpressionResult(expinfo, rec, exp, tc);
     }
 
     #! Evaluates a condition on a record; the result is unknown where a missing value decides, as in SQL
