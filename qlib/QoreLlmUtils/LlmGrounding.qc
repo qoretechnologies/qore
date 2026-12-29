@@ -394,7 +394,7 @@ public class GroundedAnswerVerifier {
         name no supplied source are always listed in \c invalid_citations, but the answer fails for them only with
         \c require_citations, so that an answer for which no citations were requested is not refused for a text such
         as <tt>[tool:x]</tt>.  With \c check_bare_citations (default: @ref False), bare markers such as
-        <tt>[policy-9]</tt> are checked, too.
+        <tt>[policy-9]</tt> are checked, too.  Without sources, \c required_source_ids is not checked.
 
         @param answer answer text to verify
         @param sources authorized source bundle
