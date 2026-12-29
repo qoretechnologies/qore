@@ -943,6 +943,24 @@ int qore_string_private::concatEncodeUriRequest(ExceptionSink* xsink, const qore
     return 0;
 }
 
+// The first non-ASCII byte in [prefix, end), or end if all bytes are ASCII, including embedded nulls.
+static inline size_t qore_ascii_prefix_end(const char* b, size_t prefix, size_t end) {
+    constexpr size_t ascii_high_bit_mask = (~static_cast<size_t>(0) / 0xff) * 0x80;
+    size_t i = prefix;
+    while (end - i >= sizeof(size_t)) {
+        size_t word;
+        memcpy(&word, b + i, sizeof(word));
+        if (word & ascii_high_bit_mask) {
+            break;
+        }
+        i += sizeof(size_t);
+    }
+    while (i < end && static_cast<unsigned char>(b[i]) < 0x80) {
+        ++i;
+    }
+    return i;
+}
+
 // static function
 bool qore_string_private::conversion_needs_roundtrip_check(const QoreEncoding* from, const QoreEncoding* to,
         const char* src, size_t src_len) {
@@ -956,12 +974,7 @@ bool qore_string_private::conversion_needs_roundtrip_check(const QoreEncoding* f
     // an all-ASCII source moving between ASCII-compatible encodings cannot lose data either;
     // this keeps the common case free of a second conversion
     if (from->isAsciiCompat() && to->isAsciiCompat()) {
-        for (size_t i = 0; i < src_len; ++i) {
-            if (static_cast<unsigned char>(src[i]) & 0x80) {
-                return true;
-            }
-        }
-        return false;
+        return qore_ascii_prefix_end(src, 0, src_len) != src_len;
     }
     return true;
 }
@@ -1063,7 +1076,14 @@ int qore_string_private::convert_encoding_intern(const char* src, size_t src_len
     assert(targ.priv->getEncoding() == nccs);
     assert(targ.empty());
 
-    //printd(5, "qore_string_private::convert_getEncoding()_intern() %s -> %s len: " QSD " src='%s'\n", from->getCode(), nccs->getCode(), src_len, src);
+    // A decoder can establish the identity of ASCII bytes even when iconv has no encoder (GBK on musl).
+    // Test the bytes first so an ordinary non-ASCII conversion does not probe either encoding.
+    if (from->isAsciiCompat() && nccs->isAsciiCompat() && qore_ascii_prefix_end(src, 0, src_len) == src_len
+            && qore_encoding_private::get(*from)->isAsciiIdentical()
+            && qore_encoding_private::get(*nccs)->isAsciiIdentical()) {
+        targ.concat(src, src_len);
+        return 0;
+    }
 
     // text in a generic Unicode encoding (ex: "UTF-16", "UTF-32") can start with a byte order mark in either byte
     // order, which gives its byte order and is not converted; iconv converts the text with the explicit name of the
@@ -5126,19 +5146,7 @@ size_t qore_string_private::extendAsciiPrefix(const char* b, size_t prefix, size
     if (end > len) {
         end = len;
     }
-    constexpr size_t ascii_high_bit_mask = (~static_cast<size_t>(0) / 0xff) * 0x80;
-    size_t i = prefix;
-    while (end - i >= sizeof(size_t)) {
-        size_t word;
-        memcpy(&word, b + i, sizeof(word));
-        if (word & ascii_high_bit_mask) {
-            break;
-        }
-        i += sizeof(size_t);
-    }
-    while (i < end && static_cast<unsigned char>(b[i]) < 0x80) {
-        ++i;
-    }
+    size_t i = qore_ascii_prefix_end(b, prefix, end);
     QORE_DBG_STRING_SCAN(i - prefix);
     if (i > prefix) {
         // the string can be shared with other threads that read it, and that publish the same value
