@@ -1468,6 +1468,7 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("tombstone classes", static_cast<int64>(info.tombstone_classes), xsink);
     h->setKeyValue("tombstone hashdecls", static_cast<int64>(info.tombstone_hashdecls), xsink);
     h->setKeyValue("tombstone enums", static_cast<int64>(info.tombstone_enums), xsink);
+    h->setKeyValue("fingerprinted declarations", static_cast<int64>(info.fingerprinted_declarations), xsink);
     h->setKeyValue("retirement pending", info.retirement_pending, xsink);
     h->setKeyValue("negative cycle cache hits", static_cast<int64>(info.neg_cycle_cache_hits), xsink);
     h->setKeyValue("negative cycle cache blocker invalidations",
