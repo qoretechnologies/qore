@@ -131,10 +131,12 @@ every binding, with no change to the inline, direct-parameter and fast-entry cal
   an invoke, such as an unassigned local or a `thread_local` variable, was guarded.  A function that could deoptimize
   would get no fast entry either (`isAOTFastEntryEligible()`, `isApproachBEligible()`).  The hand-back helpers of
   1d03004059 (`qore_rt_return_param()`) and the `_raw` takes were removed;
-- the take-over of a callee's AOT IR, which does not set `param_take_over`, is cached in
-  `QoreIRFunction::take_over_params_state` for the fast-entry gates of its callers; every change of the write
-  inventories that it is computed from (`computeIROnlyLocals()`, the scalar replacement of containers in
-  `QoreIRAnalysis.cpp`) resets it, so a later gate computes it again from the inventories as they are;
+- the take-over of a callee, also of one whose IR was made from an AOT image and does not set `param_take_over`, is
+  stored in `QoreIRFunction::take_over_params_state` for the fast-entry gates of its callers before the IR is published
+  (`qore_ir_compute_param_take_over()`, `UserVariantBase::setCachedIR()`): the gates do not read the callee's body,
+  which can be code of another Program.  Every change of the write inventories that it is computed from
+  (`computeIROnlyLocals()`, the scalar replacement of containers in `QoreIRAnalysis.cpp`) resets it; they are changed
+  only before the IR is published;
 - a native call that gives the callee a temporary argument (`QoreIRToLLVM::callGivesArgs()`, the test of
   `buildArgCleanupArray()`) does not call the fast entry of a callee with `param_take_over`
   (`qore_ir_fast_entry_refuses_given_args()` in the fast-entry gates): it is made by the consume path, which binds
