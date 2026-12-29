@@ -339,7 +339,8 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
   others are recorded with it (`QoreTombstoneBuilder::cacheGroup()`), as the group is not fingerprinted as a whole once
   one of its declarations is replaced by its tombstone.  The exception is a group with two declarations of the same kind,
   path and name (of two Programs): its fingerprint depends on the declaration that it is entered at, so a deletion that
-  keeps the declarations in another order can add the tombstones of that order, once for each order.
+  keeps the declarations in another order can add the tombstones of that order, once for each order.  The same
+  holds for a declaration outside a group that names a concrete declaration of a generic hashdecl inside it.
 - The recursion ends at builtin declarations and builtin types, which are referenced directly; a user declaration is
   always tombstoned, live or not, so a tombstone never points to a user declaration and keeps nothing alive.
 - The tombstone of each declaration is cached in its `QoreTypeOwner` (`type_owner_tombstone`).  A tombstone is made when
