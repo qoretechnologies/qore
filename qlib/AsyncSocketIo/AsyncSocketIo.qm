@@ -97,6 +97,9 @@ module AsyncSocketIo {
     - added @ref AsyncSocketIo::ApplicationDelivery::submitDetached() "ApplicationDelivery::submitDetached()", which
       runs a task without the limits of the call that submits it
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - fixed a bug where the end of the process didn't wait for the threads that deliver events to the application if a
+      cancellation of the main thread was pending
+      (<a href="https://github.com/qoretechnologies/qore/issues/10197">issue 10197</a>)
 
     @subsection asyncsocketio_3_10 AsyncSocketIo 3.10
     - added @ref AsyncSocketIo::ApplicationDelivery "ApplicationDelivery", which delivers the events of an event source
