@@ -1215,6 +1215,45 @@ public class TableauDataProviderTest inherits QUnit::Test {
             assertEq(name == "datasource-created" ? 1 : 2, observer.calls, name);
             observer.duration = 0s;
 
+            # an event whose thread is cancelled while it is handled is not known as reported
+            hash<auto> stopped = payload + {"resource_luid": "stopped"};
+            observer.calls = 0;
+            observer.events = ();
+            observer.duration = 20s;
+            Queue result();
+            int tid = background sub () {
+                try {
+                    endpoint.callback(stopped);
+                    result.push("handled");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push("refused");
+                }
+            }();
+            date end = now_us() + 20s;
+            while (!observer.calls && now_us() < end) {
+                usleep(1ms);
+            }
+            cancel_thread(tid);
+            assertEq("refused", result.get(10s), name);
+            observer.duration = 0s;
+            endpoint.callback(stopped);
+            assertEq(2, observer.calls, name + ": the next delivery is handled");
+            assertEq(("stopped",), (map $1.data.resource_luid, observer.events), name);
+
+            # an event that was handled in the end starts anew if it comes again: it is refused three times
+            if (name == "datasource-updated") {
+                hash<auto> event = payload + {"resource_luid": "anew"};
+                appender.messages = ();
+                foreach int failures in ((2, 4)) {
+                    observer.failures = failures;
+                    map assertThrows("OBSERVER-NOTIFICATION-ERROR", endpoint.callback, (event,), name),
+                        xrange(0, min(failures, 3));
+                    assertEq((), appender.messages, name);
+                    endpoint.callback(event);
+                }
+                assertEq(1, appender.messages.size(), name);
+            }
+
             # only the last failures are remembered: the first event starts anew and is refused three times again
             int max = TableauWebhookEventDataProviderBase::MaxSeenEvents;
             observer.failures = max + 5;
@@ -1233,8 +1272,53 @@ public class TableauDataProviderTest inherits QUnit::Test {
             assertEq((), appender.messages, name);
             endpoint.callback(payload + {"resource_luid": "many-0"});
             assertEq(1, appender.messages.size(), name);
-            trigger.stopEvents();
+
+            # an event that fails again is the newest one: other events do not push it out
+            code<bool(string)> refuse = bool sub (string id) {
+                try {
+                    endpoint.callback(payload + {"resource_luid": id});
+                    return False;
+                } catch (hash<ExceptionInfo> ex) {
+                    return True;
+                }
+            };
+            observer.failures = max + 10;
+            assertEq(True, refuse("again"), name);
+            map refuse("more-" + $1), xrange(1, max);
+            assertEq(True, refuse("again"), name);
+            assertEq(True, refuse("one more"), name);
+            assertEq(True, refuse("again"), name);
+            assertEq(False, refuse("again"), name + ": the fourth failure");
+            observer.failures = 0;
+
+            # the address for the events is deleted also if the thread that stops the trigger is cancelled
+            int removed = removed_endpoints.size();
+            runCancelled(\trigger.stopEvents());
+            assertEq(removed + 1, removed_endpoints.size(), name + ": stopped");
+            assertEq("THREAD-CANCELLED", runCancelled(\trigger.observersReady()), name);
+            assertEq(removed + 2, removed_endpoints.size(), name + ": not started");
         }
+    }
+
+    #! Makes a call in a thread that is cancelled already and returns the error, if there is one
+    private *string runCancelled(code call) {
+        Counter never(1);
+        Queue result();
+        int tid = background sub () {
+            try {
+                never.waitForZero(20s);
+            } catch (hash<ExceptionInfo> ex) {
+                # the thread stays cancelled
+            }
+            try {
+                call();
+                result.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        cancel_thread(tid);
+        return result.get(20s);
     }
 
     #! Tableau ends the session of an access token when the token signs in again, so clients share one
@@ -1341,6 +1425,17 @@ public class TableauDataProviderTest inherits QUnit::Test {
             checkWaits(rest.waits, label);
             assertEq(7, (select handler.requests, $1.method == "GET").size(), label);
             assertEq(6, (select handler.requests, $1.method == "POST").size(), label);
+
+            # the longest wait doubles each time
+            list<date> longest = map 0s, xrange(0, 5);
+            foreach int i in (xrange(0, 30)) {
+                handler.expire_session = 6;
+                rest.waits = ();
+                rest.restGet("projects");
+                map longest[$#] = max(longest[$#], $1), rest.waits;
+            }
+            map assertEq(True, $1 > milliseconds((TableauRestClientBase::SessionRepeatDelay << $#) / 2),
+                sprintf("%s: wait %d: %y", label, $# + 1, $1)), longest;
 
             # the request is refused in the end
             handler.expire_session = 7;

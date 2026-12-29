@@ -27,9 +27,10 @@ public namespace TableauDataProvider {
 
 #! Base class for Tableau webhook event data providers
 /** When there is an observer, a webhook for the event is created on the site of the connection.  When the provider is
-    stopped, it asks Tableau to delete the webhook.  The webhook stays in Tableau if the process ends without a stop, or
-    if Tableau refuses to delete it, for example because the access token has ended or was replaced; it then can be
-    deleted by hand: the names of these webhooks begin with \c "Qore".
+    stopped, it asks Tableau to delete the webhook.  The webhook stays in Tableau if the process ends without a stop, if
+    Tableau refuses to delete it, for example because the access token has ended or was replaced, or if the thread that
+    starts or stops the provider is cancelled; it then can be deleted by hand: the names of these webhooks begin with
+    \c "Qore".
 
     - Tableau lets only site and server administrators manage webhooks, and sends events only to an HTTPS address with
       a valid certificate.  If it refuses the webhook, the provider cannot be started, and the error has Tableau's
@@ -38,7 +39,12 @@ public namespace TableauDataProvider {
     - Tableau can send the same event more than once.  Repeated events are left out, except for updates of datasources:
       Tableau does not say if the time in such an event is the one of the update, so two updates can look alike.
     - If an observer fails, the event is refused, and Tableau sends it again: @ref MaxDeliveries times in all.  The last
-      failure is only logged, as Tableau switches a webhook off after several events that were refused each time.
+      failure is only logged, as Tableau switches a webhook off after several events that were refused each time.  Two
+      updates of a datasource with the same time are counted together.
+    - If the thread that reports an event is cancelled, the event is refused too, also if an observer has handled it
+      already; it is then reported twice.
+    - If Tableau sends an event again while it is still being handled, the second delivery is left out and accepted.  If
+      the event cannot be handled in the end, Tableau does not send it once more, and the event is lost.
     - The access token of the connection is used only at the start and at the stop, and Tableau ends a token that is not
       used for 15 days.
     - Tableau does not sign events.  Only events with the ID of the site of the connection are reported.
@@ -152,7 +158,16 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
     }
 
     #! Deletes the webhook in Tableau and the address for its events
+    /** The address is deleted in every case, also in a thread that is cancelled, which cannot call Tableau anymore
+    */
     private deleteWebhook() {
+        on_exit {
+            if (*hash<auto> info = remove webhook_info) {
+                defer_thread_cancel(sub () {
+                    DataProviderWebhook::deleteWebhook(info);
+                });
+            }
+        }
         if (*string id = remove webhook_id) {
             try {
                 doDelete(WebhookPath + "/" + id);
@@ -160,9 +175,6 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
                 log(LoggerLevel::WARN, "Cannot delete the Tableau webhook %y for %s events: %s", id,
                     tableau_event_type, log_get_masked_exception_summary(ex));
             }
-        }
-        if (*hash<auto> info = remove webhook_info) {
-            DataProviderWebhook::deleteWebhook(info);
         }
     }
 
@@ -233,29 +245,37 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
     }
 
     #! Counts a failed delivery and returns @ref True if Tableau sends the event again
-    /** The event is not known as reported then, so that the next delivery is not left out
+    /** The event is not known as reported then, so that the next delivery is not left out.  This is also so if the
+        thread was cancelled while it handled the event: without the deferral, such a thread gets no lock.
     */
     private bool countFailure(hash<auto> payload) {
         string key = getEventKey(payload);
-        AutoLock al(seen_lock);
-        int count = (failures{key} ?? 0) + 1;
-        # the event becomes the newest entry
-        remove failures{key};
-        if (count >= MaxDeliveries) {
-            return False;
-        }
-        failures{key} = count;
-        if (failures.size() > MaxSeenEvents) {
-            remove failures{failures.firstKey()};
-        }
-        remove seen{key};
-        return True;
+        return defer_thread_cancel(bool sub () {
+            AutoLock al(seen_lock);
+            int count = (failures{key} ?? 0) + 1;
+            # the event becomes the newest entry
+            remove failures{key};
+            if (count >= MaxDeliveries) {
+                return False;
+            }
+            failures{key} = count;
+            if (failures.size() > MaxSeenEvents) {
+                remove failures{failures.firstKey()};
+            }
+            remove seen{key};
+            return True;
+        });
     }
 
     #! Forgets the failed deliveries of an event that was handled
+    /** Also in a thread that was cancelled in the meantime, as the event would be refused otherwise
+    */
     private forgetFailures(hash<auto> payload) {
-        AutoLock al(seen_lock);
-        remove failures{getEventKey(payload)};
+        string key = getEventKey(payload);
+        defer_thread_cancel(sub () {
+            AutoLock al(seen_lock);
+            remove failures{key};
+        });
     }
 
     #! Returns a hash of all supported event types

@@ -41,8 +41,9 @@ module TableauRestClient {
     init = sub () {
         ConnectionSchemeCache::registerScheme("tableaures", TableauRestConnection::ConnectionScheme);
     };
-    # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
-    domains = "PROCESS_CONTROL";
+    # the module registers process-wide functionality in its initialization (connection schemes, LLM provider
+    # factories), and lets the next client sign in also in a thread that is cancelled
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 /** @mainpage TableauRestClient Module
@@ -85,7 +86,12 @@ printf("Projects: %y\n", result.body.projects);
 
     Tableau ends the session of a Personal Access Token when somebody signs in with the same token again.  Therefore
     all clients of a process that have the same address, the same credentials, and the same TLS options use one session:
-    a client only signs in if there is none.
+    a client only signs in if there is none.  The address is compared as it is written, so it should be the same text
+    everywhere, also with or without the port.
+
+    One client signs in at a time.  The others wait until it has a session or could not sign in, but no longer than
+    their own sign-in could take, which is their connect timeout and their timeout together: then their request ends
+    with the error \c TABLEAU-SESSION-TIMEOUT.
 
     Another process or another system with the same token still ends this session.  Therefore a request that is refused
     with the HTTP status 401 is repeated with a new session, up to
@@ -101,6 +107,9 @@ printf("Projects: %y\n", result.body.projects);
       clients were used at the same time
     - a request that is refused with the HTTP status 401 is repeated more than once, as another process can sign in with
       the same token; see @ref tableaurestclientsessions
+    - for subclasses: \c signIn() returns a hash with the session token and the site LUID and does not store them; the
+      clients have no member \c session_expiry, and
+      @ref TableauRestClient::TableauRestClientIo "TableauRestClientIo" has no \c session_token and no \c auth_lock
 
     @subsection tableaurestclientv1_2 TableauRestClient v1.2
     - the synchronous client signs in again when the server refuses its session, and a request that was already answered
@@ -316,6 +325,9 @@ class TableauSessions {
 
         #! The largest number of sessions that are kept; without its session, a client signs in again
         const MaxSessions = 1000;
+
+        #! How long a connection can take with the default connect timeout of the system, in milliseconds
+        const SystemConnectTimeout = 130000;
     }
 
     private:internal {
@@ -333,9 +345,11 @@ class TableauSessions {
     }
 
     #! Returns a digest of all that the sessions of a client depend on but the address
-    /** Nobody gets a session without knowing the secret.  A session that a client got without a check of the server's
-        certificate, or with a check against other certificates, is not used by a client that checks it.  Each part has
-        its length in front, so no two lists of parts give the same digest.
+    /** Nobody gets a session without knowing the secret.  Clients that were created with other TLS options have other
+        sessions, so a client that checks the server's certificate does not use the session of one that does not.  The
+        digest does not have what is changed later with the methods of a client, nor the TLS options of a connection
+        manager that a client shares with others.  Each part has its length in front, so no two lists of parts give the
+        same digest.
 
         @param opts the options of the client
     */
@@ -366,20 +380,24 @@ class TableauSessions {
     }
 
     #! Returns the current session, signing in if there is none
-    /** Only one client signs in for a key at a time; the others wait for its session
+    /** Only one client signs in for a key at a time; the others wait until it has a session or could not sign in
 
         @param key the key of the session
+        @param limit_ms how long to wait for other clients in all, in milliseconds; 0 means no limit (see
+        @ref getWaitLimit())
         @param sign_in signs in and returns a hash with the session token in \c token and the site LUID in
         \c site_luid
+
+        @throw TABLEAU-SESSION-TIMEOUT there was no session at the end of the wait
     */
-    static hash<TableauSessionInfo> get(string key, code sign_in) {
-        if (*hash<TableauSessionInfo> session = getCurrent(key)) {
-            return session;
+    static hash<TableauSessionInfo> get(string key, int limit_ms, code sign_in) {
+        # in place before the key is taken, so that nothing can end this call with the key taken
+        bool taken = False;
+        on_exit if (taken) {
+            release(key);
         }
-        on_exit {
-            AutoLock al(sessions_lock);
-            remove signing_in{key};
-            signed_in.broadcast();
+        if (*hash<TableauSessionInfo> session = getCurrent(key, limit_ms, \taken)) {
+            return session;
         }
         hash<auto> session = sign_in();
         hash<TableauSessionInfo> rv = <TableauSessionInfo>{
@@ -389,6 +407,31 @@ class TableauSessions {
         };
         store(key, rv);
         return rv;
+    }
+
+    #! Returns how long a client waits for others that sign in, in milliseconds, or 0 for no limit
+    /** This is the longest time that its own sign-in could take, so it does not end while a slow server still answers
+
+        @param connect_timeout_ms the connect timeout of the client; a negative number means the one of the system
+        @param timeout_ms the timeout of the client; a negative number means no limit
+    */
+    static int getWaitLimit(int connect_timeout_ms, int timeout_ms) {
+        if (timeout_ms < 0) {
+            return 0;
+        }
+        return (connect_timeout_ms < 0 ? SystemConnectTimeout : connect_timeout_ms) + timeout_ms;
+    }
+
+    #! Lets the next client sign in for a key
+    /** A thread that is cancelled, or whose program is interrupted, gets no lock.  Without the deferral, the key would
+        stay taken, and no client could use the credentials again.
+    */
+    private:internal static release(string key) {
+        defer_thread_cancel(sub () {
+            AutoLock al(sessions_lock);
+            remove signing_in{key};
+            signed_in.broadcast();
+        });
     }
 
     #! Stores a new session
@@ -408,8 +451,15 @@ class TableauSessions {
     }
 
     #! Returns the current session, or nothing if the caller must sign in; waits while another client signs in
-    private:internal static *hash<TableauSessionInfo> getCurrent(string key) {
+    /** @param key the key of the session
+        @param limit_ms how long to wait for other clients in all, in milliseconds; 0 means no limit
+        @param taken set to @ref True if the caller must sign in and then call @ref release()
+    */
+    private:internal static *hash<TableauSessionInfo> getCurrent(string key, int limit_ms, reference<bool> taken) {
         AutoLock al(sessions_lock);
+        # one end for the whole wait, as each sign-in wakes this thread, also one for another key
+        date end = now_us() + milliseconds(limit_ms);
+        bool ended = False;
         while (True) {
             *hash<TableauSessionInfo> session = sessions{key};
             if (session && now_us() < session.expiry) {
@@ -418,11 +468,20 @@ class TableauSessions {
                 sessions{key} = session;
                 return session;
             }
+            # also if nobody signs in now: while Tableau does not answer, the clients would try one after the other
+            if (ended) {
+                throw "TABLEAU-SESSION-TIMEOUT", sprintf("other clients with the same access token could not sign in "
+                    "to Tableau in %d ms, which is the connect timeout and the timeout of this client together",
+                    limit_ms);
+            }
             if (!signing_in{key}) {
+                taken = True;
                 signing_in{key} = True;
                 return NOTHING;
             }
-            signed_in.wait(sessions_lock);
+            # no limit is 0 here too
+            signed_in.wait(sessions_lock, limit_ms ? max((end - now_us()).durationMilliseconds(), 1) : 0);
+            ended = limit_ms && now_us() >= end;
         }
     }
 
@@ -539,6 +598,8 @@ TableauRestClient tableau({
           with a redirect
 
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
+        @throw TABLEAU-SESSION-TIMEOUT other clients with the same access token could not sign in in the time that this
+        client waits for them (see @ref tableaurestclientsessions)
     */
     hash<auto> doRequest(string method, string path, auto body,
             *reference<hash<auto>> info, softbool decode_errors = True, *hash<auto> hdr) {
@@ -603,12 +664,16 @@ TableauRestClient tableau({
         - \c site_luid: the site LUID
 
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
+        @throw TABLEAU-SESSION-TIMEOUT other clients with the same access token could not sign in in the time that this
+        client waits for them (see @ref tableaurestclientsessions)
     */
     private hash<auto> getSession() {
         ensureAuthenticated();
         AutoLock al(auth_lock);
         # another request can have invalidated the session in the meantime
-        return getSessionLocked();
+        return session_token
+            ? {"token": session_token, "site_luid": site_luid}
+            : getSessionLocked();
     }
 
     #! Ensures the client has a valid session token
@@ -638,7 +703,7 @@ TableauRestClient tableau({
     private hash<auto> getSessionLocked() {
         if (!session_token || shared_session) {
             hash<TableauSessionInfo> session = TableauSessions::get(TableauSessions::getKey(client_key, getUrl()),
-                \signIn());
+                TableauSessions::getWaitLimit(getConnectTimeout(), getTimeout()), \signIn());
             session_token = session.token;
             site_luid = session.site_luid;
             shared_session = True;
@@ -1023,6 +1088,8 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
 
         @throw REST-RESPONSE-ERROR the server returned an error response (also raised if signing in fails)
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
+        @throw TABLEAU-SESSION-TIMEOUT other clients with the same access token could not sign in in the time that this
+        client waits for them (see @ref tableaurestclientsessions)
     */
     hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
         return restDoRequestTarget(method, <RestClient::RestRequestTarget>{"path": path}, body, hdr);
@@ -1104,9 +1171,12 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
 
         @throw REST-RESPONSE-ERROR signing in failed
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
+        @throw TABLEAU-SESSION-TIMEOUT other clients with the same access token could not sign in in the time that this
+        client waits for them (see @ref tableaurestclientsessions)
     */
     private hash<auto> getSession() {
-        hash<TableauSessionInfo> rv = TableauSessions::get(TableauSessions::getKey(client_key, getUrl()), \signIn());
+        hash<TableauSessionInfo> rv = TableauSessions::get(TableauSessions::getKey(client_key, getUrl()),
+            TableauSessions::getWaitLimit(getConnectTimeout(), getTimeout()), \signIn());
         site_luid = rv.site_luid;
         return {
             "token": rv.token,

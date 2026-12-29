@@ -38,6 +38,8 @@ class SessionPeer inherits AbstractHttpRequestHandler {
         bool refuse_first = False;
         #! the answers to sign-in requests wait until this is zero
         *Counter hold_sign_in;
+        #! counts the sign-in requests that arrived and wait
+        *Counter sign_in_arrived;
         #! with this number, the requests with the first session wait for each other
         *Counter together;
         #! a request for "late" waits until this is zero
@@ -57,8 +59,13 @@ class SessionPeer inherits AbstractHttpRequestHandler {
         *string session = hdr."x-tableau-auth";
         bool accepted = session =~ /^session-/ && session.substr(8).toInt() >= first_session;
         *Counter wait_for;
-        if (path =~ /\/auth\/signin$/ && hold_sign_in) {
-            hold_sign_in.waitForZero(20s);
+        # the test can remove the counter while the request waits
+        *Counter hold = hold_sign_in;
+        if (path =~ /\/auth\/signin$/ && hold) {
+            if (sign_in_arrived) {
+                sign_in_arrived.dec();
+            }
+            hold.waitForZero(20s);
         }
         {
             AutoLock al(m);
@@ -297,9 +304,13 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
             addTestCase(way + ": two clients with one session", \sharedSessionTest(), way);
             addTestCase(way + ": a session header of the caller", \callerHeaderTest(), way);
             addTestCase(way + ": refused requests at the same time", \concurrentTest(), way);
+            addTestCase(way + ": a client that is stopped while it signs in", \stoppedTest(), way);
+            addTestCase(way + ": a client that waits too long for another one", \waitLimitTest(), way);
+            addTestCase(way + ": clients that wait while the server does not answer", \silentServerTest(), way);
             addTestCase(way + ": a client that provides its sessions itself", \ownSessionTest(), way);
         }
         addTestCase("a late refusal of an old session", \lateTest());
+        addTestCase("many sessions", \manySessionsTest());
         url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1", "service": 0}).port);
         other_url = sprintf("http://127.0.0.1:%d", other_server.addListener(<HttpListenerOptionInfo>{
@@ -715,6 +726,165 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
         list<auto> results = map q.get(60s), xrange(Requests);
         assertEq((), (map $1, results, $1 != {"ok": True}), way + ": results");
         assertEq(2, (map $1, peer.getLines(), $1 == SignIn).size(), way + ": one new session for all");
+    }
+
+    #! Makes a request in another thread and returns its ID; the result is the body or the error
+    private int startRequest(object rc, string way, string path, Queue result, *Program pgm) {
+        return background sub () {
+            try {
+                result.push(pgm
+                    ? pgm.callFunction("request", rc, way == "io" ? "restDoRequest" : "doRequest", path).body
+                    : request(rc, way, "GET", path).body);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+    }
+
+    #! Holds the answer to the next sign-in, starts a request, and returns when its sign-in has arrived
+    private hash<auto> startHeldSignIn(object rc, string way, *Program pgm) {
+        peer.first_session = 1;
+        Counter hold(1);
+        peer.hold_sign_in = hold;
+        peer.sign_in_arrived = new Counter(1);
+        Queue result();
+        int tid = startRequest(rc, way, "one", result, pgm);
+        assertEq(0, peer.sign_in_arrived.waitForZero(20s), way + ": the first client signs in");
+        # only this sign-in waits
+        remove peer.hold_sign_in;
+        return {"hold": hold, "result": result, "tid": tid};
+    }
+
+    stoppedTest(string way) {
+        # the thread of a client, or the program that uses it, is stopped before the sign-in is answered: the other
+        # clients with the same credentials can sign in
+        foreach string how in ("cancelled", "interrupted") {
+            string label = way + ", " + how;
+            reset();
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            Program sandboxed(PO_NEW_STYLE);
+            sandboxed.setSandboxManager(sm);
+            sandboxed.parse("auto sub request(object rc, string method, string path) {
+                return call_object_method(rc, method, \"GET\", path);
+            }", "sandboxed");
+            hash<auto> first = startHeldSignIn(getClient(way), way, how == "interrupted" ? sandboxed : NOTHING);
+
+            # a client that waits already
+            object second = getClient(way);
+            if (how == "interrupted") {
+                # no limit for the synchronous client
+                second.setTimeout(-1);
+            }
+            Queue result();
+            int tid = startRequest(second, way, "two", result);
+            bool waiting = True;
+            on_exit if (waiting) {
+                cancel_thread(tid);
+            }
+            usleep(200ms);
+
+            if (how == "cancelled") {
+                cancel_thread(first.tid, "test");
+            } else {
+                sm.requestInterrupt();
+            }
+            assertEq(how == "cancelled" ? "THREAD-CANCELLED" : "PROGRAM-INTERRUPTED", first.result.get(20s), label);
+            assertEq({"ok": True}, result.get(10s), label + ": the client that waited");
+            waiting = False;
+            # and one that comes later
+            assertEq({"ok": True}, request(getClient(way), way, "GET", "three").body, label + ": the next client");
+            assertEq((SignIn, "GET sites/site-1/two 1", "GET sites/site-1/three 1"), peer.getLines(),
+                label + ": one sign-in after the one that was stopped");
+            first.hold.dec();
+        }
+    }
+
+    #! Sets the time that a client waits for others to 500 ms
+    private limitWait(object rc) {
+        rc.setConnectTimeout(200ms);
+        rc.setTimeout(300ms);
+    }
+
+    waitLimitTest(string way) {
+        # a client waits for the sign-in of another one as long as its own one could take, in all
+        reset();
+        hash<auto> first = startHeldSignIn(getClient(way), way);
+        object second = getClient(way);
+        limitWait(second);
+        Queue result();
+        date start = now_us();
+        startRequest(second, way, "two", result);
+        # the sign-ins with other credentials wake this client, but do not give it more time
+        int others = 0;
+        while (result.empty() && now_us() - start < 10s) {
+            object other_client = getClient(way, {"token_name": sprintf("%s-%d-%d", way, token_number, ++others)});
+            assertEq({"ok": True}, request(other_client, way, "GET", "other").body, way);
+            usleep(20ms);
+        }
+        date waited = now_us() - start;
+        assertEq("TABLEAU-SESSION-TIMEOUT", result.get(10s), way);
+        assertEq(True, waited >= 490ms && waited < 10s, sprintf("%s: waited %y", way, waited));
+        assertGt(1, others, way + ": sign-ins in the meantime");
+
+        # the client that signs in still does, so another one cannot
+        object third = getClient(way);
+        limitWait(third);
+        hash<ExceptionInfo> ex = requestError(third, way, "GET", "three");
+        assertEq("TABLEAU-SESSION-TIMEOUT", ex.err, way);
+        assertRegex("other clients .* could not sign in to Tableau in 500 ms", ex.desc, way);
+        assertEq(others, (map $1, peer.getLines(), $1 == SignIn).size(), way + ": no other sign-in");
+
+        # the first client is not disturbed, and the second one can use its session
+        first.hold.dec();
+        assertEq({"ok": True}, first.result.get(20s), way + ": the first client");
+        second.setConnectTimeout(20s);
+        second.setTimeout(20s);
+        assertEq({"ok": True}, request(second, way, "GET", "two").body, way + ": the second client");
+        assertEq(others + 1, (map $1, peer.getLines(), $1 == SignIn).size(), way + ": one sign-in for all three");
+        assertEq("GET sites/site-1/two " + (others + 1), peer.getLines().last(), way);
+    }
+
+    silentServerTest(string way) {
+        # while the server does not answer, clients that start together do not try to sign in one after the other
+        const int Clients = 8;
+        reset();
+        Counter hold(1);
+        peer.hold_sign_in = hold;
+        list<object> clients = map getClient(way), xrange(0, Clients);
+        map limitWait($1), clients;
+        Queue result();
+        map startRequest($1, way, "one", result), clients;
+        list<string> errors = map result.get(20s), xrange(0, Clients);
+        hold.dec();
+        int ended = (map $1, errors, $1 == "TABLEAU-SESSION-TIMEOUT").size();
+        # the first one signs in, and perhaps another one after it, before the time of the others has ended
+        assertEq(True, ended >= Clients / 2 && ended < Clients, sprintf("%s: %y", way, errors));
+        # a client that comes later signs in again
+        remove peer.hold_sign_in;
+        peer.first_session = 1;
+        assertEq({"ok": True}, request(getClient(way), way, "GET", "next").body, way + ": the next client");
+    }
+
+    manySessionsTest() {
+        # the sessions that were not used for the longest time are forgotten first
+        const int MaxSessions = 1000;
+        reset();
+        peer.first_session = 1;
+        object kept = getClient("sync");
+        object dropped = getClient("sync", {"token_name": "dropped"});
+        request(kept, "sync", "GET", "one");
+        request(dropped, "sync", "GET", "one");
+        request(kept, "sync", "GET", "two");
+        foreach int i in (xrange(1, MaxSessions)) {
+            request(getClient("sync", {"token_name": sprintf("many-%d", i)}), "sync", "GET", "one");
+        }
+        peer.clear();
+        request(kept, "sync", "GET", "three");
+        assertEq(("GET sites/site-1/three 1",), peer.getLines(), "the session that was used last is kept");
+        peer.clear();
+        request(dropped, "sync", "GET", "three");
+        assertEq((SignIn, "GET sites/site-1/three " + (MaxSessions + 2)), peer.getLines(), "the other one is not");
     }
 
     lateTest() {
