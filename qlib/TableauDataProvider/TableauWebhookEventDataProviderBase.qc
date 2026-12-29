@@ -35,6 +35,10 @@ public namespace TableauDataProvider {
     - Tableau lets only site and server administrators manage webhooks, and sends events only to an HTTPS address with
       a valid certificate.  If it refuses the webhook, the provider cannot be started, and the error has Tableau's
       reason.
+    - If the answer to the request for the webhook is lost, for example with a timeout, the request is made again, and
+      Tableau can have made both webhooks.  Each start uses a new name, so the provider finds the one that it does not
+      use by its name and deletes it: at the start, and if this fails, when it stops.  Until then, each event can arrive
+      twice.
     - Events are not sent again later: the ones that occur while the provider is stopped are lost.
     - Tableau can send the same event more than once.  Repeated events are left out, except for updates of datasources:
       Tableau does not say if the time in such an event is the one of the update, so two updates can look alike.
@@ -65,6 +69,15 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
         /** @since TableauDataProvider 1.5
         */
         const MaxDeliveries = 4;
+
+        #! The errors of a request that Tableau did not get
+        /** @since TableauDataProvider 1.5
+        */
+        const NotSentErrors = {
+            "SOCKET-CONNECT-ERROR": True,
+            "HTTPCLIENT-CONNECT-ERROR": True,
+            "TABLEAU-SESSION-TIMEOUT": True,
+        };
     }
 
     private {
@@ -79,6 +92,12 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
 
         #! The ID of the webhook in Tableau if it was created
         *string webhook_id;
+
+        #! The name of the webhook, which no other webhook has
+        *string webhook_name;
+
+        #! @ref True if Tableau can have a webhook with this name and an ID that is not known here
+        bool webhook_unknown = False;
 
         #! The events that were reported, from the oldest to the newest one
         hash<string, bool> seen = {};
@@ -112,11 +131,14 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
             "method": "POST",
             "callback": \handleWebhookEvent(),
         });
+        webhook_unknown = False;
+        # from here on, any error deletes the address again, also if this thread is cancelled
         try {
+            # a site can have the webhooks of several triggers for the same event
+            webhook_name = sprintf("Qore %s %s", event_name, get_random_string(12));
             webhook_id = doPost(WebhookPath, {
                 "webhook": {
-                    # a site can have the webhooks of several triggers for the same event
-                    "name": sprintf("Qore %s %s", event_name, get_random_string(12)),
+                    "name": webhook_name,
                     "event": tableau_event_type,
                     "webhook-destination": {
                         "webhook-destination-http": {
@@ -127,6 +149,7 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
                 },
             }).webhook.id;
             if (!webhook_id.val()) {
+                webhook_unknown = True;
                 throw "TABLEAU-WEBHOOK-ERROR", "the answer to the request has no ID for the new webhook";
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -137,6 +160,7 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
         }
         log(LoggerLevel::INFO, "Created the webhook %y for %s events at %y",
             webhook_id, tableau_event_type, DataProviderWebhook::getMaskedUrl(webhook_info.url));
+        deleteUnknownWebhooks();
     }
 
     #! Stops event generation and deletes the webhook
@@ -155,6 +179,39 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
             return ex.desc;
         }
         return error.code.val() ? sprintf("%s (code: %s)", text, error.code) : text;
+    }
+
+    #! Checks if a request should be retried, and remembers if Tableau can have made a webhook without an answer
+    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
+        *int status = get_exception_arg_hash(ex.arg).status_code;
+        if (status ? status >= 500 : !NotSentErrors{ex.err}) {
+            webhook_unknown = True;
+        }
+        return TableauDataProviderBase::retryRequest(ex, \retries);
+    }
+
+    #! Deletes the webhooks with the name of this provider that it does not use, if there can be any
+    /** An error is only logged; the request is made once, as this method is also called when Tableau does not answer
+    */
+    private deleteUnknownWebhooks() {
+        if (!webhook_unknown || !webhook_name) {
+            return;
+        }
+        try {
+            hash<auto> response = rest.restDoRequest("GET", WebhookPath);
+            checkResponse(response);
+            *softlist<auto> webhooks = getNestedValue(response.body ?? {}, "webhooks.webhook");
+            foreach hash<auto> webhook in (webhooks) {
+                if (webhook.name == webhook_name && webhook.id != webhook_id) {
+                    rest.restDoRequest("DELETE", WebhookPath + "/" + webhook.id);
+                    log(LoggerLevel::INFO, "Deleted the webhook %y for %s events, which is not used", webhook.id,
+                        tableau_event_type);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::WARN, "Cannot check if Tableau has another webhook with the name %y: %s", webhook_name,
+                log_get_masked_exception_summary(ex));
+        }
     }
 
     #! Deletes the webhook in Tableau and the address for its events
@@ -176,6 +233,8 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
                     tableau_event_type, log_get_masked_exception_summary(ex));
             }
         }
+        deleteUnknownWebhooks();
+        remove webhook_name;
     }
 
     #! Reports an event that Tableau sends

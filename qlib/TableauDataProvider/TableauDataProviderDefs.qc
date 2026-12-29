@@ -44,8 +44,8 @@ public namespace TableauDataProvider {
 
     #! Set of retriable transport errors of the synchronous and asynchronous REST clients
     /** \c TABLEAU-SESSION-TIMEOUT is here too: the client waited for the sign-in of another client (see
-        @ref tableaurestclientsessions), and its own request was not sent.  The other client tries again after a
-        transport error, so this one does it as well.
+        @ref tableaurestclientsessions), and its own request was not sent, or it was refused with the HTTP status 401.
+        The other client tries again after a transport error, so this one does it as well.
     */
     public const RetrySet = {
         "SOCKET-CONNECT-ERROR": True,

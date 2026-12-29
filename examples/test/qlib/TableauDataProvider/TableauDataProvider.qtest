@@ -67,8 +67,18 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
         *Counter hold_sign_in;
         #! the answer to a request for a new webhook, if it is not a new webhook
         *hash<HttpResponseInfo> webhook_response;
-        #! the IDs of the webhooks that exist
-        hash<string, bool> webhooks = {};
+        #! the names of the webhooks that exist by their ID
+        hash<string, string> webhooks = {};
+        #! the number of new webhooks whose answer is lost: it arrives when @ref hold_answers is zero
+        int lost_answers = 0;
+        #! holds the lost answers
+        *Counter hold_answers;
+        #! the status of an answer that a gateway sends for a new webhook
+        *int gateway_status;
+        #! with @ref True, the answer for a new webhook has no ID
+        bool leave_out_id;
+        #! with @ref True, the list of the webhooks is refused
+        bool refuse_list;
         #! the number of webhooks created
         int webhook_count;
     }
@@ -134,11 +144,31 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
                 return webhook_response;
             }
             string id = "webhook-" + ++webhook_count;
-            webhooks{id} = True;
+            webhooks{id} = requests.last().body.webhook.name;
+            if (lost_answers > 0) {
+                --lost_answers;
+                hold_answers.waitForZero(20s);
+            }
+            if (gateway_status) {
+                return <HttpResponseInfo>{"code": gateway_status, "body": "no answer"};
+            }
             return <HttpResponseInfo>{
                 "code": 201,
                 "hdr": {"Content-Type": MimeTypeJson},
-                "body": make_json({"webhook": requests.last().body.webhook + {"id": id}}),
+                "body": make_json({"webhook": requests.last().body.webhook + (leave_out_id ? {} : {"id": id})}),
+            };
+        }
+        if (hdr.path =~ /\/webhooks$/) {
+            return <HttpResponseInfo>{
+                "code": refuse_list ? 403 : 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"webhooks": {
+                    "webhook": (map (
+                        "id": $1.key,
+                        "name": $1.value,
+                        "event": "webhook-source-event-datasource-created",
+                    ), webhooks.pairIterator()),
+                }}),
             };
         }
         if (*string id = (hdr.path =~ x/\/webhooks\/([^\/]+)$/)[0]) {
@@ -257,6 +287,24 @@ class CountingTableauRestClientIo inherits TableauRestClient::TableauRestClientI
     }
 }
 
+#! A Tableau REST client whose next request ends with an error before it is sent
+class UnsentTableauRestClientIo inherits TableauRestClient::TableauRestClientIo {
+    public {
+        #! the code of the error
+        *string error;
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient::TableauRestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (*string err = remove error) {
+            throw err, "the request is not sent";
+        }
+        return TableauRestClient::TableauRestClientIo::restDoRequest(method, path, body, hdr);
+    }
+}
+
 #! A Tableau data provider that records its waits for the rate limit instead of waiting
 class RecordingTableauDataProvider inherits TableauDataProvider::TableauDataProvider {
     public {
@@ -315,6 +363,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         addTestCase("trigger example data tests", \triggerExampleDataTests());
         addTestCase("webhook trigger tests", \webhookTriggerTests());
         addTestCase("refused webhook tests", \refusedWebhookTests());
+        addTestCase("webhooks whose answer is lost", \lostWebhookTests());
         addTestCase("failed delivery tests", \failedDeliveryTests());
         addTestCase("session tests", \sessionTests());
         addTestCase("session owner tests", \ownerTests());
@@ -1122,6 +1171,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertThrows("REST-RESPONSE-ERROR", "DatasourceCreated events: The user is not an administrator "
             "\\(code: 403157\\).*administrator.*HTTPS", \trigger.observersReady());
         assertEq(("https://qore.example.com/hooks/1",), removed_endpoints, "the address is removed");
+        assertEq("POST", tableau.handler.requests.last().method, "a refused webhook is not looked for");
 
         # only a summary
         tableau.handler.webhook_response.body = make_json({"error": {"summary": "Bad Request"}});
@@ -1148,6 +1198,100 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(1, tableau.handler.webhooks.size());
         trigger.stopEvents();
         assertEq(0, tableau.handler.webhooks.size());
+    }
+
+    #! A webhook that Tableau made without an answer is deleted
+    lostWebhookTests() {
+        checkJson();
+        registerWebhookFunctions();
+        date orig_unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
+        on_exit DataProviderRetryUtil::setTransportRetryDelayUnit(orig_unit);
+        DataProviderRetryUtil::setTransportRetryDelayUnit(0s);
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        FakeTableauHandler handler = tableau.handler;
+        handler.hold_answers = new Counter(1);
+        on_exit handler.hold_answers.dec();
+        # the webhook of another trigger for the same events
+        const auto Other = {"other": "Qore datasource-created abcdefghijkl"};
+        handler.webhooks = Other;
+        TableauRestClient::TableauRestClientIo rest(tableau.opts);
+        # signs in without a limit for the answer
+        rest.restGet("projects");
+        rest.setTimeout(1s);
+        object trigger = (new TableauDataProvider::TableauDataProvider(rest)).getChildProviderEx("events")
+            .getChildProviderEx("datasource-created");
+        EventObserver observer();
+        trigger.registerObserver(observer);
+
+        # the request is made again, and the first webhook is deleted at once
+        handler.lost_answers = 1;
+        handler.requests = ();
+        trigger.observersReady();
+        assertEq(("POST webhooks", "POST webhooks", "GET webhooks", "DELETE webhooks/webhook-1"), getLines(handler));
+        assertEq(("other", "webhook-2"), sort(keys handler.webhooks));
+        assertEq(handler.requests[0].body, handler.requests[1].body, "the same name");
+        # the first request can arrive in Tableau later than the list
+        handler.webhooks.late = handler.webhooks."webhook-2";
+        handler.requests = ();
+        trigger.stopEvents();
+        assertEq(("DELETE webhooks/webhook-2", "GET webhooks", "DELETE webhooks/late"), getLines(handler));
+        assertEq(Other, handler.webhooks);
+
+        # if the list is refused, the trigger works, and the webhook is deleted when the trigger stops
+        handler.lost_answers = 1;
+        handler.refuse_list = True;
+        trigger.observersReady();
+        assertEq(3, handler.webhooks.size(), "the list is refused");
+        handler.refuse_list = False;
+        trigger.stopEvents();
+        assertEq(Other, handler.webhooks, "deleted at the stop");
+
+        # the trigger does not start
+        foreach string reason in ("no answer at all", "gateway", "no ID") {
+            handler.lost_answers = reason == "no answer at all" ? TableauDataProvider::MaxRetries + 1 : 0;
+            handler.gateway_status = reason == "gateway" ? 504 : NOTHING;
+            handler.leave_out_id = reason == "no ID";
+            handler.requests = ();
+            *hash<ExceptionInfo> error;
+            try {
+                trigger.observersReady();
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertRegex("cannot create a Tableau webhook", error.desc, reason);
+            assertEq(reason == "no answer at all" ? TableauDataProvider::MaxRetries + 1 : 1,
+                (map $1, getLines(handler), $1 == "POST webhooks").size(), reason);
+            assertEq(Other, handler.webhooks, reason + ": no webhook stays");
+        }
+
+        # a webhook with an answer is not looked for
+        remove handler.gateway_status;
+        handler.leave_out_id = False;
+        handler.requests = ();
+        trigger.observersReady();
+        trigger.stopEvents();
+        assertRegex("^POST webhooks,DELETE webhooks/webhook-[0-9]+$", getLines(handler).join(","));
+        assertEq(Other, handler.webhooks);
+
+        # nor is one whose first request was not sent
+        foreach string err in (keys TableauDataProvider::TableauWebhookEventDataProviderBase::NotSentErrors) {
+            UnsentTableauRestClientIo unsent(tableau.opts);
+            trigger = (new TableauDataProvider::TableauDataProvider(unsent)).getChildProviderEx("events")
+                .getChildProviderEx("datasource-created");
+            trigger.registerObserver(observer);
+            unsent.error = err;
+            handler.requests = ();
+            trigger.observersReady();
+            assertNothing(unsent.error, err);
+            trigger.stopEvents();
+            assertRegex("^POST webhooks,DELETE webhooks/webhook-[0-9]+$", getLines(handler).join(","), err);
+        }
+    }
+
+    #! Returns the methods and paths of the requests for the site
+    private static list<string> getLines(FakeTableauHandler handler) {
+        return map $1.method + " " + regex_subst($1.path, "^api/3.27/sites/site-1/", ""), handler.requests;
     }
 
     #! An event whose handling fails is refused, so that Tableau sends it again
@@ -1477,7 +1621,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         }
     }
 
-    #! A session does not end with the code that got it
+    #! A session does not end with the code that got it, and the session of sandboxed code is used only by such code
     ownerTests() {
         checkJson();
         hash<auto> tableau = startTableau();
@@ -1485,23 +1629,27 @@ public class TableauDataProviderTest inherits QUnit::Test {
         FakeTableauHandler handler = tableau.handler;
         handler.one_session = True;
 
-        Program tenant(PO_NEW_STYLE | PO_NO_USER_API);
-        tenant.parse("auto sub go(code c) { return c(); }", "tenant");
-        SandboxManager sm();
-        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
-        sm.setIsolationDomain("tenant");
-        sm.setNetworkDefaultPolicy(True);
-        tenant.setSandboxManager(sm);
-        tenant.callFunction("go", sub () {
-            new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
-        });
-        assertEq(1, handler.sign_ins);
-        delete tenant;
+        # the second program of the domain runs after the first one was deleted
+        foreach int number in (1, 2) {
+            Program tenant(PO_NEW_STYLE | PO_NO_USER_API);
+            tenant.parse("auto sub go(code c) { return c(); }", "tenant");
+            SandboxManager sm();
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+            sm.setIsolationDomain("tenant");
+            sm.setNetworkDefaultPolicy(True);
+            tenant.setSandboxManager(sm);
+            tenant.callFunction("go", sub () {
+                new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
+            });
+            delete tenant;
+            assertEq(1, handler.sign_ins, "program " + number);
+        }
 
         new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
         new TableauRestClient::TableauRestClient(tableau.opts, True).restGet("projects");
-        assertEq(1, handler.sign_ins, "the session is still used");
-        assertEq(("session-1", "session-1", "session-1"), (map $1.auth, handler.requests, $1.method == "GET"));
+        assertEq(2, handler.sign_ins, "other code has a session of its own, which is still used");
+        assertEq(("session-1", "session-1", "session-2", "session-2"),
+            (map $1.auth, handler.requests, $1.method == "GET"));
 
         # a client that signs in and fails does not keep the others waiting
         handler.expire_session = 5;
@@ -1511,7 +1659,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
             "restGet", "projects"), xrange(0, 5));
         assertEq(5, errors.size());
         map assertRegex("^REST-RESPONSE-ERROR: .*401", $1), errors;
-        assertLe(6, handler.sign_ins, "each client signs in at most once");
+        assertLe(7, handler.sign_ins, "each client signs in at most once");
         handler.refuse_sign_in = False;
         handler.expire_session = 0;
         new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
@@ -1712,7 +1860,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(TableauDataProvider::MaxRetries + 1, rest.requests);
     }
 
-    #! Example data is requested once, and the fake data is returned when the request fails
+    #! A request that waited too long for the sign-in of another client is tried again
     waitRetryTests() {
         checkJson();
         date orig_unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
@@ -1787,6 +1935,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         }
     }
 
+    #! Example data is requested once, and the fake data is returned when the request fails
     exampleDataRequestTests() {
         date orig_unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
         on_exit DataProviderRetryUtil::setTransportRetryDelayUnit(orig_unit);
