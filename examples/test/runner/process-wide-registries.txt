@@ -206,6 +206,7 @@ entry never-handed-out+code qlib/AftershipDataProvider/AftershipDataProvider.qc 
 entry never-handed-out+code qlib/AnthropicDataProvider/AnthropicDataProvider.qc AnthropicDataProvider::registerChild
 getter frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::getRequestTypeImpl rest-schema-types
 entry frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::prepareCachedType rest-schema-types
+gate - qlib/AsyncSocketIo/ApplicationDelivery.qc ApplicationDelivery::submitDetached  # refuses sandboxed code; no value of a caller is kept
 gate - qlib/AsyncSocketIo/ApplicationDelivery.qc DeliveryPools::open  # decides which thread pool delivers the events of the caller; the registry holds no value of a caller
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::constructor
 gate - qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::copy
@@ -1015,6 +1016,10 @@ gate - qlib/VoyageRestClient.qm VoyageReranker::getRateLimiter
 getter handed-out-live:f qlib/VoyageRestClient.qm VoyageRestClientBase::getSharedClient
 entry handed-out-live:f qlib/VoyageRestClient.qm VoyageRestClientBase::getSharedClientCount
 gate - qlib/VoyageRestClient.qm VoyageRestConnection::startPollConnect
+gate - qlib/WebSocketClient.qm WebSocketClient::connectIntern  # through runInitialDrain(): the owner of a lent client gets its first frames
+gate - qlib/WebSocketClient.qm WebSocketClient::noteCallLimit  # decides whose time limit ends the connection; the call context stays with this connection
+gate - qlib/WebSocketClient.qm WebSocketClient::runInitialDrain  # leaves the first frames of a lent client to the owner's delivery; no value of a caller is kept
+gate - qlib/WebSocketClient.qm WebSocketClient::startEventLoop  # through runInitialDrain(): the owner of a lent client gets its first frames
 gate - qlib/WebSocketClient.qm WebSocketConnectionObject::startPollConnect
 gate - qlib/WebSocketHandler.qm WebSocketHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 getter handed-out-live:f+code qlib/YamlTagHandler.qm GlobalTagRegistryHolder::get yaml-tag-handlers

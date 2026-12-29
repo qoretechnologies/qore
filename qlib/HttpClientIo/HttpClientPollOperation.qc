@@ -118,6 +118,10 @@ class HttpClientStreamListeners {
         } else {
             listener = begin(key);
         }
+        if (!listener) {
+            # the loop would raise the exception of a time limit that is over also with nothing to do
+            return;
+        }
         while (listener) {
             # referenced during the call: another listener can be registered in it
             *object current = listener;

@@ -194,6 +194,15 @@ public class AbstractOwnedObjects {
         }
     }
 
+    #! Returns @ref True if @ref makeForOwner() makes objects as code of the owner of this object
+    /** @ref False if they belong to the code that calls it: they are bound to the limits of that call then
+
+        @since HttpClientIo 1.46
+    */
+    private final bool isMadeForOwner() {
+        return owner && owner_call ? True : False;
+    }
+
     #! Returns a value that this object needs for a request and that only the owner of this object may get
     /** For a value such as the access token for the server of the client: the owner chose the credential and the
         server that gives the token, and a sandboxed caller that the object is lent to may reach neither (qore#10148).

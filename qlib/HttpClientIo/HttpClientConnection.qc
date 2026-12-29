@@ -1446,6 +1446,30 @@ public class HttpClientConnectionView {
         return True;
     }
 
+    #! Removes the listener of a stream of an HTTP/2 or HTTP/3 connection; returns @ref False for another protocol
+    /** For a caller that no longer reads the stream but keeps its handle for a time.  A call of the listener that has
+        begun is not waited for.
+
+        @param stream_id the ID of the stream
+
+        @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive()), or it names another request's stream
+
+        @since HttpClientIo 1.46
+    */
+    bool removeStreamListener(int stream_id) {
+        checkActive();
+        checkOwnStream(stream_id, "removes the listener of");
+        if (conn instanceof Http2ClientConnection) {
+            cast<Http2ClientConnection>(conn).removeStreamListener(stream_id);
+        } else if (conn instanceof Http3ClientConnection) {
+            cast<Http3ClientConnection>(conn).removeStreamListener(stream_id);
+        } else {
+            return False;
+        }
+        return True;
+    }
+
     #! Registers the notification and the listener of a stream of an HTTP/3 connection; returns @ref False for another
     #! protocol
     /** @param stream_id the ID of the stream

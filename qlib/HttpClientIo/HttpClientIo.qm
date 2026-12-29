@@ -29,14 +29,14 @@
 # SSLPrivateKey::hasPemPrivateKey() (qore#9124)
 %requires qore >= 3.0
 %requires Logger >= 1.12
-%requires AsyncSocketIo >= 3.10
+%requires AsyncSocketIo >= 3.11
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.4
 %requires Mime
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.45";
+    version = "1.46";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,14 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_46 Version 1.46
+    - added \c AbstractOwnedObjects::isMadeForOwner(), which tells a class whose code its objects belong to
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - added @ref HttpClientIo::HttpClientConnectionView::removeStreamListener()
+      "HttpClientConnectionView::removeStreamListener()", and a stream without a listener ignores a notification also
+      after the time limit of the call that opened its connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @subsection httpclientio_v1_45 Version 1.45
     - closing a connection manager in a task of the I/O controller no longer waits for the steps of its connection races
