@@ -124,6 +124,8 @@ class StreamListenerBusySandboxTest inherits QUnit::Test {
         foreach string protocol in ("h2", "h3") {
             addTestCase(protocol + ": a sandbox whose workers are busy until its time has passed", \run(),
                 (protocol, \busySandboxTest()));
+            addTestCase(protocol + ": the host replaces a listener whose call waits for a worker", \run(),
+                (protocol, \replacedTest()));
         }
         set_return_value(main());
     }
@@ -247,5 +249,68 @@ class StreamListenerBusySandboxTest inherits QUnit::Test {
         assertTrue(governed.get(HangGuard), "makes the next call");
         assertEq((1, 2), listener.found, "all data in order");
         assertEq(1, listener.most, "one call at a time");
+    }
+
+    #! The call that waits is made for the listener of the host, by the host and without the limit of the sandbox
+    replacedTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        const int Limit = 200;
+
+        # when a worker is there, the time of the sandbox has passed, the sandbox was stopped, its
+        # %Program is gone, or nothing of this
+        foreach string how in ("limit", "stopped", "ended", "running") {
+            *int limit = how == "limit" ? Limit : NOTHING;
+            SandboxManager sandbox();
+            if (limit) {
+                sandbox.setWallTimeLimit(limit);
+            }
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sandbox);
+            pgm.parse("sub call_it(code c) { c(); }", "waiting");
+            Counter entered(1);
+            Counter gate(1);
+            ReadingListener replaced();
+            ReadingListener listener();
+            Queue calls();
+            listener.hook = sub (int call) {
+                calls.push({
+                    "sandboxed": SandboxManager::isSandboxed(),
+                    "limited": exists get_call_context().timeLimitRemainingUs(),
+                });
+            };
+            on_exit remove listener.hook;
+            pgm.callFunction("call_it", sub () {
+                register(conn, id, replaced);
+            });
+            # the callback of another sandbox takes the only worker for sandboxed code
+            SandboxManager other();
+            Program other_pgm(PO_NEW_STYLE);
+            other_pgm.setSandboxManager(other);
+            other_pgm.parse("sub call_it(code c) { c(); }", "other");
+            other_pgm.callFunction("call_it", sub () {
+                Qore::AsyncIoController::addTimerDelay(0ms, sub () {
+                    entered.dec();
+                    gate.waitForZero();
+                });
+            });
+            {
+                on_exit gate.dec();
+                assertEq(0, entered.waitForZero(HangGuard), "the worker is taken");
+                assertEq(NOTHING, notify(conn, id).get(HangGuard), "the notification");
+                register(conn, id, listener);
+                if (limit) {
+                    usleep(milliseconds(limit * 2));
+                } else if (how == "stopped") {
+                    sandbox.requestInterrupt();
+                } else if (how == "ended") {
+                    delete pgm;
+                }
+            }
+            assertEq({"sandboxed": False, "limited": False}, calls.get(HangGuard), how + ": the call that waited");
+            assertEq(0, replaced.calls, how + ": the listener that was replaced is not called");
+            Qore::AsyncIoController::flushCallbacks();
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "the next notification");
+            assertEq({"sandboxed": False, "limited": False}, calls.get(HangGuard),
+                how + ": makes the next call");
+        }
     }
 }
