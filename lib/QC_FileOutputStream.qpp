@@ -61,6 +61,9 @@ static void FILEOUTPUTSTREAM_system_constructor(QoreObject* self, int fd, va_lis
     checked for readiness first.  The stream must therefore not share a pipe with other concurrent writers: room
     that another writer takes between the check and the write makes the write wait for the pipe.
 
+    @note an object of this class can be used by one call at a time: a call while another one runs, for example by a
+    stream that writes to this object in another thread, raises \c STREAM-IN-USE-ERROR; the first call goes on
+
     @see @ref Qore::StreamWriter "StreamWriter" for a class that can be used to write various kinds of data to an @ref Qore::OutputStream "OutputStream"
 
     @since %Qore 0.8.13

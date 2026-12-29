@@ -101,6 +101,10 @@ hashdecl FtpEntryInfo {
     so that the next method that needs a connection makes a new one instead of reading the reply of the failed
     transfer.
 
+    A @ref Qore::OutputStream "OutputStream" that a transfer is written to can be implemented in %Qore.  While its
+    \c write() method runs, the transfer uses the connection of this object: every method of this object that needs
+    or closes the connection raises \c FTP-IN-USE-ERROR if it is called by that method.
+
     This class supports posting network events to a Queue, either events on the control or data channels or both can be monitored. See @ref event_handling for more information.
 
     The events raised by this object are listed in the following table:
@@ -571,9 +575,10 @@ ftp.get("file.txt", new FileOutputStream("/tmp/file-1.txt"));
     @note the output stream can be of any class, including a class implemented in %Qore that inherits
     @ref Qore::OutputStream "OutputStream"; a stream that is not I/O-thread safe is written in the calling thread
 
-    @note the \c write() method of a stream that is implemented in %Qore can call the methods of this object that do not use
-    the connection; the others raise \c FTP-IN-USE-ERROR, as the transfer uses it.  If the method deletes this object, the
-    transfer ends with \c OBJECT-ALREADY-DELETED.
+    @note the \c write() method of a stream that is implemented in %Qore can call the methods of this object that do
+    not use the connection; the others raise \c FTP-IN-USE-ERROR, as the transfer uses it.  If the method deletes this
+    object, the transfer ends with \c OBJECT-ALREADY-DELETED.  It must not wait for another thread that uses this
+    object: that thread waits for the end of the transfer.
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -615,9 +620,10 @@ ftp.get("file.iso", new FileOutputStream(local_path, True), offset);
     @note the output stream can be of any class, including a class implemented in %Qore that inherits
     @ref Qore::OutputStream "OutputStream"; a stream that is not I/O-thread safe is written in the calling thread
 
-    @note the \c write() method of a stream that is implemented in %Qore can call the methods of this object that do not use
-    the connection; the others raise \c FTP-IN-USE-ERROR, as the transfer uses it.  If the method deletes this object, the
-    transfer ends with \c OBJECT-ALREADY-DELETED.
+    @note the \c write() method of a stream that is implemented in %Qore can call the methods of this object that do
+    not use the connection; the others raise \c FTP-IN-USE-ERROR, as the transfer uses it.  If the method deletes this
+    object, the transfer ends with \c OBJECT-ALREADY-DELETED.  It must not wait for another thread that uses this
+    object: that thread waits for the end of the transfer.
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 

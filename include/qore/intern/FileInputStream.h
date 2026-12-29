@@ -39,6 +39,7 @@
 #include <unistd.h>
 #include "qore/InputStream.h"
 #include "qore/intern/FileStreamIo.h"
+#include "qore/intern/QoreInUseMark.h"
 #include "qore/intern/qore_qf_private.h"
 #include "qore/intern/QoreIoClassesOps.h"
 
@@ -67,6 +68,10 @@ public:
 
     DLLLOCAL int64 read(void *ptr, int64 limit, ExceptionSink *xsink) override {
         assert(limit > 0);
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return -1;
+        }
         if (peeked >= 0) {
             return readPeeked(ptr, limit);
         }
@@ -82,6 +87,10 @@ public:
         \c FILE-READ-TIMEOUT-ERROR after the stream's timeout)
     */
     DLLLOCAL int64 peek(ExceptionSink *xsink) override {
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return -2;
+        }
         if (peeked >= 0) {
             return peeked;
         }
@@ -115,13 +124,20 @@ public:
 
     //! Reads with a timeout; the byte that peek() kept is returned at once
     DLLLOCAL int64 readWithTimeout(void* ptr, int64 limit, int64 timeout_ms, ExceptionSink* xsink) override {
-        if (peeked >= 0 && limit > 0) {
-            return readPeeked(ptr, limit);
+        {
+            QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+            if (!call) {
+                return -1;
+            }
+            if (peeked >= 0 && limit > 0) {
+                return readPeeked(ptr, limit);
+            }
         }
         // stdin.readLine() may have read past a CR. Polling the descriptor cannot see those bytes.
         if (limit > 0 && f.priv->lookahead->available()) {
             return readNonBlock(ptr, limit, xsink);
         }
+        // waits for the descriptor, and then reads with readNonBlock(), which takes the mark again
         return InputStream::readWithTimeout(ptr, limit, timeout_ms, xsink);
     }
 
@@ -144,6 +160,10 @@ public:
         between the check and the read makes the read wait for more data, also on the async I/O thread.
     */
     DLLLOCAL int64 readNonBlock(void* ptr, int64 limit, ExceptionSink* xsink) override {
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return -1;
+        }
         int fd = f.isOpen() ? f.getFD() : -1;
         if (fd < 0) {
             xsink->raiseException("FILE-READ-ERROR", "file is not open");
@@ -186,6 +206,10 @@ public:
         }
         return rc;
     }
+
+protected:
+    //! held by each call that uses the byte that peek() kept, or the descriptor
+    QoreInUseMark mark;
 
 private:
     QoreFile f;

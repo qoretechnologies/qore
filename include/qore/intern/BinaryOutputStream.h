@@ -33,7 +33,9 @@
 #define _QORE_BINARYOUTPUTSTREAM_H
 
 #include <stdint.h>
+#include <atomic>
 #include "qore/OutputStream.h"
+#include "qore/intern/QoreInUseMark.h"
 
 /**
  * @brief Private data for the Qore::BinaryOutputStream class.
@@ -52,18 +54,27 @@ public:
    DLLLOCAL bool isIoThreadSafe() const override { return true; }
 
    DLLLOCAL bool isClosed() override {
-      return !buf;
+      return closed;
    }
 
    DLLLOCAL void close(ExceptionSink* xsink) override {
+      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return;
+      }
       if (isClosed()) {
          raiseClosed(xsink);
          return;
       }
+      closed = true;
       buf = 0;
    }
 
    DLLLOCAL void write(const void *ptr, int64 count, ExceptionSink *xsink) override {
+      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return;
+      }
       if (isClosed()) {
          raiseClosed(xsink);
          return;
@@ -76,7 +87,15 @@ public:
       if (!check(xsink)) {
          return 0;
       }
-      assert(!isClosed());
+      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return nullptr;
+      }
+      // asked again with the mark: another call can have closed the stream since then
+      if (isClosed()) {
+         raiseClosed(xsink);
+         return nullptr;
+      }
       BinaryNode *ret = buf.release();
       buf = new BinaryNode();
       // the data is complete: the capacity that it grew with is freed
@@ -84,7 +103,13 @@ public:
       return ret;
    }
 
+protected:
+   //! held by each call that uses the buffer: other streams can write to this one, each in a thread of its own
+   QoreInUseMark mark;
+
 private:
+   //! asked without the mark by streams that write to this one, also while getData() replaces the buffer
+   std::atomic<bool> closed {false};
    SimpleRefHolder<BinaryNode> buf;
 };
 

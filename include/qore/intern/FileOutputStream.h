@@ -40,6 +40,7 @@
 #include <unistd.h>
 #include "qore/OutputStream.h"
 #include "qore/intern/FileStreamIo.h"
+#include "qore/intern/QoreInUseMark.h"
 #include "qore/intern/QoreIoClassesOps.h"
 
 /**
@@ -84,6 +85,10 @@ public:
    }
 
    DLLLOCAL void close(ExceptionSink* xsink) override {
+      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return;
+      }
       if (isClosed()) {
          raiseClosed(xsink);
          return;
@@ -95,6 +100,10 @@ public:
    }
 
    DLLLOCAL void write(const void *ptr, int64 count, ExceptionSink *xsink) override {
+      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return;
+      }
       if (isClosed()) {
          raiseClosed(xsink);
          return;
@@ -125,6 +134,10 @@ public:
        between the check and the write makes the write wait for the reader, also on the async I/O thread.
    */
    DLLLOCAL int64 writeNonBlock(const void* ptr, int64 count, ExceptionSink* xsink) override {
+      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return -1;
+      }
       if (standard_fd >= 0 && qore_program_output(standard_fd, ptr, static_cast<size_t>(count), xsink)) {
          return *xsink ? -1 : count;
       }
@@ -151,6 +164,10 @@ public:
    DLLLOCAL int64 writeWithTimeout(const void* ptr, int64 count, int64 timeout_ms, ExceptionSink* xsink) override {
       if (timeout_ms < 0) {
          return OutputStream::writeWithTimeout(ptr, count, timeout_ms, xsink);
+      }
+      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      if (!call) {
+         return -1;
       }
       if (standard_fd >= 0 && qore_program_output(standard_fd, ptr, static_cast<size_t>(count), xsink)) {
          return *xsink ? -1 : count;
@@ -196,6 +213,10 @@ public:
       }
       return rc;
    }
+
+protected:
+   //! held by each call that uses the descriptor, so that it is not closed, and given to another file, during a write
+   QoreInUseMark mark;
 
 private:
    // Only the standard stream constructor sets this, even if an ordinary file is opened on descriptor 1 or 2.

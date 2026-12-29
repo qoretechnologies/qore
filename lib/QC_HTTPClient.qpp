@@ -3280,7 +3280,6 @@ httpclient.send(output_stream: output_stream, body: data, method: "POST", path: 
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token or starts with \c ":" (a pseudo-header field, which the client sets itself; since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
     @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
-    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
 
     @note A response body with a content coding (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd) is decoded as it
     is received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written
@@ -3329,6 +3328,7 @@ nothing HTTPClient::send(Qore::OutputStream[OutputStream] output_stream, *data b
 
     @throw URL-ENCODING-ERROR \a pre_encoded is @ref True and \a path contains an unencoded character that requires
     percent-encoding or a \c "%" not followed by two hex digits
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
 
     @since %Qore 3.0
 */

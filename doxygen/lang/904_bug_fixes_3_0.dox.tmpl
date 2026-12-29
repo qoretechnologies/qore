@@ -937,6 +937,8 @@
       second stream raises an exception
     - a stream reader, a transform stream or an encoding conversion stream raises \c STREAM-IN-USE-ERROR if another
       thread, or a method of the stream that it uses, calls it in the middle of a call
+    - a stream in memory or of a file raises \c STREAM-IN-USE-ERROR if it is called while another call of it runs, for
+      example by two transform streams that use it in two threads
     - the line iterators give their current line only in the thread that created them, as documented
     - an output stream that has been closed is refused with \c OUTPUT-STREAM-CLOSED-ERROR by each method that writes the
       data that it receives to a stream, such as those of @ref Qore::HTTPClient "HTTPClient",

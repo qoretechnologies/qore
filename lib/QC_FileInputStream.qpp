@@ -61,6 +61,9 @@ static void FILEINPUTSTREAM_system_constructor(QoreObject* self, int fd, va_list
     checked for readiness first.  The stream must therefore not share a pipe with other concurrent readers: data
     that another reader takes between the check and the read makes the read wait for the pipe.
 
+    @note an object of this class can be used by one call at a time: a call while another one runs, for example by a
+    stream that reads from this object in another thread, raises \c STREAM-IN-USE-ERROR; the first call goes on
+
     @see @ref Qore::StreamReader "StreamReader" for a class that can be used to read various kinds of data from an @ref Qore::InputStream "InputStream"
 
     @since %Qore 0.8.13

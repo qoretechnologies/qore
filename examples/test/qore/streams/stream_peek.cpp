@@ -8,7 +8,11 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/BinaryInputStream.h"
+#include "qore/intern/BinaryOutputStream.h"
+#include "qore/intern/FileInputStream.h"
+#include "qore/intern/FileOutputStream.h"
 #include "qore/intern/StringInputStream.h"
+#include "qore/intern/StringOutputStream.h"
 #include "qore/intern/BufferedStreamReader.h"
 #include "qore/intern/SharedTransform.h"
 
@@ -17,11 +21,14 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 extern QoreClass* QC_TRANSFORM;
@@ -616,12 +623,175 @@ static void check_transforms() {
     }
 }
 
+//! gives the mark of a stream; nothing is made of this class
+template <class Stream>
+struct MarkOf : public Stream {
+    static QoreInUseMark& get(Stream& s) {
+        return s.*(&MarkOf::mark);
+    }
+};
+
+//! removes files and their directory at the end of a test
+struct remove_files {
+    std::vector<std::string> paths;
+    std::string dir;
+
+    ~remove_files() {
+        for (auto& i : paths) {
+            ::unlink(i.c_str());
+        }
+        ::rmdir(dir.c_str());
+    }
+};
+
+//! checks that each of the calls is refused while another one runs, and gives its result afterwards
+static void check_held(const char* name, QoreInUseMark& mark, const std::vector<std::pair<const char*,
+        std::function<bool(ExceptionSink&)>>>& calls) {
+    ExceptionSink xsink;
+    for (auto& i : calls) {
+        std::string label = std::string(name) + "::" + i.first + "()";
+        {
+            QoreInUseHelper running(mark, "TEST-ERROR", "test", &xsink);
+            require(static_cast<bool>(running), label + ": the mark is not free");
+            i.second(xsink);
+            require_closed(xsink, label, "STREAM-IN-USE-ERROR");
+        }
+        require(i.second(xsink) && !xsink, label + ": wrong result after the call has ended");
+    }
+}
+
+//! checks the marks of the streams in memory
+static void check_memory_streams() {
+    char c[2];
+    {
+        SimpleRefHolder<BinaryOutputStream> s(new BinaryOutputStream);
+        check_held("BinaryOutputStream", MarkOf<BinaryOutputStream>::get(**s), {
+            {"write", [&](ExceptionSink& x) { s->write("ab", 2, &x); return true; }},
+            {"getData", [&](ExceptionSink& x) {
+                SimpleRefHolder<BinaryNode> b(s->getData(&x));
+                return b && b->size() == 2 && !memcmp(b->getPtr(), "ab", 2);
+            }},
+            {"close", [&](ExceptionSink& x) { s->close(&x); return s->isClosed(); }},
+        });
+        ExceptionSink xsink;
+        require(!s->getData(&xsink), "BinaryOutputStream: data after close()");
+        require_closed(xsink, "BinaryOutputStream::getData()", "OUTPUT-STREAM-CLOSED-ERROR");
+    }
+    {
+        SimpleRefHolder<StringOutputStream> s(new StringOutputStream);
+        check_held("StringOutputStream", MarkOf<StringOutputStream>::get(**s), {
+            {"write", [&](ExceptionSink& x) { s->write("ab", 2, &x); return true; }},
+            {"hasData", [&](ExceptionSink& x) { return s->hasData(&x); }},
+            {"getData", [&](ExceptionSink& x) {
+                SimpleRefHolder<QoreStringNode> str(s->getData(&x));
+                return str && !strcmp(str->c_str(), "ab");
+            }},
+            {"close", [&](ExceptionSink& x) { s->close(&x); return s->isClosed(); }},
+        });
+        ExceptionSink xsink;
+        require(!s->getData(&xsink), "StringOutputStream: data after close()");
+        require_closed(xsink, "StringOutputStream::getData()", "OUTPUT-STREAM-CLOSED-ERROR");
+    }
+    SimpleRefHolder<QoreStringNode> text(new QoreStringNode("ab"));
+    // a refused call does not change the position
+    {
+        SimpleRefHolder<BinaryInputStream> s(new BinaryInputStream(*text));
+        check_held("BinaryInputStream", MarkOf<BinaryInputStream>::get(**s), {
+            {"peek", [&](ExceptionSink& x) { return s->peek(&x) == 'a'; }},
+            {"read", [&](ExceptionSink& x) { return s->read(c, 2, &x) == 2 && !memcmp(c, "ab", 2); }},
+        });
+    }
+    {
+        SimpleRefHolder<StringInputStream> s(new StringInputStream(*text));
+        check_held("StringInputStream", MarkOf<StringInputStream>::get(**s), {
+            {"peek", [&](ExceptionSink& x) { return s->peek(&x) == 'a'; }},
+            {"read", [&](ExceptionSink& x) { return s->read(c, 2, &x) == 2 && !memcmp(c, "ab", 2); }},
+        });
+    }
+}
+
+//! creates the streams of files
+static const char* file_program = R"(
+%modern
+InputStream sub create_input(string path) {
+    return new FileInputStream(path);
+}
+OutputStream sub create_output(string path) {
+    return new FileOutputStream(path);
+}
+)";
+
+//! returns the stream that a function of the program creates; the caller owns the reference
+template <class Stream>
+static Stream* create_file_stream(QoreProgramHelper& pgm, const char* func, qore_classid_t cid,
+        const std::string& path) {
+    ExceptionSink xsink;
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
+    args->push(new QoreStringNode(path), &xsink);
+    ValueHolder rv(pgm->callFunction(func, *args, &xsink), &xsink);
+    require(!xsink && rv->getType() == NT_OBJECT, std::string(func) + "()");
+    Stream* s = static_cast<Stream*>(rv->get<const QoreObject>()->getReferencedPrivateData(cid, &xsink));
+    require(!xsink && s, std::string(func) + "(): the stream");
+    return s;
+}
+
+//! checks the marks of the streams of files
+/** The streams are called as InputStream and OutputStream, as their methods use internal functions of the library
+*/
+static void check_file_streams() {
+    ExceptionSink xsink;
+    QoreProgramHelper pgm(PO_DEFAULT, xsink);
+    pgm->parse(file_program, "files", &xsink);
+    require(!xsink, "cannot parse the program for the streams of files");
+    std::string dir = "/tmp/qore-stream-peek-XXXXXX";
+    require(mkdtemp(&dir[0]), "a temporary directory");
+    std::string fifo = dir + "/fifo", path = dir + "/file";
+    remove_files cleanup{{fifo, path}, dir};
+    char c[2];
+    {
+        // a FIFO: the stream keeps the byte that peek() has read
+        require(!mkfifo(fifo.c_str(), 0600), "mkfifo()");
+        int fd = ::open(fifo.c_str(), O_RDWR);
+        require(fd >= 0 && ::write(fd, "abc", 3) == 3, "write() to the FIFO");
+        ReferenceHolder<InputStream> s(create_file_stream<InputStream>(pgm, "create_input", QC_INPUTSTREAM->getID(),
+            fifo), &xsink);
+        check_held("FileInputStream", MarkOf<FileInputStream>::get(static_cast<FileInputStream&>(**s)), {
+            {"peek", [&](ExceptionSink& x) { return s->peek(&x) == 'a'; }},
+            {"readWithTimeout", [&](ExceptionSink& x) {
+                return s->readWithTimeout(c, 1, 30000, &x) == 1 && *c == 'a';
+            }},
+            {"readNonBlock", [&](ExceptionSink& x) { return s->readNonBlock(c, 1, &x) == 1 && *c == 'b'; }},
+            {"read", [&](ExceptionSink& x) { return s->read(c, 1, &x) == 1 && *c == 'c'; }},
+        });
+        ::close(fd);
+    }
+    {
+        ReferenceHolder<OutputStream> s(create_file_stream<OutputStream>(pgm, "create_output",
+            QC_OUTPUTSTREAM->getID(), path), &xsink);
+        check_held("FileOutputStream", MarkOf<FileOutputStream>::get(static_cast<FileOutputStream&>(**s)), {
+            {"write", [&](ExceptionSink& x) { s->write("ab", 2, &x); return true; }},
+            {"writeNonBlock", [&](ExceptionSink& x) { return s->writeNonBlock("cd", 2, &x) == 2; }},
+            {"writeWithTimeout", [&](ExceptionSink& x) { return s->writeWithTimeout("ef", 2, 30000, &x) == 2; }},
+            {"close", [&](ExceptionSink& x) { s->close(&x); return s->isClosed(); }},
+        });
+    }
+    // a refused call writes nothing
+    char data[8];
+    int fd = ::open(path.c_str(), O_RDONLY);
+    require(fd >= 0, "the file");
+    ssize_t size = ::read(fd, data, sizeof(data));
+    ::close(fd);
+    require(size == 6 && !memcmp(data, "abcdef", 6), "FileOutputStream: wrong data in the file");
+}
+
 int main() {
     qore_init(QL_MIT, "UTF-8", false, QLO_DISABLE_SIGNAL_HANDLING);
     int status = 0;
     try {
         check_stream_peek();
         check_counts();
+        check_memory_streams();
+        check_file_streams();
         check_transforms();
         check_closed();
         for (int64 bufsize : {0, 1, 3, 4096}) {
