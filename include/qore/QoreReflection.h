@@ -1239,7 +1239,7 @@ public:
         @return 0 if \a visible, -1 if an exception was raised
 
         @throw REFLECTION-ACCESS-ERROR the declaration belongs to a user module that does not export it, and the
-        caller is a Program that a sandbox governs
+        caller is a Program that a sandbox governs (or, for writes and calls, a Program with restricting parse options)
 
         @since %Qore 3.0
     */

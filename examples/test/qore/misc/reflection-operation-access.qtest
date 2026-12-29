@@ -408,6 +408,7 @@ namespace DefTarget {
             int a = bump();
         }
         static int bump() { return ++hits; }
+        static int withDef(int x = bump()) { return x; }
     }
 }
 ";
@@ -428,15 +429,22 @@ namespace DefTarget {
             Class cls = Class::forName(pgm, "DefTarget::C");
             NormalMember mem = cls.getNormalMember("a");
             StaticMember hits = cls.getStaticMember("hits");
+            AbstractVariant var = cls.getStaticMethod("withDef").getVariants()[0];
             *SandboxManager sm = caller.sandboxed ? new SandboxManager() : NOTHING;
             auto res = probe(pgm, "handle.getDefaultValue()", mem, caller.po, sm);
             assertEq(caller.expect, res, caller.name + ": getDefaultValue()");
             assertEq(caller.hits, hits.getValue(), caller.name + ": static hits");
-            # newObject() agrees with getDefaultValue() for restricted callers
+            # AbstractVariant::getDefaultArgs() hands out default expressions that evaluate on copy (qore#7938)
             if (caller.expect == "REFLECTION-ACCESS-ERROR") {
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.getDefaultArgs()", var, caller.po, sm),
+                    caller.name + ": getDefaultArgs()");
+                assertEq(0, hits.getValue(), caller.name + ": static hits after getDefaultArgs()");
                 assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.newObject()", cls, caller.po, sm),
                     caller.name + ": newObject()");
                 assertEq(0, hits.getValue(), caller.name + ": static hits after newObject()");
+            } else {
+                assertEq(1, probe(pgm, "handle.getDefaultArgs().size()", var, caller.po, sm),
+                    caller.name + ": getDefaultArgs() allowed");
             }
         }
     }

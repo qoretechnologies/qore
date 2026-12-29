@@ -298,7 +298,7 @@ execution-context marker, not a restricting capability.
 
 |!Operation|!Explicitly-allowed domains|!Execution and values
 |Structural navigation (`Structural`)|Not compared (enforced for sandbox-governed code only)|Only declarations and handles; no initializers or target state
-|Value reads (`Value`)|Caller must allow every such domain the target allows, or return through an active module call chain (enforced for sandbox-governed code only)|Read-only access to target values; a returned object, closure or call reference can then be used directly
+|Value reads (`Value`)|Caller must allow every such domain the target allows, or return through an active module call chain (enforced for sandbox-governed code only)|Read-only access to target values; a returned object, closure or call reference can then be used directly (`NormalMember::getValue()` of a member with accessors also runs its getter)
 |Writes, calls and object creation (`Write`)|Caller must allow every such domain the target allows, or return through an active module call chain (base condition: also enforced for PO-restricted callers without a sandbox)|Full write/call access; class calls also permit an exact imported public module class
 |Member defaults and typed-hash casts (`MemberDefault`)|Full comparison except for trusted user-module code (base condition: also enforced for PO-restricted callers without a sandbox)|Evaluates the initializer in the target context
 
@@ -387,8 +387,9 @@ its private reflection handle, rather than accidentally recording the lookup cal
 
 Global and static-member reads retrieve stored values; normal-member reads use `getReferencedMemberNoMethod()` and
 do not invoke member gates. These remain value access: object/call-reference values can confer capabilities.
-`AbstractVariant::getDefaultArgs()` returns stored default expressions/values, not just parameter types, and likewise
-requires full access. Enum member values, in contrast, are already-fixed scalar declarations and use structural
+`AbstractVariant::getDefaultArgs()` returns stored default expressions/values, not just parameter types; because
+copying a returned default expression evaluates it in the target context, it uses write access (`Access::Write`,
+`reflection_check_program_write_access()`), which applies to parse-option-restricted callers without a sandbox too. Enum member values, in contrast, are already-fixed scalar declarations and use structural
 access. `Type::getDefaultValue()` returns the type's intrinsic empty/zero default, not a hashdecl member initializer.
 `TypedHashMember::getValue(h)` reads the caller-supplied hash, not Program state.
 
@@ -516,7 +517,7 @@ encode declaration paths and resolve them in the deserializing Program, without 
 |AbstractMethodVariant|`constructor`, `isAbstract`, `isFinal`, `isConstMethod`, `getMethod`, `getClass`, `getAccessModifierString`|Structural
 |AbstractReflectionFunction|`constructor`, `isEqual`, `getName`, `getModuleName`, `isBuiltin`, `isUser`, `isInjected`, `isMethod`, `isPseudoMethod`, `numVariants`, `getCodeFlags`, `getCodeFlagList`, `getDomain`, `getDomainStringList`|Structural
 |AbstractVariant|`constructor`, `isEqual`, `getCodeFlags`, `getCodeFlagList`, `getModifiers`, `getModifierList`, `getFunction`, `getDomain`, `getDomainStringList`, `isBuiltin`, `isUser`, `isNamedCallable`, `isInjected`, `hasBody`, `empty`, `isMethodVariant`, `isPseudoMethodVariant`, `numParams`, `getParamString`, `getReturnTypeString`, `toString`, `getReturnType`, `getParamTypes`, `getParamNames`, `getNamedParameterNames`, `getSourceLocation`|Structural
-|AbstractVariant|`getDefaultArgs`|Value
+|AbstractVariant|`getDefaultArgs`|Write
 |Class|`constructor`, `getPathName`, `getModuleName`, `getTypeParameters`, `findMethod`, `findNormalMethod`, `findStaticMethod`, `hasConstructorMethod`, `hasDestructorMethod`, `hasCopyMethod`, `getNormalVariant`, `getNormalVariantArgs`, `getStaticVariant`, `getStaticVariantArgs`, `getConstructorVariant`, `getConstructorVariantArgs`, `getDestructorVariant`, `getCopyVariant`, `getNormalMethod`, `getStaticMethod`, `getConstructorMethod`, `getDestructorMethod`, `getCopyMethod`, `getNormalMethods`, `getStaticMethods`, `getAllNormalMethods`, `getAllStaticMethods`, `getAllMethods`, `getNormalVariants`, `getStaticVariants`, `getConstructorVariants`, `getIfDestructorVariant`, `getIfCopyVariant`, `getType`, `getOrNothingType`, `getClassHierarchy`, `getMember`, `getNormalMember`, `getStaticMember`, `getMembers`, `getConstant`, `tryGetConstant`, `getConstants`, `getNamespace`, `instanceOf`, `getInheritanceAccess`, `forName`, `getClass`, `findAllRegex`, `getTypeParameterBounds`, `getTypeParameterDefaults`|Structural
 |Class|`newObject`, `newObjectArgs`, `callConstructor`|Call
 |ClassConstant|`constructor`, `getClass`|Structural

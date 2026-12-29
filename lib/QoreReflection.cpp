@@ -1279,9 +1279,9 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
     // typed-hash initializer evaluation (Access::MemberDefault) keep the base condition and apply to
     // parse-option-restricted code without a sandbox too.  Functional domain checks (allowsDomain(),
     // allowsClassDomain(), getCallRestrictionOverride()) always apply to parse-option-restricted code as well.
-    // Checking !member_access alongside !sm is defensive fail-closed for restricted code when no manager is resolved
-    // (e.g. a policy barrier or OOM during manager lookup; nothing reachable in normal execution sets member_access
-    // without sm)
+    // Checking !member_access alongside !sm keeps restricted callers checked when no manager is resolved
+    // (for example, a Program marked sandboxed without a manager via qore_program_restricted_state(), a policy
+    // barrier, or OOM during manager lookup)
     if ((access == Access::Structural || access == Access::Value) && !sm && !member_access) {
         return 0;
     }

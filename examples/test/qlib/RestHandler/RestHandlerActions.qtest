@@ -1118,9 +1118,8 @@ class RestHandlerActionsTest inherits QUnit::Test {
         loader.parse(PrivilegeLoader, "loader");
         Program classes(PO_NEW_STYLE | options);
         classes.parse(PrivilegeClasses, "classes");
-        # the default arguments cannot be read by a sandboxed reader without the target's privileges (qore#7938)
+        # the default arguments cannot be read
         Program reader(PO_NEW_STYLE);
-        reader.setSandboxManager(new SandboxManager());
         reader.parse("%requires reflection\nstring sub read(object obj) { try {\n"
             "    Class::getClass(obj).getMethod(\"getDefault\").getVariants()[0].getDefaultArgs();\n"
             "    return \"read\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n", "reader");
@@ -1158,9 +1157,9 @@ class RestHandlerActionsTest inherits QUnit::Test {
             assertEq(20, loader.h.reasons.size());
             # the text of the default values is not in the messages
             assertEq((), (select loader.h.reasons, $1 =~ /=|default-text/));
-            # without a SandboxManager, the reader can read the default arguments (qore#7938) and rejects the action as 404
-            assertEq(404, loader.internal("c/thirdString"));
-            assertEq(404, loader.http("c/thirdString"));
+            # if the default arguments cannot be read, the call decides
+            assertEq("RUNTIME-OVERLOAD-ERROR", loader.internal("c/thirdString"));
+            assertEq(409, loader.http("c/thirdString"));
         }
     }
 
@@ -1195,7 +1194,7 @@ class RestHandlerActionsTest inherits QUnit::Test {
                 };
                 if (loader_first) {
                     for (int i = 0; i < 2; ++i) {
-                        assertEq(404, loader.internal("c/thirdString"));
+                        assertEq("RUNTIME-OVERLOAD-ERROR", loader.internal("c/thirdString"));
                         assertEq("default", loader.internal("c/default"));
                         # does not make the information of the class complete
                         assertEq("plain", own_request("c/plain"));
