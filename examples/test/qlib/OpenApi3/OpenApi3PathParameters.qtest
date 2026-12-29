@@ -164,6 +164,19 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             ({"enum": (1, 2)}, "3"),
         );
 
+        #! Header parameters declared without items or properties: the schema, the received field and its value
+        const NoItems = (
+            ({"type": "array"}, "3, 4", ("3", "4")),
+            ({"type": "array"}, ("3", "4, 5"), ("3", "4", "5")),
+            ({"type": "array"}, "", ()),
+            ({"type": "array", "items": True}, "3,4", ("3", "4")),
+            ({"type": "array", "items": {"type": "array"}}, "3,4", (("3",), ("4",))),
+            ({"type": "array", "items": {"type": "array"}}, ("3", "4"), (("3",), ("4",))),
+            ({"type": "array", "items": {"type": "array"}}, "", ()),
+            ({"type": "object"}, "R,1", {"R": "1"}),
+            ({"type": "object"}, "", {}),
+        );
+
         const Rgb = {
             "type": "object",
             "required": ("R",),
@@ -266,8 +279,21 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         foreach list<auto> row in (NoSingleType) {
             addTestCase(sprintf("header without a single type: %y %y", row[0], row[1]), \noSingleTypeHeaderTest(), row);
         }
+        foreach string name in ("X-V", "x-v") {
+            foreach list<auto> row in (NoItems) {
+                addTestCase(sprintf("%s without items: %y %y", name, row[0], row[1]), \noItemsServerTest(),
+                    (name, row[0], row[1], row[2]));
+                if (row[1].typeCode() == NT_STRING) {
+                    addTestCase(sprintf("%s without items: %y client text %y", name, row[0], row[1]),
+                        \noItemsClientTest(), (name, row[0], row[1]));
+                    addTestCase(sprintf("%s without items: %y client value %y", name, row[0], row[2]),
+                        \noItemsClientTest(), (name, row[0], row[2]));
+                }
+            }
+        }
         addTestCase("client header without a single type", \noSingleTypeClientTest());
         addTestCase("header content that cannot be read", \contentHeaderTest());
+        addTestCase("header content without a schema", \contentNoSchemaTest());
         addTestCase("header parameters checked in any case", \checkedHeaderTest());
         addTestCase("required header parameters", \requiredHeaderTest());
         addTestCase("ignored header parameters", \ignoredHeaderTest());
@@ -533,6 +559,32 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         OpenApi3Schema single = getSchema("header", {"name": "X-V", "schema": {"type": "integer"}}, "3.1.0");
         assertEq(Refused, getError(sub () { single.processRequest("GET", "/a", NOTHING, {"x-v": "a"}); }),
             "single type");
+    }
+
+    #! The elements of an array declared without items are strings
+    noItemsServerTest(string name, hash<auto> declaration, auto received, auto value) {
+        OpenApi3Schema schema = getSchema("header", {"name": name, "schema": declaration}, "3.1.0");
+        foreach bool fields in (True, False) {
+            hash<auto> hdr = fields ? {"headers": {"x-v": received}} : {"x-v": received};
+            assertNothing(getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), "accepted");
+            assertEq(value, fields ? hdr.headers."x-v" : hdr."x-v", "value");
+        }
+    }
+
+    #! A client can give the value or its text
+    noItemsClientTest(string name, hash<auto> declaration, auto value) {
+        OpenApi3Schema schema = getSchema("header", {"name": name, "schema": declaration}, "3.1.0");
+        assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"x-v": value}); }), "accepted");
+    }
+
+    #! Any value is accepted for a header parameter whose content is declared without a schema
+    contentNoSchemaTest() {
+        foreach string name in ("X-V", "x-v") {
+            OpenApi3Schema schema = getSchema("header", {"name": name, "content": {"application/json": {}}});
+            hash<auto> hdr = {"headers": {"x-v": "5"}};
+            assertNothing(getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), name);
+            assertEq(5, hdr.headers."x-v", name);
+        }
     }
 
     #! A value in a media type that the module cannot read is given as it is if the case of the name differs

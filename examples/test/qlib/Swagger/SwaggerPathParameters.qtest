@@ -156,6 +156,25 @@ class SwaggerPathParametersTest inherits QUnit::Test {
             (IntArray + {"collectionFormat": "pipes"}, {"3|4": (3, 4)}, ("3,4", "3|b")),
             (IntArray + {"collectionFormat": "ssv"}, {"3 4": (3, 4)}, ("3,4",)),
         );
+
+        #! Header parameters declared without items: the declaration, the received field and its value
+        /** Those with another type than array are arrays with the parse option LM_LAX_COLLECTIONFORMAT
+        */
+        const NoItems = (
+            ({"type": "array"}, "3, 4", ("3", "4")),
+            ({"type": "array"}, ("3", "4, 5"), ("3", "4", "5")),
+            ({"type": "array"}, "", ()),
+            ({"type": "array", "items": {"type": "array"}}, "3,4", (("3",), ("4",))),
+            ({"type": "array", "items": {"type": "array"}}, ("3", "4"), (("3",), ("4",))),
+            ({"type": "array", "items": {"type": "array"}}, "", ()),
+            ({"type": "array", "items": {"type": "array", "collectionFormat": "pipes"}}, "3|4,5", (("3", "4"), ("5",))),
+            ({"type": "string", "collectionFormat": "csv"}, "a,b", ("a", "b")),
+            ({"type": "string", "collectionFormat": "csv"}, ("a", "b"), ("a", "b")),
+            ({"type": "string", "collectionFormat": "csv"}, "", ()),
+            ({"type": "integer", "collectionFormat": "csv"}, "3,4", ("3", "4")),
+            ({"type": "integer", "collectionFormat": "csv"}, ("3", "4"), ("3", "4")),
+            ({"type": "integer", "collectionFormat": "csv"}, "", ()),
+        );
     }
 
     constructor() : Test("SwaggerPathParametersTest", "1.0", \ARGV) {
@@ -167,6 +186,18 @@ class SwaggerPathParametersTest inherits QUnit::Test {
         addTestCase("header parameters", \headerTest());
         addTestCase("header fields in several lines", \headerLinesTest());
         addTestCase("arrays in arrays of header parameters", \nestedHeaderTest());
+        foreach string name in ("X-V", "x-v") {
+            foreach list<auto> row in (NoItems) {
+                addTestCase(sprintf("%s without items: %y %y", name, row[0], row[1]), \noItemsServerTest(),
+                    (name, row[0], row[1], row[2]));
+                if (row[1].typeCode() == NT_STRING) {
+                    addTestCase(sprintf("%s without items: %y client text %y", name, row[0], row[1]),
+                        \noItemsClientTest(), (name, row[0], row[1]));
+                    addTestCase(sprintf("%s without items: %y client value %y", name, row[0], row[2]),
+                        \noItemsClientTest(), (name, row[0], row[2]));
+                }
+            }
+        }
         addTestCase("required header parameters", \requiredHeaderTest());
         addTestCase("unknown query parameters", \unknownQueryTest());
         addTestCase("undescribed status codes", \undescribedStatusTest());
@@ -174,7 +205,7 @@ class SwaggerPathParametersTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private SwaggerSchema getSchema(string loc, hash<auto> declaration) {
+    private SwaggerSchema getSchema(string loc, hash<auto> declaration, int parse_flags = 0) {
         return new SwaggerSchema("", {
             "swagger": "2.0",
             "info": {"title": "parameters", "version": "1"},
@@ -182,7 +213,7 @@ class SwaggerPathParametersTest inherits QUnit::Test {
                 "parameters": ({"name": "v", "in": loc, "required": loc == "path"} + declaration,),
                 "responses": {"200": {"description": "ok"}},
             }}},
-        });
+        }, {"parse_flags": parse_flags});
     }
 
     #! Returns the code of the exception that a call raises, if any
@@ -329,6 +360,22 @@ class SwaggerPathParametersTest inherits QUnit::Test {
             assertEq(expected, getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"v": i.key}); }),
                 "client " + i.key);
         }
+    }
+
+    #! The elements of an array declared without items are strings
+    noItemsServerTest(string name, hash<auto> declaration, auto received, auto value) {
+        SwaggerSchema schema = getSchema("header", {"name": name} + declaration, LM_LAX_COLLECTIONFORMAT);
+        foreach bool fields in (True, False) {
+            hash<auto> hdr = fields ? {"headers": {"x-v": received}} : {"x-v": received};
+            assertNothing(getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), "accepted");
+            assertEq(value, fields ? hdr.headers."x-v" : hdr."x-v", "value");
+        }
+    }
+
+    #! A client can give the value or its text
+    noItemsClientTest(string name, hash<auto> declaration, auto value) {
+        SwaggerSchema schema = getSchema("header", {"name": name} + declaration, LM_LAX_COLLECTIONFORMAT);
+        assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"x-v": value}); }), "accepted");
     }
 
     #! A required header parameter is found by its name in any case, and is missing without the field

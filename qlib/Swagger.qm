@@ -5195,7 +5195,9 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
     }
 
     #! Converts the elements of an array in a header field; an array in it has the \c collectionFormat of its items
-    private list<auto> convertHeaderParts(SchemaObject element, string separator, string path, string method,
+    /** The elements of an array that is declared without \c items are strings
+    */
+    private list<auto> convertHeaderParts(*SchemaObject element, string separator, string path, string method,
             string value) {
         list<string> parts = trim(value) == "" ? () : (map trim($1), value.split(separator, False, True));
         if (element.type == "array") {
