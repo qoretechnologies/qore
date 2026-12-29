@@ -50,14 +50,53 @@ class TestHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! A log appender that throws at every message
+#! A server that closes each connection at once
+class ClosingServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Counter done(1);
+        bool stop;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getPort();
+        background run();
+    }
+
+    close() {
+        stop = True;
+        done.waitForZero();
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (!stop) {
+            if (*Socket s = listener.accept(100ms)) {
+                s.close();
+            }
+        }
+    }
+}
+
+#! A log appender that throws at every message, or at those that match a pattern
 class ThrowingAppender inherits LoggerAppenderWithLayout {
-    constructor() : LoggerAppenderWithLayout("throwing-appender", new LoggerLayoutPattern("%m")) {
+    private {
+        string pattern;
+    }
+
+    constructor(string pattern = "") : LoggerAppenderWithLayout("throwing-appender", new LoggerLayoutPattern("%m")) {
+        self.pattern = pattern;
         open();
     }
 
     processEventImpl(int type, auto params) {
-        if (type == EVENT_LOG) {
+        if (type == EVENT_LOG && sprintf("%y", params).regex(pattern)) {
             throw "TEST-LOGGER-ERROR", "the test logger refuses the message";
         }
     }
@@ -93,6 +132,17 @@ class RecordingManager inherits HttpClientIo::HttpClientConnectionManager {
     list<int> getFailedFamilies(string key) {
         AutoReadLock al(pool_lock);
         return (map $1.toInt(), keys h3_failed_families{key}) ?? ();
+    }
+
+    #! Handles a failed attempt, as before the request is sent again
+    fallBack(string url, string err, auto err_arg) {
+        handleProtocolFallback(url, err, err_arg);
+    }
+
+    #! Returns the protocol remembered for the given origin
+    *string getRememberedProtocol(string key) {
+        AutoReadLock al(pool_lock);
+        return protocol_cache{key};
     }
 
     #! Processes the failure of a connection with the given error, as when its poll operation raised it
@@ -171,6 +221,7 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
             \familyFallbackEvictedTest());
         addTestCase("the family of a failed connection that a retry evicts is recorded", \evictedFamilyRecordedTest());
         addTestCase("the family of a connection that ended without raising its error", \closedFamilyTest());
+        addTestCase("the change of the protocol after a failure", \protocolChangeTest());
         addTestCase("a send error during the handshake records the family, after it does not",
             \sendErrorFamilyTest());
         addTestCase("a race of HTTP/3 and HTTP/2 made in an I/O worker keeps HTTP/3", \raceInWorkerTest());
@@ -500,6 +551,60 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
             return False;
         }
         return True;
+    }
+
+    #! The change to another protocol is remembered also if the logger throws at the message about the failure (see the
+    #! HttpClientIo 1.47 release notes)
+    protocolChangeTest() {
+        foreach bool logger_throws in (False, True) {
+            string label = logger_throws ? "the logger throws" : "no logger";
+            foreach hash<auto> i in ((
+                {"url": "http://127.0.0.1:1", "err": "HTTP2-EMPTY-READ", "key": "127.0.0.1:1", "protocol": "h1"},
+                {"url": "https://127.0.0.1:1", "err": "HTTP3-CONNECT-ERROR", "key": "127.0.0.1:1|tls",
+                    "protocol": "h2"},
+                {"url": "https://127.0.0.1:1", "err": "HTTPCLIENT-CONNECT-ERROR", "arg": {"err": "HTTP2-ALPN-ERROR"},
+                    "key": "127.0.0.1:1|tls", "protocol": "h1"},
+            )) {
+                RecordingManager mgr = getManager({"protocol": "auto"});
+                on_exit mgr.closeAll();
+                if (logger_throws) {
+                    mgr.setLogger(getThrowingLogger());
+                    assertThrows("TEST-LOGGER-ERROR", \mgr.fallBack(), (i.url, i.err, i.arg));
+                    mgr.setLogger();
+                } else {
+                    mgr.fallBack(i.url, i.err, i.arg);
+                }
+                assertEq(i.protocol, mgr.getRememberedProtocol(i.key), label + ": " + i.err);
+            }
+        }
+
+        # the messages of the requests themselves come after the change as well
+        ClosingServer server();
+        on_exit server.close();
+        string origin = "127.0.0.1:" + server.port;
+        foreach string api in ("request", "async") {
+            RecordingManager mgr = getManager({"protocol": "h2", "max_request_retries": 1});
+            on_exit mgr.closeAll();
+            mgr.setLogger(getThrowingLogger("retrying|sending the request again"));
+            try {
+                switch (api) {
+                    case "request": mgr.request("http://" + origin, "GET", "/"); break;
+                    case "async": mgr.submitRequestAsync("http://" + origin, "GET", "/").waitForResponse(); break;
+                }
+                fail(api + ": no exception raised");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-LOGGER-ERROR", ex.err, api + ": " + ex.desc);
+            }
+            mgr.setLogger();
+            assertEq("h1", mgr.getRememberedProtocol(origin), api);
+        }
+    }
+
+    #! Returns a logger that throws at the messages that match the pattern
+    private static Logger getThrowingLogger(string pattern = "") {
+        Logger rv("throwing", LoggerLevel::getLevelAll());
+        rv.addAppender(new ThrowingAppender(pattern));
+        return rv;
     }
 
     #! Returns a connection manager that accepts the test certificate

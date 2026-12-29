@@ -3191,15 +3191,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     } else {
                         ++retries;
                     }
-                    log(LoggerLevel::DEBUG, "streaming connection error %s, retrying%s (%d/%d)",
-                        log_get_masked_exception_code(ex),
-                        recycled ? " (a recycled pooled connection, not counted)" : "", retries,
-                        max_retries);
-                    evictDeadConnections(url);
                     # Publish an ALPN refusal before the retry, as in request() (#9979).
                     if (ex.arg.typeCode() == NT_HASH && isDefinitiveH2AlpnRefusal(ex.arg)) {
                         handleProtocolFallback(url, ex.err, ex.arg, stream);
                     }
+                    evictDeadConnections(url);
+                    log(LoggerLevel::DEBUG, "streaming connection error %s, retrying%s (%d/%d)",
+                        log_get_masked_exception_code(ex),
+                        recycled ? " (a recycled pooled connection, not counted)" : "", retries,
+                        max_retries);
                     retried_error = ex;
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                     attempt_history = withRetriedError(ex, attempt_history);
@@ -3422,13 +3422,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         ++retries;
                     }
                     if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
+                        # h2c failure on plain HTTP → fall back to h1 for this host
+                        handleProtocolFallback(url, ex.err, ex.arg, stream);
+                        evictDeadConnections(url);
                         log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)",
                             log_get_masked_exception_code(ex),
                             recycled ? " (a recycled pooled connection, not counted)" : "", retries,
                             max_retries);
-                        evictDeadConnections(url);
-                        # h2c failure on plain HTTP → fall back to h1 for this host
-                        handleProtocolFallback(url, ex.err, ex.arg, stream);
                     } else {
                         log(LoggerLevel::DEBUG, "capacity error %s (retry %d/%d)",
                             log_get_masked_exception_code(ex), retries, max_retries);
@@ -7336,10 +7336,10 @@ printf("%d connection(s) migrated\n", migrated);
             return False;
         }
         alpn_fallback_done = True;
+        handleProtocolFallback(url, ex.err, ex.arg, stream);
+        evictDeadConnections(url);
         log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, falling back to HTTP/1.1 without using a retry",
             http_client_diagnostic_target(get_masked_url(url)));
-        evictDeadConnections(url);
-        handleProtocolFallback(url, ex.err, ex.arg, stream);
         return True;
     }
 
@@ -10841,12 +10841,12 @@ printf("%d connection(s) migrated\n", migrated);
                 && canRetryRequest(method, stream, ex)) {
             countResend(\state, recycled);
             if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
+                # h2c failure on plain HTTP → fall back to h1 for this host
+                handleProtocolFallback(url, ex.err, ex.arg, stream);
+                evictDeadConnections(url);
                 log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)",
                     log_get_masked_exception_code(ex), counted,
                     state.retries, max_retries);
-                evictDeadConnections(url);
-                # h2c failure on plain HTTP → fall back to h1 for this host
-                handleProtocolFallback(url, ex.err, ex.arg, stream);
             } else {
                 log(LoggerLevel::DEBUG, "capacity error %s (retry %d/%d)", log_get_masked_exception_code(ex),
                     state.retries, max_retries);
@@ -11306,10 +11306,13 @@ printf("%d connection(s) migrated\n", migrated);
 
         if (url_info.protocol != "https" && isH2cIncompatible(err)) {
             # Plain HTTP: h2c failed → server doesn't support HTTP/2 prior knowledge
+            # logged after the change, which the next request needs also if the logger throws
+            {
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
+                cacheProtocol(key, "h1");
+            }
             log(LoggerLevel::DEBUG, "h2c failed for %s (%s), falling back to HTTP/1.1", http_client_msg_key(key), err);
-            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-            on_exit HttpClientDeferredLog::writeUnlock(al);
-            cacheProtocol(key, "h1");
         } else if (url_info.protocol == "https") {
             bool is_h3_err = err == "HTTP3-CONNECT-ERROR" || err == "HTTP3-STATE-ERROR"
                 || err == "HTTP3-ABORT" || err == "QUIC-HTTP3-ERROR"
@@ -11332,10 +11335,12 @@ printf("%d connection(s) migrated\n", migrated);
             }
             if (is_h3_err || is_h3_conn_err) {
                 # HTTPS: H3 failed → fall back to H2
+                {
+                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                    on_exit HttpClientDeferredLog::writeUnlock(al);
+                    cacheProtocol(key, "h2");
+                }
                 log(LoggerLevel::DEBUG, "H3 failed for %s (%s), falling back to HTTP/2", http_client_msg_key(key), err);
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                cacheProtocol(key, "h2");
             } else if (opts.protocol == "auto" && err_arg.typeCode() == NT_HASH
                     && isDefinitiveH2AlpnRefusal(err_arg)) {
                 # HTTPS: the endpoint completed the TLS handshake but refused
@@ -11348,11 +11353,13 @@ printf("%d connection(s) migrated\n", migrated);
                 #
                 # Not applied when a protocol was explicitly configured: an
                 # explicit "h2" must fail loudly rather than silently downgrade.
+                {
+                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                    on_exit HttpClientDeferredLog::writeUnlock(al);
+                    cacheProtocol(key, "h1");
+                }
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, falling back to HTTP/1.1",
                     http_client_msg_key(key));
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                cacheProtocol(key, "h1");
             }
         }
     }
