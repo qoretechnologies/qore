@@ -44,8 +44,10 @@
 %requires Logger >= 1.12
 
 module DbDataProvider {
-    # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
-    domains = "DATABASE,PROCESS_CONTROL";
+    # the module registers process-wide functionality (data provider factories, types, apps or callbacks); THREAD_CONTROL
+    # for its own code that defers thread cancellation (defer_thread_cancel()), so that the implicit transaction of a
+    # search is ended also in a cancelled thread
+    domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
     version = "2.24";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
@@ -614,6 +616,8 @@ while (*hash<auto> block = search.getValue()) {
       constructor the datasource, so that such changes are committed
     - a SqlUtil where clause of a search, an update or a delete has the limits of an expression for levels and places
       (see @ref dpql_levels and @ref dpql_places)
+    - declares the \c THREAD_CONTROL domain in its module header, so that the transaction of a search is ended also in a
+      cancelled thread for a caller restricted with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"
 
     @subsection dbdataprovider_v2_23 DbDataProvider v2.23
     - fixed lost changes after a search: a search with an implicit transaction now releases it with the last record
