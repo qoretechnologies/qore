@@ -118,12 +118,6 @@ public:
     //! reads the variable without following a reference; the value is referenced if needs_deref is set
     DLLLOCAL QoreValue evalRaw(bool& needs_deref, ExceptionSink* xsink) const;
 
-    //! returns true if \a v, read from the variable, is the list or hash of a weak reference that a local variable holds
-    /** Also in a closure, for a variable of its enclosing code.  Not for a read through a reference or of a global
-        variable, whose value is held to the end of the statement in every execution mode (qore#10134)
-    */
-    DLLLOCAL bool readsWeakContainer(const QoreValue& v) const;
-
     //! evaluates the reference that the variable holds
     DLLLOCAL static QoreValue followReference(QoreValue v, RuntimeConfig& rc, bool& needs_deref,
         ExceptionSink* xsink);

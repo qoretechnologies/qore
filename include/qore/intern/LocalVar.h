@@ -563,12 +563,6 @@ public:
         return eval(xsink);
     }
 
-    //! Returns true if the variable holds a weak reference to a list or a hash
-    DLLLOCAL bool holdsWeakContainer() const {
-        QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
-        return qore_is_weak_container_type(val.getType());
-    }
-
     //! Returns a new reference to the reference that the variable holds, or nullptr if it holds none
     DLLLOCAL ReferenceNode* getHeldReference() const {
         QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
@@ -1312,19 +1306,6 @@ public:
             raiseNotInstantiated(xsink);
         }
         return rv;
-    }
-
-    //! Returns true if the variable has a weak reference to a list or a hash on the current thread (qore#10134)
-    DLLLOCAL bool holdsWeakContainer() const {
-        if (closureUse()) {
-            const ClosureVarValue* cvv = thread_try_find_closure_var(getName());
-            return cvv && cvv->holdsWeakContainer();
-        }
-        const LocalVarValue* lvv = thread_try_find_lvar(this);
-        if (!lvv) {
-            return false;
-        }
-        return qore_is_weak_container_type(lvv->val.getType());
     }
 
     //! Returns the variable's value on the current thread if it has one

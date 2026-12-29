@@ -2306,12 +2306,7 @@ struct IRCallFrame {
     // Used by UninstantiateLocal's container DGC scan to distinguish temporary expression
     // results from variable-held values — only temporaries are cleared at block exit.
     // indexed by value slot id; a set allocated a node for each slot in every call
-    enum LocalSlotFlag : uint8_t {
-        LocalOwned = 1,
-        ReadThroughReference = 2,
-        //! the read gave the list or the hash of a weak reference, with a reference of its own (qore#10134)
-        WeakContainerRead = 4,
-    };
+    enum LocalSlotFlag : uint8_t { LocalOwned = 1, ReadThroughReference = 2 };
     std::vector<uint8_t> local_owned_slots;
     //! a temp scope mark: the size of the cleanup vector when the scope was entered
     using TempCleanupMark = IRTempCleanupMark;
@@ -5225,9 +5220,6 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
             } else if (inst->opcode == QoreIROpcode::CheckCallTarget) {
                 // the check of a call's target before or after its arguments only reads the base of the call and
                 // keeps no reference to it: the base stays borrowed (issue #5824)
-            } else if (inst->opcode == QoreIROpcode::ReleasePlainLocalRead && inst->weak_container_release) {
-                // the release of a read that gave the container of a weak reference uses nothing: a read that gave an
-                // object is still the receiver of its call, which keeps the object (qore#10134)
             } else {
                 qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
                     markIRValueUse(non_dot_eval_uses, operand);
@@ -18623,8 +18615,6 @@ dbg_dismissed_exit:
                 QoreValue out;
                 bool result_slot_owned = false;
                 uint8_t local_flags = IRCallFrame::LocalOwned;
-                // see IRCallFrame::WeakContainerRead
-                bool weak_container_read = false;
 
                 if (local_inst->is_closure) {
                     // Closure path: always read from runtime stack (closures can
@@ -18652,7 +18642,6 @@ dbg_dismissed_exit:
                     }
                     if (needs_deref && out.needsRef()) {
                         result_slot_owned = true;
-                        weak_container_read = qore_weak_shared(out) && local_inst->local->holdsWeakContainer();
                     } else if (!needs_deref && out.needsRef()) {
                         LocalVarValue* lvv = thread_try_find_lvar(local_inst->local);
                         if (lvv && isWeakReferenceType(lvv->val.getType())) {
@@ -18690,7 +18679,6 @@ dbg_dismissed_exit:
                             // is read with a reference of its own (qore#7198)
                             out = takeWeakReferenceTarget(cached_val);
                             local_flags = 0;
-                            weak_container_read = true;
                             result_slot_owned = true;
                             goto load_local_done;
                         }
@@ -18876,7 +18864,6 @@ dbg_dismissed_exit:
                         }
                         const bool uncached_top_level =
                             qore_ir_top_level_local_reads_from_runtime(local_inst->local);
-                        weak_container_read = weak_container_local;
                         // Store in slot cache for fast access on next load (unless weak-ref or uncached top-level)
                         if (sid != UINT32_MAX && sid < locals_slot_cache.size()) {
                             locals_slot_cache.release(sid, xsink);
@@ -19014,8 +19001,7 @@ load_local_done:
                 if (value_id >= local_owned_slots.size()) {
                     local_owned_slots.resize(value_id + 1, 0);
                 }
-                local_owned_slots[value_id] = local_flags
-                    | (weak_container_read ? IRCallFrame::WeakContainerRead : 0);
+                local_owned_slots[value_id] = local_flags;
                 if (result_slot_owned && out.needsRef()) {
                     cleanup.push_back(local_inst->result.id);
                 }
@@ -19111,8 +19097,6 @@ load_local_done:
                 // its lock (qore#9249)
                 QoreIRWeakLoadRef weak_pinned;
                 bool result_slot_owned = false;
-                // see IRCallFrame::WeakContainerRead
-                bool weak_container_read = false;
                 if (!inst->operands.empty() && closure) {
                     QoreValue idx_val = getIRValue(values, inst->operands[0]);
                     int64 idx = idx_val.getAsBigInt();
@@ -19173,7 +19157,6 @@ load_local_done:
                                 // cv->eval() returns a referenced value (+1), which the value slot takes
                                 out = val;
                                 result_slot_owned = out.needsRef();
-                                weak_container_read = qore_weak_shared(out) && cv->holdsWeakContainer();
                             }
                         } else {
                             // Closure variable not found in closure context — fall back to
@@ -19213,21 +19196,10 @@ load_local_done:
                                     result_slot_owned = true;
                                 } else if (needs_deref && out.needsRef()) {
                                     result_slot_owned = true;
-                                    weak_container_read = qore_weak_shared(out)
-                                        && qore_is_weak_container_type(lvv->val.getType());
                                 }
                             }
                         }
                     }
-                }
-                if (local_inst->result.id < local_owned_slots.size()) {
-                    local_owned_slots[local_inst->result.id] &= ~IRCallFrame::WeakContainerRead;
-                }
-                if (weak_container_read) {
-                    if (local_inst->result.id >= local_owned_slots.size()) {
-                        local_owned_slots.resize(local_inst->result.id + 1, 0);
-                    }
-                    local_owned_slots[local_inst->result.id] |= IRCallFrame::WeakContainerRead;
                 }
                 if (result_slot_owned) {
                     if (local_inst->result.id < values.size()
@@ -23561,15 +23533,7 @@ load_local_done:
                 // one that cannot be observed (a string, a binary, ...) is released, as the AST interpreter does not
                 // keep it (qore#8702)
                 uint32_t id = inst->operands.front().id;
-                if (inst->weak_container_release) {
-                    // a value that the variable holds itself is kept to the end of the statement, as called code can
-                    // replace it in the variable (qore#10134)
-                    if (id >= local_owned_slots.size() || !(local_owned_slots[id] & IRCallFrame::WeakContainerRead)) {
-                        ++ip;
-                        break;
-                    }
-                } else if (id < local_owned_slots.size()
-                        && (local_owned_slots[id] & IRCallFrame::ReadThroughReference)
+                if (id < local_owned_slots.size() && (local_owned_slots[id] & IRCallFrame::ReadThroughReference)
                         && (id >= values.size() || QoreStatementTempScope::isObservable(values[id]))) {
                     ++ip;
                     break;

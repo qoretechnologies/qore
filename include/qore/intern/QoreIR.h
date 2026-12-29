@@ -2022,11 +2022,6 @@ public:
     // Transient: ReleaseOwnedTemp in the exception cleanup of a functional operator, which only runs once the loop has
     // ended (see qore_ir_is_exception_only_release())
     bool exception_cleanup_release = false;
-    //! Transient: ReleasePlainLocalRead that releases the read only if it gave the list or the hash of a weak reference
-    /** Added for the IR interpreter and the JIT only (see QoreIRFunction::releasePlainLocalReadsBeforeWrites()), so it is
-        not serialized (qore#10134)
-    */
-    bool weak_container_release = false;
     //! CheckException only: whether it checks a release in the body of a functional loop (qore#6072); transient, not
     //! serialized: the IR interpreter executes it as any CheckException
     QoreIRReleaseCheck release_check = QoreIRReleaseCheck::None;
@@ -6478,8 +6473,7 @@ public:
         writes the variable after the read, which then destroys
         the value in the AST interpreter: f((o,)) + (o = NOTHING) + mark(), o.n + (o = NOTHING) + mark().  For such
         a read whose uses are all later in its block and only take values from it (MakeList, MakeHash,
-        MakeHashConstKeys, AddAny, and an access to an element or a member, whose result has a reference of its own,
-        qore#10130; not a slice, which the AST interpreter iterates from the
+        MakeHashConstKeys, HashKeyAccess, AddAny; not a slice, which the AST interpreter iterates from the
         sequence as the source of a functional operator), ReleaseOwnedTemp is inserted after its last use when the
         statement can write the local later, in the read's block or in a block the statement continues in (a try
         block, &&, || and ?: split a statement into blocks); a read used as a call argument is
@@ -6527,7 +6521,7 @@ public:
         local whose type can hold only a string, a binary or no value (such as \c *string or \c data) cannot be
         observed either.
     */
-    void releasePlainLocalReadsBeforeWrites(bool top_level = false, bool aot = false);
+    void releasePlainLocalReadsBeforeWrites(bool top_level = false);
 
     //! Derives the handler's own closure-bound parent-slot locals from its IR, for an artifact without them
     /** These are the closure-bound parent-slot locals that the handler instantiates or uninstantiates itself.  This is

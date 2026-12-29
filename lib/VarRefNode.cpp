@@ -213,12 +213,9 @@ QoreValue VarRefNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSi
     // another value cannot release the value that an earlier part of the statement read and is still using, as in
     // the other execution modes, which keep the read's reference in the temp scope of the statement until
     // DiscardTemps.  A value borrowed from a local variable that holds the value itself is not held: it is not a
-    // temporary, and the other modes do not keep it either.  The list or hash of a weak reference is not held either:
-    // the read has a reference of its own only as the variable has none, and with a second one until the end of the
-    // statement, a change made through the variable that holds the list or hash would copy it and leave the weak
-    // reference without its target (qore#10134)
+    // temporary, and the other modes do not keep it either
     if (needs_deref) {
-        if (!*xsink && !readsWeakContainer(v)) {
+        if (!*xsink) {
             QoreStatementTempScope::holdRead(this, v, xsink);
         }
     } else if (QoreObject* obj = qore_peek_weak_object_borrow(v)) [[unlikely]] {
@@ -237,22 +234,6 @@ QoreValue VarRefNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSi
         }
     }
     return v;
-}
-
-bool VarRefNode::readsWeakContainer(const QoreValue& v) const {
-    if (!qore_weak_shared(v)) {
-        return false;
-    }
-    switch (type) {
-        case VT_LOCAL:
-            return ref.id->holdsWeakContainer();
-        case VT_CLOSURE:
-            return thread_get_runtime_closure_var(ref.id)->holdsWeakContainer();
-        case VT_LOCAL_TS:
-            return thread_find_closure_var(ref.id->getName())->holdsWeakContainer();
-        default:
-            return false;
-    }
 }
 
 QoreValue VarRefNode::evalCallArg(ExceptionSink* xsink) const {
