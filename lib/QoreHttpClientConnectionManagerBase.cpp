@@ -2303,6 +2303,14 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
         const char* scheme, const char* host, int port, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink) {
+    return request(method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink, event_sink,
+        nullptr);
+}
+
+QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
+        const char* scheme, const char* host, int port, const char* path,
+        const QoreHashNode* headers, const void* body, size_t body_len,
+        int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* submitted) {
     SocketSyncPoll::assertNotOnIoThread("HttpClientConnectionManagerBase", "request", xsink);
     if (*xsink) {
         return nullptr;
@@ -2317,7 +2325,7 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
     for (int attempt = 0; ; ++attempt) {
         bool retry = false;
         QoreHashNode* rv = qore_http_manager_ops(this).requestOnce(method, scheme, host, port, path, headers, body, body_len, timeout_ms,
-            xsink, event_sink, !attempt ? &retry : nullptr);
+            xsink, event_sink, !attempt ? &retry : nullptr, nullptr, submitted);
         if (!retry) {
             return rv;
         }
@@ -2362,8 +2370,12 @@ private:
 };
 }
 
-QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned) {
+QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned, bool* submitted) {
     assert(!pinned || !retry);
+    // report to the caller whether the request reached a stream (see the header); not yet (qore#7247)
+    if (submitted) {
+        *submitted = false;
+    }
     HttpClientConnectionBase* conn = pinned
         ? qore_http_manager_ops(b).acquirePinned(pinned, host, port, !strcmp(scheme, "https"), false, xsink)
         : qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false, event_sink, xsink);
@@ -2430,6 +2442,19 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
     // The request is now live on the I/O controller; remember which stream
     // it is so the wait can abandon it if it ends without a response.
     int64_t stream_id = submit_result->getKeyValue("stream_id").getAsBigInt();
+    // the request was submitted to a stream: the peer may process it even if the wait below fails (qore#7247)
+    if (submitted) {
+        *submitted = true;
+    }
+#ifdef DEBUG
+    // a test forces a connection failure after the request was submitted on a stream, so the request may have been
+    // processed: it reproduces an opportunistic HTTP/3 upgrade whose POST reached a QUIC stream (qore#7247)
+    if (QoreHttpClientDrainDebug::get().takeFailAfterSubmit()) {
+        b->abandonRequest(conn, stream_id);
+        xsink->raiseException("HTTP3-IDLE-CLOSE", "qore#7247 test: forced failure after submit");
+        return nullptr;
+    }
+#endif
 
     // Extract the future from the result hash and block on it.
     QoreValue future_v = submit_result->getKeyValue("future");

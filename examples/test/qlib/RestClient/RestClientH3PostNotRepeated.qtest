@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the opportunistic HTTP/3 upgrade of an HTTP client over a QUIC/UDP connection and TLS
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#7247: when an HTTP client opportunistically upgrades a request to HTTP/3 (after an earlier response
+# offered it with Alt-Svc) and that upgrade fails, the client falls back to the earlier HTTP version and resends the
+# request.  A request that is not idempotent (a POST) must not be resent once it was submitted to a QUIC stream: the
+# server may already have processed it, and a resend would run it twice.  The fix resends the request only when it was
+# never submitted, and otherwise raises the first error; an idempotent request (a GET) is resent in either case.  In
+# every case the HTTP/3 path is retired (the Alt-Svc entry is backed off and the HTTP/3 manager is replaced) so that
+# later requests fall back to HTTP/1.1 or HTTP/2.
+#
+# The DEBUG-only knob dbg_http_client_fail_after_submit() fails a request right after it is submitted on a stream, so
+# the opportunistic upgrade fails with the request already on the wire, with no clock or network race involved; the
+# hook QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT closes the session between connect and submit, so the request is never
+# written.  dbg_http_client_alt_svc_upgrades() counts the opportunistic upgrades attempted, so each case positively
+# confirms its request took the upgrade path.  All need a library-debug build.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires json
+%requires ../../TestCertificates.qm
+
+%exec-class RestClientH3PostNotRepeatedTest
+
+#! The bound on a blocking wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! Answers each request with its method and body, and counts the requests by method
+class CountingHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        hash<string, int> counts;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        m.lock();
+        on_exit m.unlock();
+        ++counts{hdr.method};
+        return makeResponse(200, make_json({"method": hdr.method, "body": body ? string(body) : NOTHING}),
+            {"Content-Type": "application/json"});
+    }
+
+    #! the number of requests of the given method that the server has answered
+    int methodCount(string method) {
+        m.lock();
+        on_exit m.unlock();
+        return counts{method} ?? 0;
+    }
+}
+
+class RestClientH3PostNotRepeatedTest inherits QUnit::Test {
+    private {
+        #! the values given to QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT, each of which arms the hook once
+        int hook_values = 0;
+    }
+
+    constructor() : QUnit::Test("RestClientH3PostNotRepeatedTest", "1.0") {
+        addTestCase("a submitted POST is not resent when the opportunistic HTTP/3 upgrade fails",
+            \submittedPostNotResentTest());
+        addTestCase("a submitted GET is resent when the opportunistic HTTP/3 upgrade fails",
+            \submittedGetResentTest());
+        addTestCase("a POST that never reached a stream is resent when the opportunistic HTTP/3 upgrade fails",
+            \unsubmittedPostResentTest());
+        # no path MTU probe is sent once nothing is in flight (debug builds)
+        setenv("QORE_QUIC_TEST_DISABLE_PMTUD", "1");
+        set_return_value(main());
+    }
+
+    #! the number of opportunistic HTTP/3 upgrades attempted in the process so far (debug builds)
+    private int upgradeCount() {
+        return call_function("dbg_http_client_alt_svc_upgrades");
+    }
+
+    #! starts an HTTPS server with a paired HTTP/3 listener (Alt-Svc); returns the server and its port
+    private list<auto> startServer(CountingHandler handler) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("count", handler);
+        server.waitForAsyncIo();
+        int p = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        return (server, p);
+    }
+
+    #! returns a REST client whose first response has offered HTTP/3 (Alt-Svc) but that has not upgraded yet
+    private RestClient altSvcClient(int port) {
+        RestClient rc({
+            "url": "https://127.0.0.1:" + port,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "serialization": "json",
+        });
+        # the first request goes over the earlier HTTP version and learns Alt-Svc; the next request upgrades
+        assertEq("GET", rc.get("/").body.method, "the first response is answered over the earlier HTTP version");
+        assertFalse(rc.isHttp3Active(), "the client has not upgraded to HTTP/3 yet");
+        return rc;
+    }
+
+    submittedPostNotResentTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the failure after submit is forced only with dbg_http_client_fail_after_submit()");
+        }
+        CountingHandler handler();
+        HttpServer server;
+        int port;
+        (server, port) = startServer(handler);
+        on_exit server.stop();
+        RestClient rc = altSvcClient(port);
+
+        # the next request upgrades to HTTP/3 and is submitted on a stream; the knob then fails it as if the
+        # connection idle-closed after the request was on the wire
+        int upgrades_before = upgradeCount();
+        call_function("dbg_http_client_fail_after_submit", 1);
+        on_exit call_function("dbg_http_client_fail_after_submit", 0);
+
+        # the POST was submitted, so the server may have processed it: the first error is raised, not a resend
+        assertThrows("HTTP3-IDLE-CLOSE", \rc.post(), ("/", "payload"));
+        # the POST took the opportunistic upgrade exactly once and was not resent (no further upgrade, no replay):
+        # this positively confirms the failing request exercised the upgrade path, not a fall-through
+        assertEq(upgrades_before + 1, upgradeCount(), "the POST attempted the opportunistic HTTP/3 upgrade once");
+        assertLe(1, handler.methodCount("POST"), "the submitted POST was not resent over the earlier HTTP version");
+    }
+
+    submittedGetResentTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the failure after submit is forced only with dbg_http_client_fail_after_submit()");
+        }
+        CountingHandler handler();
+        HttpServer server;
+        int port;
+        (server, port) = startServer(handler);
+        on_exit server.stop();
+        RestClient rc = altSvcClient(port);
+
+        int upgrades_before = upgradeCount();
+        call_function("dbg_http_client_fail_after_submit", 1);
+        on_exit call_function("dbg_http_client_fail_after_submit", 0);
+
+        # a GET is idempotent: even though it was submitted, it is resent over the earlier HTTP version and answered
+        assertEq("GET", rc.get("/").body.method, "the submitted GET was resent and answered");
+        # the GET took the opportunistic upgrade before it failed and was resent (confirms the upgrade path)
+        assertGt(upgrades_before, upgradeCount(), "the GET attempted the opportunistic HTTP/3 upgrade");
+    }
+
+    unsubmittedPostResentTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the session is closed before submit only with QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT");
+        }
+        CountingHandler handler();
+        HttpServer server;
+        int port;
+        (server, port) = startServer(handler);
+        on_exit server.stop();
+        RestClient rc = altSvcClient(port);
+
+        # the next request upgrades to HTTP/3, but the session is closed between connect and submit: the POST never
+        # reached a stream, so it is safe to resend
+        int upgrades_before = upgradeCount();
+        setenv("QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT", sprintf("%d", ++hook_values));
+        on_exit unsetenv("QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT");
+
+        hash<auto> rv = rc.post("/", "payload").body;
+        assertEq("POST", rv.method, "the unsubmitted POST was resent over the earlier HTTP version and answered");
+        assertEq("payload", parse_json(rv.body), "the resent POST carried the request body");
+        # the POST took the opportunistic upgrade before the session closed (confirms the upgrade path)
+        assertGt(upgrades_before, upgradeCount(), "the POST attempted the opportunistic HTTP/3 upgrade");
+        # the server received the POST exactly once: the HTTP/3 attempt never submitted it, only the resend reached it
+        assertEq(1, handler.methodCount("POST"), "the POST reached the server once");
+    }
+}

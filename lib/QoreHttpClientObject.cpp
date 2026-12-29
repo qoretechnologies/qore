@@ -9007,6 +9007,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             // made the change first makes this one use its manager (qore#7741)
             if (alt.has_value() && replaceConnMgrIf(cur_mgr, true, client_snapshot.settings_gen, &upgrade_epoch)) {
                 attempted_h3_upgrade = true;
+#ifdef DEBUG
+                // count the opportunistic HTTP/3 upgrades attempted, so a test can confirm a request took this path
+                // (qore#7247)
+                QoreHttpClientDrainDebug::get().alt_svc_upgrades.fetch_add(1, std::memory_order_acq_rel);
+#endif
             }
         }
 
@@ -10392,13 +10397,16 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             }
         } else {
             // Non-streaming path: submit and await complete response
+            // whether the request reached a stream, so a non-idempotent request (ex: POST) is not replayed on the
+            // H1/H2 fallback after a failed opportunistic HTTP/3 upgrade when the peer may have processed it (#7247)
+            bool request_submitted = false;
             ReferenceHolder<QoreHashNode> raw_resp(
                 pin
                     ? qore_http_manager_ops(mgr).requestOnce(meth, scheme, this_connection.host.c_str(),
                         this_connection.port, msgpath, *nh, body_ptr, body_len, request_timeout_ms, xsink, event_sink,
-                        nullptr, pin->get())
+                        nullptr, pin->get(), &request_submitted)
                     : mgr.request(meth, scheme, this_connection.host.c_str(), this_connection.port,
-                        msgpath, *nh, body_ptr, body_len, request_timeout_ms, xsink, event_sink),
+                        msgpath, *nh, body_ptr, body_len, request_timeout_ms, xsink, event_sink, &request_submitted),
                 xsink);
             // HttpClientConnectionManagerBase::request() documents FUTURE-TIMEOUT for its own callers, but
             // this class documents SOCKET-TIMEOUT for a request that exceeds its "timeout" option; translate
@@ -10446,8 +10454,17 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         this_connection.port);
                     // the HTTP/3 manager that the upgrade made is replaced and retired, unless another thread's
                     // request has done so (qore#7741); also when the request's manager is its own, made after
-                    // setURL() made its copy of the client's settings older (qore#9509)
+                    // setURL() made its copy of the client's settings older (qore#9509).  This retires the HTTP/3
+                    // path for later requests (http3_active is cleared) before any error is reported below
                     fallbackFromUpgrade(upgrade_epoch);
+                    // a non-idempotent request (ex: POST) that was submitted to a QUIC stream may have been
+                    // processed by the server before the upgrade failed: it must not be silently replayed on the
+                    // H1/H2 fallback.  Report the first error instead (RFC 9110 section 9.2.2), with the HTTP/3 path
+                    // already retired above so later requests use HTTP/1.1 or HTTP/2; a request that was never
+                    // submitted is safe to repeat (qore#7247)
+                    if (request_submitted && !qore_http_manager_ops::isIdempotentMethod(meth)) {
+                        return nullptr;
+                    }
                     xsink->clear();
                     continue;
                 }

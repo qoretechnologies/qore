@@ -191,9 +191,9 @@ public:
         @param pinned if not nullptr, the only connection that the request can be sent on (see acquirePinned());
         \a retry must be nullptr then (qore#9677)
     */
-    DLLLOCAL static QoreHashNode* requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr);
-    DLLLOCAL QoreHashNode* requestOnce(const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr) {
-        return requestOnceImpl(b, method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink, event_sink, retry, pinned);
+    DLLLOCAL static QoreHashNode* requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr, bool* submitted = nullptr);
+    DLLLOCAL QoreHashNode* requestOnce(const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr, bool* submitted = nullptr) {
+        return requestOnceImpl(b, method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink, event_sink, retry, pinned, submitted);
     }
 
     //! Makes one attempt of @ref requestStreaming
