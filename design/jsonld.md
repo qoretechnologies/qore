@@ -51,6 +51,10 @@ The Expansion algorithm (JSON-LD 1.1 API, 5.1.2, steps 13 and 14) nests a key on
 therefore expanded like any other property.  Only the compaction reads the nest value, to choose where it writes the
 term.  The W3C tests have no object directly under such a term, so `JsonLdExpansion.qtest` checks this.
 
+Step 14 repeats steps 13 and 14 with each nested value and the same result.  `JsonLdExpansion::expandMembers()` is
+therefore the one place that expands the members of an object and of a nested value: a container, `@json` or a check
+added there applies to both.  The keywords seen are shared as well, so that a second `@id` is an error wherever it is.
+
 ## The W3C conformance suite
 
 `examples/test/qlib/JsonLd/JsonLdW3cConformance.qtest` runs the official W3C test manifests from

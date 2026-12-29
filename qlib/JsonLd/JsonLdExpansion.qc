@@ -149,10 +149,6 @@ public class JsonLdExpansion {
         # Initialize result
         hash<auto!> result = {};
 
-        # Always sort keys for deterministic output
-        # (the W3C test suite expects lexicographic ordering)
-        list<string> keys_list = sort(keys element);
-
         # Find the @type value — it may be under an alias
         auto type_val;
         if (exists element."@type") {
@@ -166,10 +162,6 @@ public class JsonLdExpansion {
                 }
             }
         }
-
-        # Deferred @nest objects (processed after all base properties)
-        # Each entry is {key: <term>, obj: <nest object>}
-        *list<hash<auto>> deferred_nest;
 
         # Step 10: Restore previousContext if element has no key expanding to @value
         # AND element does not consist of a single key expanding to @id
@@ -254,16 +246,111 @@ public class JsonLdExpansion {
             }
         }
 
-        # Track keyword aliases for collision detection
-        hash<string, string> seen_keywords = {};
+        hash<string, bool> seen_keywords = {};
+        expandMembers(\result, \seen_keywords, active_context, type_expansion_context, active_property, element,
+            base_url, frame_expansion, ordered);
 
-        # The "@nest" of a term definition is only for the compaction: here such a term is a property like any other,
-        # and only a key that expands to "@nest" itself is nested (JSON-LD 1.1 API, 5.1.2, steps 13 and 14)
-        hash<auto> input_elem = element;
+        # Post-processing
+
+        # Step 13: If result has @value (use hasKey to catch null @value)
+        if (result.hasKey("@value")) {
+            *hash<auto> normalized = normalizeValueObject(result);
+            if (!exists normalized) {
+                return NOTHING;
+            }
+            # Step 16: Drop free-floating value objects
+            if (!exists active_property || active_property == "@graph") {
+                return NOTHING;
+            }
+            return normalized;
+        }
+
+        # Step 14: If result has @type, ensure it's an array
+        if (exists result."@type") {
+            if (result."@type".typeCode() != NT_LIST) {
+                result."@type" = (result."@type",);
+            }
+        }
+
+        # Step 15: If result has @set, replace result with contents
+        if (exists result."@set") {
+            auto set_value = result."@set";
+            # If active_property is null or @graph and @set is empty, return NOTHING
+            if ((!exists active_property || active_property == "@graph")
+                    && (!exists set_value || (set_value.typeCode() == NT_LIST && set_value.empty()))) {
+                return NOTHING;
+            }
+            return set_value;
+        }
+
+        # If result has @list, ensure it only has @list (and optionally @index)
+        if (exists result."@list") {
+            foreach string k in (keys result) {
+                if (k != "@list" && k != "@index") {
+                    throwJsonLdError(JSONLD_ERR_INVALID_SET_OR_LIST_OBJECT,
+                        sprintf("@list object has disallowed key: %y", k));
+                }
+            }
+            # Step 16: Drop free-floating list objects
+            if (!exists active_property || active_property == "@graph") {
+                return NOTHING;
+            }
+        }
+
+        # If result only has @language, discard it
+        if (result.size() == 1 && exists result."@language") {
+            return NOTHING;
+        }
+
+        # Step 16: If active property is null or @graph, drop free-floating nodes
+        if (!exists active_property || active_property == "@graph") {
+            if (result.empty()) {
+                return NOTHING;
+            }
+            # Drop nodes with only @id (unless frame expansion)
+            if (result.size() == 1 && exists result."@id" && !frame_expansion) {
+                return NOTHING;
+            }
+        }
+
+        # Only drop empty results when at top level (active_property is null/@graph)
+        # Empty node objects should be preserved when they're property values
+        if (result.empty() && (!exists active_property || active_property == "@graph")) {
+            return NOTHING;
+        }
+        return result;
+    }
+
+    #! Expands the members of an object into the result
+    /** Used for the object itself and for each value of a key that expands to \@nest, whose members belong to the
+        same result (JSON-LD 1.1 API, 5.1.2, steps 13 and 14).
+
+        @param result the result, which the members are added to
+        @param seen_keywords the keywords that the result has already
+        @param active_context the active context
+        @param type_context the context that the values of \@type are expanded with
+        @param active_property the active property of the object
+        @param element the object, or the \@nest value
+        @param base_url the base URL
+        @param frame_expansion whether this is frame expansion
+        @param ordered whether to process keys in order
+        @param nested whether \a element is a \@nest value
+    */
+    private expandMembers(reference<hash<auto!>> result, reference<hash<string, bool>> seen_keywords,
+            hash<JsonLdActiveContext> active_context, hash<JsonLdActiveContext> type_context,
+            *string active_property, hash<auto> element, *string base_url, bool frame_expansion, bool ordered,
+            bool nested = False) {
+        # Always sort keys for deterministic output
+        # (the W3C test suite expects lexicographic ordering)
+        list<string> keys_list = sort(keys element);
+
+        # The keys that expand to "@nest": their values are processed after all other members.  The "@nest" of a term
+        # definition is only for the compaction: here such a term is a property like any other
+        list<string> nest_keys = ();
 
         # Process each key in the element
         foreach string key in (keys_list) {
-            auto value = input_elem{key};
+            auto value = element{key};
 
             # Skip @context (already processed)
             if (key == "@context") {
@@ -286,35 +373,31 @@ public class JsonLdExpansion {
             if (isJsonLdKeyword(expanded_property)) {
                 # Defer @nest processing to after all base keys
                 if (expanded_property == "@nest") {
-                    auto nest_val = input_elem{key};
-                    list<auto> nest_objs = nest_val.typeCode() == NT_LIST
-                        ? nest_val : (nest_val,);
-                    foreach auto no in (nest_objs) {
-                        push deferred_nest, {"key": key, "obj": no};
-                    }
-                    # Still call keyword handler for validation only
+                    # the keyword handler only validates the value
                     expandKeywordProperty(\result, active_context, active_property,
-                        expanded_property, key, input_elem{key}, base_url,
-                        frame_expansion, ordered);
+                        expanded_property, key, value, base_url, frame_expansion, ordered);
+                    push nest_keys, key;
                     continue;
                 }
 
-                # Detect colliding keywords (two different aliases for same keyword)
-                # @type, @included, and @nest are exempt (multiple aliases allowed)
-                if (exists seen_keywords{expanded_property}
-                        && seen_keywords{expanded_property} != key
-                        && expanded_property != "@type"
-                        && expanded_property != "@included"
-                        && expanded_property != "@nest") {
-                    throwJsonLdError(JSONLD_ERR_COLLIDING_KEYWORDS,
-                        sprintf("colliding keywords: %y and %y both expand to %y",
-                            seen_keywords{expanded_property}, key, expanded_property));
+                if (nested && expanded_property == "@value") {
+                    throwJsonLdError(JSONLD_ERR_INVALID_NEST_VALUE,
+                        "@nest value must not be a value object or list object");
                 }
-                seen_keywords{expanded_property} = key;
+
+                # Detect colliding keywords: a second key of the object, or of a "@nest" value in it, for the same
+                # keyword; @type and @included are merged
+                if (seen_keywords{expanded_property} && expanded_property != "@type"
+                        && expanded_property != "@included") {
+                    throwJsonLdError(JSONLD_ERR_COLLIDING_KEYWORDS,
+                        sprintf("colliding keywords: %y is not the only key that expands to %y",
+                            key, expanded_property));
+                }
+                seen_keywords{expanded_property} = True;
 
                 # For @type, use the pre-type-scoped context for IRI expansion
                 if (expanded_property == "@type") {
-                    expandKeywordProperty(\result, type_expansion_context, active_property,
+                    expandKeywordProperty(\result, type_context, active_property,
                         expanded_property, key, value, base_url, frame_expansion, ordered);
                 } else {
                     expandKeywordProperty(\result, active_context, active_property,
@@ -447,174 +530,26 @@ public class JsonLdExpansion {
             }
         }
 
-        # Process deferred @nest objects (after all base properties)
-        # Sort by nest term name for deterministic ordering
-        if (exists deferred_nest) {
-            deferred_nest = sort(deferred_nest, int sub (hash<auto> a, hash<auto> b) {
-                return a."key" <=> b."key";
-            });
-            foreach hash<auto> nest_entry in (deferred_nest) {
-                string nest_term = nest_entry."key";
-                hash<auto> nest_hash = nest_entry.obj;
-                # Apply the nest term's property-scoped context if it has one
-                hash<JsonLdActiveContext> nest_ctx = active_context;
-                *hash<JsonLdTermDefinition> nest_td = active_context.termDefinitions{nest_term};
-                if (exists nest_td && nest_td.hasLocalContext) {
-                    nest_ctx = contextProcessor.processContext(active_context,
-                        nest_td.localContext, nest_td.baseUrl, NOTHING, True);
+        # Process the values of the keys that expand to "@nest"
+        foreach string key in (nest_keys) {
+            hash<JsonLdActiveContext> nest_context = active_context;
+            hash<JsonLdActiveContext> nest_type_context = type_context;
+            # Apply the nest term's property-scoped context if it has one
+            *hash<JsonLdTermDefinition> td = active_context.termDefinitions{key};
+            if (td.hasLocalContext) {
+                nest_context = contextProcessor.processContext(active_context, td.localContext, td.baseUrl, NOTHING,
+                    True);
+                nest_type_context = nest_context;
+            }
+            foreach hash<auto> nest_value in (element{key}) {
+                hash<JsonLdActiveContext> value_context = nest_context;
+                hash<JsonLdActiveContext> value_type_context = nest_type_context;
+                if (nest_value.hasKey("@context")) {
+                    value_context = contextProcessor.processContext(nest_context, nest_value."@context", base_url);
+                    value_type_context = value_context;
                 }
-                expandNestContent(\result, nest_ctx, active_property, nest_hash,
-                    base_url, frame_expansion, ordered);
-            }
-        }
-
-        # Post-processing
-
-        # Step 13: If result has @value (use hasKey to catch null @value)
-        if (result.hasKey("@value")) {
-            *hash<auto> normalized = normalizeValueObject(result);
-            if (!exists normalized) {
-                return NOTHING;
-            }
-            # Step 16: Drop free-floating value objects
-            if (!exists active_property || active_property == "@graph") {
-                return NOTHING;
-            }
-            return normalized;
-        }
-
-        # Step 14: If result has @type, ensure it's an array
-        if (exists result."@type") {
-            if (result."@type".typeCode() != NT_LIST) {
-                result."@type" = (result."@type",);
-            }
-        }
-
-        # Step 15: If result has @set, replace result with contents
-        if (exists result."@set") {
-            auto set_value = result."@set";
-            # If active_property is null or @graph and @set is empty, return NOTHING
-            if ((!exists active_property || active_property == "@graph")
-                    && (!exists set_value || (set_value.typeCode() == NT_LIST && set_value.empty()))) {
-                return NOTHING;
-            }
-            return set_value;
-        }
-
-        # If result has @list, ensure it only has @list (and optionally @index)
-        if (exists result."@list") {
-            foreach string k in (keys result) {
-                if (k != "@list" && k != "@index") {
-                    throwJsonLdError(JSONLD_ERR_INVALID_SET_OR_LIST_OBJECT,
-                        sprintf("@list object has disallowed key: %y", k));
-                }
-            }
-            # Step 16: Drop free-floating list objects
-            if (!exists active_property || active_property == "@graph") {
-                return NOTHING;
-            }
-        }
-
-        # If result only has @language, discard it
-        if (result.size() == 1 && exists result."@language") {
-            return NOTHING;
-        }
-
-        # Step 16: If active property is null or @graph, drop free-floating nodes
-        if (!exists active_property || active_property == "@graph") {
-            if (result.empty()) {
-                return NOTHING;
-            }
-            # Drop nodes with only @id (unless frame expansion)
-            if (result.size() == 1 && exists result."@id" && !frame_expansion) {
-                return NOTHING;
-            }
-        }
-
-        # Only drop empty results when at top level (active_property is null/@graph)
-        # Empty node objects should be preserved when they're property values
-        if (result.empty() && (!exists active_property || active_property == "@graph")) {
-            return NOTHING;
-        }
-        return result;
-    }
-
-    #! Expands nest content recursively
-    /** Handles \@nest properties by flattening their content into the parent result.
-        Supports nested \@nest (nest within nest).
-    */
-    private expandNestContent(reference<hash<auto!>> result,
-            hash<JsonLdActiveContext> nest_ctx, *string active_property,
-            hash<auto> nest_hash, *string base_url, bool frame_expansion, bool ordered) {
-        # Process @context in the nest hash first
-        if (nest_hash.hasKey("@context")) {
-            nest_ctx = contextProcessor.processContext(nest_ctx, nest_hash."@context", base_url);
-        }
-        foreach string nk in (ordered ? sort(keys nest_hash) : keys nest_hash) {
-            if (nk == "@context") {
-                continue;
-            }
-            *string nk_expanded = JsonLdIri::expandIri(nest_ctx, nk, True);
-            if (!exists nk_expanded) {
-                continue;
-            }
-            # If this key also expands to @nest, recursively flatten
-            if (nk_expanded == "@nest") {
-                # Apply the nest term's scoped context
-                hash<JsonLdActiveContext> inner_ctx = nest_ctx;
-                *hash<JsonLdTermDefinition> nk_td = nest_ctx.termDefinitions{nk};
-                if (exists nk_td && nk_td.hasLocalContext) {
-                    inner_ctx = contextProcessor.processContext(nest_ctx,
-                        nk_td.localContext, nk_td.baseUrl, NOTHING, True);
-                }
-                auto inner_val = nest_hash{nk};
-                list<auto> inner_objs = inner_val.typeCode() == NT_LIST
-                    ? inner_val : (inner_val,);
-                foreach auto inner_obj in (inner_objs) {
-                    if (inner_obj.typeCode() == NT_HASH) {
-                        expandNestContent(\result, inner_ctx, active_property,
-                            inner_obj, base_url, frame_expansion, ordered);
-                    }
-                }
-            } else if (isJsonLdKeyword(nk_expanded)) {
-                expandKeywordProperty(\result, nest_ctx, active_property,
-                    nk_expanded, nk, nest_hash{nk}, base_url, frame_expansion,
-                    ordered);
-            } else if (isAbsoluteIri(nk_expanded)
-                    || isBlankNodeIdentifier(nk_expanded)) {
-                # Get term definition for container handling
-                *hash<JsonLdTermDefinition> td = nest_ctx.termDefinitions{nk};
-                *list<string> container = td.containerMapping ?? NOTHING;
-
-                # Handle @language container
-                if (exists container && inlist("@language", container)
-                        && nest_hash{nk}.typeCode() == NT_HASH) {
-                    expandLanguageMap(\result, nest_ctx, nk_expanded,
-                        nest_hash{nk}, td, ordered);
-                    continue;
-                }
-
-                auto expanded_nv = expand(nest_ctx, nk, nest_hash{nk},
-                    base_url, frame_expansion, ordered);
-                if (exists expanded_nv) {
-                    # Handle @list container
-                    if (exists container && inlist("@list", container)
-                            && !isListObject(expanded_nv)) {
-                        if (expanded_nv.typeCode() != NT_LIST) {
-                            expanded_nv = (expanded_nv,);
-                        }
-                        expanded_nv = {"@list": expanded_nv};
-                    }
-                    # Handle reverse property
-                    if (exists td && td.reverse) {
-                        if (!exists result."@reverse") {
-                            result."@reverse" = {};
-                        }
-                        mergeExpandedValue(\result."@reverse", nk_expanded, expanded_nv);
-                    } else {
-                        mergeExpandedValue(\result, nk_expanded, expanded_nv);
-                    }
-                }
+                expandMembers(\result, \seen_keywords, value_context, value_type_context, active_property,
+                    nest_value, base_url, frame_expansion, ordered, True);
             }
         }
     }
@@ -855,7 +790,7 @@ public class JsonLdExpansion {
                             "@nest value must not be a value object or list object");
                     }
                 }
-                # Don't process here — expandObject handles it after all base keys
+                # Don't process here — expandMembers() handles it after all base keys
                 break;
             }
         }
