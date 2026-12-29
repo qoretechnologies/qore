@@ -80,7 +80,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         */
         const MaxRecords = 5000;
 
-        #! The most errors of observers that the exception for a delivery has
+        #! The most errors of observers that the exception for a delivery has, and the most entries named in the log
         const MaxErrors = 10;
 
         #! Store ID to filter events (optional)
@@ -299,8 +299,9 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         int other_store = 0;
         int processed = 0;
         int failed = 0;
-        # the first errors of events that could not be processed
+        # the first errors of events that could not be processed, and the orders or shipments that they are for
         list<hash<ExceptionInfo>> errors();
+        list<string> failed_ids();
         foreach hash<auto> record in (records) {
             if (!state.isCurrent(start)) {
                 log(LoggerLevel::WARN, "handleWebhookEvent: the trigger was stopped during a delivery; the last %d of "
@@ -328,6 +329,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 # an event that cannot be processed does not stop the others
                 if (++failed <= MaxErrors) {
                     push errors, ex;
+                    push failed_ids, getRecordId(record);
                 }
             }
         }
@@ -340,8 +342,10 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             auto error = errors[0].arg.typeCode() == NT_LIST && errors[0].arg ? errors[0].arg[0] : errors[0];
             # an error would make ShipStation send the delivery again, with the events that were processed
             log(LoggerLevel::ERROR, "handleWebhookEvent: %d of the %d %s of a delivery had a %s event that could not "
-                "be processed; they are not sent again; the first error: %s", failed, records.size(), resource,
-                event_type, log_get_masked_exception_code(error));
+                "be processed; they are not sent again: %s %s%s; the first error: %s", failed, records.size(), resource,
+                event_type, getIdKey(), failed_ids.join(", "),
+                failed > MaxErrors ? sprintf(" and %d more", failed - MaxErrors) : "",
+                log_get_masked_exception_code(error));
         } else if (failed) {
             throw "OBSERVER-NOTIFICATION-ERROR", sprintf("%d of the %d %s of a delivery had an event that could not be "
                 "processed; the first error: %s", failed, records.size(), resource, errors[0].desc), errors;
@@ -360,13 +364,15 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     private *list<auto> readRecords(string path, int start) {
         string event_type = getEventType();
         string resource = getResourceName();
-        string id_key = resource == "orders" ? "orderId" : "shipmentId";
+        string id_key = getIdKey();
         # with the entries that are ignored
         int count = 0;
         # the number that ShipStation has for the list
         int total = 0;
         # the entries whose dates cannot be read on this host
         int unread = 0;
+        # the entries with a text that is no date
+        int invalid = 0;
         list<auto> records();
         # a list that changes while it is read can have an order or shipment twice
         hash<string, bool> seen();
@@ -429,10 +435,13 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                         }
                         continue;
                     }
+                    if (++invalid > MaxErrors) {
+                        continue;
+                    }
                     # the error starts with the name of the field, which is one of those known here
                     log(LoggerLevel::ERROR, "readRecords: page %d of the %s of a delivery has an entry (%s %s) whose "
                         "field %s is no date; it has no %s event", page, resource, id_key,
-                        id.typeCode() == NT_INT ? id.toString() : "unknown",
+                        getRecordId(record),
                         (log_get_masked_exception_desc(ex) =~ x/^field "(\w+)"/)[0] ?? "?", event_type);
                 }
             }
@@ -458,6 +467,10 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 break;
             }
         }
+        if (invalid > MaxErrors) {
+            log(LoggerLevel::ERROR, "readRecords: %d of the %s of a delivery have a field that is no date; only the "
+                "first %d are named here; they have no %s event", invalid, resource, MaxErrors, event_type);
+        }
         if (records.size() > MaxRecords) {
             log(LoggerLevel::ERROR, "readRecords: a delivery has %d %s; those after the first %d have no %s event",
                 records.size(), resource, MaxRecords, event_type);
@@ -479,6 +492,19 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     private bool isEventStore(hash<auto> record) {
         auto event_store = record.advancedOptions.storeId ?? record.storeId;
         return !store_id || !exists event_store || event_store == store_id;
+    }
+
+    #! Returns the name of the ID of an order or shipment
+    private string getIdKey() {
+        return getResourceName() == "orders" ? "orderId" : "shipmentId";
+    }
+
+    #! Returns the ID of an order or shipment for the log
+    /** A text there can be anything, so only a number is used
+    */
+    private string getRecordId(hash<auto> record) {
+        auto id = record{getIdKey()};
+        return id.typeCode() == NT_INT ? id.toString() : "unknown";
     }
 
     #! Returns the name of the list in the API that has the data of the events: \c "orders" or \c "shipments"

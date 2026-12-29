@@ -54,6 +54,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         *string answer;
         #! True if a registration is refused with an answer that repeats the request
         bool refuse;
+        #! the text of that answer, if it is a plain text
+        *string plain;
         #! True if that answer also repeats the login of the request, as it is, decoded, and each part of it alone
         bool repeat_login;
         #! the number of the registrations
@@ -74,6 +76,9 @@ class ApiHandler inherits AbstractHttpRequestHandler {
             call();
         }
         if (refuse) {
+            if (plain) {
+                return <HttpResponseInfo>{"code": 422, "hdr": {"Content-Type": "text/plain"}, "body": plain};
+            }
             # the values of the request are there as they are and as a part of a JSON text
             string text = body.toString();
             if (repeat_login) {
@@ -120,6 +125,21 @@ class ApiHandler inherits AbstractHttpRequestHandler {
 
     private hash<HttpResponseInfo> makeTextReply(string body) {
         return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": body};
+    }
+}
+
+#! A client whose login is in the headers and in the options
+class BareClient {
+    public {
+        const Login = "some-user:some-password";
+    }
+
+    hash<auto> getOAuth2Options() {
+        return {"token": "the-key-4711"};
+    }
+
+    hash<auto> getDefaultHeaders() {
+        return {"Authorization": "Basic " + Login.toBase64()};
     }
 }
 
@@ -221,12 +241,13 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             addTestCase(service + ": a registration that is refused", \refusedTest(), (service,));
             addTestCase(service + ": a stop while a registration is refused", \refusedTest(), (service, True));
             addTestCase(service + ": a service that repeats the login", \loginTest(), (service,));
+            addTestCase(service + ": a registration that is refused with a plain text", \plainTest(), (service,));
         }
-        addTestCase("ShipStation: a stop during the start", \stopTest());
-        addTestCase("ShipStation: a stop before there is a webhook", \earlyStopTest());
+        addTestCase("ShipStation: a stop during the start", \stopTest(), ("ShipStation",));
+        addTestCase("ShipStation: a stop before there is a webhook", \earlyStopTest(), ("ShipStation",));
+        addTestCase("ShipStation: a trigger that is deleted during its start", \deletedTest(), ("ShipStation",));
         addTestCase("ShipStation: a stop and another start during the start", \restartTest());
         addTestCase("ShipStation: the infrastructure makes no webhook", \noWebhookTest());
-        addTestCase("ShipStation: a trigger that is deleted during its start", \deletedTest());
         addTestCase("ShipStation: a trigger that is deleted during its stop", \deletedDuringStopTest());
         addTestCase("ShipStation: a deletion and a stop at any time", \deletionAndStopTest());
         addTestCase("ShipStation: a start while the trigger is deleted", \startInDestructorTest());
@@ -377,6 +398,28 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         assertEq(0, webhooks);
     }
 
+    #! A service, or a proxy before it, does not have to answer with JSON
+    plainTest(string service) {
+        api.refuse = True;
+        on_exit {
+            api.refuse = False;
+            remove api.plain;
+        }
+        foreach string text in (("no webhooks for " + Address, "<html><body>4711</body></html>")) {
+            api.plain = text;
+            DelayedObservable trigger = makeTrigger(service);
+            try {
+                trigger.observersReady();
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq($# ? 0 : 1, (ex.desc =~ x/(no webhooks for <masked>)/g).size(), ex.desc);
+                string all = sprintf("%s %y", ex.desc, ex.arg);
+                assertEq(-1, all.find("7f3a9c"), all);
+            }
+            assertEq(0, webhooks);
+        }
+    }
+
     #! The error has nothing of the login that the service repeats
     loginTest(string service) {
         login = "zq7x4711";
@@ -407,9 +450,9 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             return sort(WebhookDelivery::getClientCredentials(new RestClientIo::RestClientIo(client_options)));
         };
         assertEq((), get({"url": url}));
-        hash<auto> options = {"url": url, "username": "a-user", "password": "pwd"};
+        hash<auto> options = {"url": url, "username": "a-user", "password": "admin"};
         # the header has them, too; a short value can be a part of any text
-        string encoded = "a-user:pwd".toBase64();
+        string encoded = "a-user:admin".toBase64();
         assertEq(sort(("a-user", "Basic " + encoded, encoded)), get(options));
         options = {"url": url, "headers": {
             "Authorization": "Basic " + "some-user:a:password".toBase64(),
@@ -424,6 +467,38 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         list<string> found = get(options);
         assertTrue(inlist("the-token", found));
         assertTrue(inlist(invalid, found));
+        # six bytes are enough, five are not
+        options.headers = {"X-Api-Key": "abcdef", "X-Auth-Token": "abcde", "Cookie": "session=4711"};
+        assertEq(sort(("abcdef", "session=4711")), get(options));
+        # the token is got with these
+        assertEq(sort(("a-user", "a-password", "a-client-secret", "a-refresh-token", "a-token",
+            "Bearer a-token")), get({
+            "url": url,
+            "token": "a-token",
+            "oauth2_grant_type": "password",
+            "username": "a-user",
+            "password": "a-password",
+            "oauth2_client_id": "a-client",
+            "oauth2_client_secret": "a-client-secret",
+            "oauth2_refresh_token": "a-refresh-token",
+            "oauth2_token_url": url + "/token",
+        }));
+        # a client that does not hide the login itself
+        BareClient client();
+        try {
+            throw "TEST-ERROR", "HTTP 401", {"status_code": 401, "body": {
+                "message": "no access for " + BareClient::Login,
+                "errors": ("not with Basic " + BareClient::Login.toBase64(), "nor with the-key-4711"),
+            }};
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                WebhookDelivery::rethrowRegistrationError(ex, WebhookDelivery::getClientCredentials(client));
+            } catch (hash<ExceptionInfo> ex0) {
+                assertRegex("^HTTP 401: no access for <masked>:<masked>; not with .*<masked>; nor with <masked>$",
+                    ex0.desc);
+                assertEq({"status_code": 401}, ex0.arg);
+            }
+        }
         # no login
         options.headers = {"Authorization": "Basic ???"};
         assertEq(("Basic ???",), get(options));
@@ -432,10 +507,10 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
     }
 
     #! The stop does not know the webhook that is being registered; the start deletes it
-    stopTest() {
+    stopTest(string service) {
         api.deleted = ();
         api.id = 21;
-        DelayedObservable trigger = makeTrigger("ShipStation");
+        DelayedObservable trigger = makeTrigger(service);
         *int active;
         api.on_register = sub () {
             trigger.stopEvents();
@@ -463,11 +538,11 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
     }
 
     #! The stop comes while the infrastructure makes the webhook: nothing is registered with the service
-    earlyStopTest() {
+    earlyStopTest(string service) {
         api.deleted = ();
         api.id = 21;
         int registered = api.registered;
-        DelayedObservable trigger = makeTrigger("ShipStation");
+        DelayedObservable trigger = makeTrigger(service);
         on_create = sub () { trigger.stopEvents(); };
         trigger.observersReady();
         assertNothing(on_create);
@@ -614,29 +689,32 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
     }
 
     #! The deletion of a trigger stops it, also during its start
-    deletedTest() {
+    deletedTest(string service) {
         api.deleted = ();
         api.id = 41;
-        DelayedObservable trigger = makeTrigger("ShipStation");
+        DelayedObservable trigger = makeTrigger(service);
         api.on_register = sub () { delete trigger; };
         trigger.observersReady();
         assertEq(("41",), api.deleted);
         assertEq(0, webhooks);
 
         # the reason is not lost if the registration is refused then
-        trigger = makeTrigger("ShipStation");
+        trigger = makeTrigger(service);
         api.on_register = sub () {
             delete trigger;
             api.refuse = True;
         };
         on_exit api.refuse = False;
-        assertThrows("REST-RESPONSE-ERROR", "the service says no", \trigger.observersReady());
+        assertThrows({
+            "Instantly": "INSTANTLY-API-ERROR",
+            "WooCommerce": "WOOCOMMERCE-API-ERROR",
+        }{service} ?? "REST-RESPONSE-ERROR", "the service says no", \trigger.observersReady());
         assertEq(("41",), api.deleted);
         assertEq(0, webhooks);
 
         # before there is a webhook
         int registered = api.registered;
-        trigger = makeTrigger("ShipStation");
+        trigger = makeTrigger(service);
         on_create = sub () { delete trigger; };
         trigger.observersReady();
         assertEq(0, webhooks);
@@ -873,6 +951,11 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             "DESERIALIZATION-ERROR": NOTHING,
             "INVALID-ENCODING": NOTHING,
             "TEST-ERROR": {"status_code": 502},
+            "TEST-TIMEOUT": {"status_code": 408},
+            "TEST-SERVICE": {"status_code": 500},
+            # the thread waited for the answer
+            "THREAD-CANCELLED": NOTHING,
+            "PROGRAM-INTERRUPTED": NOTHING,
             "TEST-UNUSABLE": {"status_code": 200},
             "TEST-REFUSED": {"status_code": 400},
             "TEST-LIMIT-REFUSED": {"status_code": 429},
@@ -945,7 +1028,21 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             {"body": {"message": ""}},
             {"body": {"message": 12, "code": "x"}},
             {"body": ("message", "list")},
+            # a text alone, but not a page, or data that could not be read
+            {"body": "\r\n too many webhooks\n", "text": "too many webhooks"},
+            {"body": "bad address " + Address, "text": "bad address <masked>"},
+            {"body": strmul("+", 4001), "text": Unusable},
+            {"body": binary("no ").toString("UTF-8") + parse_hex_string("e97a").toString("UTF-8"), "text": Unusable},
+            {"body": " \n<html><body>Bad Gateway</body></html>"},
             {"body": "{\"message\": \"text\"}"},
+            {"body": "\t[\"text\"]"},
+            # the same after a byte order mark
+            {"body": "\ufeff<html><body>Bad Gateway</body></html>"},
+            {"body": "\ufeff {\"message\": \"text\"}"},
+            {"body": "\ufeff"},
+            {"body": ""},
+            {"body": " \n"},
+            {"body": binary("text")},
             {"body": {"message": "bad address " + Address + "."}, "text": "bad address <masked>."},
             {"body": {"message": "bad path " + path + "."}, "text": "bad path <masked>."},
             {"body": {"message": strmul("x", 290) + " " + Address + " end"},
@@ -958,7 +1055,10 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             {"body": {"errors": {"message": "bad", "url": "x"}}, "text": "bad; url: x"},
             {"body": {"error": "invalid_token", "error_description": "it is old"}, "text": "invalid_token; it is old"},
             {"body": {"title": "Bad Request", "detail": "no url"}, "text": "Bad Request; no url"},
-            {"body": {"errors": {"title": ("is required",)}}, "text": "is required"},
+            # "title" and "detail" are fields, too, if they have only texts
+            {"body": {"errors": {"title": ("is required", "is short"), "Detail": "is long"}},
+                "text": "title: is required; title: is short; Detail: is long"},
+            {"body": {"errors": {"title": {"message": "is required"}, "url": "x"}}, "text": "is required; url: x"},
             # each text is judged alone
             {"body": {"message": "bad topic", "errors": (encode_url(Address, True), strmul("y", 5000), "why")},
                 "text": "bad topic; " + Unusable + "; why"},

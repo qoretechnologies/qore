@@ -1087,6 +1087,9 @@ printf("Created order: %d\n", result.orderId);
     @section shipstationdataproviderrelnotes Release Notes
 
     @subsection shipstationdataproviderv1_5 ShipStationDataProvider v1.5
+    - the log line of a delivery of which some events failed names the orders or shipments; an order or shipment that
+      does not have the form of the API is logged and left out, and the others of the delivery have their events
+    - a delivery is not asked for again if the certificate of ShipStation is refused
     - the triggers read only orders and shipments of the API that the connection uses; a delivery for which ShipStation
       has no order or shipment gives no event
     - the triggers raise one event for each order or shipment of a delivery, up to 5,000 on 40 pages; before, only the

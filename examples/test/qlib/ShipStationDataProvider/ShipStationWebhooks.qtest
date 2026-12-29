@@ -107,6 +107,8 @@ class EventCounter inherits DataProvider::Observer {
         *int refused;
         #! True if each event raises an exception
         bool refuse_all;
+        #! the ID of the order or shipment whose event is processed all the same
+        *int accepted;
         #! called with the next event
         *code action;
     }
@@ -115,6 +117,9 @@ class EventCounter inherits DataProvider::Observer {
         events += data_;
         if (*code c = remove action) {
             c();
+        }
+        if (exists accepted && (data_.orderId === accepted || data_.shipmentId === accepted)) {
+            return;
         }
         if (refuse_all || (refused && (data_.orderId === refused || data_.shipmentId === refused))) {
             throw "TEST-ERROR", "this event is not processed";
@@ -252,6 +257,11 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             "page": page,
             "pages": pages,
         };
+    }
+
+    #! Returns the name of the ID of an order or shipment
+    private string getIdKey() {
+        return resource == "orders" ? "orderId" : "shipmentId";
     }
 
     #! Returns the IDs in the events
@@ -740,8 +750,23 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         string text = deliverForText("?importBatch=note-4711");
         assertEq((10, 11, 20, 21), getIds());
         assertRegex("1 of the 4 " + resource + " of a delivery had a .* event that could not be processed; they are "
-            "not sent again; the first error: TEST-ERROR", text);
+            "not sent again: " + getIdKey() + " 11; the first error: TEST-ERROR", text);
         assertEq(-1, text.find("4711"), text);
+
+        # the first ten are named; an ID that is no number is not
+        observer.events = ();
+        observer.refuse_all = True;
+        observer.accepted = 1;
+        api.answer = hash<auto> sub (string path) {
+            return getAnswer((1, "note-4711") + range(3, 13), 1, 1, 12);
+        };
+        startCount();
+        text = deliverForText("?importBatch=1");
+        assertRegex("11 of the 12 .*: " + getIdKey() + " unknown, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 1 more; the first",
+            text);
+        assertEq(-1, text.find("4711"), text);
+        observer.refuse_all = False;
+        remove observer.accepted;
 
         # the only one that has an event: ShipStation can send the delivery again
         observer.events = ();
@@ -823,6 +848,16 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             # it is there, so none is missing
             assertEq(-1, text.find("gave only"), text);
         }
+        # the first ten are named, and the number of all
+        api.answer = hash<auto> sub (string path) {
+            return getAnswer((map (key: $1, "createDate": "note-4711"), xrange(1, 13)) + 13, 1, 1, 13);
+        };
+        startCount();
+        string text = deliverForText("?importBatch=1");
+        assertEq((13,), getIds(), text);
+        assertEq(10, text.split("has an entry").size() - 1, text);
+        assertRegex("12 of the " + resource + " of a delivery have a field that is no date; only the first 10", text);
+
         # the other dates are dates in the event
         string date_key = resource == "orders" ? "orderDate" : "createDate";
         api.answer = hash<auto> sub (string path) {
@@ -843,7 +878,7 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         api.answer = hash<auto> sub (string path) {
             int page = getPage(path);
             if (page == 2) {
-                cancel_thread(tids.get(), "test");
+                cancel_thread(tids.get(60s), "test");
             }
             return getAnswer((page,), page, 3, 3);
         };
@@ -858,7 +893,7 @@ class ShipStationWebhooksTest inherits QUnit::Test {
                 results.push(ex.err);
             }
         }();
-        assertEq("THREAD-CANCELLED", results.get());
+        assertEq("THREAD-CANCELLED", results.get(60s));
         assertEq((), getIds());
     }
 

@@ -5,7 +5,9 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
 %requires QUnit
+%requires TestCertificates
 %requires DataProvider
 %requires HttpServer
 %requires HttpServerUtil
@@ -606,7 +608,38 @@ class WebhookDeliveryTest inherits QUnit::Test {
                 assertTrue(WebhookDelivery::isTemporaryError(ex), ex.err + ": " + ex.desc);
             }
         }
-        foreach hash<auto> i in ({"HTTPCLIENT-TIMEOUT": True, "SOCKET-TIMEOUT": True,
+        # a certificate that is refused is refused again
+        string url = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port);
+        try {
+            (new RestClientIo(opts + {"url": url, "ssl_verify_cert": True})).restGet("status");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-SSL-ERROR", ex.err, ex.desc);
+            assertFalse(WebhookDelivery::isTemporaryError(ex), ex.desc);
+        }
+        foreach hash<auto> i in ((
+            {"arg": {"ssl_verify_error": 18}, "temporary": False},
+            {"arg": {"arg": {"arg": {"ssl_verify_error": 18}}}, "temporary": False},
+            {"arg": {"ssl_verify_error": 0}, "temporary": True},
+            {"arg": {"ssl_verify_error": "18"}, "temporary": True},
+            {"arg": {"arg": ("ssl_verify_error",)}, "temporary": True},
+            # the status of an answer goes first
+            {"arg": {"status_code": 503, "ssl_verify_error": 18}, "temporary": True},
+        )) {
+            try {
+                throw "SOCKET-SSL-ERROR", "invented", i.arg;
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(i.temporary, WebhookDelivery::isTemporaryError(ex), sprintf("%y", i.arg));
+            }
+        }
+
+        foreach hash<auto> i in ({"HTTPCLIENT-TIMEOUT": True, "SOCKET-TIMEOUT": True, "SSL-ERROR": True,
+            "QUIC-CONNECT-TIMEOUT": True,
             "QOREADDRINFO-GETINFO-ERROR": True, "RUNTIME-TYPE-ERROR": False, "DESERIALIZATION-ERROR": False,
             "ASYNC-IO-ERROR": True, "READ-HTTP-CHUNK-ERROR": True, "HTTPCLIENT-OPTION-ERROR": False,
             "HTTPCLIENT-URL-ERROR": False, "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE": False,
