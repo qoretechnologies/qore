@@ -302,7 +302,7 @@ exec "$HELPER" "$@"
         self.assertGreater(bootstrap.stat().st_mtime_ns, old, log)
         self.assertIn("refreshed source metadata for 1 of 5", log)
         self.assertNotIn("compiling the group in one shared parse", log)
-        self.assertGreaterEqual(stamp.stat().st_mtime_ns, bootstrap.stat().st_mtime_ns)
+        self.assertEqual(stamp.stat().st_mtime_ns, bootstrap.stat().st_mtime_ns)
         self.assertEqual(original, peer.stat().st_mtime_ns)
         plan.unlink()
         again = run()
@@ -333,10 +333,29 @@ exec "$HELPER" "$@"
             self.assertIn("refreshed source metadata for 1 of 5", result.stdout)
             self.assertNotEqual(0, result.returncode, result.stdout)
             if action != "exit 98":
-                self.assertIn("inputs changed during metadata refresh", result.stdout)
+                self.assertIn("changed during metadata refresh, build again", result.stdout)
             self.assertEqual(before, stamp.stat().st_mtime_ns)
             self.assertLess(before, bootstrap.stat().st_mtime_ns)
             self.assertIn("compiling the group in one shared parse", rebuild())
+
+        # A stamp reset after planning still exists and leaves every input
+        # unchanged, but cannot prove success for the current context. Exercise
+        # publication directly so the automatic replan cannot hide exit 76.
+        helper = [self.qore, ROOT / "tools/qore-qo-source-order"]
+        args = ["--batch-stamp", bootstrap, build / "scripts" / ".qcc-context"]
+        stale = self.root / "stale"
+        keys = self.root / "keys"
+        bootstrap.touch()
+        rows = subprocess.check_output([*helper, "--scc-source-stale", "--all-members", *args],
+                                       env=dict(self.env, QORE_QCC_REFRESH_STATE=str(stale) + ".refresh"),
+                                       text=True, timeout=30)
+        stale.write_text(rows)
+        keys.write_text("".join(sorted({row.split("\t")[1] + "\n" for row in rows.splitlines()})))
+        os.utime(stamp, (1, 1))
+        result = subprocess.run([*helper, "--scc-publish-set", *args, keys],
+                                env=dict(self.env, QORE_QCC_REFRESH_PLAN=str(stale)),
+                                text=True, timeout=30, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(76, result.returncode, result.stdout)
 
     def test_group_edits(self):
         """Four of the first twenty edits are in one cycle. The rest are separate components."""

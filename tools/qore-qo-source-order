@@ -5115,7 +5115,8 @@ int sub main() {
             if (ENV.QORE_QCC_REFRESH_PLAN && engine.refreshState(components,
                     context_info, selected, True) != ReadOnlyFile::readTextFile(
                         ENV.QORE_QCC_REFRESH_PLAN + ".refresh")) {
-                stderr.printf("%s: inputs changed during metadata refresh\n", get_script_name());
+                stderr.printf("%s: a source, contract, dependency or success stamp changed during "
+                    "metadata refresh, build again\n", get_script_name());
                 return 75;
             }
             foreach int resolved in (selected) {
