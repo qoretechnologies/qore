@@ -22,8 +22,9 @@
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-    The connection after a request that ends a persistent session over HTTP/1.x: it is closed after the response if the
-    body of the request was not read, and used for the next request otherwise.
+    The connection after a request that ends a persistent session over HTTP/1.x: it is closed after the response, which
+    announces it, if the body of the request was not read or the client asks for it, and used for the next request
+    otherwise.  The response follows the request's method.
 */
 
 %modern
@@ -98,6 +99,10 @@ class HttpServerSessionEndConnectionTest inherits QUnit::Test {
             ("Transfer-Encoding: chunked\r\n", "5\r\nhello\r\n0\r\n\r\n"));
         addTestCase("a body that the client sends after 100 Continue", \closedTest(),
             ("Content-Length: 5\r\nExpect: 100-continue\r\n", ""));
+        addTestCase("the client asks for the close", \closedTest(), ("Connection: close\r\n", ""));
+        addTestCase("a HEAD request that asks for the close", \closedTest(),
+            ("Connection: close\r\n", "", False, "HEAD"));
+        addTestCase("a HEAD request", \openTest(), ("", "", "HEAD"));
         addTestCase("no body", \openTest(), ("", ""));
         addTestCase("an empty body", \openTest(), ("Content-Length: 0\r\n", ""));
         addTestCase("a body that was read before", \openTest(), ("Content-Length: 5\r\n", "hello"));
@@ -134,10 +139,10 @@ class HttpServerSessionEndConnectionTest inherits QUnit::Test {
     }
 
     #! the connection is closed after the response
-    closedTest(string fields, string body, *bool limited) {
+    closedTest(string fields, string body, *bool limited, string method = "POST") {
         Socket s = startSession(limited ? limit_port : port);
         on_exit s.close();
-        checkClosed(s, fields, body, body.size());
+        checkClosed(s, fields, body, body.size(), method);
     }
 
     #! other requests have all the memory for bodies: a body that is not complete with its first part is not collected
@@ -160,11 +165,11 @@ class HttpServerSessionEndConnectionTest inherits QUnit::Test {
     }
 
     #! ends the session of a connection, which the server then closes
-    private checkClosed(Socket s, string fields, string body, int discarded) {
-        s.send("POST /session/end HTTP/1.1\r\nHost: 127.0.0.1\r\n" + fields + "\r\n" + body);
+    private checkClosed(Socket s, string fields, string body, int discarded, string method = "POST") {
+        s.send(method + " /session/end HTTP/1.1\r\nHost: 127.0.0.1\r\n" + fields + "\r\n" + body);
         hash<auto> resp = readResponse(s);
         assertEq(200, resp.status_code, "the request is answered");
-        assertEq("OK", resp.body, "the server answers it");
+        assertEq(method == "HEAD" ? "" : "OK", resp.body, "the server answers it");
         assertEq("close", resp.connection, "the response announces the end of the connection");
         assertThrows("SOCKET-CLOSED", \s.recv(), (1, 10s), "the response is followed by the end of the stream");
         s.close();
@@ -187,14 +192,14 @@ class HttpServerSessionEndConnectionTest inherits QUnit::Test {
     }
 
     #! the connection is used for the next request
-    openTest(string fields, string body) {
+    openTest(string fields, string body, string method = "POST") {
         Socket s = startSession(port);
         on_exit s.close();
 
-        s.send("POST /session/end HTTP/1.1\r\nHost: 127.0.0.1\r\n" + fields + "\r\n" + body);
+        s.send(method + " /session/end HTTP/1.1\r\nHost: 127.0.0.1\r\n" + fields + "\r\n" + body);
         hash<auto> resp = readResponse(s);
         assertEq(200, resp.status_code, "the request is answered");
-        assertEq("OK", resp.body, "the server answers it");
+        assertEq(method == "HEAD" ? "" : "OK", resp.body, "the server answers it");
         assertNeq("close", resp.connection, "the response does not announce the end of the connection");
 
         s.send("GET /session/next HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
