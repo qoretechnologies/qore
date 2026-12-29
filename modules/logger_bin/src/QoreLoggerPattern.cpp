@@ -34,6 +34,7 @@
 #include "QoreLoggerLayoutPattern.h"
 #include "QC_LoggerEvent.h"
 
+#include <climits>
 #include <regex>
 
 static QoreNeverDestroyed<QoreRegexInterface> logger_pattern_te_storage(nullptr, TOKEN_EXTRACT_PATTERN, QRE_CASELESS);
@@ -48,6 +49,23 @@ static QoreNeverDestroyed<QoreRegexInterface> logger_pattern_t4_storage(nullptr,
 QoreRegexInterface& QoreLoggerPattern::t4 = logger_pattern_t4_storage.value;
 static QoreNeverDestroyed<QoreRegexSubstInterface> logger_pattern_t5_storage(nullptr, TOKEN_PATTERN_5, QRE_CASELESS);
 QoreRegexSubstInterface& QoreLoggerPattern::t5 = logger_pattern_t5_storage.value;
+
+// the largest minimum width of a field, as for a field width of sprintf()
+static constexpr int64 LOGGER_MAX_MIN_WIDTH = INT_MAX - 1024;
+
+//! Sets the minimum width of a field; returns -1 if an exception was raised
+static int set_min_width(QoreHashNode& field, const QoreValue width, ExceptionSink* xsink) {
+    // the conversion gives the largest integer for a number that is larger
+    int64 min_width = width.getAsBigInt();
+    if (min_width < 0 || min_width > LOGGER_MAX_MIN_WIDTH) {
+        QoreStringValueHelper str(width);
+        xsink->raiseException("LOGGER-ERROR", "the minimum width %s of a field in the logger pattern is larger than "
+            QLLD, str->c_str(), LOGGER_MAX_MIN_WIDTH);
+        return -1;
+    }
+    field.setKeyValue("minWidth", min_width, xsink);
+    return *xsink ? -1 : 0;
+}
 
 int QoreLoggerPattern::setPattern(const QoreStringNode* pattern, ExceptionSink* xsink) {
     SimpleRefHolder<QoreStringNode> value(pattern->convertEncoding(QCS_DEFAULT, xsink));
@@ -136,7 +154,9 @@ int QoreLoggerPattern::setPattern(const QoreStringNode* pattern, ExceptionSink* 
                 bool lj = opt0.getType() == NT_STRING && !strcmp(opt0str->c_str(), "-");
                 //printd(5, "getPattern() 0 lj: %d\n", lj);
                 f->setKeyValue("leftJustify", lj, xsink);
-                f->setKeyValue("minWidth", opt->retrieveEntry(1).getAsBigInt(), xsink);
+                if (set_min_width(**f, opt->retrieveEntry(1), xsink)) {
+                    return -1;
+                }
                 f->setKeyValue("maxWidth", opt->retrieveEntry(2).getAsBigInt(), xsink);
             } else {
                 opt = t2.extractSubstrings(**l0str, xsink);
@@ -147,7 +167,9 @@ int QoreLoggerPattern::setPattern(const QoreStringNode* pattern, ExceptionSink* 
                     bool lj = opt0.getType() == NT_STRING && !strcmp(opt0str->c_str(), "-");
                     //printd(5, "getPattern() 1 lj: %d\n", lj);
                     f->setKeyValue("leftJustify", lj, xsink);
-                    f->setKeyValue("minWidth", opt->retrieveEntry(1).getAsBigInt(), xsink);
+                    if (set_min_width(**f, opt->retrieveEntry(1), xsink)) {
+                        return -1;
+                    }
                 } else {
                     opt = t3.extractSubstrings(**l0str, xsink);
                     if (opt && !opt->empty()) {

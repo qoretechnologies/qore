@@ -59,6 +59,8 @@
     |%20.30c         |false        |20             |30           |Left pad with spaces if the category name is shorter than 20 characters. However, if the category name is longer than 30 characters, then truncate from the beginning
     |%-20.30c        |true         |20             |30           |Right pad with spaces if the category name is shorter than 20 characters. However, if the category name is longer than 30 characters, then truncate from the beginning
 
+    The largest minimum width is that of a field of @ref Qore::sprintf() "sprintf()": 2147482623.
+
     @since %Qore 2.0
 */
 qclass LoggerPattern [ns=Qore::Logger; arg=QoreLoggerPattern* pat; flags=registrable; values_visitor=qore_logger_pattern_check_values];
@@ -85,7 +87,7 @@ LoggerPattern::constructor(string pattern) {
 /**
     @param pattern the logger pattern
 
-    @throw LOGGER-ERROR when pattern is invalid
+    @throw LOGGER-ERROR when the pattern is invalid or has a field with a minimum width that is too large
 
     @note the \c %%h, \c %%P and \c %%E fields of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern"
     whose pattern code restricted from external information sets are empty (see @ref sandbox_ambient_host_data)

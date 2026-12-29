@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The texts and the fields of a logger pattern, and the widths of the fields.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerPatternFieldsTest
+
+#! a pattern that gives a field the value of the key in the data
+class DataPattern inherits LoggerPattern {
+    constructor(string pattern) : LoggerPattern(pattern) {
+    }
+
+    private *string resolveField(auto data, string key, *string option) {
+        return data{key};
+    }
+}
+
+#! the largest minimum width, as for a field width of sprintf()
+const MaxWidth = 2147482623;
+
+public class LoggerPatternFieldsTest inherits QUnit::Test {
+    constructor() : Test("LoggerPatternFieldsTest", "1.0", \ARGV) {
+        addTestCase("the limit of the minimum width", \widthLimitTest());
+        set_return_value(main());
+    }
+
+    private DataPattern newPattern(string pattern) {
+        return new DataPattern(pattern);
+    }
+
+    private LoggerLayoutPattern newLayout(string pattern) {
+        return new LoggerLayoutPattern(pattern);
+    }
+
+    private widthLimitTest() {
+        # the largest width is accepted; no text of this size is made here
+        foreach string pattern in ("%" + MaxWidth + "a", "%-" + MaxWidth + "a", "%" + MaxWidth + ".5a",
+            "%-" + MaxWidth + ".5a") {
+            DataPattern p(pattern);
+            assertEq(MaxWidth, p.getParsedPattern()[0].minWidth, pattern);
+        }
+
+        DataPattern p("[%5a]");
+        foreach string width in ((MaxWidth + 1).toString(), "2147483648", "4294967296", "4294967301",
+            "9223372036854775807", "9223372036854775808", "99999999999999999999999999") {
+            foreach string pattern in ("%" + width + "a", "%-" + width + "a", "%" + width + ".5a",
+                "x %b %-" + width + ".5a") {
+                assertThrows("LOGGER-ERROR", "minimum width .* is larger than " + MaxWidth, \newPattern(), pattern);
+                assertThrows("LOGGER-ERROR", "minimum width .* is larger than " + MaxWidth, \p.setPattern(), pattern);
+                assertThrows("LOGGER-ERROR", "minimum width .* is larger than " + MaxWidth, \newLayout(), pattern);
+            }
+        }
+        # the pattern is unchanged after an error
+        assertEq("[%5a]", p.getPattern());
+        assertEq("[    v]", p.format({"a": "v"}));
+
+        # a maximum width has no limit: it only shortens the text
+        assertEq("[v]", new DataPattern("[%.99999999999999999999a]").format({"a": "v"}));
+        assertEq("[    v]", new DataPattern("[%5.4294967296a]").format({"a": "v"}));
+
+        # the width as before
+        assertEq("[v    ][    v][long text][lon][    lo][lo    ]",
+            new DataPattern("[%-5a][%5a][%5b][%.3b][%6.2b][%-6.2b]").format({"a": "v", "b": "long text"}));
+        assertEq("[v][v][]", new DataPattern("[%0a][%1a][%.0a]").format({"a": "v"}));
+    }
+}
