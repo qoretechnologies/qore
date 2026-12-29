@@ -57,11 +57,20 @@ class WatchObserver inherits Observer {
 
 #! Watches new contacts one look at a time
 class LookInsightlyWatchNewContactsDataProvider inherits InsightlyDataProvider::InsightlyWatchNewContactsDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
     constructor(object rest, *hash<auto> options) : InsightlyWatchNewContactsDataProvider(rest, options) {
     }
 
     look() {
         pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return InsightlyWatchNewContactsDataProvider::isOlderThanLook(record, start + passed);
     }
 }
 
@@ -811,5 +820,53 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
             contacts + {"CONTACT_ID": 4, "DATE_CREATED_UTC": "2026-04-01 11:00:00"});
         restarted.look();
         assertEq((2, 3, 4), (map $1.CONTACT_ID, obs.records));
+
+        # 500 older contacts were changed before a new one came; the service lists the oldest ones first
+        code list_contacts = sub (list<hash<auto>> listed) {
+            for (int skip = 0; skip <= listed.size(); skip += 100) {
+                server.handler.setAnswer("GET /v3.1/Contacts/Search?skip=" + skip,
+                    skip < listed.size() ? listed[skip..skip + 99] : ());
+            }
+        };
+        contacts = ();
+        for (int i = 0; i < 500; ++i) {
+            push contacts, {
+                "CONTACT_ID": 1000 + i,
+                "DATE_CREATED_UTC": "2026-03-01 08:00:00",
+                "DATE_UPDATED_UTC": "2026-04-02 08:00:00",
+            };
+        }
+        push contacts, {
+            "CONTACT_ID": 5,
+            "DATE_CREATED_UTC": "2026-04-02 09:00:00",
+            "DATE_UPDATED_UTC": "2026-04-02 09:00:00",
+        };
+        list_contacts(contacts);
+        server.handler.takeRequests();
+        restarted.look();
+        assertEq((2, 3, 4, 5), (map $1.CONTACT_ID, obs.records));
+        assertEq(("0", "100", "200", "300", "400", "500"), (map $1.query.skip, server.handler.takeRequests()));
+
+        # changes of older contacts do not make the list of the next looks longer
+        list_contacts(({"CONTACT_ID": 1000, "DATE_CREATED_UTC": "2026-03-01 08:00:00",
+            "DATE_UPDATED_UTC": "2026-04-03 08:00:00"},));
+        restarted.look();
+        server.handler.takeRequests();
+        restarted.look();
+        assertEq(("2026-04-03T07:55:00Z",), (map $1.query.updated_after_utc, server.handler.takeRequests()));
+
+        # a contact comes after its page was read, and a moment later one that is on a later page
+        code contact = hash<auto> sub (int id, date created) {
+            string value = gmtime(created).format("YYYY-MM-DD HH:mm:SS");
+            return {"CONTACT_ID": id, "DATE_CREATED_UTC": value, "DATE_UPDATED_UTC": value};
+        };
+        date moment = now_us();
+        list_contacts((contact(6, moment - 2m), contact(8, moment)));
+        restarted.look();
+        assertEq((2, 3, 4, 5, 6), (map $1.CONTACT_ID, obs.records), "the newer one waits for the next look");
+        list_contacts((contact(6, moment - 2m), contact(7, moment - 1s), contact(8, moment)));
+        restarted.passed = 2m;
+        restarted.look();
+        assertEq((2, 3, 4, 5, 6, 7, 8), (map $1.CONTACT_ID, obs.records), "none is lost");
     }
 }
