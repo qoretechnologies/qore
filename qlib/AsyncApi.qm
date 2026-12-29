@@ -96,7 +96,8 @@ module AsyncApi {
 
     @section asyncapi_1_10 AsyncApi v1.10
     - a \c not is applied to values and is evaluated by the text of its schema; before, it had no effect.  A value for
-      which it cannot be decided is refused with an error that names the reason (see @ref asyncapi_not)
+      which it cannot be decided is refused with an error that names the reason (see @ref asyncapi_not).  Documents with
+      a \c not can therefore refuse values that they accepted before
     - the limits of numbers are compared as decimal numbers with all digits: a \c minimum of 0.1 accepts 0.1
     - a value for the format \c byte is encoded only once if more than one schema of a composition has the format
       (<a href="https://github.com/qoretechnologies/qore/issues/10255">issue 10255</a>)

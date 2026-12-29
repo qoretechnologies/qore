@@ -521,7 +521,8 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 
     @section openapi3_1_18 OpenApi3 v1.18
     - a \c not is applied to all values, not only to objects, and is evaluated by the text of its schema; a value for
-      which it cannot be decided is refused with an error that names the reason (see @ref openapi3_not)
+      which it cannot be decided is refused with an error that names the reason (see @ref openapi3_not).  Documents with
+      a \c not can therefore refuse values that they accepted before
     - the limits of numbers and \c multipleOf are compared with all digits of a float, so that 1234567890.4 is refused
       with a \c maximum of 1234567890
     - a date given as text is sent as a date, not as a time in the local time zone, and is checked against the
