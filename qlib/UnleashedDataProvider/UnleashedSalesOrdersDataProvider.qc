@@ -95,7 +95,8 @@ public class UnleashedSalesOrdersDataProvider inherits UnleashedDataProviderBase
                 "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return orders modified after this date/time (UTC)",
+                "desc": "Return orders modified after this date/time. Unleashed takes a whole day, in UTC, so the "
+                    "list can also have orders that were changed earlier on that day.",
             },
             "warehouseCode": <DataProviderOptionInfo>{
                 "display_name": "Warehouse code",

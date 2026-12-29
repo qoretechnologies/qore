@@ -79,7 +79,8 @@ public class UnleashedCreditNotesDataProvider inherits UnleashedDataProviderBase
                 "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return credit notes modified after this date/time",
+                "desc": "Return credit notes modified after this date/time. Unleashed takes a whole day, in UTC, so "
+                    "the list can also have credit notes that were changed earlier on that day.",
             },
             "pageSize": <DataProviderOptionInfo>{
                 "display_name": "Page size",

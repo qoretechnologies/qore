@@ -75,7 +75,8 @@ public class UnleashedCustomersDataProvider inherits UnleashedDataProviderBase {
                 "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return customers modified after this date/time",
+                "desc": "Return customers modified after this date/time. Unleashed takes a whole day, in UTC, so the "
+                    "list can also have customers that were changed earlier on that day.",
             },
             "includeObsolete": <DataProviderOptionInfo>{
                 "display_name": "Include obsolete",

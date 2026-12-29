@@ -66,7 +66,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         */
         softint last_log_id = 0;
 
-        #! True if @ref last_log_id is a position in the journal: restored, or set by an earlier poll
+        #! True if @ref last_log_id is a position: restored, or set by an earlier poll that succeeded
         bool has_position;
 
         #! Optional date/time lower bound (inclusive) of the entries

@@ -585,7 +585,8 @@ printf("Created customer: %s\n", new_customer.CustomerCode);
       all changes of the day
     - a trigger that is stopped while it reports records does not report the same records again when it is started
     - the triggers and the searches ask for the changes of the day in UTC; before, a change made between midnight on a
-      server with a time zone ahead of UTC and midnight in UTC could be missed
+      server with a time zone ahead of UTC and midnight in UTC could be missed.  Unleashed takes a whole day, so the
+      list of a search can also have records that were changed earlier on that day
 
     @subsection unleashedataproviderv1_3 UnleashedDataProvider v1.3
     - the \c setLogger() method of the data providers calls
