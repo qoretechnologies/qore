@@ -9413,12 +9413,22 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 } else if (arg.hasKey("op") && AbstractDataProvider::isOperatorHash(arg)) {
                     # an "or" operator of a provider can have a list of hash conditions, as soql_wop_or() returns
                     if (AbstractDataProvider::getOperatorName(arg.op) == DP_OP_OR && arg."arg".typeCode() == NT_LIST) {
-                        map AbstractDataProvider::checkMutationConditionIntern(rec, $1), arg."arg",
-                            $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
+                        map AbstractDataProvider::checkMutationOrElement(rec, $1, check_exp), arg."arg";
+                    } else {
+                        AbstractDataProvider::checkMutationExpressionArg(rec, arg."arg", check_exp);
                     }
-                    AbstractDataProvider::checkMutationExpressionArg(rec, arg."arg", check_exp);
                 }
         }
+    }
+
+    #! Checks an element of the list of an "or" operator, whose arguments are read once
+    private static checkMutationOrElement(hash<string, AbstractDataField> rec, auto elem, *code check_exp) {
+        if (elem.typeCode() == NT_HASH && !(elem instanceof hash<DataProviderExpression>)) {
+            # an operator is also a hash with the keys "op" and "arg", which can be fields of the record
+            AbstractDataProvider::checkMutationConditionIntern(rec, elem,
+                elem.hasKey("op") && AbstractDataProvider::isOperatorHash(elem));
+        }
+        AbstractDataProvider::checkMutationExpressionArg(rec, elem, check_exp);
     }
 
     #! Returns an argument of a condition with the argument of each "value" expression, which only returns it, instead
@@ -9464,7 +9474,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     }
 
     #! Checks a hash condition or a hash condition in an operator
-    private static checkMutationConditionIntern(hash<string, AbstractDataField> rec, hash<auto> where_cond) {
+    /** @param rec the record type
+        @param where_cond the hash condition
+        @param is_op @ref True if the hash is also an operator; the caller then checks its argument
+    */
+    private static checkMutationConditionIntern(hash<string, AbstractDataField> rec, hash<auto> where_cond,
+            bool is_op = False) {
         foreach hash<auto> i in (where_cond.pairIterator()) {
             *AbstractDataField field = rec{i.key};
             if (!field && rec) {
@@ -9477,7 +9492,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             AbstractDataProvider::checkMutationConditionValue(i.key, field,
                 AbstractDataProvider::getConditionArg(i.value));
             # the arguments of an operator can be conditions or expressions with fields of their own
-            AbstractDataProvider::checkMutationExpressionArg(rec, i.value);
+            if (!is_op || i.key != "arg") {
+                AbstractDataProvider::checkMutationExpressionArg(rec, i.value);
+            }
         }
     }
 
