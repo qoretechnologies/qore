@@ -732,7 +732,9 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     - a stream reader of such a location sends the same request as the matching text read, which accepts any type of
       content, so a server that answers by the \c Accept header sends the same text
     - a response that the client deserializes (a \c rest(s):// location with structured data, such as JSON, or with
-      the \c swagger option) is still received as a whole, so its streams give the same data as the other reads
+      the \c swagger option) is still received as a whole, so its streams give the same data as the other reads;
+      the exception is an error response with structured data that the \c error_passthru option lets through: the
+      streams give its text, while the other reads raise \c REST-DATA-ERROR as before
 
     @section filelocationhandler_v3_24 FileLocationHandler v3.24
     - the \c max_response_body_size option of \c ftp, \c ftps and \c sftp locations limits the size of a file that is

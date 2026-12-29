@@ -143,6 +143,11 @@ public class RestClientIoInputStreamTest inherits QUnit::Test {
         assertEq(Part1.substr(0, 3), s.read(3));
         assertEq(Part1[3], s.peek());
         assertThrows("COPY-ERROR", sub () { InputStream c = s.copy(); });
+        # the closure that masks errors is set by the client, once
+        assertThrows("INVALID-OPERATION", "set already", sub () {
+            object o = s;
+            o.setClient(new RestClientIo({"url": server.url}), *hash<auto> sub (hash<ExceptionInfo> ex) {});
+        });
         # the attempt to copy it has not cancelled the request
         assertEq(Whole.substr(3), all(s));
     }

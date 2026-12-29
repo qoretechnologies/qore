@@ -35,6 +35,7 @@ class SigningClient inherits RestClientIo::RestClientIo {
         hash<auto> rv = RestClientIo::prepareAsyncRequestAttempt(method, \path, body, \hdr, raw,
             \negotiate_context, shdr, signer, request_context);
         hdr."x-signed" = path + " " + ++count;
+        hdr."x-signed-headers" = (foldl $1 + ";" + $2, sort(map $1.lwr(), keys hdr));
         return rv + {"request_headers": hdr};
     }
 }
@@ -282,17 +283,25 @@ public class RestClientIoStreamHeadersTest inherits QUnit::Test {
         on_exit server.answers = {};
         foreach string path in ("/protected", "/moved") {
             # a client that knows a challenge answers it with its next request at once
-            SigningClient client({"url": regex_subst(server.url, "^http://", "http://user:pass@")});
+            SigningClient client({
+                "url": regex_subst(server.url, "^http://", "http://user:pass@"),
+                "headers": {"content-type": "text/plain"},
+            });
             on_exit client.close();
             bool moved = path == "/moved";
             assertEq(Body, all(moved
                 ? client.restDoRawRequestInputStream("POST", path, "data").stream
                 : client.restDoRawRequestInputStream("GET", path).stream), path);
             # a POST request that was answered with a redirect is not sent again, only the request that was refused
+            list<hash<auto>> requests = server.takeRequests();
             assertEq(moved
                 ? ("POST /moved /moved 1", "GET /protected /moved 1", "GET /protected /protected 2")
                 : ("GET /protected /protected 1", "GET /protected /protected 2"),
-                (map $1.method + " " + $1.path + " " + $1."x-signed", server.takeRequests()), path);
+                (map $1.method + " " + $1.path + " " + $1."x-signed", requests), path);
+            # the headers were final when the class signed them
+            hash<auto> last = requests[requests.size() - 1];
+            assertEq((), (select last."x-signed-headers".split(";"), !exists last{$1}), path);
+            assertEq(!moved, exists last."content-type", path);
         }
     }
 

@@ -305,6 +305,15 @@ public class RestLocationStreamsTest inherits QUnit::Test {
         # the option returns the body of the error
         assertEq(binary("{\"message\":\"none\"}"),
             all(FileLocationHandler::getBinaryStreamFromLocation(bases[0] + "/a{error_passthru=true}")));
+        assertEq("{\"message\":\"none\"}",
+            FileLocationHandler::getStreamReaderFromLocation(bases[0] + "/a{error_passthru=true}").readString());
+        # the other reads deserialize it, which gives no text
+        foreach code get in (
+            \FileLocationHandler::getBinaryFileFromLocation(),
+            \FileLocationHandler::getTextFileFromLocation(),
+        ) {
+            assertThrows("REST-DATA-ERROR", get, bases[0] + "/a{error_passthru=true}");
+        }
     }
 
     cutTest() {

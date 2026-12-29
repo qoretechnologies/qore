@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.50";
+    version = "2.51";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -4001,6 +4001,14 @@ public hashdecl RestRequestContext {
         @since RestClient 2.39
     */
     *bool content_encoding_given;
+    #! @ref True for a request that follows a redirect with \c GET: it has no body and no headers that describe one
+    /** Set by @ref RestClientIo::RestClientIo "RestClientIo"; the base methods \c prepareRequest() and
+        \c prepareRawRequest() then also leave out the default headers of the client that describe a body, so that a
+        subclass that signs the prepared headers signs those that are sent.
+
+        @since RestClient 2.51
+    */
+    bool redirected = False;
 }
 
 #! What a client does with a request that was answered with a redirect whose target refuses the authentication

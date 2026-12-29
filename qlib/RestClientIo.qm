@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.50
+%requires(reexport) RestClient >= 2.51
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.42
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -5271,9 +5271,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 request_context.path_is_encoded = True;
                 request_context.validator = new RestSchemaValidator::NullRestSchemaValidator();
                 remove request_context.validator_base_path;
+                # the default headers of the client can describe a body too: they are left out before a subclass signs
+                request_context.redirected = True;
                 hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
                 prepareRequestAttempt(send_method, \send_path, NOTHING, \hdr, raw, request_context, keep_stream);
-                # the default headers of the client can describe a body too
+                # a subclass can have added such headers itself
                 hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
             } else {
                 prepared = prepareRequestAttempt(method, \path, body, \hdr, raw, request_context, keep_stream);
@@ -7148,6 +7150,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     hdr."content-encoding" = req_seh.ce;
                     serialized_body = req_seh.func(serialized_body);
                 }
+            }
+
+            if (request_context.redirected) {
+                hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
             }
 
             # the credentials of the client answer a Digest challenge received earlier
@@ -10555,7 +10561,14 @@ final class RestClientIoBodyInputStream inherits Qore::InputStream {
     }
 
     #! Sets the client to keep and the closure that masks the exceptions raised while the body is read
+    /** The client that made the request sets them once, before it returns the stream
+
+        @throw INVALID-OPERATION the client is set already
+    */
     setClient(RestClientIo client, code<*hash<auto>(hash<ExceptionInfo>)> mask) {
+        if (self.client) {
+            throw "INVALID-OPERATION", "the client of the stream of a response is set already";
+        }
         self.client = client;
         self.mask = mask;
     }
