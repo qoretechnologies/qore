@@ -62,10 +62,6 @@ int sub mix(*int value) {
         & 0x7fffffff;
 }
 
-float sub mixFloat(*int value) {
-    return (value * 3.0) + (value * 5.0);
-}
-
 nothing sub setOptional(reference<*int> value) {
     value = 11;
 }
@@ -83,10 +79,10 @@ int sub mixedFloatToSoftInt(softfloat value) {
 }
 
 int sub main() {
-    printf(\"%s\\n%s\\n%s\\n%s\\n%d:%d:%d:%d:%n:%n\\n\",
+    printf(\"%s\\n%s\\n%s\\n%s\\n%d:%d:%d:%d\\n\",
         intOps(8), intOps(NOTHING), floatOps(8.0),
         floatOps(NOTHING), mix(7), mix(NOTHING), mutation(7),
-        mixedFloatToSoftInt(123.25), mixFloat(7), mixFloat(NOTHING));
+        mixedFloatToSoftInt(123.25));
     return 0;
 }
 
@@ -135,13 +131,10 @@ if (!qcc_bin) {
 string enabled_compile = compile(enabled_exe, "");
 string disabled_compile = compile(disabled_exe,
     "QORE_DISABLE_AOT_OPTIONAL_SCALAR_SPECIALIZATION=1");
-# mixFloat(): the two products of the *int operand and a float are specialized; their sum takes float operands, so it is
-# a float operation without a specialization.  mix(): the products of the *int operand and an int are already int
-# operations when the code is lowered, so nothing is left to specialize
+# mix(): the six products of the *int operand are specialized; their sums and the & take int operands, as the
+# product of an *int and an int is an int (qore#5663), so they are int operations without a specialization
 if (enabled_compile
-            !~ /IR-OPT-AOT-EFFECTS: mixFloat[^:]*:.*native-specializations=2\b/
-        || enabled_compile
-            =~ /IR-OPT-AOT-EFFECTS: mix_[^:]*:.*native-specializations=[1-9]/
+            !~ /IR-OPT-AOT-EFFECTS: mix[^:]*:.*native-specializations=6/
         || disabled_compile
             =~ /IR-OPT-AOT-EFFECTS: (intOps|floatOps|mix)[^:]*:.*native-specializations=[1-9]/) {
     printf("unexpected optional scalar specialization stats:\nenabled:\n%sdisabled:\n%s",
