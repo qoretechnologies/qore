@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.9";
+    version = "2.10";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -186,6 +186,9 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_10 SmtpClient 2.10
+    - the polling methods of a connection make the same checks as \c get()
 
     @subsection smtpclient_v2_9 SmtpClient 2.9
     - sandboxed code sets the log code of a client only if its sandbox created the client; the SMTP data provider leaves

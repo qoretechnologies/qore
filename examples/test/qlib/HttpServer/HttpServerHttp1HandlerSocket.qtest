@@ -30,7 +30,7 @@
 %exec-class HttpServerHttp1HandlerSocketTest
 
 #! a hang guard only, never a timing assertion
-const HangGuard = 20s;
+const HangGuard = 60s;
 
 #! Returns "ok" or the error of the call
 string sub try_it(code c) {

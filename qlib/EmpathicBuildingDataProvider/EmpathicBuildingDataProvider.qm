@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.12";
+    version = "1.13";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -192,6 +192,12 @@ module EmpathicBuildingDataProvider {
     @endverbatim
 
     @section empathicbuildingdataprovider_relnotes Release Notes
+
+    @subsection empathicbuildingdataprovider_v1_13 EmpathicBuildingDataProvider v1.13
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection empathicbuildingdataprovider_v1_12 EmpathicBuildingDataProvider v1.12
     - @ref EmpathicBuildingDataProvider::EmpathicBuildingRestClient "EmpathicBuildingRestClient" acquires a new token

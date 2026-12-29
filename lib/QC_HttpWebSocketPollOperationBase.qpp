@@ -568,6 +568,9 @@ const char* HttpWebSocketPollOperationPriv::getStateImpl() const {
 }
 
 void HttpWebSocketPollOperationPriv::feedDecoder(const void* data, size_t len) {
+    // a part of a message is activity, too: a peer that sends a long message slowly, or whose message has only been read
+    // in part as this thread is late, is not idle (qore#10351)
+    last_recv_activity_ms = monotonicMs();
     const char* p = static_cast<const char*>(data);
     // the payload of a frame rejected on its header is discarded as it arrives (issue #5878)
     if (skip_bytes) {

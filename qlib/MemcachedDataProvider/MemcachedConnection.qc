@@ -84,7 +84,7 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
                 "default_value": 15000,
             },
             "max_response_size": <ConnectionOptionInfo>{
-                "display_name": "Maximum Response Size",
+                "display_name": "Maximum response size",
                 "short_desc": "Maximum response body size in bytes (0 = no limit)",
                 "type": "int",
                 "desc": "Maximum size in bytes of a Memcached response body (and cumulative multi-get/stats total); "

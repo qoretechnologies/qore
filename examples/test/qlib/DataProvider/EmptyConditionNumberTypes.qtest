@@ -363,12 +363,14 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
             }
             assertEq((), dp.conditions, type.getName());
 
-            # other values, no value, and the operators for patterns and columns are not refused
+            # other values, no value, and the operators for patterns (except empty regex) and columns are not refused
             list<hash<auto>> ops = EmptyConditionNumberTypesTest::getOperators("1")
-                + (dp_op_ne(NOTHING), op_ne(NOTHING), op_ne(NULL), dp_op_like(""), dp_op_regex(""), op_like(""),
+                + (dp_op_ne(NOTHING), op_ne(NOTHING), op_ne(NULL), dp_op_like(""), op_like(""),
                     op_substr(1, ""), op_ceq("label"));
             map dp.updateRecords(Set, {"c": $1}), ops;
             assertEq(ops, dp.conditions, type.getName());
+            assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \dp.updateRecords(),
+                (Set, {"c": dp_op_regex("")}), type.getName() + ": empty regex refused");
         }
 
         # the operators of a provider with conditions as arguments, as soql_op_not() and soql_wop_or() return them

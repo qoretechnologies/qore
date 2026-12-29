@@ -224,6 +224,16 @@ DLLLOCAL int qore_socket_object_h2_check_stream_send_rate(QoreSocketObject* s, i
 DLLLOCAL int qore_socket_object_quic_check_stream_send_rate(QoreSocketObject* s, int64_t session_id,
     int64_t stream_id, bool waiting, int64_t min_rate, int64_t window_ms, ExceptionSink* xsink);
 DLLLOCAL int64_t qore_socket_object_h2_stream_taken(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink);
+//! Checks if a server's WebSocket stream over HTTP/2 had no data to read for a time; see HttpClientIdleCheck
+/** Wakes the connection if it must read again before this can be said.
+
+    @return true, false, or nothing if it cannot be said yet; nothing also with an exception raised
+*/
+DLLLOCAL QoreValue qore_socket_object_h2_stream_idle(QoreSocketObject* s, int64_t stream_id, int64_t since_us,
+    int64_t idle_us, ExceptionSink* xsink);
+//! The same as qore_socket_object_h2_stream_idle() for a stream of a QUIC session
+DLLLOCAL QoreValue qore_socket_object_quic_stream_idle(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
+    int64_t since_us, int64_t idle_us, ExceptionSink* xsink);
 //! Returns the minimum send rate of the HTTP/2 connection in bytes per second (0: none), or its check interval in
 //! milliseconds (-1: no rate) with \a check_interval (qore#7280)
 /** @return the value, or -1 with an exception raised (no HTTP/2 session)

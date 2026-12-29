@@ -22,14 +22,14 @@
 */
 
 %modern
-%requires HttpClientIo >= 1.31
+%requires HttpClientIo >= 1.44
 %requires DataProvider
-%requires AsyncSocketIo
+%requires AsyncSocketIo >= 3.10
 %requires AsyncApi >= 1.0
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.9";
+    version = "1.11";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -54,6 +54,14 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_11 HttpClientStreamingIo v1.11
+    - @ref HttpClientStreamingIo::SseObservable "SseObservable" calls its observers in threads of the application that
+      created it, whose number is limited, and no longer in the threads of the process-wide async I/O controller (see
+      @ref AsyncSocketIo::ApplicationDelivery "ApplicationDelivery")
+    - an @ref HttpClientStreamingIo::SseObservable "SseObservable" does not close a stream as idle whose data was not
+      read yet because the I/O thread of the connection is late
+      (<a href="https://github.com/qoretechnologies/qore/issues/10349">issue 10349</a>)
 
     @subsection httpclientstreamingio_v1_9 HttpClientStreamingIo v1.9
     - an @ref HttpClientStreamingIo::SseObservable "SseObservable" with the serialization \c "json" reads events with

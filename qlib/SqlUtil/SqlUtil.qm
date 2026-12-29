@@ -50,8 +50,9 @@ module SqlUtil {
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
-    # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction)
-    domains = "DATABASE,PROCESS_CONTROL";
+    # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction), and defers
+    # thread cancellation while its cleanup releases the lock of a table (defer_thread_cancel())
+    domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 # version history is included below in the docs

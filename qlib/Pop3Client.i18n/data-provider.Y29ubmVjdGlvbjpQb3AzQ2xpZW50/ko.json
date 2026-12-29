@@ -35,6 +35,30 @@
           "source": "The I/O timeout in milliseconds",
           "message": "I/O 타임아웃 (밀리초)"
         },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X21haWxfc2l6ZQ.desc": {
+          "source": "Maximum total size in bytes of all messages retrieved by a single `Pop3Client::getMail()` or `Pop3FetchPollOperation` call; `0` (default) means no total limit (each individual multi-line response is still bounded by `max_response_size`)",
+          "message": "`Pop3Client::getMail()` 또는 `Pop3FetchPollOperation`을 한 번 호출하여 가져오는 모든 메시지의 최대 총 크기(바이트 단위). `0`(기본값)은 총 크기 제한이 없음을 의미합니다(각각의 여러 줄 응답은 여전히 `max_response_size`로 제한됩니다)"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X21haWxfc2l6ZQ.display_name": {
+          "source": "Maximum mail size",
+          "message": "최대 메일 크기"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X21haWxfc2l6ZQ.short_desc": {
+          "source": "Maximum total size in bytes of messages fetched by getMail()",
+          "message": "getMail()로 가져오는 메시지의 최대 총 크기(바이트 단위)"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of the data of a single multi-line POP3 response (such as a message retrieved with `RETR`); `0` uses the default (`64 MiB`)",
+          "message": "여러 줄로 된 단일 POP3 응답(예: `RETR`로 가져온 메시지) 데이터의 최대 크기(바이트 단위). `0`은 기본값(`64 MiB`)을 사용합니다"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "최대 응답 크기"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum size in bytes of a multi-line POP3 response",
+          "message": "여러 줄로 된 POP3 응답의 최대 크기(바이트 단위)"
+        },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.cGFzc3dvcmQ.desc": {
           "source": "The password for authentication; conflicts with the `token` option",
           "message": "인증용 비밀번호; `token` 옵션과 충돌합니다"

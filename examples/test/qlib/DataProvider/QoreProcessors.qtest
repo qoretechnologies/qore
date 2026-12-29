@@ -97,6 +97,7 @@ class QoreProcessorsTest inherits QUnit::Test {
         addTestCase("record-limit - pass N records", \recordLimitPass());
         addTestCase("record-limit - drop after limit", \recordLimitDrop());
         addTestCase("record-limit - zero limit", \recordLimitZero());
+        addTestCase("record-limit - a block that crosses the limit", \recordLimitBlocks());
 
         addTestCase("pipeline - filter + select + set chain", \pipelineFilterSelectSet());
         addTestCase("pipeline - all processors mixed", \pipelineAllProcessors());
@@ -389,6 +390,39 @@ class QoreProcessorsTest inherits QUnit::Test {
         QoreRecordLimitProcessor proc({"limit": 0});
         assertNothing(proc.processRecord({"i": 0}));
         assertNothing(proc.processRecord({"i": 1}));
+    }
+
+    #! A block that crosses the limit is cut in every shape, and later blocks are dropped
+    recordLimitBlocks() {
+        list<hash<auto>> rows = ({"i": 0}, {"i": 1}, {"i": 2});
+        foreach DataProviderShape shape in ((DataProviderShape::RowRecords, DataProviderShape::HashOfLists,
+                DataProviderShape::DataFrameBlock, DataProviderShape::BufferColumns)) {
+            string name = AbstractDataProcessor::shapeName(shape);
+            auto block = shape == DataProviderShape::RowRecords
+                ? rows
+                : AbstractDataProcessor::convertShape(rows, DataProviderShape::RowRecords, shape)[0];
+            # the limit is inside of a block, at its end, and after it
+            foreach int limit in ((1, 2, 3, 4)) {
+                QoreRecordLimitProcessor proc({"limit": limit});
+                int count = min(limit, 3);
+                auto result = proc.processRecordsShape(block, shape);
+                assertEq(count, AbstractDataProcessor::shapeRecordCount(result, shape), sprintf("%s limit %d", name,
+                    limit));
+                assertEq(rows[0..count - 1], AbstractDataProcessor::convertShape(result, shape,
+                    DataProviderShape::RowRecords), sprintf("%s limit %d", name, limit));
+                result = proc.processRecordsShape(block, shape);
+                if (limit > 3) {
+                    assertEq(1, AbstractDataProcessor::shapeRecordCount(result, shape), name + " second block");
+                } else {
+                    assertNothing(result, name + " second block");
+                }
+            }
+            assertNothing((new QoreRecordLimitProcessor({"limit": 0})).processRecordsShape(block, shape), name);
+        }
+        # one record that is not in a list
+        QoreRecordLimitProcessor proc({"limit": 1});
+        assertEq({"i": 0}, proc.processRecordsShape({"i": 0}, DataProviderShape::RowRecords));
+        assertNothing(proc.processRecordsShape({"i": 1}, DataProviderShape::RowRecords));
     }
 
     # --- Pipeline Integration Tests ---

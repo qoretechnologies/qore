@@ -35,6 +35,18 @@
           "source": "Read/write timeout in milliseconds",
           "message": "읽기/쓰기 시간 초과 (밀리초)"
         },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of a Memcached response body (and cumulative multi-get/stats total); 0 disables the limit",
+          "message": "Memcached 응답 본문(및 multi-get/stats 누적 합계)의 최대 크기(바이트 단위). 0은 제한을 해제합니다"
+        },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "최대 응답 크기"
+        },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum response body size in bytes (0 = no limit)",
+          "message": "응답 본문의 최대 크기(바이트 단위, 0 = 제한 없음)"
+        },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.short_desc": {
           "source": "Connection to a memcached server",
           "message": "memcached 서버에 연결"

@@ -241,7 +241,7 @@ string sub cache_release(string root, string release) {
         hash<string, string> errs = {
             "dataschema": "DATA-SCHEMA-ERROR",
             "provenance": "REST-SCHEMA-IMPORT-ERROR",
-            "edifact-dir": "ok",
+            "edifact-dir": "EDIFACT-DIR-ERROR",
             "edifact-cache": "ok",
             "hl7v2-schema-dp": "RUNTIME-CAST-ERROR",
         };

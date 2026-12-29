@@ -10747,6 +10747,30 @@
           "source": "Fires for each profile created in the account.\n\nThe event carries the profile with its attributes beside its identity, which is the same shape **Get Profile** and **List Profiles** return.\n\nA profile that is edited later does **not** fire this again: the feed is positioned by `created`.",
           "message": "針對帳戶中建立的每個個人檔案觸發。\n\n該事件包含個人檔案及其識別資料以外的屬性，格式與 **Get Profile** 和 **List Profiles** 傳回的相同。\n\n後續編輯個人檔案**不會**再次觸發此事件：摘要饋送由 `created` 定位。"
         },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "輪詢 Klaviyo 的頻率，以秒為單位（最少 60）。\n\nKlaviyo 依帳戶限制速率，且此額度與使用該認證的所有其他作業共用，最小值即為保護此額度。"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "傳遞自此時間起的記錄"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "傳遞自此時間起的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此帳戶中既有的內容不會傳遞"
+        },
         "app.S2xhdml5bw.action.bmV3X2V2ZW50.display_name": {
           "source": "New event",
           "message": "新事件"
@@ -10758,6 +10782,42 @@
         "app.S2xhdml5bw.action.bmV3X2V2ZW50.desc": {
           "source": "Fires for each event recorded against the chosen metric.\n\n`metric` is required and names the metric by **ID** - a feed of every event in the account would be unusably large, and a workflow reacting to \"Placed Order\" does not want \"Viewed Product\".\n\nThe event carries the event record with its attributes beside its identity. The feed is positioned by `datetime`, which is when the event happened rather than when Klaviyo received it.",
           "message": "針對在所選指標下記錄的每個事件觸發。\n\n`metric` 為必填，並依 **ID** 指定指標——帳戶中每個事件的摘要饋送將過於龐大而無法使用，且回應「Placed Order」的工作流程不需要「Viewed Product」。\n\n該事件包含事件記錄及其識別資料以外的屬性。摘要饋送由 `datetime` 定位，即事件發生的時間而非 Klaviyo 接收的時間。"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "輪詢 Klaviyo 的頻率，以秒為單位（最少 60）。\n\nKlaviyo 依帳戶限制速率，且此額度與使用該認證的所有其他作業共用，最小值即為保護此額度。"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "傳遞自此時間起的記錄"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "傳遞自此時間起的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此帳戶中既有的內容不會傳遞"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.display_name": {
+          "source": "Metric",
+          "message": "指標"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.short_desc": {
+          "source": "The metric whose events to report",
+          "message": "要回報其事件的指標"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.desc": {
+          "source": "The metric whose events to report, by ID",
+          "message": "要回報其事件的指標，以 ID 指定"
         },
         "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.display_name": {
           "source": "Profile added to list",
@@ -10771,6 +10831,42 @@
           "source": "Fires for each profile added to the chosen list.\n\nThe feed is positioned by `joined_group_at`, so this fires when the profile **joins the list** rather than when the profile itself was created - a profile that has existed for a year fires this the moment it is added.\n\nThe event carries the profile with its attributes beside its identity.",
           "message": "針對新增至所選名單的每個個人檔案觸發。\n\n摘要饋送由 `joined_group_at` 定位，因此會在個人檔案**加入名單**時觸發，而非建立個人檔案本身的時刻——已存在一年的個人檔案在新增的瞬間便會觸發此事件。\n\n該事件包含個人檔案及其識別資料以外的屬性。"
         },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "輪詢 Klaviyo 的頻率，以秒為單位（最少 60）。\n\nKlaviyo 依帳戶限制速率，且此額度與使用該認證的所有其他作業共用，最小值即為保護此額度。"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "傳遞自此時間起的記錄"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "傳遞自此時間起的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此帳戶中既有的內容不會傳遞"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.display_name": {
+          "source": "List",
+          "message": "清單"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.short_desc": {
+          "source": "The list whose new members to report",
+          "message": "要回報其新成員的清單"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.desc": {
+          "source": "The list whose new members to report",
+          "message": "要回報其新成員的清單"
+        },
         "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.display_name": {
           "source": "Profile added to segment",
           "message": "個人檔案已新增至客群"
@@ -10782,6 +10878,42 @@
         "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.desc": {
           "source": "Fires for each profile that enters the chosen segment.\n\nA segment is a rule Klaviyo evaluates continuously, so a profile enters one by **coming to match it** - editing a profile, or an event it records, can be what does that. The feed is positioned by `joined_group_at`.\n\nThe event carries the profile with its attributes beside its identity.",
           "message": "針對進入所選客群的每個個人檔案觸發。\n\n客群是 Klaviyo 持續評估的規則，因此個人檔案是透過**符合該規則**而進入客群——編輯個人檔案或其記錄的事件都可能觸發此情況。摘要饋送由 `joined_group_at` 定位。\n\n該事件包含個人檔案及其識別資料以外的屬性。"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "輪詢 Klaviyo 的頻率，以秒為單位（最少 60）。\n\nKlaviyo 依帳戶限制速率，且此額度與使用該認證的所有其他作業共用，最小值即為保護此額度。"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "傳遞自此時間起的記錄"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "傳遞自此時間起的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此帳戶中既有的內容不會傳遞"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.display_name": {
+          "source": "Segment",
+          "message": "區隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.short_desc": {
+          "source": "The segment whose new members to report",
+          "message": "要回報其新成員的區隔"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.desc": {
+          "source": "The segment whose new members to report",
+          "message": "要回報其新成員的區隔"
         }
       }
     }

@@ -39,7 +39,7 @@
 module AwsRestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for AWS REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -76,6 +76,12 @@ module AwsRestClientDataProvider {
     - @ref AwsRestClientDataProvider::AwsRestClientPutDataProvider "AwsRestClientPutDataProvider"
 
     @section awsrestclientdataprovider_relnotes Release Notes
+
+    @subsection awsrestclientdataprovider_v1_6 AwsRestClientDataProvider v1.6
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection awsrestclientdataprovider_v1_5 AwsRestClientDataProvider v1.5
     - the \c openapi3 and \c swagger options take the text of a schema as well as its location, as those of

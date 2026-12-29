@@ -5,8 +5,8 @@ Program, with the host's functional domains: the factory may create objects that
 itself (a database provider, for example), while the governed Program's sandbox governs the call and the objects as
 their provenance.  `SandboxManager::isCallerRestricted()` therefore gives the host's answer in the call.
 
-Input that the factory evaluates as code is the governed Program's, however: an option string with `%EVAL=` that a
-data provider factory parses, a template, a migration script.  A governed Program created with
+Input that the factory evaluates as code is the governed Program's, however: a command-line value with
+`%EVAL=`, a template, a migration script.  A governed Program created with
 `PO_NO_EMBEDDED_LOGIC` must not have it evaluated, also when the host's code is the one that passes it to the library
 (qore#9727).  The file system and network policy of the sandbox already applied to such input (a `$<file>`
 reference is refused); the `EMBEDDED_LOGIC` domain is not a policy, and only the governed Program's options express it.
@@ -59,7 +59,8 @@ Answering the governed Program's restrictions from `qore_caller_restricts_domain
 |all domains (`-1`) and the domain masks of registrations|the host's: a registration made in the call would otherwise become program-local
 |`EMBEDDED_LOGIC` of input evaluated as code|the governed Program's as well (`isCallerOrGovernedRestricted()`)
 
-So the library code that evaluates input as code asks for it: `Util`'s `eval_text()` (`%EVAL=`), `WebUtil`'s
+So the library code that evaluates input as code asks for it: `CommandLineValues`' `check_tool_caller()` (`%EVAL=`),
+`WebUtil`'s
 `StaticTextTemplateBase::addIntern()` (every template compile), and `Schema`'s `MigrationExecutor::executeScript()` and
 `SchemaAccessCheck::effectiveAccessLevel(..., True)` (script steps).  A declared domain (`[dom=EMBEDDED_LOGIC]`, a
 module's `domains`) is checked against the calling code at entry and gives the host's answer in a governed call; the

@@ -216,6 +216,19 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
         return rv;
     }
 
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (fhir,));
+    }
+
     #! Normalizes a REST response for DataProvider action output
     static hash<auto> getResponseData(hash<RestClient::RestResponseInfo> response) {
         return {

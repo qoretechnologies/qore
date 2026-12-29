@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.68";
+    version = "3.69";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -915,6 +915,15 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     @ref DataProvider::SensitiveOptionEntries::holdsCredential() "SensitiveOptionEntries::holdsCredential()"),
     or holds the value of another sensitive option, also base64, hexadecimal or percent-encoded.
 
+    An option without a declaration of its own whose type has fields is judged by them, at any depth: the fields declare
+    \c sensitive and \c sensitive_entries in their \c attr hash like options do.  If an option has several types, or a
+    type is a union, what one of them declares sensitive is sensitive; a text that has no entries to judge is not
+    sensitive if one of these alternatives takes a text.  An entry with a sensitive field in it
+    is sensitive as a whole, except that for a field with headers only the sensitive ones are named; a list with a
+    sensitive field in one of its elements is sensitive as a whole.  The types that the OpenApi3 module makes from a
+    schema have the declarations of the schema (see the \c sensitive_schemas option there).  An entry that the type does
+    not declare, and has no type for, is not judged.
+
     A program that has option values and the declarations of the options finds what is sensitive with
     @ref DataProvider::AbstractDataProvider::getSensitiveEntries() "AbstractDataProvider::getSensitiveEntries()", or
     with \c ConnectionSchemeCache::getSensitiveEntries() in the ConnectionProvider module for the options of a
@@ -939,6 +948,8 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
       \c sensitive and \c sensitive_entries, so declare every option that can hold one
     - the credentials in the options of a client are searched for in the other options with \c sensitive_entries too;
       those in headers, also in the headers of these options, are not
+    - a credential in a field of the type of an option that has no declaration of its own is not searched for in the
+      other options
     - in a list or hash that is the value of a sensitive option, each value is taken for a credential, and each
       key that is not a plain name (ASCII letters, \c "_", \c "-" and \c ".")
     - a number, date or yes/no value of an option that the declarations do not have is not named, unless the name of the
@@ -2462,8 +2473,13 @@ private *AbstractDataProvider getChildProviderImpl(string name) {
       example).  They are not offered on the action, and a value for one of them in the data context is never handed to
       the event.
     - A value in the data context for an option that the event does not declare is ignored.
+    - A value is converted to the type that the event declares for its option, such as the text \c "60" to a number for
+      an option of type \c softint.  A value that this type does not accept is given to the event as it is.
     - An option without a value in the data context keeps the value of the connection, if the parent gives one, or the
       default of the provider.
+    - A parent whose events have a constructor with other arguments gets the values alone from
+      @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()
+      "DataProviderActionCatalog::getEventOptionValues()".
     - The parent also creates the provider to list and to describe the events, when no value is set.  Its constructor
       must therefore accept that a required option is missing; the event raises the error when it is started.
 
@@ -2593,7 +2609,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_68 DataProvider v3.68
+    @section dataprovider_v3_69 DataProvider v3.69
     - behaviour change: a condition on a missing value is unknown, as in SQL, in searches, updates, deletes and filters:
       a record without a value fits neither a comparison, also not \c != and <tt>not in</tt>, nor its negation, and a
       field that a record does not have is a missing value and no error; <tt>\@n != 5 || \@n == null</tt> finds the
@@ -2618,6 +2634,34 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractDataProvider::evalGenericConditionOperand() "evalGenericConditionOperand()" and
       @ref DataProvider::AbstractDataProvider::getUnknownField() "getUnknownField()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+
+    @section dataprovider_v3_68 DataProvider v3.68
+    - malformed condition operators are now refused with \c WHERE-ERROR (before records are read or changed on
+      search-expression providers, on @ref DataProvider::DefaultRecordIterator "DefaultRecordIterator", and on
+      providers that call @ref DataProvider::AbstractDataProviderRecordIterator::checkGenericWhere()
+      "checkGenericWhere()" before mutating): a known operator hash without an \c "arg" key (except for a field whose
+      own type has an \c "op" member), an unknown operator (including inside \c "not"; behaviour change: for providers
+      without search expressions, a hash value with \c "op" and \c "arg" where \c "op" is not a known operator now
+      raises \c WHERE-ERROR instead of matching as plain hash data), a \c "not" operator whose argument is not another
+      operator (including a template reference), and an empty \c "regex" pattern in update and delete conditions (both
+      hash and expression forms, even when the provider describes no record type; searches remain unchanged)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10161">issue 10161</a>)
+    - @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+      "DataProviderActionCatalog::createEventProvider()" converts the values that are set on an event action to the types
+      that the event declares for its options, and
+      @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()
+      "DataProviderActionCatalog::getEventOptionValues()" was added, which returns these values for a data provider whose
+      constructor takes other arguments, too; see @ref dataprovider_event_action_options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - @ref DataProvider::DataProviderPipeline::waitDone() "DataProviderPipeline::waitDone()" also returns after a run on
+      the caller's thread in which no data was submitted, because the source had none or raised an exception; it waited
+      without end
+    - the \c record-limit processor cuts a list of records that crosses the limit; the whole list was passed through
+    - options without a declaration of their own are judged by the fields of their types, also in lists and unions: the
+      values of fields that are declared \c sensitive or with \c sensitive_entries are sensitive (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" judges a type of plain values, a hash or a list by
+      what it is, not by its name, which can be the one of the schema that describes it
 
     @section dataprovider_v3_67 DataProvider v3.67
     - the options that give a client its options (\c restclient_options and the like) and the headers of the HTTP data
@@ -2645,8 +2689,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
     - @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" takes the headers
       that a callback needs to verify a signed delivery, as \c signature_headers; the callback then gets these headers and
-      the body as it was sent. With a server that supports this, the 3 triggers of Linear and the 11 triggers of
-      WooCommerce run as well
+      the body as it was sent. The triggers of Stripe, Paddle, GitHub and EasyPost need a server that supports this
     - the internal cleanup that takes a lock also completes in a thread that is canceled
       (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
     - the types of a data provider are described also if one of them is above the limit of

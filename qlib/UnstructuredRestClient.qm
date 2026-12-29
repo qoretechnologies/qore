@@ -38,7 +38,7 @@
 %requires Logger >= 1.12
 
 module UnstructuredRestClient {
-    version = "1.9";
+    version = "1.10";
     desc = "user module for calling Unstructured.io document-partitioning REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";

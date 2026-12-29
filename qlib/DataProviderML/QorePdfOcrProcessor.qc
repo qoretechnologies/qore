@@ -116,6 +116,15 @@ public class QorePdfOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "required": False,
                 "default_value": 50,
             },
+            "max_pages": <DataProviderOptionInfo>{
+                "display_name": "Page limit",
+                "short_desc": "The most pages that a document can have",
+                "desc": "A PDF document with more pages is refused with an error before any page is "
+                    "read. From 1 to 65,535. Default: `1000`.",
+                "type": AbstractDataProviderTypeMap."int",
+                "required": False,
+                "default_value": 1000,
+            },
         };
     }
 
@@ -147,6 +156,7 @@ public class QorePdfOcrProcessor inherits AbstractDataProviderMLProcessor {
             "language": copts.language ?? "eng",
             "dpi": copts.dpi ?? 300,
             "scanned_threshold": copts.scanned_threshold ?? 50,
+            "max_pages": copts.max_pages ?? 1000,
         });
 
         configured = True;

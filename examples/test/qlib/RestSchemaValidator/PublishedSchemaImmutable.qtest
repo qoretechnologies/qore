@@ -136,7 +136,10 @@ public class PublishedSchemaImmutableTest inherits QUnit::Test {
     #! the schema object that the document caches for the given name and definition, if any
     static *object cachedSchemaObject(AbstractRestSchemaValidator schema, string name, hash<auto> def) {
         string hash_str;
-        return schema.tryGetSchemaObject(name, def, \hash_str);
+        if (schema instanceof SwaggerSchema) {
+            return cast<SwaggerSchema>(schema).tryGetSchemaObject(name, def, \hash_str);
+        }
+        return cast<OpenApi3Schema>(schema).tryGetSchemaObject(name, def, \hash_str);
     }
 
     #! the operation of the test schema

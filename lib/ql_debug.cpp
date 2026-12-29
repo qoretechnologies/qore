@@ -54654,6 +54654,11 @@ static QoreValue f_dbg_load_module_in_foreign_thread(const QoreListNode* params,
     return QoreValue();
 }
 
+//! returns the counters of the cache for patterns built at run time
+static QoreValue f_dbg_regex_cache_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_pcre2_debug_regex_cache_stats(xsink);
+}
+
 //! waits until the background JIT compiler has no queued or in-progress work, detached work included
 static QoreValue f_dbg_wait_bg_compile_idle(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreJIT::instance().waitForBgCompileQueue();
@@ -59749,6 +59754,10 @@ std::atomic<int64_t> dbg_ws_buffered_max{0};
 std::atomic<int64_t> dbg_ws_pauses{0};
 //! the times that a message in progress of a server WebSocket stream waited for the advance budget of its connection
 std::atomic<int64_t> dbg_ws_budget_waits{0};
+//! the ends of server WebSocket streams that their frame states reported (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_ends{0};
+//! the ends of server WebSocket streams noted while decoding waited (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_ends_noted{0};
 //! the advance that the budgets of server WebSocket connections hold (for dbg_ws_frame_state_stats())
 std::atomic<int64_t> dbg_ws_advanced{0};
 //! wakes dbg_ws_frame_state_wait(); a leaf
@@ -59783,6 +59792,14 @@ void qore_dbg_ws_frame_state_paused() {
     dbg_ws_count(dbg_ws_pauses);
 }
 
+void qore_dbg_ws_frame_state_ended() {
+    dbg_ws_count(dbg_ws_ends);
+}
+
+void qore_dbg_ws_frame_state_end_noted() {
+    dbg_ws_count(dbg_ws_ends_noted);
+}
+
 void qore_dbg_ws_advanced(int64_t delta) {
     dbg_ws_advanced.fetch_add(delta);
 }
@@ -59792,7 +59809,7 @@ void qore_dbg_ws_advance_budget_waited() {
 }
 
 //! waits until a count of dbg_ws_frame_state_stats() reaches the given total
-/** @param key \c "pauses" or \c "budget_waits"
+/** @param key \c "pauses", \c "budget_waits", \c "ends" or \c "ends_noted"
     @param total the count to wait for
     @param timeout_ms the maximum time to wait (a hang guard)
 
@@ -59809,9 +59826,13 @@ static QoreValue f_dbg_ws_frame_state_wait(const QoreListNode* params, RuntimeCo
         counter = &dbg_ws_pauses;
     } else if (*key == "budget_waits") {
         counter = &dbg_ws_budget_waits;
+    } else if (*key == "ends") {
+        counter = &dbg_ws_ends;
+    } else if (*key == "ends_noted") {
+        counter = &dbg_ws_ends_noted;
     } else {
-        xsink->raiseException("DEBUG-ERROR", "unknown count '%s'; expecting 'pauses' or 'budget_waits'",
-            key->c_str());
+        xsink->raiseException("DEBUG-ERROR", "unknown count '%s'; expecting 'pauses', 'budget_waits', 'ends' or "
+            "'ends_noted'", key->c_str());
         return QoreValue();
     }
     std::unique_lock<std::mutex> ul(dbg_ws_m);
@@ -59827,8 +59848,10 @@ static QoreValue f_dbg_ws_frame_state_wait(const QoreListNode* params, RuntimeCo
 /** @return a hash with keys \c waiting_max (the most messages that waited in the queue of one stream),
     \c buffered_max (the most bytes that waited in the decoder of one stream), \c pauses
     (the times that a stream stopped decoding as the most messages that may wait were in its queue) and
-    \c budget_waits (the times that a message in progress waited for the advance budget of its connection) and
-    \c advanced (the advance that the budgets of all connections hold now; not reset)
+    \c budget_waits (the times that a message in progress waited for the advance budget of its connection),
+    \c ends (the ends of streams that their frame states reported to the handler), \c ends_noted (the ends noted
+    while decoding waited, reported after the frames that waited) and \c advanced (the advance that the budgets of
+    all connections hold now; not reset)
 */
 static QoreValue f_dbg_ws_frame_state_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
@@ -59836,6 +59859,8 @@ static QoreValue f_dbg_ws_frame_state_stats(const QoreListNode* params, RuntimeC
     h->setKeyValue("buffered_max", dbg_ws_buffered_max.load(), xsink);
     h->setKeyValue("pauses", dbg_ws_pauses.load(), xsink);
     h->setKeyValue("budget_waits", dbg_ws_budget_waits.load(), xsink);
+    h->setKeyValue("ends", dbg_ws_ends.load(), xsink);
+    h->setKeyValue("ends_noted", dbg_ws_ends_noted.load(), xsink);
     h->setKeyValue("advanced", dbg_ws_advanced.load(), xsink);
     return h.release();
 }
@@ -59892,6 +59917,8 @@ static QoreValue f_dbg_ws_frame_state_reset_stats(const QoreListNode* params, Ru
     dbg_ws_buffered_max.store(0);
     dbg_ws_pauses.store(0);
     dbg_ws_budget_waits.store(0);
+    dbg_ws_ends.store(0);
+    dbg_ws_ends_noted.store(0);
     return QoreValue();
 }
 
@@ -69536,6 +69563,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_bg_compile_idle", f_dbg_wait_bg_compile_idle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_regex_cache_stats", f_dbg_regex_cache_stats, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
     qns.addBuiltinVariant("dbg_read_uninitialized", f_dbg_read_uninitialized, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_use_after_free", f_dbg_use_after_free, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);

@@ -159,7 +159,14 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             (see @ref abortDrain()) or because its completion context is gone (see @ref onPollComplete(), qore#8484)
         */
         bool connection_failed;
+    }
 
+    private:internal {
+        #! How long a drainer processes frames while other work can wait for its thread, in microseconds
+        const TurnTime = 100000;
+
+        #! After how many microseconds a drainer tries again to give its work away if the pool took none
+        const TurnRetryTime = 1000000;
     }
 
     #! Creates the poll operation
@@ -562,14 +569,25 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         @param t the async target whose dispatch hooks wrap the drainer
         @param log_handler the connection's handler, which logs an error that the release raises, if any
 
-        @throw any exception raised by @ref HttpAsyncSocketIoController::submitToHandlerPool()
+        @throw any exception raised by @ref HttpAsyncSocketIoController::submitToHandlerPool(); the drainer does not
+        run then, and the caller has the claim still.  If an override of it raises an exception after a task took the
+        drainer, this method returns normally
     */
     private submitDrainer(HttpAsyncSocketIoController c, HttpAsyncTarget t, auto log_handler) {
         *HttpWebSocketPollOperation op = self;
-        Priv::HttpHandlerHandoff::submitOfKind(c, Priv::HttpHandlerTaskKind::SelfEnding, t, sub () {
+        # taken once, as only one thread may have the claim: by the task or, if the submission fails, here
+        Priv::HttpHandlerWorkItem item(sub () {
             on_exit releaseOperation(\op, log_handler);
             op.handlerPoolDrain();
         });
+        try {
+            Priv::HttpHandlerHandoff::submitOfKind(c, Priv::HttpHandlerTaskKind::SelfEnding, t,
+                Priv::HttpHandlerWorkItem::getRunner(item));
+        } catch () {
+            if (item.take()) {
+                rethrow;
+            }
+        }
     }
 
     #! Releases a drainer's reference to the operation
@@ -626,13 +644,54 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         abortDrain();
     }
 
+    #! Hands the work of this drainer over to a new one, which waits behind the other work of the handler pool
+    /** A client that sends without a pause would keep the thread for good otherwise: with \c max_handler_threads, a few
+        WebSockets could take all threads of the server.  The new drainer keeps the claim, so the messages keep their
+        order.  Called with the cancellation of the thread deferred, as the caller must know who has the claim.
+
+        @return True if the new drainer has the claim
+    */
+    private:internal bool endTurn() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex dm_pin = dispatch_mutex;
+        *HttpAsyncSocketIoController c;
+        *HttpAsyncTarget t;
+        auto log_handler;
+        auto conn;
+        {
+            AutoLock al(dispatch_mutex);
+            c = completion_controller;
+            t = completion_target;
+            log_handler = handler;
+            conn = wsc;
+        }
+        if (!c || !t) {
+            return False;
+        }
+        try {
+            # the answers that the handler has sent do not wait for the next turn
+            conn.notifyIo();
+        } catch () {
+            # the connection was deleted: the next drainer finds that out
+        }
+        releaseConnection(\conn, log_handler);
+        try {
+            submitDrainer(c, t, log_handler);
+            return True;
+        } catch () {
+            # the controller was deleted meanwhile, or the handler pool is stopping
+            return False;
+        }
+    }
+
     #! Drains queued frames on a handler-pool thread
     /** Runs as the drainer that @ref submitDrainer() submits for @ref onPollComplete() or @ref onComplete(), with
         the @ref dispatching claim already taken.  Frames are taken one at a time under @ref dispatch_mutex and
         processed with the mutex released, so callback dispatcher workers never wait for user code.  The claim is
         released in the same critical section that finds the receive queue empty; if @ref onComplete() arrived in
         the meantime, this thread finishes the operation.  If the thread is cancelled, for example in the code that
-        processes a frame, a new drainer processes the frames that follow (see @ref handOverDrain()).
+        processes a frame, a new drainer processes the frames that follow (see @ref handOverDrain()).  A new drainer
+        does so, too, if frames wait after \c TurnTime, so that other work gets the thread (see @ref endTurn()).
 
         A drainer whose task cannot run it normally runs with \c Priv::aborting_task set (qore#7011): its controller
         was deleted, the pool canceled its task, or the target's dispatch context could not be saved.  The received
@@ -664,6 +723,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         on_exit map AsyncIoController::releaseModuleCleanupWork($1), handed;
         # True once this drainer took a frame
         bool progress = False;
+        # when the turn of this thread ends, on the monotonic clock in microseconds
+        int turn_end = clock_get_monotonic_us() + TurnTime;
         on_exit if (!released) {
             # an exception left the loop with the claim held, for example as the thread was cancelled; as below, the
             # drainer gives the connection up first
@@ -676,16 +737,23 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             # so that its handler can hand work over in turn; the handles are released when the drainer releases its
             # claim (qore#7339)
             int counted_handle;
+            # the turn is over, and frames wait
+            bool turn_over = False;
             {
                 AutoLock al(dispatch_mutex);
                 conn = wsc;
                 log_handler = handler;
                 if (!deleted && exists conn && hasReceivedFrames()) {
+                    turn_over = progress && clock_get_monotonic_us() >= turn_end;
+                }
+                if (turn_over) {
+                    # the frames, a result and the handles stay for the drainer that gets the claim
+                } else if (!deleted && exists conn && hasReceivedFrames()) {
                     frame = getReceivedFrame();
                     progress = True;
                     counted_handle = pending_cleanup_work[0] ?? 0;
                 }
-                if (!frame) {
+                if (!frame && !turn_over) {
                     dispatching = False;
                     result = remove pending_completion;
                     # taken with the claim: a drainer submitted after this one gets the handles of its own
@@ -695,6 +763,18 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                     break;
                 }
             }
+            if (turn_over) {
+                # given up first, as at the end of the operation below: the next drainer can end the operation before
+                # this thread goes on
+                releaseConnection(\conn, log_handler);
+                defer_thread_cancel(sub () { released = endTurn(); });
+                if (released) {
+                    return;
+                }
+                # the pool takes no work, as when it stops: this thread goes on with the frames
+                turn_end = clock_get_monotonic_us() + TurnRetryTime;
+                continue;
+            }
             try {
                 if (counted_handle) {
                     AsyncIoController::runModuleCleanupWork(counted_handle, sub () { processServerFrame(frame); },
@@ -703,9 +783,11 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                     processServerFrame(frame);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "OBJECT-ALREADY-DELETED") {
-                    # Connection torn down mid-dispatch; skip the remaining
-                    # frames and the notifyIo().
+                # the connection was deleted while the frame was processed: the remaining frames and the notifyIo() are
+                # skipped.  If another object was, such as the handler or one that the code of the message uses, the
+                # client's close frame can be among the remaining frames, and nothing else processes and answers it;
+                # without the handler, the messages before it are lost
+                if (ex.err == "OBJECT-ALREADY-DELETED" && !conn) {
                     deleted = True;
                     continue;
                 }
@@ -887,7 +969,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             try {
                 processServerFrame(frame);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "OBJECT-ALREADY-DELETED") {
+                # see handlerPoolDrain()
+                if (ex.err == "OBJECT-ALREADY-DELETED" && !wsc) {
                     return;
                 }
                 if (handler) {

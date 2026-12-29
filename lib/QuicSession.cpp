@@ -5837,7 +5837,8 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
         frame_state->setConsumeHook(std::make_shared<HttpStreamConsumeHook<QuicSession, int64_t>>(weak_from_this(),
             stream_id, wake_hash_arg, ws_advance_budget_));
         // the messages that wait for the handler are bounded too: their number, by the stream's window
-        frame_state->setMessageBound(QUIC_SERVER_INITIAL_MAX_STREAM_DATA / WebSocketStreamFrameState::WaitingMessageCost,
+        frame_state->setMessageBound(
+            QUIC_SERVER_INITIAL_MAX_STREAM_DATA / WebSocketStreamFrameState::WaitingMessageCost,
             std::make_shared<HttpStreamQueueRoomListener>(wake_hash_arg, ws_resume_));
     }
     // once the client has ended the connection, a send that waits for room in the stream's buffer ends
@@ -5972,6 +5973,12 @@ void QuicSession::setStreamWebSocketMessageLimit(int64_t stream_id, size_t size)
     if (it != connect_stream_frame_states_.end()) {
         it->second->setMaxMessageSize(size);
     }
+}
+
+int64_t QuicSession::getStreamWebSocketLastDataUs(int64_t stream_id) const {
+    std::lock_guard<std::mutex> lock(connect_data_mutex_);
+    auto it = connect_stream_frame_states_.find(stream_id);
+    return it == connect_stream_frame_states_.end() ? -1 : it->second->getLastDataUs();
 }
 
 void QuicSession::deregisterConnectStreamFrameState(int64_t stream_id) {

@@ -124,6 +124,8 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     }
 
     private:internal {
+        #! False if the object has the getHeartbeatMessage() of this class: its fixed message needs no handler thread
+        bool makes_heartbeat_msg = True;
     }
 
     #! Create the object optionally with the given @ref HttpServer::AbstractAuthenticator "AbstractAuthenticator"
@@ -399,7 +401,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         # Create and register the connection
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncPollOp(poll_op);
-        poll_op.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        poll_op.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -437,7 +439,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_conn);
-        sse_conn.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        sse_conn.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
     }
@@ -476,7 +478,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
-        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        sse_stream.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -518,7 +520,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
-        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        sse_stream.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -836,8 +838,10 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     /** A subclass can override this method to generate the heartbeat messages of a connection, ex: a JSON-RPC
         request in a \c data event, as the heartbeat of an MCP server.  It is called for each heartbeat of each
         connection on every transport (HTTP/1.x, HTTP/2 and HTTP/3), when the heartbeat interval (see
-        @ref setHeartbeat()) has passed with no event sent, on the thread of the I/O controller that sends the
-        heartbeat, with no lock of the stream held; it can therefore use the connection.
+        @ref setHeartbeat()) has passed with no event sent, on a thread of the handler pool of the server, with no
+        lock of the stream held; it can therefore use the connection.  Only one call runs at a time for a connection:
+        if it does not return in time, or no handler thread is free, the message of the \c heartbeat_msg option is sent
+        (see @ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback()).
 
         The message is sent as it is returned, in UTF-8 (a message in another encoding is converted): it is any text
         of an event stream, and is not required to be a comment as the \c heartbeat_msg option is, so that the
@@ -890,6 +894,12 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
     #! Common constructor initialization
     private constructorInit(*hash<auto> opts) {
+        try {
+            makes_heartbeat_msg = !Class::getClass(self).findNormalMethod("getHeartbeatMessage").method.getClass()
+                .isEqual(Class::forName("ServerSentEventHandler::ServerSentEventHandler"));
+        } catch (hash<ExceptionInfo> ex) {
+            # the method is called then
+        }
         *string asyncapi_url;
         foreach hash<auto> h in (opts.pairIterator()) {
             switch (h.key) {

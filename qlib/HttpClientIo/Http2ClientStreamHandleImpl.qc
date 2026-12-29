@@ -858,6 +858,18 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         return exists sid ? h2conn.getStreamLastDataUs(sid) : 0;
     }
 
+    #! @see HttpClientStreamHandle::isIdle()
+    bool isIdle(int since_us, int idle_us) {
+        *int sid;
+        {
+            AutoLock al(lock);
+            sid = stream_id;
+        }
+        return exists sid
+            ? h2conn.isStreamIdle(sid, since_us, idle_us)
+            : HttpClientStreamHandle::isIdle(since_us, idle_us);
+    }
+
 }
 
 } # namespace HttpClientIo

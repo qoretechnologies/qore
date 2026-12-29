@@ -3256,6 +3256,11 @@ public class DataProviderPipeline {
     }
 
     #! Submits data for processing
+    /** @param i the source of the data
+
+        An exception that the source raises is passed on to the caller and is not an error of the pipeline: what was
+        submitted before it is processed and flushed when @ref waitDone() ends the run; call @ref abort() to discard it
+    */
     submit(AbstractDataProviderBulkRecordInterface i) {
         logInfo("submit AbstractDataProviderBulkRecordInterface called");
 
@@ -3306,8 +3311,9 @@ public class DataProviderPipeline {
         beginRunEndIntern();
         on_exit endRunIntern();
 
-        # wait for primary queue to complete processing
-        if (synchronous_processing) {
+        # wait for primary queue to complete processing; a run that would process its data on the caller's thread has no
+        # queue thread to wait for, also when no data was submitted: the reader had none or raised an exception
+        if (synchronous_processing || canProcessSynchronouslyIntern()) {
             if (!shared.abort_flag) {
                 pmap."0".flushSynchronously();
             }

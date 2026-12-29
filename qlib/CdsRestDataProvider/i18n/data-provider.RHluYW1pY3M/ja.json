@@ -471,6 +471,58 @@
           "source": "Fires for each account created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "組織内で取引先企業が作成されるたびにトリガーされ、条件が`updated`の場合はその後の変更時にもトリガーされます。"
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "状態"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "作成時のみ発生させるか、変更のたびに発生させるか"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "レコードの作成時に 1 回だけ発生させるか (`created`、`createdon` で位置付け)、作成時とその後の変更のたびに発生させるか (`updated`、`modifiedon` で位置付け)。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "作成済み"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "レコードごとに 1 回、作成時に発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "レコードの作成時と、その後の変更のたびに発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Dynamics 365 をポーリングする間隔 (秒、最小 60)。\n\nDataverse はすべての呼び出しをユーザーごとのサービス保護制限に計上します。最小値はこの制限を守るためのものです。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "位置がこの時刻以降のレコードを配信します"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "位置がこの時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、組織に既にあるものは配信されません"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.display_name": {
           "source": "New or updated case",
           "message": "サポート案件の作成または更新"
@@ -482,6 +534,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.desc": {
           "source": "Fires for each case created in the organisation, and, when the condition is `updated`, again on every subsequent change.\n\nDataverse calls this table `incident`.",
           "message": "組織内でサポート案件が作成されるたびにトリガーされ、条件が`updated`の場合はその後の変更時にもトリガーされます。\n\nDataverseではこのテーブルを`incident`と呼びます。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "状態"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "作成時のみ発生させるか、変更のたびに発生させるか"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "レコードの作成時に 1 回だけ発生させるか (`created`、`createdon` で位置付け)、作成時とその後の変更のたびに発生させるか (`updated`、`modifiedon` で位置付け)。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "作成済み"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "レコードごとに 1 回、作成時に発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "レコードの作成時と、その後の変更のたびに発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Dynamics 365 をポーリングする間隔 (秒、最小 60)。\n\nDataverse はすべての呼び出しをユーザーごとのサービス保護制限に計上します。最小値はこの制限を守るためのものです。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "位置がこの時刻以降のレコードを配信します"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "位置がこの時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、組織に既にあるものは配信されません"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.display_name": {
           "source": "New or updated contact",
@@ -495,6 +599,58 @@
           "source": "Fires for each contact created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "組織内で連絡先が作成されるたびにトリガーされ、条件が`updated`の場合はその後の変更時にもトリガーされます。"
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "状態"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "作成時のみ発生させるか、変更のたびに発生させるか"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "レコードの作成時に 1 回だけ発生させるか (`created`、`createdon` で位置付け)、作成時とその後の変更のたびに発生させるか (`updated`、`modifiedon` で位置付け)。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "作成済み"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "レコードごとに 1 回、作成時に発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "レコードの作成時と、その後の変更のたびに発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Dynamics 365 をポーリングする間隔 (秒、最小 60)。\n\nDataverse はすべての呼び出しをユーザーごとのサービス保護制限に計上します。最小値はこの制限を守るためのものです。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "位置がこの時刻以降のレコードを配信します"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "位置がこの時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、組織に既にあるものは配信されません"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.display_name": {
           "source": "New or updated invoice",
           "message": "請求書の作成または更新"
@@ -506,6 +662,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.desc": {
           "source": "Fires for each invoice created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "組織内で請求書が作成されるたびにトリガーされ、条件が`updated`の場合はその後の変更時にもトリガーされます。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "状態"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "作成時のみ発生させるか、変更のたびに発生させるか"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "レコードの作成時に 1 回だけ発生させるか (`created`、`createdon` で位置付け)、作成時とその後の変更のたびに発生させるか (`updated`、`modifiedon` で位置付け)。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "作成済み"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "レコードごとに 1 回、作成時に発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "レコードの作成時と、その後の変更のたびに発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Dynamics 365 をポーリングする間隔 (秒、最小 60)。\n\nDataverse はすべての呼び出しをユーザーごとのサービス保護制限に計上します。最小値はこの制限を守るためのものです。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "位置がこの時刻以降のレコードを配信します"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "位置がこの時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、組織に既にあるものは配信されません"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.display_name": {
           "source": "New or updated lead",
@@ -519,6 +727,58 @@
           "source": "Fires for each lead created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "組織内でリードが作成されるたびにトリガーされ、条件が`updated`の場合はその後の変更時にもトリガーされます。"
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "状態"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "作成時のみ発生させるか、変更のたびに発生させるか"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "レコードの作成時に 1 回だけ発生させるか (`created`、`createdon` で位置付け)、作成時とその後の変更のたびに発生させるか (`updated`、`modifiedon` で位置付け)。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "作成済み"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "レコードごとに 1 回、作成時に発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "レコードの作成時と、その後の変更のたびに発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Dynamics 365 をポーリングする間隔 (秒、最小 60)。\n\nDataverse はすべての呼び出しをユーザーごとのサービス保護制限に計上します。最小値はこの制限を守るためのものです。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "位置がこの時刻以降のレコードを配信します"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "位置がこの時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、組織に既にあるものは配信されません"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.display_name": {
           "source": "New or updated opportunity",
           "message": "営業案件の作成または更新"
@@ -530,6 +790,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.desc": {
           "source": "Fires for each opportunity created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "組織内で営業案件が作成されるたびにトリガーされ、条件が`updated`の場合はその後の変更時にもトリガーされます。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "状態"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "作成時のみ発生させるか、変更のたびに発生させるか"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "レコードの作成時に 1 回だけ発生させるか (`created`、`createdon` で位置付け)、作成時とその後の変更のたびに発生させるか (`updated`、`modifiedon` で位置付け)。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "作成済み"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "レコードごとに 1 回、作成時に発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "レコードの作成時と、その後の変更のたびに発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Dynamics 365 をポーリングする間隔 (秒、最小 60)。\n\nDataverse はすべての呼び出しをユーザーごとのサービス保護制限に計上します。最小値はこの制限を守るためのものです。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "位置がこの時刻以降のレコードを配信します"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "位置がこの時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、組織に既にあるものは配信されません"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.display_name": {
           "source": "New or updated order",
@@ -543,6 +855,58 @@
           "source": "Fires for each order created in the organisation, and, when the condition is `updated`, again on every subsequent change.\n\nDataverse calls this table `salesorder`.",
           "message": "組織内で注文が作成されるたびにトリガーされ、条件が`updated`の場合はその後の変更時にもトリガーされます。\n\nDataverseではこのテーブルを`salesorder`と呼びます。"
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "状態"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "作成時のみ発生させるか、変更のたびに発生させるか"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "レコードの作成時に 1 回だけ発生させるか (`created`、`createdon` で位置付け)、作成時とその後の変更のたびに発生させるか (`updated`、`modifiedon` で位置付け)。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "作成済み"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "レコードごとに 1 回、作成時に発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "レコードの作成時と、その後の変更のたびに発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Dynamics 365 をポーリングする間隔 (秒、最小 60)。\n\nDataverse はすべての呼び出しをユーザーごとのサービス保護制限に計上します。最小値はこの制限を守るためのものです。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "位置がこの時刻以降のレコードを配信します"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "位置がこの時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、組織に既にあるものは配信されません"
+        },
         "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.display_name": {
           "source": "New or updated custom entity",
           "message": "カスタムエンティティの作成または更新"
@@ -554,6 +918,70 @@
         "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.desc": {
           "source": "Fires for each record created or changed in a Dataverse table named when the subscription is created.\n\nThe table is given by its logical name, ex: `account`; its entity set and primary key are read from the organisation's entity definition, so a custom table whose set name is not simply its logical name pluralised works unchanged.",
           "message": "サブスクリプションの作成時に指定されたDataverseテーブルでレコードが作成または変更されるたびにトリガーされます。\n\nテーブルは論理名 (例: `account`) で指定します。エンティティセットと主キーは組織のエンティティ定義から読み取られるため、セット名が論理名の単純な複数形ではないカスタムテーブルでもそのまま動作します。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "状態"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "作成時のみ発生させるか、変更のたびに発生させるか"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "レコードの作成時に 1 回だけ発生させるか (`created`、`createdon` で位置付け)、作成時とその後の変更のたびに発生させるか (`updated`、`modifiedon` で位置付け)。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "作成済み"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "レコードごとに 1 回、作成時に発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "レコードの作成時と、その後の変更のたびに発生させます"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "ポーリングの間隔 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Dynamics 365 をポーリングする間隔 (秒、最小 60)。\n\nDataverse はすべての呼び出しをユーザーごとのサービス保護制限に計上します。最小値はこの制限を守るためのものです。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "開始日時"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "位置がこの時刻以降のレコードを配信します"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "位置がこの時刻以降のレコードを配信します。\n\n指定しない場合、カーソルはサブスクリプションの開始時点から始まるため、組織に既にあるものは配信されません"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.display_name": {
+          "source": "Entity",
+          "message": "エンティティ"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.short_desc": {
+          "source": "The logical name of the table to watch",
+          "message": "監視するテーブルの論理名"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.desc": {
+          "source": "The logical name of the Dataverse table to watch, ex: `account`.\n\nThis is the singular logical name, not the entity set name; the entity set and the primary key are resolved from the organisation's entity definition.",
+          "message": "監視する Dataverse テーブルの論理名 (例: `account`)。\n\nエンティティセット名ではなく、単数形の論理名です。エンティティセットと主キーは組織のエンティティ定義から解決されます。"
         }
       }
     }

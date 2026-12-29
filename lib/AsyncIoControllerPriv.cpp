@@ -408,16 +408,13 @@ static thread_local bool in_async_continue_poll_worker = false;
 */
 static thread_local const AsyncIoControllerPriv* current_continue_poll_controller = nullptr;
 
-//! True for the whole duration of a callback dispatch on this (worker) thread —
-//! i.e. while workerLoop() is running any callback (DT_CALLBACK / DT_ON_COMPLETE
-//! / DT_ABORT / stream / poll-complete) and its deref/cleanup section.  Read by
-//! waitForOwnerIdle() so a re-entrant flushCallbacksByOwner() — reached from a
-//! destructor that runs synchronously inside the callback (or inside a deref's
-//! destructor chain) when it drops an object's last reference — returns
-//! immediately instead of blocking.  A callback worker can NEVER safely block in
-//! waitForOwnerIdle(): it would wait for its own still-counted item, and/or for
-//! sibling callbacks for the same owner that are blocked on a lock held by this
-//! worker's own call chain.
+//! True on a callback worker thread of the dispatcher (set by workerLoop())
+/** Read by waitForOwnerIdle(), so that a re-entrant flushCallbacksByOwner(), reached from a destructor that runs inside
+    a callback or inside a deref's destructor chain when it drops an object's last reference, returns immediately
+    instead of blocking.  A callback worker can NEVER safely block in waitForOwnerIdle(): it would wait for its own
+    still-counted item, and/or for sibling callbacks for the same owner that are blocked on a lock held by this worker's
+    own call chain.  Also returned by AsyncIoController::onCallbackWorker().
+*/
 static thread_local bool on_callback_worker = false;
 
 //! A cancelByProgram() call in progress on this thread (see AsyncIoControllerPriv::stop())
@@ -4939,6 +4936,21 @@ static const char* getDispatchTypeName(QoreCallDispatcher::DispatchType type) {
 }
 
 void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
+    // Marks this thread as a dispatcher callback worker, so that a re-entrant flushCallbacksByOwner() is recognised as
+    // running on a callback worker and returns immediately instead of blocking and deadlocking the dispatcher.  Set for
+    // the whole loop: user code runs for an item from the entry into its Program (the thread entry handler) to the
+    // destruction of the item itself, after everything below, and none runs while the worker waits for an item.  See
+    // on_callback_worker, waitForOwnerIdle() and AsyncIoController::onCallbackWorker().
+    struct CallbackWorkerGuard {
+        bool prev;
+        CallbackWorkerGuard() : prev(on_callback_worker) {
+            on_callback_worker = true;
+        }
+        ~CallbackWorkerGuard() {
+            on_callback_worker = prev;
+        }
+    } cb_worker_guard;
+
     while (true) {
         AsyncWorkItem async_item{nullptr, nullptr, nullptr, nullptr, DT_ABORT, nullptr, std::string()};
         // true if async_item is counted in active_per_app (qore#6750)
@@ -5174,24 +5186,6 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 owner_shutting_down = ownerShuttingDownLocked(async_item);
             }
         }
-
-        // Mark this thread as a dispatcher callback worker for the WHOLE
-        // iteration (dispatch + the deref/cleanup section below), so that a
-        // re-entrant flushCallbacksByOwner() — reached from a destructor that
-        // runs synchronously inside the callback OR inside a deref's destructor
-        // chain — is recognised as running on a callback worker and returns
-        // immediately instead of blocking and deadlocking the dispatcher.  Save/
-        // restore keeps the flag balanced on every exit path; it is intentionally
-        // NOT cleared early.  See on_callback_worker and waitForOwnerIdle().
-        struct CallbackWorkerGuard {
-            bool prev;
-            CallbackWorkerGuard() : prev(on_callback_worker) {
-                on_callback_worker = true;
-            }
-            ~CallbackWorkerGuard() {
-                on_callback_worker = prev;
-            }
-        } cb_worker_guard;
 
         // the item is work that the module cleanup counts: its callbacks and the release of its references below
         // (which can run destructors of objects of a module's classes) can hand work over to another thread
@@ -5715,12 +5709,9 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             }
         }
 
-        // NOTE: cb_worker_guard stays set through this cleanup section (it is
-        // only restored when the workerLoop iteration ends), so
-        // on_callback_worker remains true while the derefs below run their
-        // destructors.  This ensures a re-entrant flushCallbacksByOwner() from a
-        // destructor fired during a deref is recognised as running on a callback
-        // worker and returns immediately rather than blocking.
+        // NOTE: on_callback_worker is true here too (see cb_worker_guard), so a re-entrant flushCallbacksByOwner() from
+        // a destructor fired during a deref below is recognised as running on a callback worker and returns immediately
+        // rather than blocking.
 
         // Drop per-owner tracking for this work item BEFORE derefing any
         // referenced objects.  spop_obj holds a back-chain to the owner (e.g.
@@ -6354,6 +6345,7 @@ int AsyncIoControllerPriv::submitTask(ResolvedCallReferenceNode* task, ResolvedC
                 thread_pool = nullptr;
                 return -1;
             }
+            thread_pool->setIoTaskPool();
         }
         tp = thread_pool;
     }
@@ -6423,6 +6415,14 @@ bool AsyncIoControllerPriv::inCallback() const {
     // thread itself
     const QoreCallDispatcher* own = counted_callback_dispatcher;
     return own && own == call_dispatcher.load(std::memory_order_acquire);
+}
+
+bool AsyncIoControllerPriv::onCallbackWorker() {
+    return on_callback_worker;
+}
+
+bool AsyncIoControllerPriv::onTaskWorker() {
+    return ThreadPoolThread::onIoTaskWorker();
 }
 
 QoreValue AsyncIoControllerPriv::waitOutsideCallback(int flusher_tid, const ResolvedCallReferenceNode* code,

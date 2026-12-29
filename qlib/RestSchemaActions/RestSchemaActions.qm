@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.68
+%requires(reexport) DataProvider >= 3.69
 %requires(reexport) RestSchemaDataProvider
 %requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClient >= 2.32
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.14";
+    version = "1.15";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -505,11 +505,18 @@ module RestSchemaActions {
 
 /** @page restschemaactionsrelnotes Release Notes
 
-    @section restschemaactionsv1_14 RestSchemaActions v1.14
+    @section restschemaactionsv1_15 RestSchemaActions v1.15
     - behaviour change: a search, an update and a delete in a record table find the same records for a condition on a
       missing value: it is unknown, as in SQL, so that such a record fits neither the condition nor its negation, and
       a field that a record does not have is no error (see @ref restschemarecordfilter_types and
       @ref dpql_missing_values)
+
+    @section restschemaactionsv1_14 RestSchemaActions v1.14
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
+    - conditions of REST record tables refuse a list as an operand of \c "and", \c "or" or \c "not", also an empty
+      one, which an update or a delete could leave out before; an update or a delete with such an operator without
+      operands is refused as well
       (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
 
     @section restschemaactionsv1_13 RestSchemaActions v1.13

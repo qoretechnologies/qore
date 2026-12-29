@@ -471,6 +471,58 @@
           "source": "Fires for each account created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Se déclenche pour chaque compte créé dans l'organisation et, lorsque la condition est `updated`, de nouveau à chaque modification ultérieure."
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "État"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Déclencher uniquement à la création ou à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Déclencher une fois par enregistrement lors de sa création (`created`, positionné par `createdon`), ou lors de la création d'un enregistrement puis à chaque modification ultérieure (`updated`, positionné par `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Créé"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Déclencher une fois par enregistrement, lors de sa création"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Mis à jour"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Déclencher lors de la création d'un enregistrement puis à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Fréquence de sondage, en secondes"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Fréquence d'interrogation de Dynamics 365, en secondes (minimum 60).\n\nDataverse impute chaque appel à une limite de protection du service par utilisateur, que ce minimum préserve."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après.\n\nSans cette valeur, le curseur commence au démarrage de l'abonnement, de sorte que rien de ce qui se trouve déjà dans l'organisation n'est livré"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.display_name": {
           "source": "New or updated case",
           "message": "Incident créé ou mis à jour"
@@ -482,6 +534,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.desc": {
           "source": "Fires for each case created in the organisation, and, when the condition is `updated`, again on every subsequent change.\n\nDataverse calls this table `incident`.",
           "message": "Se déclenche pour chaque incident créé dans l'organisation et, lorsque la condition est `updated`, de nouveau à chaque modification ultérieure.\n\nDataverse nomme cette table `incident`."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "État"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Déclencher uniquement à la création ou à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Déclencher une fois par enregistrement lors de sa création (`created`, positionné par `createdon`), ou lors de la création d'un enregistrement puis à chaque modification ultérieure (`updated`, positionné par `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Créé"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Déclencher une fois par enregistrement, lors de sa création"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Mis à jour"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Déclencher lors de la création d'un enregistrement puis à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Fréquence de sondage, en secondes"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Fréquence d'interrogation de Dynamics 365, en secondes (minimum 60).\n\nDataverse impute chaque appel à une limite de protection du service par utilisateur, que ce minimum préserve."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après.\n\nSans cette valeur, le curseur commence au démarrage de l'abonnement, de sorte que rien de ce qui se trouve déjà dans l'organisation n'est livré"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.display_name": {
           "source": "New or updated contact",
@@ -495,6 +599,58 @@
           "source": "Fires for each contact created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Se déclenche pour chaque contact créé dans l'organisation et, lorsque la condition est `updated`, de nouveau à chaque modification ultérieure."
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "État"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Déclencher uniquement à la création ou à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Déclencher une fois par enregistrement lors de sa création (`created`, positionné par `createdon`), ou lors de la création d'un enregistrement puis à chaque modification ultérieure (`updated`, positionné par `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Créé"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Déclencher une fois par enregistrement, lors de sa création"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Mis à jour"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Déclencher lors de la création d'un enregistrement puis à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Fréquence de sondage, en secondes"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Fréquence d'interrogation de Dynamics 365, en secondes (minimum 60).\n\nDataverse impute chaque appel à une limite de protection du service par utilisateur, que ce minimum préserve."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après.\n\nSans cette valeur, le curseur commence au démarrage de l'abonnement, de sorte que rien de ce qui se trouve déjà dans l'organisation n'est livré"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.display_name": {
           "source": "New or updated invoice",
           "message": "Facture créée ou mise à jour"
@@ -506,6 +662,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.desc": {
           "source": "Fires for each invoice created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Se déclenche pour chaque facture créée dans l'organisation et, lorsque la condition est `updated`, de nouveau à chaque modification ultérieure."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "État"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Déclencher uniquement à la création ou à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Déclencher une fois par enregistrement lors de sa création (`created`, positionné par `createdon`), ou lors de la création d'un enregistrement puis à chaque modification ultérieure (`updated`, positionné par `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Créé"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Déclencher une fois par enregistrement, lors de sa création"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Mis à jour"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Déclencher lors de la création d'un enregistrement puis à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Fréquence de sondage, en secondes"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Fréquence d'interrogation de Dynamics 365, en secondes (minimum 60).\n\nDataverse impute chaque appel à une limite de protection du service par utilisateur, que ce minimum préserve."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après.\n\nSans cette valeur, le curseur commence au démarrage de l'abonnement, de sorte que rien de ce qui se trouve déjà dans l'organisation n'est livré"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.display_name": {
           "source": "New or updated lead",
@@ -519,6 +727,58 @@
           "source": "Fires for each lead created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Se déclenche pour chaque prospect créé dans l'organisation et, lorsque la condition est `updated`, de nouveau à chaque modification ultérieure."
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "État"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Déclencher uniquement à la création ou à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Déclencher une fois par enregistrement lors de sa création (`created`, positionné par `createdon`), ou lors de la création d'un enregistrement puis à chaque modification ultérieure (`updated`, positionné par `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Créé"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Déclencher une fois par enregistrement, lors de sa création"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Mis à jour"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Déclencher lors de la création d'un enregistrement puis à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Fréquence de sondage, en secondes"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Fréquence d'interrogation de Dynamics 365, en secondes (minimum 60).\n\nDataverse impute chaque appel à une limite de protection du service par utilisateur, que ce minimum préserve."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après.\n\nSans cette valeur, le curseur commence au démarrage de l'abonnement, de sorte que rien de ce qui se trouve déjà dans l'organisation n'est livré"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.display_name": {
           "source": "New or updated opportunity",
           "message": "Opportunité créée ou mise à jour"
@@ -530,6 +790,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.desc": {
           "source": "Fires for each opportunity created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Se déclenche pour chaque opportunité créée dans l'organisation et, lorsque la condition est `updated`, de nouveau à chaque modification ultérieure."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "État"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Déclencher uniquement à la création ou à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Déclencher une fois par enregistrement lors de sa création (`created`, positionné par `createdon`), ou lors de la création d'un enregistrement puis à chaque modification ultérieure (`updated`, positionné par `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Créé"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Déclencher une fois par enregistrement, lors de sa création"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Mis à jour"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Déclencher lors de la création d'un enregistrement puis à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Fréquence de sondage, en secondes"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Fréquence d'interrogation de Dynamics 365, en secondes (minimum 60).\n\nDataverse impute chaque appel à une limite de protection du service par utilisateur, que ce minimum préserve."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après.\n\nSans cette valeur, le curseur commence au démarrage de l'abonnement, de sorte que rien de ce qui se trouve déjà dans l'organisation n'est livré"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.display_name": {
           "source": "New or updated order",
@@ -543,6 +855,58 @@
           "source": "Fires for each order created in the organisation, and, when the condition is `updated`, again on every subsequent change.\n\nDataverse calls this table `salesorder`.",
           "message": "Se déclenche pour chaque commande créée dans l'organisation et, lorsque la condition est `updated`, de nouveau à chaque modification ultérieure.\n\nDataverse nomme cette table `salesorder`."
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "État"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Déclencher uniquement à la création ou à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Déclencher une fois par enregistrement lors de sa création (`created`, positionné par `createdon`), ou lors de la création d'un enregistrement puis à chaque modification ultérieure (`updated`, positionné par `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Créé"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Déclencher une fois par enregistrement, lors de sa création"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Mis à jour"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Déclencher lors de la création d'un enregistrement puis à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Fréquence de sondage, en secondes"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Fréquence d'interrogation de Dynamics 365, en secondes (minimum 60).\n\nDataverse impute chaque appel à une limite de protection du service par utilisateur, que ce minimum préserve."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après.\n\nSans cette valeur, le curseur commence au démarrage de l'abonnement, de sorte que rien de ce qui se trouve déjà dans l'organisation n'est livré"
+        },
         "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.display_name": {
           "source": "New or updated custom entity",
           "message": "Entité personnalisée créée ou mise à jour"
@@ -554,6 +918,70 @@
         "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.desc": {
           "source": "Fires for each record created or changed in a Dataverse table named when the subscription is created.\n\nThe table is given by its logical name, ex: `account`; its entity set and primary key are read from the organisation's entity definition, so a custom table whose set name is not simply its logical name pluralised works unchanged.",
           "message": "Se déclenche pour chaque enregistrement créé ou modifié dans une table Dataverse définie lors de la création de l'abonnement.\n\nLa table est indiquée par son nom logique, par exemple : `account` ; son ensemble d'entités et sa clé primaire sont extraits de la définition d'entité de l'organisation, de sorte qu'une table personnalisée dont le nom de jeu n'est pas simplement le pluriel de son nom logique fonctionne sans modification."
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "État"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Déclencher uniquement à la création ou à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Déclencher une fois par enregistrement lors de sa création (`created`, positionné par `createdon`), ou lors de la création d'un enregistrement puis à chaque modification ultérieure (`updated`, positionné par `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Créé"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Déclencher une fois par enregistrement, lors de sa création"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Mis à jour"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Déclencher lors de la création d'un enregistrement puis à chaque modification"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Fréquence de sondage, en secondes"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Fréquence d'interrogation de Dynamics 365, en secondes (minimum 60).\n\nDataverse impute chaque appel à une limite de protection du service par utilisateur, que ce minimum préserve."
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Livrer les enregistrements positionnés à cet instant ou après.\n\nSans cette valeur, le curseur commence au démarrage de l'abonnement, de sorte que rien de ce qui se trouve déjà dans l'organisation n'est livré"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.display_name": {
+          "source": "Entity",
+          "message": "Entité"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.short_desc": {
+          "source": "The logical name of the table to watch",
+          "message": "Le nom logique de la table à surveiller"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.desc": {
+          "source": "The logical name of the Dataverse table to watch, ex: `account`.\n\nThis is the singular logical name, not the entity set name; the entity set and the primary key are resolved from the organisation's entity definition.",
+          "message": "Le nom logique de la table Dataverse à surveiller, par ex. `account`.\n\nIl s'agit du nom logique au singulier, et non du nom de l'ensemble d'entités ; l'ensemble d'entités et la clé primaire sont déterminés à partir de la définition d'entité de l'organisation."
         }
       }
     }

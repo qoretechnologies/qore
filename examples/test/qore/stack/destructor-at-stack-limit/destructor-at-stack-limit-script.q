@@ -72,6 +72,17 @@ class N {
     destructor() { ++destroyed.N; delete next; }
 }
 
+#! returns the first object of a chain of 300
+N sub get_chain() {
+    N head();
+    N n = head;
+    for (int i = 1; i < 300; ++i) {
+        n.next = new N();
+        n = n.next;
+    }
+    return head;
+}
+
 #! the value released at the deepest point of the recursion
 our auto released;
 
@@ -245,20 +256,11 @@ if (scenarios == "small") {
     # a chain of destructors that delete each other, released at the limit: the slice is used up, and the rest fail
     # with STACK-LIMIT-EXCEEDED as without it
     reset();
-    {
-        N head();
-        N n = head;
-        for (int i = 1; i < 300; ++i) {
-            n.next = new N();
-            n = n.next;
-        }
-        remove n;
-        released = head;
-    }
+    released = get_chain();
     rv = run(sub () { r((0, new X()), 0, False); }, Big);
     printf("chain: %s %s %s\n", rv, counts("X"), counts("N"));
 
-    # a sandboxed Program with a stack budget: its destructors do not get the slice, nor do those of the host's objects
+    # a sandboxed Program with a stack size limit: its destructors get the slice, as do those of the host's objects
     # that it releases
     foreach string what in (("sandbox", "host object in sandbox")) {
         SandboxManager sm();
@@ -278,6 +280,19 @@ if (scenarios == "small") {
         printf("%s: %s depth=%d err=%s released=%s dtor_failure=%s\n", what, rv,
             what == "sandbox" ? p.callFunction("get_depth") : depth,
             what == "sandbox" ? p.callFunction("get_err") : deep_err,
+            p.callFunction("get_held") ? "no" : "yes", dtor_failure(last_ex));
+    }
+    # the chain released by sandboxed code at its limit: the slice is used up there as well, and the destructors that
+    # cannot run report it
+    {
+        SandboxManager sm();
+        sm.setMaxStackSize(131072);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(SandboxCode, "sandboxed");
+        reset();
+        rv = run(sub () { p.callFunction("start", object sub () { return get_chain(); }); }, Big);
+        printf("chain in sandbox: %s %s released=%s dtor_failure=%s\n", rv, counts("N"),
             p.callFunction("get_held") ? "no" : "yes", dtor_failure(last_ex));
     }
     # the host is not affected

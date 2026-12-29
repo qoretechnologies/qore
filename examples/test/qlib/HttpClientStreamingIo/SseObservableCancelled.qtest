@@ -178,7 +178,7 @@ class StartedObservable inherits SseObservable {
     public {
         #! runs in the start; returns the closure that cancels it
         *code<*code<bool()>()> starter;
-        #! runs before a poll operation delivers events
+        #! runs before events are delivered
         *code<nothing(int)> before_drain;
         #! gets the number of the start of each poll operation that has ended
         Queue ended();
@@ -206,11 +206,15 @@ class StartedObservable inherits SseObservable {
         return startup_active;
     }
 
-    private bool drainNotifierEvents(int id) {
+    private bool drainEvents(int id, int start_us) {
         if (before_drain) {
             before_drain(id);
         }
-        bool rv = SseObservable::drainNotifierEvents(id);
+        return SseObservable::drainEvents(id, start_us);
+    }
+
+    private bool scheduleDrain(int id) {
+        bool rv = SseObservable::scheduleDrain(id);
         if (rv) {
             ended.push(id);
         }

@@ -74,6 +74,11 @@ public:
             : so(const_cast<QoreSocketObject*>(n_so)), priv(const_cast<QoreSocketObject*>(n_so)->priv) {
     }
 
+    //! Records after a read pass of a server's operation that the socket had no more data; see HttpClientIdleCheck
+    DLLLOCAL void finishIdleReadPass(const QoreHashNode* poll_info) {
+        priv->idle_check.finishReadPass(*so, poll_info);
+    }
+
     //! Returns the bytes of the socket's send buffer that the peer has not acknowledged, or 0 if unknown
     DLLLOCAL int64 getUnacknowledgedSendBytes() const;
 

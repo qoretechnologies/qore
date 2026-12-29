@@ -199,6 +199,17 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         const SendRateSampleMs = 100;
     }
 
+    private:internal {
+        #! Calls the heartbeat message callback on a handler thread; set when the HTTP server serves the stream
+        *Priv::SseHeartbeatRunner heartbeat_runner;
+
+        #! Set by a pass of continuePoll() that gives a heartbeat to a handler thread: the milliseconds until the next
+        #! look
+        /** Used by the thread that runs the pass only
+        */
+        *int next_heartbeat_ms;
+    }
+
     #! Creates the poll operation
     /** @param sock the socket for the SSE connection (response already sent)
     */
@@ -229,8 +240,9 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
     }
 
     #! Sets the callback that returns the message of each heartbeat
-    /** See @ref AbstractSseConnection::setHeartbeatMessageCallback(), which has the same meaning.  The callback is
-        called by the I/O controller, outside the state lock of the operation.
+    /** See @ref AbstractSseConnection::setHeartbeatMessageCallback(), which has the same meaning.  An operation that
+        the HTTP server does not serve calls the callback in the thread that calls @ref continuePoll(), outside the
+        state lock of the operation.
 
         @param cb the callback; no value removes it, and the message given to @ref setHeartbeat() is used again
     */
@@ -246,6 +258,37 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                 old = heartbeat_msg_callback;
                 heartbeat_msg_callback = cb;
             }
+        }
+    }
+
+    #! Sets the object that calls the heartbeat message callback on a handler thread; called by the I/O controller
+    /** Final, and with an argument that only this module can make, so that no handler can have the callback called on
+        another thread
+    */
+    final setHeartbeatRunner(Priv::SseHeartbeatRunner runner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("setHeartbeatRunner");
+        on_exit m_pin.unlock();
+        if (!heartbeat_cb_released) {
+            heartbeat_runner = runner;
+        }
+    }
+
+    #! Returns the heartbeat message callback, or no value if none is set or the stream does not take a heartbeat
+    private:internal *code<string()> getHeartbeatMessageCallback() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("getHeartbeatMessageCallback");
+        on_exit m_pin.unlock();
+        return state == STATE_STREAMING ? heartbeat_msg_callback : NOTHING;
+    }
+
+    #! Sends the message that the heartbeat message callback returned on a handler thread
+    private:internal sendHeartbeatMessage(string msg) {
+        # a stream that is draining ends when its queue is sent
+        if (getState() == STATE_STREAMING) {
+            queueIntern(msg);
         }
     }
 
@@ -299,12 +342,14 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         # the callback that gives the heartbeat message is released as well, outside the lock (at the end of the
         # method): the stream has ended, and the callback can refer to the object that holds this operation
         *code<string()> hb_cb;
+        *Priv::SseHeartbeatRunner hb_runner;
         *code<nothing()> rv;
         {
             lockState("takeCloseCallback");
             on_exit m_pin.unlock();
             heartbeat_cb_released = True;
             hb_cb = remove heartbeat_msg_callback;
+            hb_runner = remove heartbeat_runner;
             rv = remove close_callback;
         }
         return rv;
@@ -348,6 +393,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         # due below, where the message that was generated here is sent; a clock read for each decision let the
         # heartbeat become due between them, and the message of the stream was sent in place of the generated one
         int now_us = clock_get_monotonic_us() + clock_offset_us;
+        remove next_heartbeat_ms;
         *binary generated_heartbeat = generateHeartbeatMessage(now_us);
 
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -434,9 +480,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
             if (elapsed_ms >= heartbeat_ms) {
                 if (exists generated_heartbeat && generated_heartbeat.empty()) {
                     # an empty message is a heartbeat that is not sent, as in release 2.2.1: the next one is due
-                    # after the interval
-                    last_send_us = now_us;
-                    return getIdlePollInfo(heartbeat_ms);
+                    # after the interval; if a handler thread makes the message, this looks earlier if it has done so
+                    int next_ms = min(next_heartbeat_ms ?? heartbeat_ms, heartbeat_ms);
+                    last_send_us = now_us - (heartbeat_ms - next_ms) * 1000;
+                    return getIdlePollInfo(next_ms);
                 }
                 pending_data = generated_heartbeat ?? heartbeat_msg;
                 *hash<SocketPollInfo> info = continueSend();
@@ -458,10 +505,12 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         also decides there whether the heartbeat is due (the time of the last send never decreases, so a heartbeat that
         is due there was due here)
 
+        If the HTTP server serves the stream, the callback is called on a handler thread, which queues its message.
+
         @return the UTF-8 bytes of the message; an empty binary if the callback gave an empty message (that heartbeat is
-        not sent); or no value if there is no callback, no heartbeat is due (the stream is not streaming, has data to
-        send, or has had traffic within the interval) or the callback gave no usable message (the message of
-        @ref setHeartbeat() is sent then)
+        not sent) or a handler thread sends the message; or no value if there is no callback, no heartbeat is due (the
+        stream is not streaming, has data to send, or has had traffic within the interval), the callback gave no usable
+        message, or no handler thread calls it (the message of @ref setHeartbeat() is sent then)
     */
     private *binary generateHeartbeatMessage(int now_us) {
         # a pass in which no heartbeat is due, the usual one, takes no lock: the members are read as they are and
@@ -470,6 +519,9 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
             return;
         }
         *code<string()> cb;
+        *Priv::SseHeartbeatRunner runner;
+        binary fixed;
+        int interval_ms;
         {
             # pinned for the method: see @ref httpasyncio_lock_pin
             Mutex m_pin = m;
@@ -480,6 +532,9 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                 return;
             }
             cb = heartbeat_msg_callback;
+            runner = heartbeat_runner;
+            fixed = heartbeat_msg;
+            interval_ms = heartbeat_ms;
         }
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex qm_pin = qm;
@@ -487,6 +542,13 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         {
             AutoLock al(qm);
             wcb = warning_callback;
+        }
+        if (runner) {
+            # this thread is shared by all connections of the process
+            next_heartbeat_ms = runner.start(interval_ms,
+                *code<string()> sub () { return getHeartbeatMessageCallback(); }, wcb, fixed,
+                sub (string msg) { sendHeartbeatMessage(msg); });
+            return next_heartbeat_ms ? binary() : NOTHING;
         }
         return SseEventFormat::callHeartbeatMessageCallback(cb, wcb);
     }
@@ -1028,6 +1090,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         *code<nothing()> end_cb;
         # released at the end of the method, outside the lock, as in abort()
         *code<string()> hb_cb;
+        *Priv::SseHeartbeatRunner hb_runner;
         try {
             # the callback is taken and the stream ended in one locked section (as abort() does)
             lockState("queueIntern");
@@ -1035,6 +1098,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
             end_cb = remove close_callback;
             heartbeat_cb_released = True;
             hb_cb = remove heartbeat_msg_callback;
+            hb_runner = remove heartbeat_runner;
             state = STATE_DISCONNECTED;
             notifier.notify();
         } catch (hash<ExceptionInfo> ex) {
@@ -1182,12 +1246,14 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         Mutex m_pin = m;
         # released outside the lock (at the end of the method), as in takeCloseCallback()
         *code<string()> hb_cb;
+        *Priv::SseHeartbeatRunner hb_runner;
         {
             lockState("abort");
             on_exit m_pin.unlock();
             state = STATE_DISCONNECTED;
             heartbeat_cb_released = True;
             hb_cb = remove heartbeat_msg_callback;
+            hb_runner = remove heartbeat_runner;
             notifier.notify();
         }
         try {

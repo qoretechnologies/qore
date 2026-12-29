@@ -118,14 +118,19 @@ our int wss_port = ws_server.addListener(<HttpListenerOptionInfo>{
 }).port;
 our int ws_port = ws_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-const Http1 = {"http_version": "1.1"};
+# In the native modes, the tests compile each function in the thread that calls it first (see ExecModeHarness), also in
+# the server: the first request can take minutes on a busy host, far more than the default limits of 45 seconds.  A
+# request that hangs still ends with an error before the time limit of the whole test.
+const Timeouts = {"connect_timeout": 10m, "timeout": 10m};
+
+const Http1 = {"http_version": "1.1"} + Timeouts;
 hash<string, hash<auto>> connections = {
     "https": {"cls": "HttpConnection", "port": tls.port, "opts": Http1},
     "http": {"cls": "HttpConnection", "port": plain.port, "opts": Http1},
     "rests": {"cls": "RestConnection", "port": tls.port, "opts": Http1},
     "rest": {"cls": "RestConnection", "port": plain.port, "opts": Http1},
-    "wss": {"cls": "WebSocketConnectionObject", "port": wss_port},
-    "ws": {"cls": "WebSocketConnectionObject", "port": ws_port},
+    "wss": {"cls": "WebSocketConnectionObject", "port": wss_port, "opts": Timeouts},
+    "ws": {"cls": "WebSocketConnectionObject", "port": ws_port, "opts": Timeouts},
     "sses": {"cls": "ServerSentEventConnection", "port": tls.port, "opts": Http1},
     "sse": {"cls": "ServerSentEventConnection", "port": plain.port, "opts": Http1},
     "chromas": {"cls": "ChromaRestConnection", "port": tls.port, "opts": Http1},

@@ -1271,19 +1271,79 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
         return AbstractDataProvider::evalGenericCondition(record, where_cond, template_context) ?? False;
     }
 
+    #! Validates operator hashes in a generic where hash before any record is read or changed
+    static checkGenericWhere(*hash<auto> where_cond, *hash<string, AbstractDataField> record_type) {
+        foreach hash<auto> elem in (where_cond.pairIterator()) {
+            if (elem.value.typeCode() != NT_HASH
+                    || AbstractDataProviderRecordIterator::isTemplateReferenceValue(elem.value)
+                    || !elem.value.hasKey("op") || elem.value.op.typeCode() != NT_STRING) {
+                continue;
+            }
+            *AbstractDataProviderType type = record_type{elem.key} ? record_type{elem.key}.getType() : NOTHING;
+            if (type && type.getFields(){"op"}) {
+                continue;
+            }
+            AbstractDataProviderRecordIterator::checkGenericOperator(elem.key, elem.value, type, False);
+        }
+    }
+
+    #! Validates an operator hash for a field in a generic where condition
+    private static checkGenericOperator(string field, hash<auto> cmd, *AbstractDataProviderType type,
+            bool require_operator) {
+        *hash<auto> op = DefaultGenericSearchOpMap{cmd.op} ?? DefaultGenericSearchOpMap{OperatorAliasMap{cmd.op}};
+        if (!cmd.hasKey("arg")) {
+            if (op || require_operator) {
+                throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field, cmd.op);
+            }
+            return;
+        }
+        if (!op) {
+            # Do not echo the unknown operator name: user-supplied condition values must not appear in error messages
+            # (checked by ConditionRows.qm checkMarker())
+            throw "WHERE-ERROR", sprintf("field %y: unknown operator; known operators: %y", field,
+                keys DefaultGenericSearchOpMap);
+        }
+        if (op.recursive) {
+            if (cmd.arg.typeCode() != NT_HASH || !cmd.arg.hasKey("op") || cmd.arg.op.typeCode() != NT_STRING) {
+                throw "WHERE-ERROR", sprintf("field %y: the argument of operator %y must be another operator; got "
+                    "type %y", field, cmd.op, cmd.arg.type());
+            }
+            AbstractDataProviderRecordIterator::checkGenericOperator(field, cmd.arg, type, True);
+        }
+    }
+
     #! Checks if the current record matches the search criteria
     /** in case of a hash value, if the hash was created by a generic dp_op_* helper function, then that search
         operation is applied to
         the input, otherwise a recursive partial match with only the keys given in the value to be checked is
-        performed
+        performed; a hash value with \c "op" and \c "arg" where \c "op" is not a known operator raises \c WHERE-ERROR.
+        A provider that uses matchGeneric() for updates or deletes should call checkGenericWhere() first so malformed
+        operators are refused before any records are read or changed.
     */
     static bool matchGeneric(hash<auto> record, *hash<auto> where_cond,
-            *hash<auto> template_context) {
+            *hash<auto> template_context, *hash<string, AbstractDataField> record_type) {
         foreach hash<auto> elem in (where_cond.pairIterator()) {
-            # Template references and other typed hashdecls are matched directly as values
-            if (!AbstractDataProviderRecordIterator::isTemplateReferenceValue(elem.value)
-                && elem.value.op && (*hash<auto> op = (DefaultGenericSearchOpMap{elem.value.op}
-                    ?? DefaultGenericSearchOpMap{OperatorAliasMap{elem.value.op}}))) {
+            # Template references and typed hashdecls without an "op" member are matched directly as values
+            if (elem.value.typeCode() == NT_HASH
+                    && !AbstractDataProviderRecordIterator::isTemplateReferenceValue(elem.value)
+                    && elem.value.hasKey("op") && elem.value.op.typeCode() == NT_STRING) {
+                *hash<auto> op = DefaultGenericSearchOpMap{elem.value.op}
+                    ?? DefaultGenericSearchOpMap{OperatorAliasMap{elem.value.op}};
+                if (!elem.value.hasKey("arg")) {
+                    *AbstractDataProviderType type = record_type{elem.key} ? record_type{elem.key}.getType() : NOTHING;
+                    if (op && !(type && type.getFields(){"op"})) {
+                        throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", elem.key, elem.value.op);
+                    }
+                    if (!AbstractDataProviderRecordIterator::matchGenericValue(record{elem.key}, elem.value,
+                            template_context)) {
+                        return False;
+                    }
+                    continue;
+                }
+                if (!op) {
+                    throw "WHERE-ERROR", sprintf("field %y: unknown operator; known operators: %y", elem.key,
+                        keys DefaultGenericSearchOpMap);
+                }
                 if (!(AbstractDataProviderRecordIterator::evalOperator(elem.key, elem.value, op, record,
                         template_context) ?? False)) {
                     return False;
@@ -1304,12 +1364,23 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
             *hash<auto> template_context) {
         auto field_value = record{field};
         if (op.recursive) {
-            if (cmd.arg.op && (*hash<auto> op0 = (DefaultGenericSearchOpMap{cmd.arg.op}
-                ?? DefaultGenericSearchOpMap{OperatorAliasMap{cmd.arg.op}}))) {
-                field_value = AbstractDataProviderRecordIterator::evalOperator(field, cmd.arg, op0, record,
-                    template_context);
+            if (cmd.arg.typeCode() != NT_HASH || !cmd.arg.hasKey("op") || cmd.arg.op.typeCode() != NT_STRING) {
+                throw "WHERE-ERROR", sprintf("field %y: the argument of operator %y must be another operator; got "
+                    "type %y", field, cmd.op, cmd.arg.type());
             }
-            if (dp_is_missing(field_value)) {
+            if (!cmd.arg.hasKey("arg")) {
+                throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field, cmd.arg.op);
+            }
+            *hash<auto> op0 = DefaultGenericSearchOpMap{cmd.arg.op}
+                ?? DefaultGenericSearchOpMap{OperatorAliasMap{cmd.arg.op}};
+            if (!op0) {
+                throw "WHERE-ERROR", sprintf("field %y: unknown operator; known operators: %y", field,
+                    keys DefaultGenericSearchOpMap);
+            }
+            field_value = AbstractDataProviderRecordIterator::evalOperator(field, cmd.arg, op0, record,
+                template_context);
+            # the negation of an unknown result is unknown
+            if (!exists field_value) {
                 return;
             }
         }
@@ -1365,7 +1436,7 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
     }
 
     #! Returns True if the value is a typed or normalized template reference hash.
-    private static bool isTemplateReferenceValue(auto val) {
+    static bool isTemplateReferenceValue(auto val) {
         return val instanceof hash<DataProviderTemplateReference>
             || (val.typeCode() == NT_HASH
                 && val.hasKey("tmpl_context") && val.tmpl_context.typeCode() == NT_STRING

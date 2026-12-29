@@ -246,8 +246,6 @@ plain lib/QC_HTTPClient.qpp HTTPClient::clearProxyUserPassword() - clears creden
 plain lib/QC_HTTPClient.qpp HTTPClient::clearStats() - clears counters, plain data; no value that names code is removed
 plain lib/QC_HTTPClient.qpp HTTPClient::clearUserPassword() - clears credentials, plain data
 class lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
-open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::registerStreamFrameState(int, Queue[Queue]) - qore#9767: stores the queue of a stream without a check that the object is registered
-open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::registerStreamQueue(int, Queue[Queue], *EventNotifier[QoreEventNotifier], bool) - qore#9767: stores the queue of a stream without a check that the object is registered
 removes lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::abort() - stores nothing; not refused, as the async I/O controller cancels an operation with it in the sandbox of the code that submitted it
 class lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
 uses lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::onComplete(hash<SocketPollResultInfo>) - calls the completion controller with the result and stores nothing in the operation

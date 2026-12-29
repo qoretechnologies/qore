@@ -8544,6 +8544,14 @@ public:
             bool runtime) {
         set(xsink, pgm, runtime);
     }
+    //! Notes that the Program was entered for the destructor that is about to run
+    /** Its code can have the slice then, see QoreSandboxBudgetStack::noteDestructorEntry()
+    */
+    DLLLOCAL void noteDestructorEntry() {
+        if (restore) {
+            noteDestructorEntryIntern();
+        }
+    }
     //! Enters the Program for reference resolution, permitting re-entry under an existing tidmap hold (qore#8252)
     DLLLOCAL ProgramThreadCountContextHelper(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, ReferenceReentry) {
         setForReference(xsink, pgm, runtime);
@@ -8877,6 +8885,9 @@ private:
         address is taken (and so no stack protector code)
     */
     DLLLOCAL void enterSandboxBudgets(ThreadData* td, qore_program_private* pp);
+
+    //! see noteDestructorEntry()
+    DLLLOCAL void noteDestructorEntryIntern();
 };
 
 // the helper is in the frame of every call that enters a Program, and of each level of the IR interpreter's recursion
@@ -9886,6 +9897,9 @@ public:
 
 private:
     size_t old_limit = 0;
+    //! the thread's record of the limit moved by the helper before this one
+    size_t old_elided_limit = 0;
+    size_t old_elided_old_limit = 0;
     bool shifted = false;
 };
 
@@ -9900,12 +9914,23 @@ private:
     was running when the floor was set returns, which restores the limit.  A destructor that recurses without end
     raises STACK-LIMIT-EXCEEDED at the floor, and once the slice is used up, a destructor fails as it did without it.
     The rest of the guard, below the floor, remains for raising the exception and the native frames of the functions
-    called.  Nothing is done until a check fails, so that a destructor costs nothing more.  The call of a builtin
-    destructor makes no check of its own, at any limit, see @ref QCEF_BUILTIN_DESTRUCTOR.
+    called.  Nothing is done until a check fails.  The call of a builtin destructor makes no check of its own, at any
+    limit, see @ref QCEF_BUILTIN_DESTRUCTOR.
 
-    The limit is never moved in a call into a sandbox with a stack size limit, whatever the object (also one of
-    trusted code, whose destructor runs within the sandbox's limit), or where a sandbox's stack is closed: a sandbox's
-    stack is never extended.
+    In a call into a sandbox with a stack size limit, the limit is moved in the same way, for the objects of the
+    sandboxed code and of trusted code alike, so that a lock that a destructor releases is not kept.  What the sandboxed
+    code can use beyond its limit is bounded:
+    - the floor is set once in a thread at a time: a destructor that runs in another one shares its floor, so that
+      destructors that call each other end at a fixed depth.  When the first one has returned, the next one can have the
+      slice, from the same limit: the depth is the same, and all other limits of the sandbox (wall time, CPU time,
+      memory) hold as before
+    - only a destructor that was called in the innermost call into a sandbox, or that is this call (that of an object
+      that the code of a sandbox created), gets it, not the code of a sandbox that a destructor calls
+    - the floor is never beyond the limit of another call into a sandbox, nor more than QORE_DESTRUCTOR_STACK_SLICE
+      bytes beyond the thread's own limit, as that of the sandbox is never beyond it.  In an exit block that has
+      QORE_EXIT_BLOCK_STACK_STEP it is counted from the end of the step, as without a sandbox: at most both together
+    - there is none where an exit block has no step (see QoreSandboxBudgetStack::getExitBlockStepLimit()), where a
+      sandbox's stack is closed, or where the entry into the Program was refused for its isolation
 */
 //@{
 //! Returns the number of destructors running in this thread; see RObject::DestructorRunHelper

@@ -1409,6 +1409,8 @@ public class NamedArgumentsTest inherits QUnit::Test {
             "s.getQuicClientStreamAckedBytes(stream_id: 0); "
             "s.getHttp2StreamTakenBytes(stream_id: 1); "
             "s.getQuicStreamAckedBytes(session_id: 1, stream_id: 0); "
+            "s.isHttp2StreamIdle(stream_id: 1, since_us: 0, idle_us: 1); "
+            "s.isQuicStreamIdle(session_id: 1, stream_id: 0, since_us: 0, idle_us: 1); "
             "s.endHttp2StreamDrainWaits(stream_id: 1); "
             "s.endQuicStreamDrainWaits(session_id: 1, stream_id: 0); "
             "s.getHttp2StreamBufferedBytes(stream_id: 1); "

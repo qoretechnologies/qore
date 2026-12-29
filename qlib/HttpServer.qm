@@ -26,11 +26,11 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.24
+%requires(reexport) HttpServerUtil >= 1.26
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.19
+%requires HttpServerAsyncIo >= 1.22
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.37";
+    version = "1.38";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,26 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_38 HttpServer 1.38
+    - the messages of WebSocket connections over HTTP/2 and HTTP/3 are processed on the threads of the handler pool
+      (with %WebSocketHandler 2.25 or later) and count against
+      @ref HttpServer::HttpServerOptionInfo::max_handler_threads "max_handler_threads", as those over HTTP/1.1 do; if
+      all threads are busy, a message or a close frame of a client waits for one
+    - a stop of the server waits for the handlers of WebSocket messages over HTTP/2 and HTTP/3 that run
+    - a listener can be stopped by a handler, for example of a WebSocket message, also if all other threads that
+      \c max_handler_threads allows are busy; before, the stop could wait without end
+    - more of the internal cleanup that takes a lock completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
+    - the HTTP/1.x request bodies that the server reads before a thread handles the request use at most 64 MiB together;
+      while there is no room for another one, the request is authenticated before its body is read
+    - if @ref HttpServer::HttpServerOptionInfo::max_handler_threads "max_handler_threads" is set, the number of requests
+      that wait for a thread has a limit (see
+      @ref HttpServer::HttpServerOptionInfo::max_waiting_requests "max_waiting_requests"); another request is answered
+      with HTTP 503 and \c Retry-After
+    - HTTP/2 request body streaming uses the server-owned @ref Qore::Thread::Queue "Queue" returned by
+      \c open_body_queue when available so sandboxed handlers of a registered server can stream request bodies
+      (<a href="https://github.com/qoretechnologies/qore/issues/9767">issue 9767</a>)
 
     @section http1_37 HttpServer 1.37
     - the response to a \c HEAD request and a response with the status code 204 or 304 have neither a body nor a chunked
@@ -1633,7 +1653,8 @@ public hashdecl HttpServerOptionInfo {
         requests of the connection wait until another one ends; no request is answered with an error.  The default is
         @ref HttpServer::DefaultMaxConnectionHandlerThreads "DefaultMaxConnectionHandlerThreads" (128).
 
-        With \c max_handler_threads, set this option to a lower value, or one connection can take every thread.
+        With \c max_handler_threads, set this option to a lower value, or one connection can take every thread;
+        WebSockets can take a connection above it, by up to one more thread for each WebSocket that it has open.
 
         A listener can have a value of its own (@ref HttpListenerOptionInfo::max_connection_handler_threads).  See
         @ref httpserverasyncio_connection_threads for what counts, and for proxies and handlers that wait for
@@ -1644,6 +1665,32 @@ public hashdecl HttpServerOptionInfo {
         @since HttpServer 1.33
     */
     *int max_connection_handler_threads;
+
+    #! Maximum number of requests that wait for a handler thread if \c max_handler_threads is set
+    /** Not set (the default): 16 for each handler thread, at least 1024; 0: no limit.  Without a maximum number of
+        handler threads no request waits, and this option has no effect.
+
+        A request that finds no place is answered with HTTP 503 (Service Unavailable) and \c Retry-After, before it is
+        authenticated.  An HTTP/1.x connection is closed after this answer if the body of the request was not read, and
+        kept otherwise.  An HTTP/2 or HTTP/3 request whose body the server has collected gives its place back when its
+        client closes the stream; other requests keep it until a thread has them.  At most 4 times this number of
+        requests, with those whose client is gone, are in the queue of the handler threads.
+
+        A request has a place also for the moment before an idle thread takes it: with a value below
+        \c max_handler_threads, some requests of a burst can be refused while threads are idle.
+
+        The bodies of the requests that wait are in memory: up to 1 MiB for each request, so with the default of 1024
+        requests up to 1 GiB.  Set a lower value on a server with less memory.
+
+        Requests that wait in an HTTP/2 or HTTP/3 connection for a place among its handler threads
+        (@ref max_connection_handler_threads) do not count yet; see @ref httpserverasyncio_connection_threads for all
+        limits.
+
+        @throw HTTP-SERVER-INIT-ERROR the value is negative
+
+        @since HttpServer 1.38
+    */
+    *int max_waiting_requests;
 
     #! Minimum idle handler threads kept alive in the async I/O thread pool
     /**
@@ -1665,7 +1712,10 @@ public hashdecl HttpServerOptionInfo {
         response has been sent is asked to stop with \c RST_STREAM(NO_ERROR) (RFC 9113 section 8.1), and an
         HTTP/3 client with \c STOP_SENDING(H3_NO_ERROR) (RFC 9114 section 4.1.2).
 
-        A handler that reads the request body as a stream (see
+        A body read as a stream by a stream request (@ref HttpServer::AbstractStreamRequest "AbstractStreamRequest",
+        such as the stream handlers of REST methods and DataStream handlers) has the same limit for the whole body with
+        every protocol version, but not an interactive HTTP/2 or HTTP/3 stream, of which only the data that the server
+        buffers is limited.  Another handler that reads the request body as a stream (see
         @ref HttpServer::AbstractHttpRequestHandler::wantsBodyStreaming() "wantsBodyStreaming()") enforces a limit on
         the total body size itself; for such a handler, this value limits the data that the server buffers for it,
         and a read of a body that exceeded it fails with \c HTTP-BODY-TOO-LARGE after the buffered data.
@@ -4181,6 +4231,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         list<hash<auto>> steps = ();
         if (asyncIo) {
             steps += {"action": "refusing new connections", "call": sub () { asyncIo.stopAccepting(lhash); }};
+        }
+        if (asyncIo) {
+            # as in stopConnections(): the ends of the connections run on the handler pool, also if this thread is the
+            # only one that max_handler_threads allows
+            steps += {
+                "action": "taking the thread of the stop out of the handler pool",
+                "call": sub () { asyncIo.detachHandlerThread(); },
+            };
         }
         steps += {"action": "stopping the dedicated socket handlers", "call": stop_handlers};
         if (asyncIo) {
@@ -7292,6 +7350,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             },
             "max_handler_threads": opts.max_handler_threads,
             "max_connection_handler_threads": opts.max_connection_handler_threads,
+            "max_waiting_requests": opts.max_waiting_requests,
             "min_idle_handler_threads": opts.min_idle_handler_threads,
             "max_idle_handler_threads": opts.max_idle_handler_threads,
             "quic_drain_timeout": drain_timeout,
@@ -8398,16 +8457,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Reads an HTTP/1.x body with a Content-Length as it arrives
-    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body does not arrive in time
+    /** @param pending the body, if a part of it was collected before this thread got the request
+
+        @throw HTTP-REQUEST-BODY-TIMEOUT the body does not arrive in time
         @throw SOCKET-CLOSED the client closed the connection before the end of the body
     */
     private:internal static binary readHttp1RequestBody(Socket s, int content_length, HttpListener listener,
-            bool login) {
-        RequestBodyBound bound(RequestBodyBound::getLimits(listener, False, login), ReadTimeoutMs);
-        binary body = binary();
+            bool login, *PendingRequestBody pending) {
+        hash<auto> limits = RequestBodyBound::getLimits(listener, False, login);
+        RequestBodyBound bound = pending ? pending.getBound(limits) : new RequestBodyBound(limits, ReadTimeoutMs);
+        binary body = pending ? pending.take() : binary();
         # counted here: with body.size() in the arguments of the call, another reference to the body exists during the
         # call, which then copies all data received so far instead of taking the memory of the body
-        int have = 0;
+        int have = body.size();
         while (have < content_length) {
             int received;
             try {
@@ -8549,7 +8611,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 return NOTHING;
             }
             # the server keeps no copy of the bytes read before the dispatch: each byte reaches the handler once
-            *binary buffered = remove cx."header-info".body;
+            *binary buffered = remove cx."header-info".body
+                ?? (request_helper.pending_body ? request_helper.pending_body.take() : NOTHING);
             # the reader, which the handler's code gets, reads the rest of the body through the socket of the
             # handler's request, which gives no more than the rest of the body (qore#7305)
             request_helper.h1SetBodyLength(content_length - (buffered ? buffered.size() : 0));
@@ -8628,22 +8691,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
                 # NOTE: cleanupQuicStream is called by the controller's on_exit handler
             } else {
-                # HTTP/2: drive inbound DATA frames through register_body_queue.
-                # The I/O thread drains frames into the Queue (NOTHING sentinel
-                # = END_STREAM) so the handler thread never touches the H2
-                # session lock.
-                *code<nothing(Queue)> register_body_queue
-                    = cx."header-info".register_body_queue;
-                if (!register_body_queue) {
-                    throw "HTTP2-BODY-STREAMING-ERROR",
-                        sprintf("body_streaming dispatch missing register_body_queue "
-                            "closure for stream %d", sid);
-                }
+                # HTTP/2: drive inbound DATA frames through open_body_queue (server-owned Queue, qore#9767)
+                # or fall back to register_body_queue for custom targets.
                 Queue body_queue;
                 if (deferred) {
                     # registered already
                     body_queue = deferred.getQueue();
+                } else if (*code<Queue(*int)> open_body_queue = cx."header-info".open_body_queue) {
+                    body_queue = open_body_queue();
                 } else {
+                    *code<nothing(Queue)> register_body_queue
+                        = cx."header-info".register_body_queue;
+                    if (!register_body_queue) {
+                        throw "HTTP2-BODY-STREAMING-ERROR",
+                            sprintf("body_streaming dispatch missing register_body_queue "
+                                "closure for stream %d", sid);
+                    }
                     body_queue = new Queue(-1);
                     register_body_queue(body_queue);
                 }
@@ -8858,11 +8921,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 # buffered one hand the handler the same bytes
                 } else if (content_encoding || content_type == MimeTypeOctetStream
                         || content_type =~ /^multipart\//i) {
-                    body = readHttp1RequestBody(s, content_length, listener, cx.user.val());
+                    body = readHttp1RequestBody(s, content_length, listener, cx.user.val(),
+                        request_helper.pending_body);
                 } else {
                     # text is decoded by the rules shared by all HTTP clients and servers, as it is when the
                     # body was buffered
-                    body = decodeRequestText(hdr, readHttp1RequestBody(s, content_length, listener, cx.user.val()));
+                    body = decodeRequestText(hdr, readHttp1RequestBody(s, content_length, listener, cx.user.val(),
+                        request_helper.pending_body));
                 }
                 #printf("HTTP DEBUG: %s\n", body);
             } catch (hash<ExceptionInfo> ex) {
@@ -8931,6 +8996,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         remove cx."response-sent";
         # for the server only: no code of the handler gets it
         request_helper.deferred_body = remove cx."header-info".deferred_body;
+        # an HTTP/1.x body that did not arrive with its first part: this thread has it now
+        if (request_helper.pending_body = remove cx."header-info".pending_body) {
+            request_helper.pending_body.release();
+        }
         # the listener object of the handlers (qore#6921), read once per request
         HttpServer::HttpListenerInterface hview = listener.getHandlerView();
         bool is_http2 = cx."header-info".http2 ?? False;
@@ -10980,6 +11049,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         sock_cx."header-info".ws_end_hold = ends.hold;
                         sock_cx."header-info".ws_accept_end = sub () { holder.accept(); };
                         sock_cx."header-info".ws_submit = getHandlerPoolSubmitter();
+                        sock_cx."header-info".ws_submit_messages = getStreamMessageSubmitter(s, listener,
+                            is_http3 ? cx."header-info".session_id : NOTHING);
                         # a handler of restricted code: the code of the stream's I/O that the request filter
                         # withheld, for the server's context of the stream (qore#9161)
                         if (request_helper.restricted_handler) {
@@ -11490,6 +11561,43 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
                 # no thread can be started (a thread limit): the end must still run, so it runs here
                 w();
+            }
+        };
+    }
+
+    #! Returns code that processes the messages of an HTTP/2 or HTTP/3 WebSocket stream on the handler pool
+    /** The code takes the call that processes them and the call that ends the stream without them, one of which runs on
+        the handler pool; it raises an exception if the pool takes no work, and neither call runs then.  Unlike the code
+        of getHandlerPoolSubmitter(), it never runs them in the calling thread, a callback worker that all the
+        connections of the process share.
+
+        @param sock the socket of the connection (HTTP/2) or of the listener (HTTP/3)
+        @param listener the listener of the connection
+        @param quic_session_id the connection's session ID (HTTP/3)
+    */
+    private:internal code<nothing(code<nothing()>, code<nothing()>)> getStreamMessageSubmitter(Socket sock,
+            HttpListenerInterface listener, *int quic_session_id) {
+        # opaque references: see getHandlerPoolSubmitter()
+        hash<auto> refs;
+        refs.ctrl @= asyncIo;
+        refs.target @= asyncTarget;
+        refs.sock @= sock;
+        refs.listener @= listener;
+        return sub (code<nothing()> body, code<nothing()> abort) {
+            *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = refs.ctrl;
+            *HttpServerAsyncIo::HttpAsyncTarget target = refs.target;
+            if (!ctrl || !target) {
+                throw "HTTP-SERVER-STOPPED", "the server has ended";
+            }
+            # without its socket object, which can have been deleted, the connection has no limit
+            *Socket conn_sock = refs.sock;
+            *HttpListenerInterface conn_listener = refs.listener;
+            try {
+                ctrl.submitStreamMessages(target, body, abort, conn_sock, conn_listener, quic_session_id);
+            } catch (hash<ExceptionInfo> ex) {
+                HttpServer::logWarnToListener(conn_listener, "no handler thread for the messages of a WebSocket; its "
+                    "stream is ended if no other thread processes them: %s", log_get_masked_exception_summary(ex));
+                rethrow;
             }
         };
     }
@@ -14362,6 +14470,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (draining) {
             stopPhase("drain-started");
         }
+        # a stop that runs on a thread of the handler pool waits for connections whose ends run on that pool: the thread
+        # no longer counts against max_handler_threads, or the ends could wait for it without end, as in the stop of
+        # the server (issue #7188)
+        serverCall("taking the thread of the stop out of the handler pool", "detachHandlerThread",
+            sub (HttpServer s) { s.detachHandlerThread(); }, silent);
         # the dedicated connections (WebSocket) are closed with their protocol's closing handshake, all at the same
         # time, and the streaming handlers are told to stop, with or without a drain: the dispatch of a dedicated
         # connection runs the handler's start(), which ends only when the handler stops, so the wait for the
@@ -14540,8 +14653,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Calls the server in the stop of the listener; an error is logged and the stop continues
-    /** The stop calls the server only through this method: to stop accepting, to remove the listener from the async
-        I/O controller and to notify the server of the stop (qore#7690, qore#7692).
+    /** The stop calls the server only through this method: to stop accepting, to take the thread of the stop out of
+        the handler pool, to remove the listener from the async I/O controller and to notify the server of the stop
+        (qore#7690, qore#7692).
 
         A server whose destructor runs in another thread refuses the call (OBJECT-ALREADY-DELETED, qore#7509): its
         destructor stops the server itself; \a on_refusal then runs instead of the call, and nothing is logged.  Only
@@ -18026,6 +18140,11 @@ class Http3HandlerSocket inherits Qore::Socket {
         return real.getQuicStreamAckedBytes(session_id, stream_id);
     }
 
+    *bool isQuicStreamIdle(int session_id, int stream_id, int since_us, int idle_us) {
+        checkStream(session_id, stream_id);
+        return real.isQuicStreamIdle(session_id, stream_id, since_us, idle_us);
+    }
+
     bool checkQuicStreamSendRate(int session_id, int stream_id, bool waiting, int min_rate, timeout window) {
         checkStream(session_id, stream_id);
         return real.checkQuicStreamSendRate(session_id, stream_id, waiting, min_rate, window);
@@ -18774,6 +18893,11 @@ class Http2HandlerSocket inherits Qore::Socket {
         return real.getHttp2StreamTakenBytes(stream_id);
     }
 
+    *bool isHttp2StreamIdle(int stream_id, int since_us, int idle_us) {
+        checkStream(stream_id);
+        return real.isHttp2StreamIdle(stream_id, since_us, idle_us);
+    }
+
     bool checkHttp2StreamSendRate(int stream_id, bool waiting, int min_rate, timeout window) {
         checkStream(stream_id);
         return real.checkHttp2StreamSendRate(stream_id, waiting, min_rate, window);
@@ -19399,6 +19523,10 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("getHttp2StreamTakenBytes");
     }
 
+    *bool isHttp2StreamIdle(int stream_id, int since_us, int idle_us) {
+        refuse("isHttp2StreamIdle");
+    }
+
     *hash<auto> getHttp2StreamTrailers(int stream_id) {
         refuse("getHttp2StreamTrailers");
     }
@@ -19453,6 +19581,10 @@ class Http1HandlerSocket inherits Qore::Socket {
 
     int getQuicStreamAckedBytes(int session_id, int stream_id) {
         refuse("getQuicStreamAckedBytes");
+    }
+
+    *bool isQuicStreamIdle(int session_id, int stream_id, int since_us, int idle_us) {
+        refuse("isQuicStreamIdle");
     }
 
     *hash<auto> getQuicStreamTrailers(int session_id, int stream_id) {
@@ -21991,10 +22123,12 @@ class StopReservation {
             }
             return;
         }
-        AutoLock al(lck_pin);
-        if (reservation.getCount() > 0) {
-            reservation.dec();
-        }
+        defer_thread_cancel(sub () {
+            AutoLock al(lck_pin);
+            if (reservation.getCount() > 0) {
+                reservation.dec();
+            }
+        });
     }
 }
 
@@ -22344,13 +22478,13 @@ class DedicatedConnectionHolder {
     release() {
         *RequestHelper r;
         bool counted;
-        {
+        defer_thread_cancel(sub () {
             # pinned for the scope: see @ref httpserver_lock_pin
             Mutex m_pin = m;
             AutoLock al(m_pin);
             r = remove rh;
             counted = r && accepted;
-        }
+        });
         # the connection is no longer counted, also if the destruction of the helper raises an exception
         on_exit if (counted) {
             keeper.connectionEnded();
@@ -22403,14 +22537,16 @@ class ExternalConnectionKeeper {
 
     #! Ends the count of a connection that has ended
     connectionEnded() {
-        # pinned for the scope: see @ref httpserver_lock_pin
-        Mutex m_pin = m;
-        Condition cond_pin = cond;
-        AutoLock al(m_pin);
-        @assert(count > 0, "ExternalConnectionKeeper::connectionEnded() without connectionOpened()");
-        if (!--count) {
-            cond_pin.broadcast();
-        }
+        defer_thread_cancel(sub () {
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = m;
+            Condition cond_pin = cond;
+            AutoLock al(m_pin);
+            @assert(count > 0, "ExternalConnectionKeeper::connectionEnded() without connectionOpened()");
+            if (!--count) {
+                cond_pin.broadcast();
+            }
+        });
     }
 
     #! The waiting thread: returns when no connection is open
@@ -22508,6 +22644,9 @@ class RequestHelper {
 
         #! The body of an HTTP/2 or HTTP/3 request that was collected before its dispatch
         *DeferredRequestBody deferred_body;
+
+        #! The body of an HTTP/1.x request that was collected in parts, which can be incomplete
+        *PendingRequestBody pending_body;
 
         #! Reports the end of the WebSocket connection or SSE stream that the request leaves open to the async target
         /** Set when the request's connection or stream stays open after the request returns; returned in the

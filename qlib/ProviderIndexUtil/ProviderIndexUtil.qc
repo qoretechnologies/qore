@@ -922,31 +922,33 @@ class ProviderIndexDiagnosticScope {
         thread, end() only stops the collection.
     */
     end() {
-        {
-            m.lock();
-            on_exit m.unlock();
-            if (!active) {
+        defer_thread_cancel(sub () {
+            {
+                m.lock();
+                on_exit m.unlock();
+                if (!active) {
+                    return;
+                }
+                active = False;
+            }
+            if (gettid() != tid) {
                 return;
             }
-            active = False;
-        }
-        if (gettid() != tid) {
-            return;
-        }
-        # end the scopes that were made after this one in this thread, then restore the scope that encloses it
-        *ProviderIndexDiagnosticScope scope = active_diagnostic_scope;
-        list<ProviderIndexDiagnosticScope> inner = ();
-        while (scope && scope !== self) {
-            push inner, scope;
-            scope = scope.getParent();
-        }
-        if (!scope) {
-            # this scope is not in the chain of the thread's active scope: it was ended already by the end() of the
-            # scope that encloses it
-            return;
-        }
-        map $1.stop(), inner;
-        active_diagnostic_scope = parent;
+            # end the scopes that were made after this one in this thread, then restore the scope that encloses it
+            *ProviderIndexDiagnosticScope scope = active_diagnostic_scope;
+            list<ProviderIndexDiagnosticScope> inner = ();
+            while (scope && scope !== self) {
+                push inner, scope;
+                scope = scope.getParent();
+            }
+            if (!scope) {
+                # this scope is not in the chain of the thread's active scope: it was ended already by the end() of the
+                # scope that encloses it
+                return;
+            }
+            map $1.stop(), inner;
+            active_diagnostic_scope = parent;
+        });
     }
 
     #! Returns the scope that was active in the thread when this one was created
@@ -956,9 +958,11 @@ class ProviderIndexDiagnosticScope {
 
     #! Stops the collection without changing the active scope of the thread; for end()
     stop() {
-        m.lock();
-        on_exit m.unlock();
-        active = False;
+        defer_thread_cancel(sub () {
+            m.lock();
+            on_exit m.unlock();
+            active = False;
+        });
     }
 
     #! Returns the records that were reported so far

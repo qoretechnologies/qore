@@ -92,14 +92,14 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
                     "default_value": 0,
                 },
                 "max_array_depth": <ConnectionOptionInfo>{
-                    "display_name": "Maximum Array Depth",
+                    "display_name": "Maximum array depth",
                     "short_desc": "Maximum nesting depth for RESP arrays (0 = no limit)",
                     "type": "int",
                     "desc": "Maximum nesting depth for RESP arrays in server responses; 0 disables the limit",
                     "default_value": RedisClient::DefaultMaxArrayDepth,
                 },
                 "max_array_elements": <ConnectionOptionInfo>{
-                    "display_name": "Maximum Array Elements",
+                    "display_name": "Maximum array elements",
                     "short_desc": "Maximum total elements in a RESP array response (0 = no limit)",
                     "type": "int",
                     "desc": "Maximum total elements decoded in a RESP array response (with pipeline(), counts all "
@@ -107,7 +107,7 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
                     "default_value": RedisClient::DefaultMaxArrayElements,
                 },
                 "max_response_size": <ConnectionOptionInfo>{
-                    "display_name": "Maximum Response Size",
+                    "display_name": "Maximum response size",
                     "short_desc": "Maximum response size in bytes (0 = no limit)",
                     "type": "int",
                     "desc": "Maximum size in bytes of a Redis response (checked before reading stated bulk lengths "
