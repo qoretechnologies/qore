@@ -1,7 +1,6 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
-/*  InvoicingAppRequests.qtest Copyright 2026 Qore Technologies, s.r.o.
+/*  InvoicingAppRequests.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -22,28 +21,8 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires ../../TestConnectionCount.qm
-%requires Util
-%requires QUnit
-%requires Logger
-%requires DataProvider
-%requires HttpServerUtil
-%requires HttpServer
-%requires json
-
-%requires FreshBooksRestClient
-%requires FreshBooksDataProvider
-%requires ZohoBooksRestClient
-%requires ZohoBooksDataProvider
-%requires ZohoInventoryRestClient
-%requires ZohoInventoryDataProvider
-%requires ZohoInvoiceRestClient
-%requires ZohoInvoiceDataProvider
-
-%exec-class InvoicingAppRequestsTest
+# The cases of the InvoicingAppRequests-<application>.qtest tests: each runs the cases of one application, so that each
+# takes a short time, and together they run every case
 
 #! A local stand-in for the services that records the requests
 class InvoicingServiceHandler inherits AbstractHttpRequestHandler {
@@ -78,14 +57,14 @@ class InvoicingServiceHandler inherits AbstractHttpRequestHandler {
         hash<auto> rv = {"code": 0, "message": "done"};
         # each organization has records of its own: their IDs end with the organization's ID
         (string address, *string query) = path.split("?");
-        *hash<auto> records = InvoicingAppRequestsTest::RecordLists{address.split("/").last()};
+        *hash<auto> records = InvoicingAppRequestsBase::RecordLists{address.split("/").last()};
         if (hdr.method == "GET" && records) {
             string organization = (query =~ x/organization_id=([^&]*)/)[0] ?? "none";
             rv{records.name} = ({records.id: "460000-" + organization},);
         }
         if (hdr.method != "DELETE") {
-            rv += map {$1: {"answer": path}}, InvoicingAppRequestsTest::RecordNames;
-            rv.response.result = map {$1: {"answer": path}}, InvoicingAppRequestsTest::RecordNames;
+            rv += map {$1: {"answer": path}}, InvoicingAppRequestsBase::RecordNames;
+            rv.response.result = map {$1: {"answer": path}}, InvoicingAppRequestsBase::RecordNames;
         }
         return <HttpResponseInfo>{
             "code": 200,
@@ -99,7 +78,7 @@ class InvoicingServiceHandler inherits AbstractHttpRequestHandler {
     record, and of those that create a record, to a local server: each action gets its option values as an application
     passes them (qore#10125)
 */
-public class InvoicingAppRequestsTest inherits QUnit::Test {
+public class InvoicingAppRequestsBase inherits QUnit::Test {
     public {
         #! The keys that a record has in the answers
         const RecordNames = (
@@ -1325,12 +1304,18 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         hash<string, AbstractDataProvider> no_account_providers;
     }
 
-    constructor() : Test("InvoicingAppRequests Test", "1.0", \ARGV) {
+    #! Runs the cases of an application
+    /** @param test_app the application: a key of \c Actions
+    */
+    constructor(string test_app) : Test("InvoicingAppRequests Test: " + test_app, "1.0", \ARGV) {
+        if (!Actions.hasKey(test_app)) {
+            throw "TEST-ERROR", sprintf("unknown application %y; known: %y", test_app, keys Actions);
+        }
         startServer();
         on_exit server.stop();
 
         hash<auto> all_actions = map {$1.key: $1.value + WriteActions{$1.key}}, Actions.pairIterator();
-        foreach hash<auto> app in (all_actions.pairIterator()) {
+        foreach hash<auto> app in (all_actions{test_app,}.pairIterator()) {
             # each action has its own test cases, as the first failure ends a test case
             foreach string name in (keys app.value) {
                 addTestCase(sprintf("%s %s: sends its values", app.key, name), \sentTest(), (app.key, name));
@@ -1363,40 +1348,42 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 }
             }
         }
-        addTestCase("ZohoInvoice refund-payment: sends the date that is given", \refundDateTest());
-        addTestCase("ZohoInventory: returns the record of each documented answer", \inventoryAnswerTest());
-        addTestCase("ZohoInventory: returns the item group of the documented answer", \itemGroupAnswerTest());
-        addTestCase("ZohoInventory: returns the packages of the documented answer", \packageListTest());
-        addTestCase("ZohoInventory get-package: returns what the answer has", \packageAnswerTest());
-        addTestCase("ZohoInventory create-item-adjustment: sends an adjustment of each type", \adjustmentTest());
-        addTestCase("ZohoInventory update-item-group: sends all that an item of a saved action has",
-            \updateItemGroupItemTest());
-        foreach string name in (("update-contact", "update-invoice", "update-item", "update-item-group",
-                "update-purchase-order", "update-sales-order", "update-shipment-order")) {
-            addTestCase(sprintf("ZohoInventory %s: sends the ID with one field and nothing else", name),
-                \oneFieldTest(), name);
-        }
-        foreach string name in (keys FormerInventoryOptions) {
-            addTestCase(sprintf("ZohoInventory %s: keeps its former options and requires no others", name),
-                \formerOptionsTest(), name);
-            addTestCase(sprintf("ZohoInventory %s: a saved action goes on as before", name), \savedActionTest(), name);
-        }
-        addTestCase("ZohoInventory update-shipment-order: sends the documented fields if all are given",
-            \shipmentDocumentedFieldsTest());
-        foreach string name in (keys ListActions) {
-            addTestCase(sprintf("ZohoInvoice %s: sends the organization that is chosen", name), \listTest(), name);
-            addTestCase(sprintf("ZohoInvoice %s: gets a record of the list", GetActions{name}), \recordOfListTest(),
-                (name, GetActions{name}));
-        }
-        foreach string app in (keys providers) {
-            addTestCase(app + ": each action that makes a request has an output type", \outputTypeTest(), app);
-            if (app == "FreshBooks") {
-                # its forms have no lists of records
-                continue;
+        if (test_app == "ZohoInventory") {
+            addTestCase("ZohoInventory: returns the record of each documented answer", \inventoryAnswerTest());
+            addTestCase("ZohoInventory: returns the item group of the documented answer", \itemGroupAnswerTest());
+            addTestCase("ZohoInventory: returns the packages of the documented answer", \packageListTest());
+            addTestCase("ZohoInventory get-package: returns what the answer has", \packageAnswerTest());
+            addTestCase("ZohoInventory create-item-adjustment: sends an adjustment of each type", \adjustmentTest());
+            addTestCase("ZohoInventory update-item-group: sends all that an item of a saved action has",
+                \updateItemGroupItemTest());
+            foreach string name in (("update-contact", "update-invoice", "update-item", "update-item-group",
+                    "update-purchase-order", "update-sales-order", "update-shipment-order")) {
+                addTestCase(sprintf("ZohoInventory %s: sends the ID with one field and nothing else", name),
+                    \oneFieldTest(), name);
             }
-            addTestCase(app + ": the lists in the forms depend on the organization", \formTest(), app);
-            addTestCase(app + ": the lists in the forms have the records of the organization that is chosen",
-                \formListsTest(), app);
+            foreach string name in (keys FormerInventoryOptions) {
+                addTestCase(sprintf("ZohoInventory %s: keeps its former options and requires no others", name),
+                    \formerOptionsTest(), name);
+                addTestCase(sprintf("ZohoInventory %s: a saved action goes on as before", name), \savedActionTest(),
+                    name);
+            }
+            addTestCase("ZohoInventory update-shipment-order: sends the documented fields if all are given",
+                \shipmentDocumentedFieldsTest());
+        }
+        if (test_app == "ZohoInvoice") {
+            addTestCase("ZohoInvoice refund-payment: sends the date that is given", \refundDateTest());
+            foreach string name in (keys ListActions) {
+                addTestCase(sprintf("ZohoInvoice %s: sends the organization that is chosen", name), \listTest(), name);
+                addTestCase(sprintf("ZohoInvoice %s: gets a record of the list", GetActions{name}), \recordOfListTest(),
+                    (name, GetActions{name}));
+            }
+        }
+        addTestCase(test_app + ": each action that makes a request has an output type", \outputTypeTest(), test_app);
+        # the forms of FreshBooks have no lists of records
+        if (test_app != "FreshBooks") {
+            addTestCase(test_app + ": the lists in the forms depend on the organization", \formTest(), test_app);
+            addTestCase(test_app + ": the lists in the forms have the records of the organization that is chosen",
+                \formListsTest(), test_app);
         }
 
         set_return_value(main());
@@ -1994,7 +1981,6 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         hash<auto> options = getOptions(app, action, expected[0]);
         AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
         foreach string option in (keys expected[3]) {
-            hash<auto> element;
             if (option =~ /(^|_)date$/) {
                 assertRegex("YYYY-MM-DD", (action.options{option}.desc + action.options{option}.example_value).upr(),
                     option + ": the form names the format");
