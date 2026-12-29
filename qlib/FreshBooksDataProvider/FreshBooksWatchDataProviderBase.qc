@@ -66,6 +66,8 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
         if (options.account_id.val()) {
             watch_account_id = options.account_id.toString();
         }
+        # only the start: a stored position comes from a record, so it is on FreshBooks' clock already
+        last_check = getFreshBooksTime(last_check);
     }
 
     #! Destructor - stops the polling thread
@@ -79,6 +81,16 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
     */
     string getSourceOrdering() {
         return WSO_UNKNOWN;
+    }
+
+    #! Returns the date that is read from a record that FreshBooks creates at the given time
+    /** FreshBooks gives the dates of its records as text in New York time, without a time zone, and the text is read
+        as a local time
+
+        @throw TZINFO-ERROR the host has no time zone data for New York
+    */
+    private static date getFreshBooksTime(date time) {
+        return date(new TimeZone("America/New_York").date(time).format("YYYY-MM-DD HH:mm:SS"));
     }
 
     #! Fetches every record changed at or after the given timestamp
