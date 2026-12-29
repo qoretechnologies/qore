@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.25";
+    version = "2.26";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -378,6 +378,19 @@ ws.send("Hello from HTTP/3!");
     client.  Through a proxy, the login is sent in the request to the server: with \c wss:// inside the tunnel, never
     in the proxy's \c CONNECT request, which has only the \c Proxy-Authorization of the proxy's login.
 
+    The fields of the \c headers option for which
+    @ref HttpUtil::HttpRedirectFollower::isOriginBoundHeader() "HttpRedirectFollower::isOriginBoundHeader()" returns
+    @ref True (\c Host, \c Authorization, \c Cookie and the other fields that carry credentials for the server), and
+    the \c Authorization and \c Cookie fields of the \c token and \c cookie options, are sent only to the server of
+    the origin of the URL that the client was created with, as the login of the \c username and \c password options:
+    they are left out of a handshake with a server of another origin that a subclass connects to later.  The other
+    fields of the \c headers option are not bound to the origin.  The headers given to
+    @ref WebSocketClient::WebSocketClient::connect() "connect()" and the fields of a \c handshake_hook belong to that
+    connection attempt and are sent as they are, to a server of any origin.  A subclass that sets a new URL of
+    another origin together with a new \c Authorization field in the \c headers option loses that field too: a
+    header for that server is given to @ref WebSocketClient::WebSocketClient::connect() "connect()" or returned by
+    the \c handshake_hook.
+
     @section websocketclient_handshake_hook Binding to the Connection of the Handshake
 
     The \c handshake_hook option of @ref WebSocketClient::WebSocketClient::constructor() "the constructor" is called
@@ -492,6 +505,11 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_26 v2.26
+    - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie options
+      are sent only to the server of the origin of the URL that the client was created with (see
+      @ref websocketclient_login)
 
     @section wsc_v2_25 v2.25
     - AsyncAPI validation honors the document's \c x-qore-perspective mark (swapping \c send and \c receive when
@@ -4167,9 +4185,20 @@ ws.connect();
         \c Authorization field is added with the basic authentication login of the handshake (see
         getHandshakeLogin()) unless the fields have one in any case.  Computed for each handshake, as a subclass can
         change the URL before a reconnect.
+
+        For a URL of another origin than the URL that the client was created with, the fields of the \c headers
+        option (with the \c token and \c cookie options) that a redirect to another origin does not carry are left
+        out (see @ref HttpUtil::HttpRedirectFollower::isOriginBoundHeader()
+        "HttpRedirectFollower::isOriginBoundHeader()", with the sensitive header names of the client's connection
+        manager, which the client declares none of); the fields given are sent as they are.
     */
     private:internal hash<auto> getHandshakeHeaders(*hash<auto> hdr) {
-        hash<auto> rv = HttpClientIo::HttpClientConnectionManager::mergeHeaderFields(http_opts.headers, hdr) ?? {};
+        *hash<auto> opt_hdr = http_opts.headers;
+        if (opt_hdr && !wsc_is_client_origin(http_opts.url, login_origin_url)) {
+            *hash<string, bool> extra = map {$1.lwr(): True}, hcio_mgr ? hcio_mgr.getSensitiveHeaders() : NOTHING;
+            opt_hdr -= (map $1, keys opt_hdr, HttpRedirectFollower::isOriginBoundHeader($1, extra));
+        }
+        hash<auto> rv = HttpClientIo::HttpClientConnectionManager::mergeHeaderFields(opt_hdr, hdr) ?? {};
         if (!wsc_has_header(rv, "authorization")) {
             *hash<HttpClientIo::HttpClientCredentials> login = getHandshakeLogin();
             if (login) {

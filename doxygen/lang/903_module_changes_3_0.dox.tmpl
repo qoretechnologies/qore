@@ -733,6 +733,9 @@
       - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
         for a fragmented message (@ref wsc_v2_5 "WebSocketClient 2.5"; <a
         href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
+      - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie
+        options are sent only to the server of the origin of the URL that the client was created with
+        (@ref websocketclient_login "Login of the Handshake")
       - see @ref wsc_v2_15 "WebSocketClient 2.15", @ref wsc_v2_14 "WebSocketClient 2.14",
         @ref wsc_v2_13 "WebSocketClient 2.13", @ref wsc_v2_8 "WebSocketClient 2.8", @ref wsc_v2_7 "WebSocketClient 2.7",
         @ref wsc_v2_6 "WebSocketClient 2.6" and @ref wsc_v2_5 "WebSocketClient 2.5" for all changes
