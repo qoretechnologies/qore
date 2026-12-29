@@ -407,6 +407,9 @@ public hashdecl DataTypeConstraintInfo {
     *softnumber exclusive_maximum;
 
     #! Numbers must be a multiple of this value
+    /** For floats and numbers indistinguishable from widened floats, the quotient may differ from
+        an integer by up to 1e-12 of its magnitude, capped at 0.000001. Whole operands are checked exactly.
+    */
     *softnumber multiple_of;
 
     #! The minimum number of characters in a string
@@ -812,7 +815,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
                 constraints.exclusive_maximum.toString(), n.toString());
         }
-        if (constraints.multiple_of && !isMultipleOf(n, constraints.multiple_of)) {
+        if (constraints.multiple_of && !checkMultiple(value, constraints.multiple_of, True)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
                 constraints.multiple_of.toString(), n.toString());
         }
@@ -825,6 +828,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         @since DataProvider 3.69
     */
     static bool isMultipleOf(auto value, auto divisor) {
+        return checkMultiple(value, divisor, False);
+    }
+
+    private static bool checkMultiple(auto value, auto divisor, bool allow_float_error) {
         if (!inlist(value.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))
                 || !inlist(divisor.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))) {
             return False;
@@ -868,6 +875,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             return False;
         }
         number q = n / d;
+        # Sums of many float amounts accumulate more than a single rounding error.
+        # Only data type checks allow this, and never more than a millionth of a step.
+        if (allow_float_error && isFloatOperand(value, abs(number(value)))) {
+            return !q.infp() && q && abs(q - round(q)) <= min(q * 0.000000000001n, 0.000001n);
+        }
         # MPFR rounds each input and the division to within 2^-p relative error at p bits.
         # Allow four such errors at the least precision (at least 128 bits for decimal inputs).
         # Cap the absolute error so a large quotient never admits an appreciable fractional part.
@@ -877,9 +889,13 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
     # A softnumber can already have been widened from a float. Use the same printed decimal
     # as for a direct float, without converting arbitrary-precision inputs through double.
+    private static bool isFloatOperand(auto value, number n) {
+        return value.typeCode() == NT_FLOAT || (n != round(n) && number(n.toFloat()) == n);
+    }
+
     private static number multipleOperand(auto value) {
         number n = abs(number(value));
-        if (value.typeCode() == NT_FLOAT || (n != round(n) && number(n.toFloat()) == n)) {
+        if (isFloatOperand(value, n)) {
             return number(n.toFloat().toStringRoundTrip());
         }
         return n;
