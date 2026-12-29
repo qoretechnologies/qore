@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.16";
+    version = "1.17";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -416,6 +416,11 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle117 OracleSqlUtilBase v1.17
+    - opening a table name that matches a quoted mixed-case or lowercase table in Oracle's data dictionary now raises
+      \c TABLE-ERROR instead of silently opening the upper-case table of the same folded name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
 
     @section oracle116 OracleSqlUtilBase v1.16
     - startsWith, endsWith and contains now match literal text in values and columns
@@ -4564,7 +4569,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         try {
             setTableInfoIntern();
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "TABLE-ERROR") {
+            if (ex.err == "TABLE-ERROR" && ex.arg != "QUOTED-MIXED-CASE") {
                 return False;
             }
             rethrow;
@@ -4757,9 +4762,29 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return m_isMaterializedView;
     }
 
+    #! Looks up a table row in user_tables or dba_tables; refuses to silently resolve a quoted mixed-case
+    #! (or, with native_case, lowercase) catalog table name to its upper-case folded counterpart (qore#10432)
+    private *hash<auto> selectTableCatalogRow(string view_sql, *string owner) {
+        string up = name.upr();
+        if (name != up && (native_case || name != name.lwr())) {
+            *hash<auto> exact = exists owner
+                ? ds.selectRow(view_sql + " where owner = %v and table_name = %v", owner, name)
+                : ds.selectRow(view_sql + " where table_name = %v", name);
+            if (exact && exact.table_name == name) {
+                throw "TABLE-ERROR", sprintf("Oracle: table %y exists in the catalog as a quoted mixed-case or "
+                    "lowercase table, which OracleSqlUtilBase does not support (refusing to silently resolve %y to "
+                    "%y; %s)", name, name, up, getDBString()), "QUOTED-MIXED-CASE";
+            }
+        }
+        return exists owner
+            ? ds.selectRow(view_sql + " where owner = %v and table_name = %v", owner, up)
+            : ds.selectRow(view_sql + " where table_name = %v", up);
+    }
+
     private hash<auto> setSchemaTable() {
         # get the table information if possible
-        *hash<auto> row = ds.selectRow("select * from " + systemView("dba_tables") + (dblink ? "@" + dblink : "") + " where owner = %v and table_name = %v", schema.upr(), name.upr());
+        *hash<auto> row = selectTableCatalogRow("select * from " + systemView("dba_tables")
+            + (dblink ? "@" + dblink : ""), schema.upr());
         if (row)
             return row;
 
@@ -4858,7 +4883,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
     private hash<auto> setTable() {
         # see if the current user has the table
-        *hash<auto> row = ds.selectRow("select * from user_tables where table_name = %v", name.upr());
+        *hash<auto> row = selectTableCatalogRow("select * from user_tables");
         if (row) {
             schema = getUserSchema();
             return row;
