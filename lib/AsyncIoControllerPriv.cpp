@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreSocketObject.h>
 #include "qore/intern/AsyncIoControllerPriv.h"
@@ -556,11 +557,12 @@ struct QoreSpopStripe {
     std::unordered_map<const SocketPollOperationBase*, uint64_t> attachments;
 };
 
+// never destroyed: poll operations can be released in the exit of the process
+QoreNeverDestroyed<QoreSpopStripe[QoreSpopLockCount]> qore_spop_stripes;
+
 QoreSpopStripe& qore_spop_stripe(const SocketPollOperationBase* op) {
-    // never freed: poll operations can be released in the exit of the process
-    static QoreSpopStripe* stripes = new QoreSpopStripe[QoreSpopLockCount];
     uintptr_t a = reinterpret_cast<uintptr_t>(op);
-    return stripes[((a >> 4) ^ (a >> 10)) % QoreSpopLockCount];
+    return qore_spop_stripes.value[((a >> 4) ^ (a >> 10)) % QoreSpopLockCount];
 }
 
 QoreThreadLock& qore_spop_lock(const SocketPollOperationBase* op) {
@@ -735,12 +737,58 @@ void qore_qop_unregister_locked(QoreQopStripe& stripe, const QoreObject* obj, ui
     }
 }
 
+// never destroyed: poll operations can be released in the exit of the process
+QoreNeverDestroyed<QoreQopStripe[QoreSpopLockCount]> qore_qop_stripes;
+
 //! returns the stripe of the given index
 QoreQopStripe& qore_qop_stripe_at(unsigned i) {
-    // never freed: poll operations can be released in the exit of the process
-    static QoreQopStripe* stripes = new QoreQopStripe[QoreSpopLockCount];
-    return stripes[i];
+    return qore_qop_stripes.value[i];
 }
+
+//! the fork handler of the stripes of the poll operations, of both kinds (see QoreForkHandlers.h)
+/** A child process created with fork() submits, wakes and deletes poll operations of its own, whose stripes a thread of
+    the parent can have held at that moment.  What the stripes record of the parent's operations stays: it names the
+    parent's controller, which the child does not use (see AsyncIoControllerPriv::forked())
+*/
+class PollOpStripesForkHandler : public QoreForkHandler {
+public:
+    PollOpStripesForkHandler() : QoreForkHandler(QFLR_POLL_OP_STRIPES, "poll_op_stripes") {
+    }
+
+    void prepare() noexcept override {
+        if (QFLM_STRIPED == QFLM_ACQUIRE) {
+            for (QoreSpopStripe& s : qore_spop_stripes.value) {
+                s.lock.lock();
+            }
+            for (QoreQopStripe& s : qore_qop_stripes.value) {
+                s.lock.lock();
+            }
+        }
+    }
+
+    void parent() noexcept override {
+        if (QFLM_STRIPED == QFLM_ACQUIRE) {
+            for (QoreQopStripe& s : qore_qop_stripes.value) {
+                s.lock.unlock();
+            }
+            for (QoreSpopStripe& s : qore_spop_stripes.value) {
+                s.lock.unlock();
+            }
+        }
+    }
+
+    void child() noexcept override {
+        for (QoreSpopStripe& s : qore_spop_stripes.value) {
+            new (&s.lock) QoreThreadLock;
+        }
+        for (QoreQopStripe& s : qore_qop_stripes.value) {
+            new (&s.lock) QoreThreadLock;
+        }
+    }
+};
+
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<PollOpStripesForkHandler> poll_op_stripes_fork_handler;
 
 QoreQopStripe& qore_qop_stripe(const QoreObject* obj) {
     uintptr_t a = reinterpret_cast<uintptr_t>(obj);
@@ -1357,12 +1405,19 @@ struct AsyncIoDebugPendingReleases {
     //! the threads that wait for sets that are not released yet
     unsigned waiting = 0;
 
+    //! a child process created with fork() uses the lock also if another thread held it (qore#10143)
+    QoreForkThreadLock fork_handler{lock, QFLR_LEAF, "dbg_async_io_pending_releases", QFLM_ACQUIRE, false, {&cond}};
+
     //! Returns the state, which is never destroyed (see AsyncIoDebugSyncReleases::get())
     static AsyncIoDebugPendingReleases& get() {
-        static AsyncIoDebugPendingReleases* state = new AsyncIoDebugPendingReleases;
-        return *state;
+        return state.value;
     }
+
+private:
+    static QoreNeverDestroyed<AsyncIoDebugPendingReleases> state;
 };
+
+QoreNeverDestroyed<AsyncIoDebugPendingReleases> AsyncIoDebugPendingReleases::state;
 }
 
 void AsyncIoDeferredRelease::dbgSetPending() {
@@ -1401,15 +1456,22 @@ struct AsyncIoDebugSyncReleases {
     //! the operations that the controller is not done with, by the thread that made them
     std::map<std::thread::id, int64> pending;
 
+    //! a child process created with fork() uses the lock also if another thread held it (qore#10143)
+    QoreForkThreadLock fork_handler{lock, QFLR_LEAF, "dbg_async_io_sync_releases", QFLM_ACQUIRE, false, {&cond}};
+
     //! Returns the state, which is never destroyed: an I/O thread or a callback worker can still drop a handle at
     //! process exit
     /** No visibility attribute: the type has internal linkage (gcc ignores the attribute with a warning)
     */
     static AsyncIoDebugSyncReleases& get() {
-        static AsyncIoDebugSyncReleases* state = new AsyncIoDebugSyncReleases;
-        return *state;
+        return state.value;
     }
+
+private:
+    static QoreNeverDestroyed<AsyncIoDebugSyncReleases> state;
 };
+
+QoreNeverDestroyed<AsyncIoDebugSyncReleases> AsyncIoDebugSyncReleases::state;
 }
 
 std::shared_ptr<AsyncIoSyncRelease> qore_dbg_sync_release_controller_handle(
@@ -2193,11 +2255,18 @@ struct AsyncIoDebugCompletionTimings {
     //! the owners in the order in which they were first recorded, to drop the oldest
     std::deque<std::string> order;
 
+    //! a child process created with fork() uses the lock also if another thread held it (qore#10143)
+    QoreForkThreadLock fork_handler{lock, QFLR_LEAF, "dbg_async_io_completion_timings"};
+
     static AsyncIoDebugCompletionTimings& get() {
-        static AsyncIoDebugCompletionTimings* timings = new AsyncIoDebugCompletionTimings;
-        return *timings;
+        return state.value;
     }
+
+private:
+    static QoreNeverDestroyed<AsyncIoDebugCompletionTimings> state;
 };
+
+QoreNeverDestroyed<AsyncIoDebugCompletionTimings> AsyncIoDebugCompletionTimings::state;
 }
 
 void AsyncIoControllerPriv::dbgNoteArmedDeadline(const std::string& owner, int64 deadline_us) {
@@ -2342,12 +2411,20 @@ struct AsyncIoDebugWaitRegistrationPause {
     //! True once a close of a socket waits for an I/O thread while the pause is taken
     bool close_waits = false;
 
+    //! a child process created with fork() uses the lock also if another thread held it (qore#10143)
+    QoreForkThreadLock fork_handler{lock, QFLR_LEAF, "dbg_async_io_wait_registration_pause", QFLM_ACQUIRE, false,
+        {&cond}};
+
     //! Returns the state, which is never destroyed (see AsyncIoDebugHeldReleases::get())
     static AsyncIoDebugWaitRegistrationPause& get() {
-        static AsyncIoDebugWaitRegistrationPause* state = new AsyncIoDebugWaitRegistrationPause;
-        return *state;
+        return state.value;
     }
+
+private:
+    static QoreNeverDestroyed<AsyncIoDebugWaitRegistrationPause> state;
 };
+
+QoreNeverDestroyed<AsyncIoDebugWaitRegistrationPause> AsyncIoDebugWaitRegistrationPause::state;
 }
 
 bool AsyncIoControllerPriv::dbgPauseWaitRegistration(const char* key_part) {
@@ -3681,11 +3758,15 @@ struct AioWorkerStartRegistry {
     std::set<AsyncIoControllerPriv*> ctrls;
     //! the number of controllers registered, read without the lock
     std::atomic<int> count{0};
+    //! a child process created with fork() uses the lock also if another thread held it (qore#10143)
+    QoreForkThreadLock fork_handler{lck, QFLR_LEAF, "async_io_worker_start", QFLM_ACQUIRE, false, {&cond}};
 };
 
+// never destroyed: threads can end in the exit of the process
+QoreNeverDestroyed<AioWorkerStartRegistry> aio_worker_start_registry_storage;
+
 AioWorkerStartRegistry& aio_worker_start_registry() {
-    static AioWorkerStartRegistry* r = new AioWorkerStartRegistry;
-    return *r;
+    return aio_worker_start_registry_storage.value;
 }
 
 //! registers a controller that wants a callback worker; a failure to allocate leaves the next item queued to start one
@@ -3761,6 +3842,10 @@ void qore_async_io_worker_start_possible() noexcept {
 }
 
 void AsyncIoControllerPriv::requestWorkerStartRetry() noexcept {
+    // the parent's controller stays registered in a child process created with fork(), which has none of its threads
+    if (forked()) {
+        return;
+    }
     try {
         AutoLocker al(m);
         if (shutting_down) {

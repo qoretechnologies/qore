@@ -59,18 +59,20 @@ class ForkLeafLocksTest inherits QUnit::Test {
         #! objects that are created on demand (aot_fast_entry_registry, module_cleanup_work, module_program_pins,
         #! module_uncounted_entries) and the macOS-only fifo_end_read have no handler until they exist
         const OtherLeafLocks = (
-            "aot_deferred_types", "aot_keys", "aot_method_dispatch_reclaim", "aot_pending_constants",
-            "aot_regex_cache", "app_registry", "async_io_logger", "breakpoints", "builtin_locations",
-            "call_reference_provenance", "cipher_cache", "class_ids", "complex_types", "constant_value_locks",
-            "dbg_detached_async_io_sockets", "dbg_fast_release_hold", "dbi_objects", "debug_attach_frames",
-            "encodings", "external_thread_reaper", "external_types", "governed_attach_records", "hazard_wait",
-            "isolated_modules", "jit_bg_queue", "jit_cache", "left_programs", "module_options", "namespace_locations",
-            "node_watches", "opaque_target_shards", "owned_descriptors", "parse_options_values", "private_data_rules",
-            "program_cache_create", "program_caches", "program_cleanup", "program_registry",
-            "program_thread_containers", "quic_test_settings", "quic_ticket_cache", "registered_store_pins",
-            "sandbox_binary_charges", "sandbox_enforcement_level", "sandbox_slot_waiters",
-            "sandbox_untrusted_creators", "scan_done_wait", "scan_wait_notify", "scan_waits", "ssl_trust_stores",
-            "thread_cleanup_list", "thread_local_vars", "tpd_live_count", "u_tld_seq", "utc_offset_zones", "watchdog"
+            "aot_deferred_types", "aot_keys", "aot_method_dispatch_reclaim", "aot_pending_constants", "aot_regex_cache",
+            "app_registry", "async_io_logger", "async_io_worker_start", "breakpoints", "builtin_locations",
+            "call_arg_names", "call_reference_provenance", "cipher_cache", "class_ids", "complex_types",
+            "constant_value_locks", "dbg_async_io_completion_timings", "dbg_async_io_pending_releases",
+            "dbg_async_io_sync_releases", "dbg_async_io_wait_registration_pause", "dbg_detached_async_io_sockets",
+            "dbg_fast_release_hold", "dbi_objects", "debug_attach_frames", "encodings", "external_thread_reaper",
+            "external_types", "governed_attach_records", "hazard_wait", "isolated_modules", "jit_bg_queue", "jit_cache",
+            "left_programs", "module_options", "namespace_locations", "node_watches", "opaque_target_shards",
+            "owned_descriptors", "parse_options_values", "private_data_rules", "program_cache_create", "program_caches",
+            "program_cleanup", "program_registry", "program_thread_containers", "quic_test_settings",
+            "quic_ticket_cache", "registered_store_pins", "sandbox_binary_charges", "sandbox_enforcement_level",
+            "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait", "scan_wait_notify", "scan_waits",
+            "ssl_trust_stores", "thread_cleanup_list", "thread_local_vars", "tpd_live_count", "u_tld_seq",
+            "utc_offset_zones", "watchdog"
         );
 
         #! the source of the generic declaration whose caches the child uses
@@ -98,6 +100,8 @@ class ForkLeafLocksTest inherits QUnit::Test {
         addTestCase("a child constructs an object with the copied handle of a class whose data lock another thread "
             "held at fork()", \testClassCopyConstruction());
         addTestCase("fork() while another thread holds each other leaf lock", \testOtherLeafLocks());
+        addTestCase("a child makes connections after another thread held the locks of the poll operations at fork()",
+            \testPollOperations());
         addTestCase("a child commits a class after another thread held the lock of the registry of class data at "
             "fork()", \testClassDataRegistry());
         addTestCase("the process-wide locks", \processLocksTest());
@@ -151,6 +155,31 @@ class ForkLeafLocksTest inherits QUnit::Test {
             }
             forkWhileHeld(name);
         }
+    }
+
+    testPollOperations() {
+        # the start, the wake and the deletion of a poll operation take the lock of its stripe; a child made while a
+        # thread of the parent held one waited forever for it (qore#10143): each connection of the child has operations
+        # of its own, so that they are spread over the stripes
+        forkWhileHeld("poll_op_stripes", int sub () {
+            Socket listener();
+            listener.bind("127.0.0.1:0");
+            listener.listen();
+            string address = "127.0.0.1:" + listener.getSocketInfo().port;
+            for (int i = 0; i < 20; ++i) {
+                Socket client();
+                client.connect(address, 30s);
+                *Socket server = listener.accept(30s);
+                if (!server) {
+                    return 2;
+                }
+                client.send("x");
+                if (server.recv(1, 30s) != "x") {
+                    return 3;
+                }
+            }
+            return 0;
+        });
     }
 
     testThreadStartHold() {
