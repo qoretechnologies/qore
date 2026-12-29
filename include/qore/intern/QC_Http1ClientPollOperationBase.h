@@ -1516,11 +1516,11 @@ private:
     DLLLOCAL void takeCancelledUsageLocked(int64_t& send_bytes, int64_t& send_us,
             int64_t& recv_bytes, int64_t& recv_us);
 
-    //! Flushes stats for a handed-off end and delivers it outside stream_lock
+    //! Flushes stats for a handed-off end and delivers it outside stream_lock; see QoreHandedOffEnd::deliver()
     DLLLOCAL void settleHandedOffEnd(QoreHandedOffEnd& end, bool send_ok, int64_t send_total, int64_t send_acc,
             int64_t send_dt, bool recv_ok, int64_t recv_total, int64_t recv_acc, int64_t recv_acc_us,
             int64_t recv_dt, int64_t cancel_send_b, int64_t cancel_send_us, int64_t cancel_recv_b,
-            int64_t cancel_recv_us, ExceptionSink* xsink);
+            int64_t cancel_recv_us, ExceptionSink* xsink, QorePollStepReleaseErrors errors);
 
     //! Flushes request send timing/usage stats once to the client's event sink
     DLLLOCAL void flushRequestSendStats(HttpClientEventSink* sink, AbstractAsyncAction* action = nullptr,

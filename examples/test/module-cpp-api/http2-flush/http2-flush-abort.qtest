@@ -1,0 +1,111 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# http2-flush-abort.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the abort of an HTTP/2 flush that a binary module makes while a poll operation owns the socket
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%requires QUnit
+%requires FsUtil
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class Http2FlushAbortTest
+
+#! the maximum time that anything waits
+const Guard = 30s;
+
+class Http2FlushAbortTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Http2FlushAbort", "1.0", \ARGV) {
+        addTestCase("HTTP/2 nested flush abort() without socket claim keeps live session and sibling stream alive",
+            \nestedFlushTest());
+        set_return_value(main());
+    }
+
+    #! the abort of a flush that does not own the claim on the socket leaves the session alone (qore#9115)
+    /** The flush waits, as the client's window holds data of a response back.  The PING that it sends tells that it has
+        started: the cancel, which the I/O thread takes after that step, aborts it while it waits
+    */
+    private nestedFlushTest() {
+        FsUtil::TmpDir tmp("http2-flush-abort-");
+        string fifo = tmp.path + DirSep + "body.fifo";
+        mkfifo(fifo, 0600);
+        # opened without waiting for the writer
+        FileInputStream body(fifo, -1, True);
+        body.unassignThread();
+        File writer();
+        writer.open2(fifo, O_WRONLY);
+        on_exit writer.close();
+        writer.write("hello");
+
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True, AF_INET);
+        listener.listen();
+        on_exit listener.close();
+        # the client takes 5 bytes of a stream
+        RawHttp2Client client(listener.getSocketInfo(False).port, False, 5);
+        client.credit_data = False;
+        on_exit client.close();
+        Socket s = listener.accept(Guard);
+        on_exit s.close();
+
+        AbstractPollOperation reader = s.startPollReadHttp2Request();
+        client.get("/body");
+        int body_id = readRequest(s, reader);
+        assertEq(0, s.submitHttp2StreamingResponseWithStream(body_id, 200,
+            {"content-type": "application/octet-stream"}, body), "the I/O thread reads the body");
+        # the client's window for the stream is used up by the first 5 bytes
+        writer.write("held");
+        client.get("/sibling");
+        # the step that reads the request reads the body too
+        int sibling_id = readRequest(s, reader);
+
+        # owns the claim on the socket; it is not given to the controller
+        AbstractPollOperation owner = s.startPollReadHttp2Request();
+
+        Queue flushed();
+        background sub () {
+            try {
+                flushed.push(cpp_api_socket_submit_http2_ping(s));
+            } catch (hash<ExceptionInfo> ex) {
+                flushed.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertTrue(exists client.readUntil(bool sub (hash<auto> f) {
+            return f.type == FramePing && !(f.flags & FlagAck);
+        }, Guard), "the flush has started");
+        assertEq(0, flushed.size(), "the flush waits for the client's window");
+        assertTrue(AsyncIoController::cancel(s), "the flush was canceled");
+        assertEq(0, flushed.get(Guard), "the call has ended");
+
+        assertTrue(s.isOpen(), "the socket is open");
+        StringInputStream answer("pong");
+        answer.unassignThread();
+        assertEq(0, s.submitHttp2StreamingResponseWithStream(sibling_id, 200, {"content-type": "text/plain"}, answer),
+            "the session takes another response");
+        assertThrows("STREAM-THREAD-ERROR", \body.reassignThread());
+
+        # control: the abort of the operation that owns the claim ends the session, which gives the body up
+        owner.abort();
+        writer.write("world");
+        body.reassignThread();
+        assertEq(binary("world"), body.read(16), "the body can be used again");
+    }
+
+    #! reads the next request; returns the ID of its stream
+    private int readRequest(Socket s, AbstractPollOperation reader) {
+        hash<SocketPollResultInfo> result = AsyncIoController::exec(<SocketPollOperationInfo>{
+            "sock": s,
+            "spop": reader,
+            "to": Guard,
+            "owner": "http2-flush-abort-test",
+        });
+        assertEq(NOTHING, result.ex, "the request was read");
+        return reader.getOutput().stream_id;
+    }
+}

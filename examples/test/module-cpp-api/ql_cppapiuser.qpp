@@ -1797,6 +1797,27 @@ int cpp_api_socket_descriptor(object sock) [dom=NETWORK] {
     return s->getPollableDescriptor();
 }
 
+//! sends an HTTP/2 PING on a Socket object and flushes its session (QoreSocketObject::submitHttp2Ping())
+/** Qore code cannot call this method.  It returns when the output of the session is sent, the operation is canceled, or
+    an error occurs
+
+    @param sock a Socket object with an HTTP/2 session
+
+    @return 0 on success and for a canceled operation, or -1 if an exception is raised
+
+    @throw OBJECT-INCOMPATIBLE \a sock is not a Socket object
+*/
+int cpp_api_socket_submit_http2_ping(object sock) [dom=NETWORK] {
+    // raises an exception if it returns nullptr
+    ReferenceHolder<QoreSocketObject> s(static_cast<QoreSocketObject*>(sock->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!s) {
+        assert(*xsink);
+        return QoreValue();
+    }
+    return s->submitHttp2Ping(xsink);
+}
+
 //! returns the descriptor flags of a descriptor (fcntl(F_GETFD)), or -1 if it is not open
 /** Lets tests check whether a descriptor is close-on-exec (\c FD_CLOEXEC, which is 1)
 
