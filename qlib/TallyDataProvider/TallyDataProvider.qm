@@ -38,7 +38,7 @@
 module TallyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Tally.so form management services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -718,6 +718,10 @@ module TallyDataProvider {
     - @ref TallyDataProvider::TallyWatchFormSubmissionDataProvider "TallyWatchFormSubmissionDataProvider" - watch submissions
 
     @section tallydataproviderrelnotes Release Notes
+
+    @subsection tallydataproviderv1_6 TallyDataProvider v1.6
+    - the \c payload of a block is required when a form is created or updated, as Tally documents it, and it is an
+      object; before, the form of the action did not show it, and the request was sent without it
 
     @subsection tallydataproviderv1_5 TallyDataProvider v1.5
     - the trigger "New form submission" also reports a submission that moved to a page that was read before, because

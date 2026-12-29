@@ -502,6 +502,28 @@ public class TallyDataProviderTest inherits QUnit::Test {
         *list<auto> status_av = fields.status.getAllowedValues();
         assertEq(4, status_av.lsize(), "form status has 4 allowed values");
 
+        # a block to send has to have a payload, which can be empty; the form shows it as required
+        foreach auto request_type in ((TallyDataProvider::TallyCreateFormRequestDataType,
+                TallyDataProvider::TallyUpdateFormRequestDataType)) {
+            AbstractDataProviderType block_type =
+                cast<ListDataType>(request_type.getFields().blocks.getType()).getElementType();
+            assertTrue(block_type.getFields().payload.getType().isMandatory(), request_type.className());
+            hash<auto> block = {"uuid": "b1", "type": "DIVIDER", "groupUuid": "b1", "groupType": "DIVIDER"};
+            hash<auto> form = {"id": "f1", "title": "Form", "status": "DRAFT"}{
+                request_type.getFields().hasKey("title") ? "title" : "id",
+                "status"
+            };
+            assertThrows("TYPE-VALUE-ERROR", "MISSING-VALUE-ERROR.*\"payload\"", \request_type.acceptsValue(),
+                form + {"blocks": (block,)});
+            assertEq({}, request_type.acceptsValue(form + {"blocks": (block + {"payload": {}},)}).blocks[0].payload);
+        }
+        # a block of an answer is accepted without one
+        hash<auto> answer = {
+            "id": "f1",
+            "blocks": ({"uuid": "b1", "type": "DIVIDER", "groupUuid": "b1", "groupType": "DIVIDER"},),
+        };
+        assertEq("b1", form_type.acceptsValue(answer).blocks[0].uuid);
+
         # submission data type
         auto sub_type = new TallyDataProvider::TallySubmissionDataType();
         fields = sub_type.getFields();
@@ -612,7 +634,15 @@ public class TallyDataProviderTest inherits QUnit::Test {
         AbstractDataProvider dp = prov.getChildProvider("create-form");
         hash<auto> resp = dp.doRequest({
             "title": "Test Form",
-            "blocks": ({"uuid": "abc", "type": "INPUT_TEXT", "groupUuid": "g1", "groupType": "INPUT_TEXT"},),
+            "blocks": (
+                {
+                    "uuid": "abc",
+                    "type": "INPUT_TEXT",
+                    "groupUuid": "g1",
+                    "groupType": "INPUT_TEXT",
+                    "payload": {"isRequired": True},
+                },
+            ),
             "status": "DRAFT",
         });
 
