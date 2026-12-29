@@ -206,6 +206,79 @@ public const hash<string, string> DpqlTokenTypeNames = {
     DPQL_TOK_ERROR: "error",
 };
 
+/* The values of the bytes that the tokenizer looks for
+*/
+const DpqlByteParenOpen = 0x28;
+const DpqlByteParenClose = 0x29;
+const DpqlByteBraceOpen = 0x7b;
+const DpqlByteBraceClose = 0x7d;
+const DpqlByteBracketOpen = 0x5b;
+const DpqlByteBracketClose = 0x5d;
+const DpqlByteAt = 0x40;
+const DpqlByteDollar = 0x24;
+const DpqlByteSlash = 0x2f;
+const DpqlByteSingleQuote = 0x27;
+const DpqlByteDoubleQuote = 0x22;
+const DpqlByteTilde = 0x7e;
+const DpqlByteComma = 0x2c;
+const DpqlByteEquals = 0x3d;
+const DpqlByteExclamation = 0x21;
+const DpqlByteLess = 0x3c;
+const DpqlByteGreater = 0x3e;
+const DpqlByteBackslash = 0x5c;
+const DpqlByteUnderscore = 0x5f;
+const DpqlByteSpace = 0x20;
+const DpqlByteTab = 0x09;
+const DpqlByteReturn = 0x0d;
+const DpqlByteNewline = 0x0a;
+const DpqlByteLowerA = 0x61;
+const DpqlByteLowerZ = 0x7a;
+const DpqlByteUpperA = 0x41;
+const DpqlByteUpperZ = 0x5a;
+const DpqlByteZero = 0x30;
+const DpqlByteNine = 0x39;
+
+/* The bytes that mean something to the reading ahead of a group in parentheses (DpqlTokenizer::readGroupAhead()), each
+   outside of a string and a pattern; the list has an element for each value of a byte
+*/
+const list<bool> DpqlGroupBytes = map inlist($1, (DpqlByteParenOpen, DpqlByteParenClose, DpqlByteBraceOpen,
+    DpqlByteBraceClose, DpqlByteBracketOpen, DpqlByteBracketClose, DpqlByteAt, DpqlByteDollar, DpqlByteSingleQuote,
+    DpqlByteDoubleQuote, DpqlByteTilde, DpqlByteComma, DpqlByteEquals)), xrange(0, 256);
+
+# The reading ahead of a group leaves a mark in each block of the text; a block has 2 to the power of this many bytes
+const DpqlAheadBlockBits = 6;
+
+/* A part of a group in parentheses that was read ahead: from one place of it to another one or to its end.
+
+   A ',' or a '=' separates values only if no brace and no bracket is open, counted from the start of the group; a
+   closing one without an opening one does not count.  A part does not know what is open where it starts, so it says how
+   many can be open there; all "{" and "}" of a part have the same effect as "closed" times "}" and then "opened" times
+   "{".
+
+   A bracket counts after a field or a template reference only, which can come before the part: each value of brackets
+   is there for a part without a reference before it (0) and for one with a reference before it (1).
+*/
+hashdecl DpqlGroupPart {
+    # the byte offset where the part starts, if a mark is left there
+    *int start;
+    # the byte offset of the ")" that closes the group, if the part goes on to it
+    *int close;
+    int braces_closed = 0;
+    int braces_opened = 0;
+    int closed0 = 0;
+    int opened0 = 0;
+    int closed1 = 0;
+    int opened1 = 0;
+    # True if there is a field or a template reference in the part
+    bool has_ref = False;
+    # how many braces and brackets can be open where the part starts, for a separator in it to count: those of the last
+    # separator, as each separator allows at least as many as the ones before it; NOTHING without one
+    *int sep_braces0;
+    *int sep_brackets0;
+    *int sep_braces1;
+    *int sep_brackets1;
+}
+
 #! DPQL Token information structure
 /** This structure contains information about a single token including its type,
     value, and position in the source text.
@@ -295,6 +368,8 @@ public class DpqlTokenizer {
             @ref isBareFieldName()), read a whole character at a time with @ref currentCodePoint(); UTF-8 inside
             string literals is preserved byte-for-byte through the scan. */
         int pos = 0;
+        #! The offset after the last token that is not whitespace
+        int token_end = 0;
         #! The offset after the last binary literal, if any
         *int binary_end;
         #! Current line number (1-based)
@@ -329,6 +404,24 @@ public class DpqlTokenizer {
             text in double quotes that is not closed at the end of the input is not reported again
         */
         bool field_quote_open = False;
+
+        #! What was read ahead of each group: \c False if it is not closed, otherwise the whole group
+        /** The key is the byte offset of the \c '('; see @ref readGroupAhead()
+        */
+        hash<string, auto> groups = {};
+        #! What was read ahead from some places in groups: \c False if the group is not closed, or the rest of the group
+        /** The key is the byte offset; see @ref readGroupAhead()
+        */
+        hash<string, auto> group_marks = {};
+        #! The offsets after strings and patterns that were read ahead from some places in them
+        /** The first key is the byte that closes them, the second one the byte offset; see @ref skipQuoted()
+        */
+        hash<string, hash<string, int>> quoted_ends = {};
+    }
+
+    private {
+        #! The number of bytes that were read ahead of the current position to find the ends of groups, for tests
+        int bytes_ahead = 0;
     }
 
     #! Creates a tokenizer for the given DPQL expression
@@ -437,6 +530,10 @@ public class DpqlTokenizer {
         try {
             return binary_to_string(input_bytes.substr(pos, n), "UTF-8");
         } catch (hash<ExceptionInfo> ex) {
+            # an error that ended the work of the thread says nothing about the byte
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             return "\ufffd";
         }
     }
@@ -507,15 +604,7 @@ public class DpqlTokenizer {
 
     #! Returns True if only whitespace is between the last binary literal and the current position
     private bool followsBinaryLiteral() {
-        if (!exists binary_end) {
-            return False;
-        }
-        for (int i = binary_end; i < pos; ++i) {
-            if (!isWhitespaceByte(input.getByte(i))) {
-                return False;
-            }
-        }
-        return True;
+        return exists binary_end && binary_end == token_end;
     }
 
     #! Returns a character of the input for a test of an ASCII character class
@@ -668,6 +757,7 @@ public class DpqlTokenizer {
         if (tok.type == DPQL_TOK_WHITESPACE || tok.type == DPQL_TOK_NEWLINE) {
             return tok;
         }
+        token_end = pos;
         if (tok.type == DPQL_TOK_IDENTIFIER && !after_dot) {
             string word = tok.value.lwr();
             if (after_value) {
@@ -935,9 +1025,9 @@ public class DpqlTokenizer {
             # a byte of a multi-byte character can only end a name (an identifier may hold any letter), so a group after
             # one is a call's, as after an ASCII letter; the word before the operand of an infix operator is the
             # operator, not the name of a function
-            if (looksLikeListLiteral()
-                && (after_infix_word || prev == "" || !(asc(prev) =~ /[a-zA-Z0-9_]/ || prev == "@" || prev == "."
-                    || prev == "'" || prev == '"' || prev == ")" || !prev.isDataAscii()))) {
+            if ((after_infix_word || prev == "" || !(asc(prev) =~ /[a-zA-Z0-9_]/ || prev == "@" || prev == "."
+                    || prev == "'" || prev == '"' || prev == ")" || !prev.isDataAscii()))
+                && looksLikeListLiteral()) {
                 return scanListLiteral();
             }
             advance();
@@ -1468,106 +1558,339 @@ public class DpqlTokenizer {
             return True;
         }
 
-        int depth = 0;
-        int brace_depth = 0;
-        int bracket_depth = 0;
-        # True after a field or template reference: accessors are only looked for after one, so that the brackets of a
-        # literal, such as "([1,2])", are not taken for an accessor
-        bool has_ref = False;
-        bool in_single = False;
-        bool in_double = False;
-        bool escape = False;
-        bool has_delim = False;
-
-        for (int i = pos; i < len; ++i) {
-            string c = chr(input.getByte(i));
-            if (escape) {
-                escape = False;
-                continue;
-            }
-            if (in_single) {
-                if (c == "\\") {
-                    escape = True;
-                } else if (c == "'") {
-                    in_single = False;
-                }
-                continue;
-            }
-            if (in_double) {
-                if (c == "\\") {
-                    escape = True;
-                } else if (c == '"') {
-                    in_double = False;
-                }
-                continue;
-            }
-
-            if (c == "'") {
-                in_single = True;
-                continue;
-            }
-            if (c == '"') {
-                in_double = True;
-                continue;
-            }
-            if (c == "(") {
-                ++depth;
-                continue;
-            }
-            if (c == ")") {
-                --depth;
-                if (depth == 0) {
-                    return has_delim;
-                }
-                continue;
-            }
-            if (c == "{") {
-                ++brace_depth;
-                continue;
-            }
-            if (c == "}") {
-                if (brace_depth > 0) {
-                    --brace_depth;
-                }
-                continue;
-            }
-            if ((c == "@" || c == "$") && !(asc(chr(input.getByte(i - 1))) =~ /[a-zA-Z0-9_]/)) {
-                has_ref = True;
-                continue;
-            }
-            # a "," between the brackets of an accessor separates its items (ex: @x[0,1])
-            if (c == "[" && has_ref) {
-                ++bracket_depth;
-                continue;
-            }
-            if (c == "]") {
-                if (bracket_depth > 0) {
-                    --bracket_depth;
-                }
-                continue;
-            }
-            # the text of a regular expression (ex: @x =~ /a,b/) has no delimiters; whitespace must follow the operator,
-            # as "=~/" is also a key with a value that starts with "~/" in a literal (ex: "(dir=~/a,log=~/b)")
-            if (c == "~" && (i + 1) < len && isWhitespaceByte(input.getByte(i + 1)) && inlist(chr(input.getByte(i - 1)), ("=", "!"))) {
-                i = skipRegex(i + 1) - 1;
-                continue;
-            }
-            if (depth == 1 && brace_depth == 0 && bracket_depth == 0) {
-                if (c == ",") {
-                    has_delim = True;
-                } else if (c == "=") {
-                    if ((i + 1) < len && (chr(input.getByte(i + 1)) == "=" || chr(input.getByte(i + 1)) == "~")) {
-                        continue;
-                    }
-                    if (i > 0 && (chr(input.getByte(i - 1)) == "!" || chr(input.getByte(i - 1)) == "="
-                        || chr(input.getByte(i - 1)) == "<" || chr(input.getByte(i - 1)) == ">")) {
-                        continue;
-                    }
-                    has_delim = True;
-                }
-            }
+        if (!exists groups{pos}) {
+            readGroupAhead(pos);
         }
-        return False;
+        auto group = groups{pos};
+        return group && exists group.sep_braces0;
+    }
+
+    #! Reads a group in parentheses ahead and keeps what it finds for it and for the groups in it
+    /** The text of a string and of a pattern after an operator is skipped.  A group has a separator at its top level if
+        a \c ',' or a \c '=' that is no part of an operator is outside of all braces and accessor brackets in it.
+
+        A tokenizer asks this for each \c '(' that it comes to, and a group that is not closed goes on to the end of the
+        text.  So that no part of the text is read again for each of them, the groups inside the group are kept with it.
+        This is not enough where the tokenizer reads the text otherwise than this method did, as after a quote in a
+        pattern without a space before it: the reading then starts again at a \c '(' that was in a string before.  Two
+        readings that are outside of a string at the same place agree from there on, so the first place in each block
+        of 64 bytes where a reading is outside of a string is kept as well, and a later one ends there.  The same is
+        done for the two kinds of strings and for patterns (skipQuoted()).  As a reading is outside of a string, in one
+        of the two kinds of strings or in a pattern, there is a fixed limit for the number of times that a byte is read.
+
+        @param start the byte offset of the \c '('
+    */
+    private:internal readGroupAhead(int start) {
+        # the groups around the one that is read, each as the offset of its "(" and the parts read so far, and only as
+        # the offset if nothing in it has an effect
+        list<auto> outer = ();
+        int open = start;
+        list<hash<DpqlGroupPart>> parts = ();
+        hash<DpqlGroupPart> part();
+        bool plain = True;
+        # the block of the last place that is kept for this group: a group in it that ends in a later block does not
+        # change it, as no place of this group is kept there yet
+        int block = start >> DpqlAheadBlockBits;
+        int i = start + 1;
+        while (True) {
+            while (i < len && !DpqlGroupBytes[input_bytes[i]]) {
+                ++i;
+                ++bytes_ahead;
+            }
+            # what is left of the group: False if it is not closed
+            auto rest;
+            if (i >= len) {
+                rest = False;
+            } else {
+                ++bytes_ahead;
+                if ((i >> DpqlAheadBlockBits) != block) {
+                    block = i >> DpqlAheadBlockBits;
+                    rest = group_marks{i};
+                    if (!exists rest) {
+                        if (!plain || exists part.start) {
+                            parts += part;
+                        }
+                        part = <DpqlGroupPart>{"start": i};
+                        plain = False;
+                    }
+                }
+            }
+            if (!exists rest) {
+                switch (input_bytes[i]) {
+                    case DpqlByteParenClose:
+                        rest = <DpqlGroupPart>{"close": i};
+                        break;
+
+                    case DpqlByteParenOpen: {
+                        auto group = groups{i};
+                        if (!exists group) {
+                            outer += plain && !parts
+                                ? open
+                                : {"open": open, "parts": parts, "part": part, "block": block};
+                            open = i;
+                            parts = ();
+                            part = new hash<DpqlGroupPart>();
+                            plain = True;
+                            ++i;
+                            continue;
+                        }
+                        if (!group) {
+                            rest = False;
+                            break;
+                        }
+                        part = joinGroupParts(part, getGroupEffect(group));
+                        plain = False;
+                        i = group.close + 1;
+                        continue;
+                    }
+
+                    case DpqlByteSingleQuote:
+                    case DpqlByteDoubleQuote:
+                        i = skipQuoted(i + 1, input_bytes[i]);
+                        continue;
+
+                    case DpqlByteTilde:
+                        # whitespace must follow the operator, as "=~/" is also a key with a value that starts with
+                        # "~/" in a literal (ex: "(dir=~/a,log=~/b)")
+                        if ((i + 1) < len && isWhitespaceByte(input_bytes[i + 1])
+                            && inlist(input_bytes[i - 1], (DpqlByteEquals, DpqlByteExclamation))) {
+                            i = skipRegex(i + 1);
+                        } else {
+                            ++i;
+                        }
+                        continue;
+
+                    default:
+                        readGroupByte(\part, i);
+                        plain = False;
+                        ++i;
+                        continue;
+                }
+            }
+
+            if (!rest) {
+                # the group and all groups around it go on to the end of the text
+                while (True) {
+                    groups{open} = False;
+                    if (exists part.start) {
+                        group_marks{part.start} = False;
+                    }
+                    map group_marks{$1.start} = False, parts, exists $1.start;
+                    if (!outer) {
+                        return;
+                    }
+                    auto o = pop outer;
+                    if (o.typeCode() == NT_INT) {
+                        open = o;
+                        parts = ();
+                        part = new hash<DpqlGroupPart>();
+                    } else {
+                        open = o.open;
+                        parts = o.parts;
+                        part = o.part;
+                    }
+                }
+            }
+
+            # the group is closed
+            int close = rest.close;
+            hash<DpqlGroupPart> group = joinGroupParts(part, rest);
+            while (True) {
+                if (exists group.start) {
+                    group_marks{group.start} = group;
+                }
+                if (!parts) {
+                    break;
+                }
+                group = joinGroupParts(pop parts, group);
+            }
+            groups{open} = group;
+            i = close + 1;
+            if (!outer) {
+                return;
+            }
+            auto o = pop outer;
+            if (o.typeCode() == NT_INT) {
+                open = o;
+                block = open >> DpqlAheadBlockBits;
+                part = getGroupEffect(group);
+            } else {
+                open = o.open;
+                block = o.block;
+                parts = o.parts;
+                part = joinGroupParts(o.part, getGroupEffect(group));
+            }
+            plain = False;
+        }
+    }
+
+    #! Adds a byte of a group that is no parenthesis and no quote to a part of the group
+    /** @param part the part of the group read so far
+        @param i the byte offset
+    */
+    private:internal readGroupByte(reference<hash<DpqlGroupPart>> part, int i) {
+        switch (input_bytes[i]) {
+            case DpqlByteBraceOpen:
+                ++part.braces_opened;
+                break;
+
+            case DpqlByteBraceClose:
+                if (part.braces_opened) {
+                    --part.braces_opened;
+                } else {
+                    ++part.braces_closed;
+                }
+                break;
+
+            case DpqlByteAt:
+            case DpqlByteDollar:
+                if (!isWordByte(input_bytes[i - 1])) {
+                    part.has_ref = True;
+                }
+                break;
+
+            case DpqlByteBracketOpen:
+                # accessors are only looked for after a reference, so that the brackets of a literal, such as "([1,2])",
+                # are not taken for an accessor; a "," between the brackets of one separates its items (ex: @x[0,1])
+                if (part.has_ref) {
+                    ++part.opened0;
+                }
+                ++part.opened1;
+                break;
+
+            case DpqlByteBracketClose:
+                if (part.opened0) {
+                    --part.opened0;
+                } else {
+                    ++part.closed0;
+                }
+                if (part.opened1) {
+                    --part.opened1;
+                } else {
+                    ++part.closed1;
+                }
+                break;
+
+            case DpqlByteEquals: {
+                *int b = input_bytes[i + 1];
+                if (b == DpqlByteEquals || b == DpqlByteTilde) {
+                    break;
+                }
+                b = input_bytes[i - 1];
+                if (b == DpqlByteExclamation || b == DpqlByteEquals || b == DpqlByteLess || b == DpqlByteGreater) {
+                    break;
+                }
+                addGroupSeparator(\part);
+                break;
+            }
+
+            case DpqlByteComma:
+                addGroupSeparator(\part);
+                break;
+        }
+    }
+
+    #! Adds a separator at the end of a part of a group
+    private:internal static addGroupSeparator(reference<hash<DpqlGroupPart>> part) {
+        if (part.braces_opened) {
+            return;
+        }
+        if (!part.opened0) {
+            part.sep_braces0 = part.braces_closed;
+            part.sep_brackets0 = part.closed0;
+        }
+        if (!part.opened1) {
+            part.sep_braces1 = part.braces_closed;
+            part.sep_brackets1 = part.closed1;
+        }
+    }
+
+    #! Returns what a whole group is for the group around it: its separators are none of that one
+    private:internal static hash<DpqlGroupPart> getGroupEffect(hash<DpqlGroupPart> group) {
+        remove group.start;
+        remove group.close;
+        remove group.sep_braces0;
+        remove group.sep_brackets0;
+        remove group.sep_braces1;
+        remove group.sep_brackets1;
+        return group;
+    }
+
+    #! Returns the part of a group that two parts next to each other make
+    /** @param a the first part
+        @param b the part after it
+
+        @return the part that both make; it starts where the first one starts
+    */
+    private:internal static hash<DpqlGroupPart> joinGroupParts(hash<DpqlGroupPart> a, hash<DpqlGroupPart> b) {
+        hash<DpqlGroupPart> rv = a;
+        rv.close = b.close;
+        rv.has_ref = a.has_ref || b.has_ref;
+        joinOpened(\rv.braces_closed, \rv.braces_opened, b.braces_closed, b.braces_opened);
+        # brackets count in the second part if a reference is before it, which can be in the first one
+        if (a.has_ref) {
+            joinOpened(\rv.closed0, \rv.opened0, b.closed1, b.opened1);
+        } else {
+            joinOpened(\rv.closed0, \rv.opened0, b.closed0, b.opened0);
+        }
+        joinOpened(\rv.closed1, \rv.opened1, b.closed1, b.opened1);
+        # a separator of the second part counts for as many open braces and brackets as are left of them at its start
+        *int braces = a.has_ref ? b.sep_braces1 : b.sep_braces0;
+        *int brackets = a.has_ref ? b.sep_brackets1 : b.sep_brackets0;
+        if (exists braces && a.braces_opened <= braces && a.opened0 <= brackets) {
+            rv.sep_braces0 = braces - a.braces_opened + a.braces_closed;
+            rv.sep_brackets0 = brackets - a.opened0 + a.closed0;
+        }
+        if (exists b.sep_braces1 && a.braces_opened <= b.sep_braces1 && a.opened1 <= b.sep_brackets1) {
+            rv.sep_braces1 = b.sep_braces1 - a.braces_opened + a.braces_closed;
+            rv.sep_brackets1 = b.sep_brackets1 - a.opened1 + a.closed1;
+        }
+        return rv;
+    }
+
+    #! Adds the closing and then the opening ones of a second part to those of a first part
+    private:internal static joinOpened(reference<int> closed, reference<int> opened, int closed_after,
+            int opened_after) {
+        if (opened >= closed_after) {
+            opened += opened_after - closed_after;
+        } else {
+            closed += closed_after - opened;
+            opened = opened_after;
+        }
+    }
+
+    #! Reads a string or a pattern ahead: returns the offset after it, or after the end of the text if it isn't closed
+    /** Two readings that come to the same byte of a string of the same kind agree on its end, so the end is kept for
+        the first byte in each block of 64 bytes that a reading comes to.  This byte is the first or the second one of
+        the block, as an escaped byte is skipped.
+
+        @param start the byte offset after the byte that opens it
+        @param closing the byte that closes it, unless a backslash is before it
+    */
+    private:internal int skipQuoted(int start, int closing) {
+        list<int> marks = ();
+        int block = start >> DpqlAheadBlockBits;
+        int end = len + 1;
+        int i = start;
+        while (i < len) {
+            if ((i >> DpqlAheadBlockBits) != block) {
+                if (*int known = quoted_ends{closing}{i}) {
+                    end = known;
+                    break;
+                }
+                block = i >> DpqlAheadBlockBits;
+                marks += i;
+            }
+            ++bytes_ahead;
+            int b = input_bytes[i];
+            if (b == closing) {
+                end = i + 1;
+                break;
+            }
+            i += b == DpqlByteBackslash ? 2 : 1;
+        }
+        map quoted_ends{closing}{$1} = end, marks;
+        return end;
     }
 
     #! Returns the offset after a regular expression, or the given offset if there is none
@@ -1577,22 +1900,15 @@ public class DpqlTokenizer {
     */
     private int skipRegex(int offset) {
         int i = offset;
-        while (i < len && isWhitespaceByte(input.getByte(i))) {
+        while (i < len && isWhitespaceByte(input_bytes[i])) {
             ++i;
+            ++bytes_ahead;
         }
-        if (i >= len || chr(input.getByte(i)) != "/") {
+        if (i >= len || input_bytes[i] != DpqlByteSlash) {
             return offset;
         }
-        for (++i; i < len; ++i) {
-            string c = chr(input.getByte(i));
-            if (c == "\\") {
-                # an escaped character does not end the regular expression
-                ++i;
-            } else if (c == "/") {
-                return i + 1;
-            }
-        }
-        return offset;
+        int end = skipQuoted(i + 1, DpqlByteSlash);
+        return end > len ? offset : end;
     }
 
     #! Returns True if the input at the given offset starts with a prefix expression operator applied to an argument
@@ -1636,9 +1952,15 @@ public class DpqlTokenizer {
         return next != "," && next != "=" && next != ")";
     }
 
+    #! Returns True if the byte is an ASCII letter, a digit or \c _
+    private:internal static bool isWordByte(int b) {
+        return (b >= DpqlByteLowerA && b <= DpqlByteLowerZ) || (b >= DpqlByteUpperA && b <= DpqlByteUpperZ)
+            || (b >= DpqlByteZero && b <= DpqlByteNine) || b == DpqlByteUnderscore;
+    }
+
     #! Returns True if the byte is a whitespace character
     private static bool isWhitespaceByte(int b) {
-        return b == ord(" ") || b == ord("\t") || b == ord("\r") || b == ord("\n");
+        return b == DpqlByteSpace || b == DpqlByteTab || b == DpqlByteReturn || b == DpqlByteNewline;
     }
 
     #! Scans a list literal (parse_to_qore_value format)

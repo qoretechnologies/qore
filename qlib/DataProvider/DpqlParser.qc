@@ -276,6 +276,8 @@ public class DpqlParser {
         list<int> field_type_warnings = ();
         #! Token stream for result
         list<hash<DpqlTokenInfo>> tokens = ();
+        #! True if the tokenizer raised an error, so that a token may be missing in "tokens"
+        bool read_failed = False;
         #! Available expressions (for validation)
         *hash<string, hash<DataProviderExpressionInfo>> expressions;
         #! Map of DPQL symbol to expression name (for symbol-based lookup)
@@ -485,6 +487,7 @@ public class DpqlParser {
         has_first_value = False;
         remove first_value;
         remove word_list;
+        read_failed = False;
 
         # Initialize tokenizer
         tokenizer = new DpqlTokenizer(text, operator_words);
@@ -522,8 +525,8 @@ public class DpqlParser {
             }
         } catch (hash<ExceptionInfo> ex) {
             # a PERMISSION-DENIED error is not a syntax error; a literal raises none, as it is read as literal values
-            # only (qore#9695)
-            if (ex.err == "PERMISSION-DENIED") {
+            # only (qore#9695); an error that ended the work of the thread says nothing about the text
+            if (ex.err == "PERMISSION-DENIED" || isWorkEnded(ex.err)) {
                 rethrow;
             }
             parse_failed = True;
@@ -533,12 +536,17 @@ public class DpqlParser {
             }
         }
 
-        # Collect all tokens for syntax highlighting, also those that were not parsed after an error
-        DpqlTokenizer scanner(text, operator_words);
-        tokens = scanner.getAllTokens();
+        # Collect all tokens for syntax highlighting, also those that were not parsed after an error; those that were
+        # parsed are not read again, unless a token could not be read, as the stack ended or the text is not valid UTF-8
+        # there; the latter raises its error here
+        if (read_failed) {
+            tokenizer = new DpqlTokenizer(text, operator_words);
+            tokens = ();
+        }
+        tokens += tokenizer.getAllTokens();
 
-        # Get tokenizer errors from full scan (these should come first)
-        list<hash<DpqlDiagnostic>> tokenizer_errors = scanner.getErrors();
+        # Get the errors of all tokens (these should come first)
+        list<hash<DpqlDiagnostic>> tokenizer_errors = tokenizer.getErrors();
 
         # Prepend tokenizer errors (they should come first)
         errors = tokenizer_errors + errors;
@@ -1052,6 +1060,14 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
     }
 
+    #! Returns True if an error ended the work of the thread, so that it says nothing about the text
+    /** The thread was cancelled, its Program was interrupted, or a limit of a sandbox was reached.  A stack that is too
+        small for the nesting of the text is an error of the text.
+    */
+    private:internal static bool isWorkEnded(string err) {
+        return err != "STACK-LIMIT-EXCEEDED" && AbstractDataProviderType::isCheckEnded(err);
+    }
+
     #! Returns True if at end of input (ignoring whitespace)
     private bool atEnd() {
         return tokenizer.atEnd();
@@ -1059,6 +1075,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
     #! Peeks at the next non-whitespace token
     private hash<DpqlTokenInfo> peek() {
+        on_error read_failed = True;
         hash<DpqlTokenInfo> tok = tokenizer.peek();
         line = tok.line;
         column = tok.column;
@@ -1067,7 +1084,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
     #! Gets the next non-whitespace token
     private hash<DpqlTokenInfo> nextToken() {
-        hash<DpqlTokenInfo> tok = tokenizer.next();
+        hash<DpqlTokenInfo> tok = readToken();
         line = tok.line;
         column = tok.column;
         if (tok.type != DPQL_TOK_WHITESPACE && tok.type != DPQL_TOK_NEWLINE && tok.type != DPQL_TOK_EOF) {
@@ -1076,14 +1093,25 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         return tok;
     }
 
+    #! Reads the next token of the text and keeps it for the result
+    private hash<DpqlTokenInfo> readToken() {
+        on_error read_failed = True;
+        hash<DpqlTokenInfo> tok = tokenizer.next();
+        if (tok.type != DPQL_TOK_EOF) {
+            tokens += tok;
+        }
+        return tok;
+    }
+
     #! Skips whitespace tokens
     private skipWhitespace() {
+        on_error read_failed = True;
         while (!tokenizer.atEnd()) {
             hash<DpqlTokenInfo> tok = tokenizer.peek();
             if (tok.type != DPQL_TOK_WHITESPACE && tok.type != DPQL_TOK_NEWLINE) {
                 break;
             }
-            tokenizer.next();
+            readToken();
         }
     }
 
@@ -2918,6 +2946,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         try {
             return date(tok.value);
         } catch (hash<ExceptionInfo> ex) {
+            if (isWorkEnded(ex.err)) {
+                rethrow;
+            }
             addError(sprintf("'%s' can't be read as a date: write it as 2026-10-23, or with a time as "
                 "2026-10-23T14:30:00.", tok.value), "DPQL-E011", tok);
             throw "DPQL-PARSE-ERROR", "Invalid date literal";
@@ -3011,8 +3042,10 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             checkStructuredLiteral(tok);
             rv = restoreQuotedValues(parse_to_qore_literal_value(text), prefix, strings);
         } catch (hash<ExceptionInfo> ex) {
-            # a PERMISSION-DENIED error is not a syntax error, and an error that was reported is not reported again
-            if (ex.err == "PERMISSION-DENIED" || ex.err == "DPQL-PARSE-ERROR") {
+            # a PERMISSION-DENIED error and an error that ended the work of the thread are not syntax errors, and an
+            # error that was reported is not reported again
+            if (ex.err == "PERMISSION-DENIED" || ex.err == "DPQL-PARSE-ERROR"
+                || isWorkEnded(ex.err)) {
                 rethrow;
             }
             # a form that a literal does not hold (%EVAL=, a placeholder of a file or a URL) or too deep a nesting:
@@ -4005,6 +4038,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             try {
                 result = AbstractDataProvider::evalGenericExpressionValue({}, exp, NOTHING).toBool();
             } catch (hash<ExceptionInfo> ex) {
+                if (isWorkEnded(ex.err)) {
+                    rethrow;
+                }
                 return;
             }
             reason = "both sides are literal values";
