@@ -10,6 +10,21 @@
 %requires JsonLd
 %exec-class JsonLdCompactionTest
 
+# Counts the calls of the compaction
+class CountingCompaction inherits JsonLdCompaction {
+    public {
+        int calls = 0;
+    }
+
+    constructor(JsonLdContext ctx, hash<JsonLdOptions> opts) : JsonLdCompaction(ctx, opts) {}
+
+    auto compact(hash<JsonLdActiveContext> active_context, *string active_property, auto element,
+            bool compact_arrays = True) {
+        ++calls;
+        return JsonLdCompaction::compact(active_context, active_property, element, compact_arrays);
+    }
+}
+
 class JsonLdCompactionTest inherits QUnit::Test {
     constructor() : QUnit::Test("JsonLdCompaction test", "1.0") {
         addTestCase("compact simple node test", \compactSimpleNodeTest());
@@ -18,7 +33,11 @@ class JsonLdCompactionTest inherits QUnit::Test {
         addTestCase("compact value object test", \compactValueObjectTest());
         addTestCase("compact language test", \compactLanguageTest());
         addTestCase("compact list test", \compactListTest());
+        addTestCase("arrays in a list are kept without compactArrays", \compactListKeepsArraysTest());
+        addTestCase("the values of a map are arrays with @set or without compactArrays", \compactMapArraysTest());
         addTestCase("compact reverse test", \compactReverseTest());
+        addTestCase("compact reverse index test", \compactReverseIndexTest());
+        addTestCase("an item of a reverse term with an index is compacted once", \compactReverseIndexCallsTest());
         addTestCase("compact array test", \compactArrayTest());
         addTestCase("compact null test", \compactNullTest());
         addTestCase("compact graph test", \compactGraphTest());
@@ -33,7 +52,7 @@ class JsonLdCompactionTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private hash<auto> doCompact(auto expanded, hash<auto> ctx_def) {
+    private hash<auto> doCompact(auto expanded, hash<auto> ctx_def, bool compact_arrays = True) {
         hash<JsonLdOptions> opts();
         JsonLdContext ctx_processor();
         JsonLdCompaction compactor(ctx_processor, opts);
@@ -41,7 +60,7 @@ class JsonLdCompactionTest inherits QUnit::Test {
         hash<JsonLdActiveContext> active_ctx = ctx_processor.processContext(
             JsonLdContext::newActiveContext(), ctx_def);
 
-        auto result = compactor.compact(active_ctx, NOTHING, expanded);
+        auto result = compactor.compact(active_ctx, NOTHING, expanded, compact_arrays);
         if (result.typeCode() != NT_HASH) {
             return {"@graph": result};
         }
@@ -148,6 +167,77 @@ class JsonLdCompactionTest inherits QUnit::Test {
         assertEq(2, result."children".size());
     }
 
+    # JSON-LD 1.1 API, 6.1.2: the items of a list are compacted with the same compactArrays flag as the list
+    private compactListKeepsArraysTest() {
+        const string P = "http://example.org/p";
+        const string Q = "http://example.org/q";
+        # a list in a member of a list's item, and a list as the item
+        auto inner = ({"@list": ({Q: ({"@value": 1},)},)},);
+        auto expanded = {P: ({"@list": ({P: inner}, {"@list": ({Q: ({"@value": 2},)},)})},)};
+        hash<auto> term = {"@id": P, "@container": "@list"};
+
+        # without and with a term for the list
+        assertEq({P: ({"@list": ({P: ({"@list": ({Q: (1,)},)},)}, {"@list": ({Q: (2,)},)})},)},
+            doCompact(expanded, {}, False));
+        assertEq({"list": ({"list": ({Q: (1,)},)}, ({Q: (2,)},))}, doCompact(expanded, {"list": term}, False));
+        # with compactArrays; the items stay in a list
+        assertEq({P: {"@list": ({P: {"@list": ({Q: 1},)}}, {"@list": ({Q: 2},)})}}, doCompact(expanded, {}));
+        assertEq({"list": ({"list": ({Q: 1},)}, ({Q: 2},))}, doCompact(expanded, {"list": term}));
+    }
+
+    # JSON-LD 1.1 API, 6.1.2, step 12.8: "as array" is the negation of compactArrays, or true with "@set"
+    private compactMapArraysTest() {
+        const string M = "http://example.org/m";
+        const string P = "http://example.org/p";
+        const string T = "http://example.org/T";
+        # for each container: the items with the same key and what is left of them, and the key in the map
+        hash<auto> one = {P: ({"@value": 1},)};
+        hash<auto> two = {P: ({"@value": 2},)};
+        hash<auto> rows = {
+            "@index": ((one + {"@index": "k"}, two + {"@index": "k"}), "k"),
+            "@id": ((one + {"@id": "http://example.org/k"}, two + {"@id": "http://example.org/k"}),
+                "http://example.org/k"),
+            "@type": ((one + {"@type": (T,)}, two + {"@type": (T,)}), T),
+        };
+        foreach hash<auto> row in (rows.pairIterator()) {
+            list<auto> items = row.value[0];
+            string key = row.value[1];
+            hash<auto> term = {"@id": M, "@container": row.key};
+            hash<auto> set_term = {"@id": M, "@container": (row.key, "@set")};
+
+            # one item and two
+            assertEq({"map": {key: {P: 1}}}, doCompact({M: (items[0],)}, {"map": term}), row.key);
+            assertEq({"map": {key: ({P: 1}, {P: 2})}}, doCompact({M: items}, {"map": term}), row.key);
+            assertEq({"map": {key: ({P: 1},)}}, doCompact({M: (items[0],)}, {"map": set_term}), row.key);
+            assertEq({"map": {key: ({P: 1}, {P: 2})}}, doCompact({M: items}, {"map": set_term}), row.key);
+            foreach hash<auto> t in (term, set_term) {
+                assertEq({"map": {key: ({P: (1,)},)}}, doCompact({M: (items[0],)}, {"map": t}, False), row.key);
+                assertEq({"map": {key: ({P: (1,)}, {P: (2,)})}}, doCompact({M: items}, {"map": t}, False), row.key);
+            }
+        }
+
+        # a language map
+        list<auto> texts = ({"@value": "a", "@language": "en"}, {"@value": "b", "@language": "en"});
+        hash<auto> ctx = {"map": {"@id": M, "@container": "@language"}};
+        assertEq({"map": {"en": "a"}}, doCompact({M: (texts[0],)}, ctx));
+        assertEq({"map": {"en": ("a",)}}, doCompact({M: (texts[0],)}, ctx, False));
+        assertEq({"map": {"en": ("a", "b")}}, doCompact({M: texts}, ctx));
+        assertEq({"map": {"en": ("a", "b")}}, doCompact({M: texts}, ctx, False));
+
+        # a reverse term with an index
+        list<auto> items = rows."@index"[0];
+        ctx = {"map": {"@reverse": M, "@container": "@index"}};
+        assertEq({"map": {"k": {P: 1}}}, doCompact({"@reverse": {M: (items[0],)}}, ctx));
+        assertEq({"map": {"k": ({P: (1,)},)}}, doCompact({"@reverse": {M: (items[0],)}}, ctx, False));
+        assertEq({"map": {"k": ({P: 1}, {P: 2})}}, doCompact({"@reverse": {M: items}}, ctx));
+        assertEq({"map": {"k": ({P: (1,)}, {P: (2,)})}}, doCompact({"@reverse": {M: items}}, ctx, False));
+
+        # graphs in a map
+        ctx = {"map": {"@id": M, "@container": ("@graph", "@index")}};
+        assertEq({"map": {"k": {P: 1}}}, doCompact({M: ({"@graph": (one,), "@index": "k"},)}, ctx));
+        assertEq({"map": {"k": ({P: (1,)},)}}, doCompact({M: ({"@graph": (one,), "@index": "k"},)}, ctx, False));
+    }
+
     private compactReverseTest() {
         auto expanded = ({
             "@reverse": {
@@ -165,6 +255,62 @@ class JsonLdCompactionTest inherits QUnit::Test {
         hash<auto> result = doCompact(expanded, ctx_def);
         # Reverse property should be compacted
         assertTrue(exists result."parent" || exists result."schema:children");
+    }
+
+    private compactReverseIndexTest() {
+        hash<auto> ctx = {
+            "ex": "http://example.org/",
+            "p": "ex:p",
+            "by": {"@reverse": "ex:child", "@container": "@index"},
+        };
+        code reverse = hash<auto> sub (softlist<auto> items) {
+            return {"@id": "http://example.org/s", "@reverse": {"http://example.org/child": items}};
+        };
+        const string P = "http://example.org/p";
+        assertEq({"@id": "ex:s", "by": {"i": {"@id": "ex:a", "p": 1}}},
+            doCompact(reverse({"@id": "http://example.org/a", "@index": "i", P: ({"@value": 1},)}), ctx));
+        # more than one with the same index, and one without
+        assertEq({
+            "@id": "ex:s",
+            "by": {"i": ({"@id": "ex:a"}, {"@id": "ex:b"}, {"@id": "ex:c"}), "@none": {"@id": "ex:d"}},
+        }, doCompact(reverse((
+            {"@id": "http://example.org/a", "@index": "i"},
+            {"@id": "http://example.org/b", "@index": "i"},
+            {"@id": "http://example.org/c", "@index": "i"},
+            {"@id": "http://example.org/d"},
+        )), ctx));
+
+        # an index that is a property
+        hash<auto> prop = ctx + {"by": ctx.by + {"@index": "p"}};
+        assertEq({"@id": "ex:s", "by": {"x": {"@id": "ex:a"}, "@none": {"@id": "ex:b"}}},
+            doCompact(reverse(({"@id": "http://example.org/a", P: ({"@value": "x"},)},
+                {"@id": "http://example.org/b"})), prop));
+
+        # an item that another term takes is not in the map as well
+        hash<auto> two = ctx + {"plain": {"@reverse": "ex:child", "@type": "@id"}};
+        assertEq({"@id": "ex:s", "by": {"i": {"@id": "ex:a", "p": 1}}, "plain": "ex:b"},
+            doCompact(reverse(({"@id": "http://example.org/a", "@index": "i", P: ({"@value": 1},)},
+                {"@id": "http://example.org/b"})), two));
+    }
+
+    private int countCalls(int levels) {
+        hash<auto!> doc = {"@id": "http://example.org/0"};
+        for (int i = 1; i <= levels; ++i) {
+            hash<auto!> parent = {"@id": "http://example.org/" + i};
+            parent."@reverse" = {"http://example.org/child": (doc + {"@index": "i"},)};
+            doc = parent;
+        }
+        JsonLdContext ctx_processor();
+        CountingCompaction compactor(ctx_processor, <JsonLdOptions>{});
+        compactor.compact(ctx_processor.processContext(JsonLdContext::newActiveContext(), {
+            "by": {"@reverse": "http://example.org/child", "@container": "@index"},
+        }), NOTHING, doc);
+        return compactor.calls;
+    }
+
+    private compactReverseIndexCallsTest() {
+        # the document and one item for each level
+        map assertEq($1 + 1, countCalls($1)), (1, 2, 4, 8);
     }
 
     private compactArrayTest() {
