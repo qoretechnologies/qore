@@ -644,7 +644,7 @@ class GeminiSchemaShaper {
         }
     }
 
-    #! Response shaping ignores depth, member position and path. Only recursion depends on the active path.
+    #! Response shaping ignores depth, member position and path. Check for cycles before isolating a target.
     # Reject cycles, missing targets and sibling refinements from the shared graph.
     private bool canShare(string ref) {
         if (!shareable.hasKey(ref)) {
@@ -717,7 +717,8 @@ class GeminiSchemaShaper {
             if (node.size() == 1 && reference_names{ref}) {
                 return {"ref": "#/defs/" + reference_names{ref}};
             }
-            *hash<auto> target = expanding{ref} ? NOTHING : resolveRef(ref);
+            bool shared = node.size() == 1 && reference_counts{ref} > 1 && canShare(ref);
+            *hash<auto> target = expanding{ref} && !shared ? NOTHING : resolveRef(ref);
             if (!exists target) {
                 if (tool && member) {
                     return stringify(node, path, False);
@@ -725,7 +726,12 @@ class GeminiSchemaShaper {
                 # Gemini has no references: an unresolvable one is dropped
                 remove node."$ref";
             } else {
-                if (node.size() == 1 && reference_counts{ref} > 1 && canShare(ref)) {
+                if (shared) {
+                    # A composition marks its alternatives while shaping sibling properties. An acyclic
+                    # definition must resolve those references independently of where it was first used.
+                    hash<string, bool> outer = expanding;
+                    expanding = {};
+                    on_exit expanding = outer;
                     if (native_refs) {
                         # Reserve the name before descending into other shared definitions.
                         string name = sprintf("schema_%d", reference_names.size() + 1);

@@ -93,6 +93,7 @@ class GeminiGenerationConfigTest inherits QUnit::Test {
         addTestCase("GeminiBodyShape error detail and Vertex cache create handle hashdecl args",
             \errorDetailHashdeclArgTest());
         addTestCase("nested response definitions at different depths", \nestedReferences());
+        addTestCase("shared child keeps its parent across allOf", \sharedComposition());
         addTestCase("inline response schema size limit", \inlineLimit());
         set_return_value(main());
     }
@@ -255,6 +256,33 @@ class GeminiGenerationConfigTest inherits QUnit::Test {
         assertEq(shared.properties.left, shared.properties.right.items);
         assertEq(2, shared.defs.size());
         assertEq(GeminiBodyShape::sanitizeSchema(schema, True), GeminiBodyShape::sanitizeSchema(schema, True, True));
+    }
+
+    sharedComposition() {
+        hash<auto> base = {"type": "object", "properties": {"id": {"type": "integer"}}};
+        hash<auto> parent = {"$ref": "#/$defs/Base"};
+        hash<auto> child = {"$ref": "#/$defs/Child"};
+        hash<auto> wrapper = {"allOf": (parent,), "properties": {"child": child, "direct": parent}};
+        foreach bool reverse in ((False, True)) {
+            hash<auto> schema = {"type": "object", "$defs": {"Base": base,
+                "Child": {"type": "object", "properties": {"parent": parent, "merged": {"allOf": (parent,)}}}},
+                "properties": reverse ? {"other": child, "wrapper": wrapper} : {"wrapper": wrapper, "other": child}};
+            foreach bool native_refs in ((False, True)) {
+                hash<auto> result = GeminiBodyShape::sanitizeSchema(schema, False, native_refs);
+                assertEq(result.properties.other, result.properties.wrapper.properties.child);
+                auto item = result.properties.other;
+                if (native_refs) {
+                    item = result.defs{item.ref.substr(7)};
+                }
+                assertEq(base, item.properties.merged);
+                auto inherited = item.properties.parent;
+                assertEq(inherited, result.properties.wrapper.properties.direct);
+                if (native_refs) {
+                    inherited = result.defs{inherited.ref.substr(7)};
+                }
+                assertEq(base, inherited, sprintf("reverse %y, native %y", reverse, native_refs));
+            }
+        }
     }
 
     inlineLimit() {
