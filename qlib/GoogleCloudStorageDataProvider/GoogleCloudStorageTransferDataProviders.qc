@@ -343,17 +343,21 @@ public class GoogleCloudStorageUploadObjectDataProvider inherits GoogleCloudStor
         @return the response, also if its status is 308
     */
     private hash<auto> putResumableChunk(string session, binary chunk, string content_type, string range) {
+        hash<auto> resp;
         try {
-            return doGcsRawRequest("PUT", session, NOTHING, chunk, content_type, {
+            resp = doGcsRawRequest("PUT", session, NOTHING, chunk, content_type, {
                 "Content-Range": range,
             }, {"redirect_passthru": True});
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == ResumeIncompleteStatusCode) {
-                debug("GCS resumable chunk %y answered with HTTP 308 Resume Incomplete", range);
-                return ex.arg;
+            if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.status_code != ResumeIncompleteStatusCode) {
+                rethrow;
             }
-            rethrow;
+            resp = ex.arg;
         }
+        if (resp.status_code == ResumeIncompleteStatusCode && exists resp.headers.location) {
+            throw "REST-RESPONSE-ERROR", "HTTP 308 redirect refused. The app may have acted.", resp;
+        }
+        return resp;
     }
 
     #! Returns the number of bytes that the service holds after a chunk

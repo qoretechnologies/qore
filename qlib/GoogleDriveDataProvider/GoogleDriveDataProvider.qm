@@ -40,7 +40,7 @@ module GoogleDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Google Drive";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -695,6 +695,9 @@ module GoogleDriveDataProvider {
     its own and needs the \c export_mime_type option to be read at all.
 
     @section googledrivedataprovider_relnotes Release Notes
+
+    @subsection googledrivedataprovider_v1_7 GoogleDriveDataProvider v1.7
+    - Resumable uploads stop on a 308 with a Location header even when the response also acknowledges bytes.
 
     @subsection googledrivedataprovider_v1_6 GoogleDriveDataProvider v1.6
     - @ref googledrivedataprovider_upload "resumable uploads" recover after a temporary error or a lost reply
