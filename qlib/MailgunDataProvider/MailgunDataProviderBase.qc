@@ -304,7 +304,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doGet(string path, *hash<auto> params) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, http_mask_value(params)));
+        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with values: %y", getLogPath(path), (keys params) ?? ()));
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
@@ -313,6 +313,11 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doGet: success, response keys: %y", keys response.body));
         return response.body;
+    }
+
+    #! Returns an API path for the log, without the query and without the address of a member of a mailing list
+    private static string getLogPath(string path) {
+        return regex_subst(regex_subst(path, "\\?.*$", ""), "/members/(?!pages$).+$", "/members/<address>");
     }
 
     #! Builds a query string from a hash of parameters
@@ -481,7 +486,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     */
     private hash<auto> doDeleteWith(MailgunRestClient::MailgunRestClientIo client, string path) {
         @assert(path.val(), "API path cannot be empty");
-        @debug(log(LoggerLevel::DEBUG, "doDelete: DELETE %s", regex_subst(path, "\\?.*$", "")));
+        @debug(log(LoggerLevel::DEBUG, "doDelete: DELETE %s", getLogPath(path)));
         hash<auto> response = client.restDel(path, NOTHING);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doDelete: success"));

@@ -1182,6 +1182,87 @@ public class MailgunDataProviderTest inherits QUnit::Test {
                 i.path + ": " + messages);
             assertNRegex("made.up|hooks", messages, i.path);
         }
+
+        # the steps without a body: the address is in the path or in the query of the request
+        handler.more = {
+            "member": {"address": "made-up@example.com", "name": "made up name"},
+            "address": "made-up@example.com",
+        };
+        foreach hash<auto> i in ((
+            {
+                "path": "get-mailing-list-member",
+                "req": {"list_address": "list@mg.example.com", "member_address": "made-up@example.com"},
+                "messages": (
+                    "getting a member of list list@mg.example.com",
+                    "doGet: GET /v3/lists/list@mg.example.com/members/<address> with values: []",
+                ),
+            }, {
+                "path": "delete-mailing-list-member",
+                "req": {"list_address": "list@mg.example.com", "member_address": "made-up@example.com"},
+                "messages": (
+                    "deleting a member from list list@mg.example.com",
+                    "doDelete: DELETE /v3/lists/list@mg.example.com/members/<address>",
+                ),
+            }, {
+                "path": "validate-email",
+                "req": {"address": "made-up@example.com"},
+                "messages": (
+                    "validating an email address",
+                    "doGet: GET /v4/address/validate with values: [\"address\"]",
+                ),
+            },
+        )) {
+            appender.messages = ();
+            AbstractDataProvider step = steps.getChildProvider(i.path);
+            step.setLogger(debug_logger);
+            step.doRequest(i.req);
+            assertRegex("made-up", handler.requests.last().path, i.path);
+            messages = getOwnMessages(appender.messages);
+            map assertEq(debugging, messages.contains($1), i.path + ": " + messages), i.messages;
+            assertNRegex("made.up", messages, i.path);
+        }
+
+        # searches: the condition and the options have values too; the next page of a list has an address in its query
+        handler.more = {
+            "items": ({"address": "made-up@example.com", "name": "made up name"},),
+            "paging": {"next": "https://api.mailgun.net/v3/lists/list@mg.example.com/members/pages"
+                "?page=next&address=made-up@example.com"},
+        };
+        foreach hash<auto> i in ((
+            {
+                "path": "list-mailing-list-members",
+                "options": {"list_address": "list@mg.example.com", "subscribed": True, "limit": 2},
+                "messages": (
+                    "list_address=list@mg.example.com with values: [\"subscribed\"]",
+                    "doGet: GET /v3/lists/list@mg.example.com/members/pages with values: [\"subscribed\", \"limit\"]",
+                ),
+            }, {
+                "path": "domains",
+                "options": {"state": "active", "limit": 1},
+                "messages": ("with values: [\"state\"]", "doGet: GET /v3/domains with values: "),
+            }, {
+                "path": "mailing-lists",
+                "options": {"limit": 1},
+                "messages": ("with search options: [\"limit\"]", "doGet: GET /v3/lists/pages with values: [\"limit\"]"),
+            }, {
+                "path": "routes",
+                "options": {"limit": 1},
+                "messages": ("with search options: [\"limit\"]", "doGet: GET /v3/routes with values: "),
+            },
+        )) {
+            appender.messages = ();
+            AbstractDataProvider table = steps.getChildProvider(i.path);
+            table.setLogger(debug_logger);
+            map $1, table.searchRecords(NOTHING, i.options);
+            messages = getOwnMessages(appender.messages);
+            map assertEq(debugging, messages.contains($1), i.path + ": " + messages), i.messages;
+            assertNRegex("made.up", messages, i.path);
+        }
+    }
+
+    #! Returns the messages of the data providers, without those of the REST client, which name the path of each request
+    private static string getOwnMessages(list<string> messages) {
+        return join("\n", (select messages, $1 !~ /^(RestClientIo|HttpClientConnection)/));
     }
 
     #! Returns a connection to the server of the tests
