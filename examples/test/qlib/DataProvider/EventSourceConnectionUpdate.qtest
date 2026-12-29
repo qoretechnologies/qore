@@ -808,17 +808,21 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         assertEq("sc-1", sc_sp.getToken(), "newly derived SendCloud base_url_client must inherit renewed token");
 
         # 6. RestClient::setToken() replaces Authorization / token_api_key_header atomically (no header-less window)
+        #    and serializes with concurrent addDefaultHeaders() so no default header update is lost
         foreach hash<auto> cfg in ((
             {"opts": {"url": "http://127.0.0.1:1", "token": "init-0", "connect_timeout": 1000},
-                "hdr": "Authorization"},
+                "hdr": "Authorization", "prefix": "Bearer "},
             {"opts": {"url": "http://127.0.0.1:1", "token": "init-0", "token_api_key_header": "X-Api-Key",
-                "connect_timeout": 1000}, "hdr": "X-Api-Key"},
+                "connect_timeout": 1000}, "hdr": "X-Api-Key", "prefix": ""},
         )) {
             RestClient::RestClient rc(cfg.opts, True);
             bool stop_reader = False;
             int missing_count = 0;
             int reads = 0;
+            int iters = 500;
             Counter reader_done(1);
+            Counter writers_done(2);
+            Counter start_gate(1);
             string expected_hdr = cfg.hdr;
             background sub () {
                 on_exit reader_done.dec();
@@ -830,13 +834,38 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
                     }
                 }
             }();
-            for (int k = 0; k < 500; ++k) {
-                rc.updateToken("Bearer", sprintf("tok-%d", k), NOTHING, now_us() + seconds(k + 60));
-            }
+            background sub () {
+                on_exit writers_done.dec();
+                start_gate.waitForZero(10s);
+                for (int k = 0; k < iters; ++k) {
+                    rc.updateToken("Bearer", sprintf("tok-%d", k), NOTHING, now_us() + seconds(k + 60));
+                }
+            }();
+            background sub () {
+                on_exit writers_done.dec();
+                start_gate.waitForZero(10s);
+                for (int k = 0; k < iters; ++k) {
+                    rc.addDefaultHeaders({sprintf("X-Custom-%d", k): sprintf("v-%d", k)});
+                }
+            }();
+            start_gate.dec();
+            writers_done.waitForZero(30s);
             stop_reader = True;
             reader_done.waitForZero(10s);
             assertEq(0, missing_count, sprintf("RestClient::setToken() must never leave %y unset", expected_hdr));
             assertTrue(reads > 0, "reader thread observed default headers");
+            hash<auto> final_hdrs = rc.getDefaultHeaders();
+            assertEq(cfg.prefix + sprintf("tok-%d", iters - 1), final_hdrs{expected_hdr},
+                sprintf("final %y header must reflect latest token", expected_hdr));
+            int lost_custom = 0;
+            for (int k = 0; k < iters; ++k) {
+                if (final_hdrs{sprintf("X-Custom-%d", k)} != sprintf("v-%d", k)) {
+                    ++lost_custom;
+                }
+            }
+            assertEq(0, lost_custom,
+                sprintf("concurrent addDefaultHeaders() must not lose updates alongside setToken() (%s)",
+                    expected_hdr));
         }
     }
 

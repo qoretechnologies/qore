@@ -6783,6 +6783,9 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! Serializes monotonic token updates against concurrent OAuth2 logins
         transient Mutex token_update_lock();
 
+        #! Serializes read-modify-write updates to default headers; readers see one finished hash without a lock
+        transient Mutex headers_lock();
+
         #! Guards validator, validator_base_path, token_validator, token_validator_base_path and
         #! validator_logger_restricted, which are read and changed together
         /** Held only while these members are read or written, never while other code runs (an object that a change
@@ -7703,7 +7706,12 @@ rest.setContentEncoding("gzip");
             setSendEncoding(enc);
         }
 
-        headers."Accept-Encoding" = seh.ce ? seh.ce : "identity";
+        {
+            AutoLock al(headers_lock);
+            hash<auto> new_headers = headers;
+            new_headers."Accept-Encoding" = seh.ce ? seh.ce : "identity";
+            headers = new_headers;
+        }
     }
 
     #! adds default headers to each request
@@ -7730,7 +7738,8 @@ rest.addDefaultHeaders({"Accept-Encoding": "compress"});
         @since %RestClient 1.3
     */
     addDefaultHeaders(hash<auto> h) {
-        headers += h;
+        AutoLock al(headers_lock);
+        headers = headers + h;
     }
 
     #! returns the hash of default headers to sent in all requests
@@ -7953,6 +7962,14 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
     }
 
+    #! Restores the Authorization default header on OAuth2 login error under \c headers_lock
+    private:internal restoreAuthorizationHeader(string old_auth) {
+        AutoLock al(headers_lock);
+        hash<auto> new_headers = headers;
+        new_headers.Authorization = old_auth;
+        headers = new_headers;
+    }
+
     #! Sets the URL path mask and the masking logger, without the caller check (also for copies)
     private:internal setUrlPathMaskIntern(*code<string(string)> mask) {
         AutoLock al(log_mask_lock);
@@ -8120,8 +8137,8 @@ rest.addSensitiveHeaders("Qorus-Token");
         @since %RestClient 2.0
     */
     replaceDefaultHeaders(*hash<auto> hdr) {
-        remove headers;
-        headers += DefaultHeaders + hdr;
+        AutoLock al(headers_lock);
+        headers = DefaultHeaders + hdr;
     }
 
     #! returns the current data content encoding (compression) object or @ref nothing if no encoding option is set
@@ -9527,6 +9544,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         self.token_type = token_type;
         self.token = token;
         if (token_api_key_header.val()) {
+            AutoLock al(headers_lock);
             hash<auto> new_headers = headers;
             if (!custom_auth_header) {
                 removeAuthorizationHeader(\new_headers);
@@ -9534,6 +9552,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
             new_headers{token_api_key_header} = token;
             headers = new_headers;
         } else if (!custom_auth_header) {
+            AutoLock al(headers_lock);
             hash<auto> new_headers = headers;
             removeAuthorizationHeader(\new_headers);
             new_headers.Authorization = sprintf("%s %s", token_type, token);
@@ -10620,8 +10639,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 # consumer key and token). Preserve them under canonical "Authorization" casing while retaining
                 # token state for refresh and callbacks.
                 *string auth = opts.headers.Authorization ?? opts.headers.authorization;
-                removeAuthorizationHeader(\headers);
-                headers.Authorization = auth;
+                AutoLock al(headers_lock);
+                hash<auto> new_headers = headers;
+                removeAuthorizationHeader(\new_headers);
+                new_headers.Authorization = auth;
+                headers = new_headers;
             }
             if (opts.custom_token_auth) {
                 setupUserPassword(opts);
@@ -12270,8 +12292,18 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # remove tokens and Authorization header; make sure and restore on error so that refreshes can be retried
         *string old_token = remove token;
         on_error if (old_token.val()) token = old_token;
-        *string old_auth = remove headers.Authorization;
-        on_error if (old_auth.val()) headers.Authorization = old_auth;
+        *string old_auth;
+        {
+            AutoLock al(headers_lock);
+            if (exists headers.Authorization) {
+                hash<auto> new_headers = headers;
+                old_auth = remove new_headers.Authorization;
+                headers = new_headers;
+            }
+        }
+        on_error if (old_auth.val()) {
+            defer_thread_cancel(sub () { restoreAuthorizationHeader(old_auth); });
+        }
 
         # temporarily remove any schema for the OAuth2 call
         # (the swap and the restore are made under validator_state_lock, as setValidator() changes the validator and
