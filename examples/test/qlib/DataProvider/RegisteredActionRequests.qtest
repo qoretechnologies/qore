@@ -324,14 +324,19 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             },
         );
 
+        #! The time two hours ago as FreshBooks gives it: on the clock of New York
+        /** its triggers report only records that are older than their request
+        */
+        const FreshBooksTime = new TimeZone("America/New_York").date(now_us() - 2h).format("YYYY-MM-DD HH:mm:SS");
+
         #! The triggers: application, action, options of the form, the answers, and the request with the form's values
         /** The elements \c query and \c body have the parts of the request that come from the form.  \c required is set
             for a trigger that cannot be made without them.  The element \c identity has the values by which the trigger
             finds its stored position, \c choice those that are stored in the position with the first event, and
             \c other another choice.  \c events has the data that the webhook of the trigger gets, and \c delivered the
             number of events that the form lets through.  \c position is a stored position, and \c next the request and
-            the number of events of a trigger that goes on there.  \c example is set if the example data of the trigger
-            comes from the service
+            the number of events of a trigger that goes on there.  \c start is a stored position for all requests.
+            \c example is set if the example data of the trigger comes from the service
         */
         const Triggers = (
             {
@@ -357,12 +362,13 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                 "options": {"account_id": "a7", "poll_interval": 900},
                 "answers": {
                     "accounting/account/a7/invoices/invoices": {"response": {"result": {"invoices": (
-                        {"id": "i1", "invoiceid": "i1", "created_at": "2099-01-01 00:00:00"},
+                        {"id": "i1", "invoiceid": "i1", "created_at": FreshBooksTime},
                     )}}},
                     "accounting/account/own/invoices/invoices": {"response": {"result": {"invoices": (
-                        {"id": "i1", "invoiceid": "i1", "created_at": "2099-01-01 00:00:00"},
+                        {"id": "i1", "invoiceid": "i1", "created_at": FreshBooksTime},
                     )}}},
                 },
+                "start": {"version": 1, "last_check": now_us() - 1D, "last_ids": ()},
                 "method": "GET", "path": "accounting/account/a7/invoices/invoices",
                 "choice": {"account_id": "a7"}, "other": {"account_id": "a8"}, "delivered": 1,
             },
@@ -769,7 +775,7 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
         assertEq((), keys (c.options - keys action.options), "options that the form does not have");
 
         # with the values of the form
-        hash<auto> result = runTrigger(c, c.options);
+        hash<auto> result = runTrigger(c, c.options, c.start ? c.start + {"choice": c.choice} : NOTHING);
         if (c.path) {
             assertEq(c.method, result.requests[0].method, "method");
         }
@@ -815,7 +821,7 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             (map {$1: NULL}, keys c.options),
             (map {$1: ""}, keys c.options),
         )) {
-            hash<auto> other = runTrigger(c, options);
+            hash<auto> other = runTrigger(c, options, c.start);
             if (c.path) {
                 assertNeq((), getRequestDifferences(c, other.requests[0]), "request without values");
             }
