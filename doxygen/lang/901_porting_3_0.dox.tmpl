@@ -556,6 +556,11 @@
     @ref hash_complex_types_literals "the types of hash literals").  This applies also if the fold is an operand of
     <tt>? :</tt>, <tt>+</tt>, <tt>-</tt> or <tt>*</tt> and the result of that operator can be no value.
 
+    @par An Iterator Stored as a List Is Read Before the Store
+    A store that makes a list of an iterator, such as an assignment to a <tt>list&lt;int&gt;</tt>, reads it with no lock
+    held and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or
+    to a list or hash that threads can share, reads it before it checks the other values (issue #9672).
+
     @section porting_3_0_strings Strings, Encodings and Formatting
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
