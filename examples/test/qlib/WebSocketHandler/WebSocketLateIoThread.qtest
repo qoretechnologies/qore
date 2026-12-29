@@ -28,6 +28,9 @@
 #! The bound on a blocking wait: a hang guard only, never a timing assertion
 const HangGuard = 60s;
 
+#! The number of async I/O threads: the client and the server of a connection must be able to have different ones
+const IoThreads = 4;
+
 #! The response body: the test pushes the parts of it to the Queue; NOTHING ends it
 class PartStream inherits InputStream {
     private {
@@ -166,6 +169,10 @@ public class WebSocketLateIoThreadTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("WebSocketLateIoThread", "1.0") {
+        # the thread count is set once, while the controller has no operation
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            AsyncIoController::setMaxIoThreads(IoThreads);
+        }
         foreach string protocol in ("h2", "h3") {
             addTestCase(protocol + ": a message that was not read yet is no idle time", \lateTest(), protocol);
             addTestCase(protocol + ": the socket tells idle streams from others", \socketTest(), protocol);
@@ -265,31 +272,71 @@ public class WebSocketLateIoThreadTest inherits QUnit::Test {
         return cast<NormalMember>(Class::getClass(sock).getMember("real")).getValue(sock);
     }
 
+    #! Returns the I/O thread that handles the server's connection
+    private static int getServerThread(WebSocketConnection conn) {
+        return call_function("dbg_async_io_route_thread", getRealSocket(conn.getStreamContext().getSocket()));
+    }
+
+    #! Returns the I/O thread that handles the client's connection
+    private static int getClientThread(WebSocketClient wsc) {
+        HttpClientStreamHandle stream = cast<NormalMember>(Class::getClass(wsc).getMember("hcio_stream")).getValue(wsc);
+        return call_function("dbg_async_io_route_thread", stream.getConnectionView().getSocket());
+    }
+
+    #! Returns the next message; the error tells if the connection was closed instead
+    private static string getMessage(ReportingHandler handler) {
+        try {
+            return handler.messages.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            throw "NO-MESSAGE", sprintf("no message was received; close of the connection: %y",
+                handler.closed.tryGet().value);
+        }
+    }
+
     #! The I/O thread of the server's connection is held in the work for another connection
     private lateTest(string protocol) {
         needDebug();
+        # the threads are chosen by the hashes of the sockets: other connections are taken until the threads differ.  If
+        # the held thread also handled the client's connection, the message would not be sent before it goes on, and the
+        # server could find no data for the idle timeout before that: then it closes the connection rightly
+        bool done = False;
+        for (int i = 0; !done; ++i) {
+            assertLt(100, i, "the client and the server are on different I/O threads");
+            done = lateConnectionTest(protocol);
+        }
+    }
+
+    #! Returns False if the client and the server of the connection have the same I/O thread
+    private bool lateConnectionTest(string protocol) {
         # an attempt of getStreamOnThread() must take less than the idle timeout, also under valgrind
         date start = now_us();
         hash<auto> first = getStreamOnThread(NOTHING, sub () {});
         first.queue.push(NOTHING);
         first.stream.cancel();
         int idle = 1 + 2 * get_duration_seconds(now_us() - start);
+        bool done = False;
         withConnection(protocol, {"heartbeat": 3600, "idle_timeout": idle},
                 sub (ReportingHandler handler, WebSocketConnection conn, WebSocketClient wsc) {
+            if (getClientThread(wsc) == getServerThread(conn)) {
+                return;
+            }
+            done = True;
             wsc.send("a");
-            assertEq("a", handler.messages.get(HangGuard));
-            hash<auto> other = getStreamOnThread(call_function("dbg_async_io_route_thread",
-                getRealSocket(conn.getStreamContext().getSocket())), sub () {
+            assertEq("a", getMessage(handler));
+            hash<auto> other = getStreamOnThread(getServerThread(conn), sub () {
                     # the connection is not idle meanwhile
                     wsc.send("k");
-                    assertEq("k", handler.messages.get(HangGuard));
+                    assertEq("k", getMessage(handler));
                 });
             on_exit {
                 other.queue.push(NOTHING);
                 other.stream.cancel();
             }
             wsc.send("b");
-            assertEq("b", handler.messages.get(HangGuard), "the connection was not idle before");
+            assertEq("b", getMessage(handler), "the connection was not idle before");
             Counter reached(1);
             Counter release(1);
             Counter sent(1);
@@ -303,8 +350,6 @@ public class WebSocketLateIoThreadTest inherits QUnit::Test {
                     other.stream.getConnection().getPollOperation());
                 other.queue.push("data: 2\n\n");
                 assertEq(0, reached.waitForZero(HangGuard), "the I/O thread is late");
-                # the client's connection can be handled by the same thread, which then sends the message later; the
-                # server's connection cannot be said to be idle in both cases
                 background sub () {
                     on_exit sent.dec();
                     wsc.send("c");
@@ -312,12 +357,13 @@ public class WebSocketLateIoThreadTest inherits QUnit::Test {
                 # more than the idle timeout
                 assertThrows("QUEUE-TIMEOUT", sub () { handler.closed.get(idle * 1s + 1500ms); });
             }
-            assertEq("c", handler.messages.get(HangGuard), "the message is received");
+            assertEq("c", getMessage(handler), "the message is received");
             assertEq(0, sent.waitForZero(HangGuard));
             # nothing is sent any more
             assertEq({"code": WSCC_GoingAway, "reason": "idle timeout"},
                 handler.closed.get(HangGuard + idle * 1s));
         });
+        return done;
     }
 
     private socketTest(string protocol) {
