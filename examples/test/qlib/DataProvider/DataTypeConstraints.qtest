@@ -47,7 +47,11 @@ public class DataTypeConstraintsTest inherits QUnit::Test {
         assertTrue(AbstractDataProviderType::isMultipleOf(9007199254740994, 2));
         assertFalse(AbstractDataProviderType::isMultipleOf(9007199254740993, 2));
         assertFalse(AbstractDataProviderType::isMultipleOf("4", 2));
-        assertTrue(AbstractDataProviderType::isMultipleOf(exp2(20000n) * 3n, 6n));
+        number oversized = number(strmul("7", 4000));
+        assertFalse(AbstractDataProviderType::isMultipleOf(oversized, 3n));
+        assertFalse(AbstractDataProviderType::isMultipleOf(0n, oversized));
+        assertTrue(AbstractDataProviderType::isMultipleOf(exp2(127n), 2n));
+        assertFalse(AbstractDataProviderType::isMultipleOf(exp2(128n), 2n));
         assertFalse(AbstractDataProviderType::isMultipleOf(exp2(20000n), 3n));
         assertFalse(AbstractDataProviderType::isMultipleOf(0, 0));
         assertFalse(AbstractDataProviderType::isMultipleOf(NOTHING, 2));

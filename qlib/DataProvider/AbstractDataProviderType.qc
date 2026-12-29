@@ -820,6 +820,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
     #! Returns whether a finite numeric value is a multiple of a finite, nonzero divisor
     /** Missing operands and a zero divisor return False. The sign of either operand is immaterial.
+        An operand too large for its precision to distinguish consecutive integers also returns False.
 
         @since DataProvider 3.69
     */
@@ -833,6 +834,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         if (!d || n.nanp() || d.nanp() || n.infp() || d.infp()) {
             return False;
         }
+        # At 2^p a p-bit number can no longer distinguish adjacent integers. Reject either
+        # operand there and above, since a rounded input can look like an exact multiple.
+        if (n >= exp2(number(n.prec())) || d >= exp2(number(d.prec()))) {
+            return False;
+        }
         if (!n) {
             return True;
         }
@@ -844,13 +850,6 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             # is between numbers within a factor of two, and scaling by powers of two is exact.
             if (n < d) {
                 return False;
-            }
-            # A number can have a huge exponent but only p significant bits. If n/d has
-            # more than p bits, n has extra trailing zero bits beyond all bits of d.
-            # Remove only those surplus factors of two, leaving a guard bit for log rounding.
-            int scale_bits = floor(log10(n / d) / log10(2n)).toInt() - n.prec() - 1;
-            if (scale_bits > 0) {
-                n /= exp2(number(scale_bits));
             }
             number step = d;
             number half = n / 2n;
