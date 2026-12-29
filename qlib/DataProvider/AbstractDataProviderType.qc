@@ -795,7 +795,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     #! Checks a numeric value against the numeric constraints of the type
     private checkNumericConstraints(auto value) {
         # compare decimal values: a float converted directly to a number carries its binary rounding error
-        number n = value.typeCode() == NT_FLOAT ? number(value.toString()) : number(value);
+        number n = value.typeCode() == NT_FLOAT ? number(value.toStringRoundTrip()) : number(value);
         if (exists constraints.minimum && n < constraints.minimum) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
                 constraints.minimum.toString(), n.toString());
@@ -812,15 +812,78 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
                 constraints.exclusive_maximum.toString(), n.toString());
         }
-        if (constraints.multiple_of) {
-            # division of decimal values is not exact, so the quotient is compared with its nearest integer
-            number q = n / constraints.multiple_of;
-            number nearest = number((q + (q < 0 ? -0.5n : 0.5n)).toInt());
-            if (abs(q - nearest) > 0.000000001n * (abs(q) > 1n ? abs(q) : 1n)) {
-                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
-                    constraints.multiple_of.toString(), n.toString());
-            }
+        if (constraints.multiple_of && !isMultipleOf(n, constraints.multiple_of)) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
+                constraints.multiple_of.toString(), n.toString());
         }
+    }
+
+    #! Returns whether a finite numeric value is a multiple of a finite, nonzero divisor
+    /** Missing operands and a zero divisor return False. The sign of either operand is immaterial.
+
+        @since DataProvider 3.69
+    */
+    static bool isMultipleOf(auto value, auto divisor) {
+        if (!inlist(value.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))
+                || !inlist(divisor.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))) {
+            return False;
+        }
+        number n = multipleOperand(value);
+        number d = multipleOperand(divisor);
+        if (!d || n.nanp() || d.nanp() || n.infp() || d.infp()) {
+            return False;
+        }
+        if (!n) {
+            return True;
+        }
+        if (round(n) == n && round(d) == d) {
+            if (n < 9223372036854775808n && d < 9223372036854775808n) {
+                return !(n.toInt() % d.toInt());
+            }
+            # % narrows to int64. Binary long division keeps the remainder exact: each subtraction
+            # is between numbers within a factor of two, and scaling by powers of two is exact.
+            if (n < d) {
+                return False;
+            }
+            # A number can have a huge exponent but only p significant bits. If n/d has
+            # more than p bits, n has extra trailing zero bits beyond all bits of d.
+            # Remove only those surplus factors of two, leaving a guard bit for log rounding.
+            int scale_bits = floor(log10(n / d) / log10(2n)).toInt() - n.prec() - 1;
+            if (scale_bits > 0) {
+                n /= exp2(number(scale_bits));
+            }
+            number step = d;
+            number half = n / 2n;
+            while (step <= half) {
+                step *= 2n;
+            }
+            while (step >= d) {
+                if (n >= step) {
+                    n -= step;
+                    if (!n) {
+                        return True;
+                    }
+                }
+                step /= 2n;
+            }
+            return False;
+        }
+        number q = n / d;
+        # MPFR rounds each input and the division to within 2^-p relative error at p bits.
+        # Allow four such errors at the least precision (at least 128 bits for decimal inputs).
+        # Cap the absolute error so a large quotient never admits an appreciable fractional part.
+        number tolerance = q * exp2(number(2 - min(n.prec(), d.prec(), q.prec())));
+        return !q.infp() && q && abs(q - round(q)) <= min(tolerance, 0.000000000001n);
+    }
+
+    # A softnumber can already have been widened from a float. Use the same printed decimal
+    # as for a direct float, without converting arbitrary-precision inputs through double.
+    private static number multipleOperand(auto value) {
+        number n = abs(number(value));
+        if (value.typeCode() == NT_FLOAT || (n != round(n) && number(n.toFloat()) == n)) {
+            return number(n.toFloat().toStringRoundTrip());
+        }
+        return n;
     }
 
     #! Copy and set new tags to the copy
