@@ -193,6 +193,8 @@ class DebugWrapper {
                 background sub () {
                     # all output of the program is sent before the server ends with it
                     on_exit dpc.stopOutputCapture();
+                    # the threads that the program started are debugged until they end, which needs a reference to it
+                    on_exit run_pgm.waitForThreads();
                     try {
                         run_pgm.run();
                     } catch (hash<ExceptionInfo> ex) {

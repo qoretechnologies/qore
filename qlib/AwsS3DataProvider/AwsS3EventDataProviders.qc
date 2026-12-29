@@ -56,7 +56,9 @@ public class AwsS3WatchDataProviderBase inherits AwsS3DataProviderBase,
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Do not report anything older than this date.\n\n"
                     "If not set, the watch reports only what appears after it starts, so an existing bucket "
-                    "does not produce a flood of events the first time it runs",
+                    "does not produce a flood of events the first time it runs.\n\n"
+                    "Once the trigger has delivered something, it goes on from there: a later date skips nothing; "
+                    "an earlier date, or a first one, takes it back to that date once.",
             },
         };
     }
@@ -64,15 +66,13 @@ public class AwsS3WatchDataProviderBase inherits AwsS3DataProviderBase,
     #! Creates the object from an AwsRestClientIo
     constructor(AwsRestClient::AwsRestClientIo rest, bool path_style = True, *hash<auto> options)
             : AwsS3DataProviderBase(rest, path_style),
-              AbstractTimestampWatchDataProvider(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval), options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options, hash<string, hash<DataProviderOptionInfo>> con_opts = CommonWatchOptions)
             : AwsS3DataProviderBase(options, con_opts),
-              AbstractTimestampWatchDataProvider(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval), options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! The upstream ordering is not relied on
@@ -312,11 +312,11 @@ public class AwsS3WatchObjectsDataProvider inherits AwsS3WatchDataProviderBase {
 
     constructor(AwsRestClient::AwsRestClientIo rest, bool path_style = True, *hash<auto> options)
             : AwsS3WatchDataProviderBase(rest, path_style, options) {
-        setWatchOptions(options);
+        setWatchOptions(DataProviderDataContextHelper::getOptions(WatchOptions, options));
     }
 
     constructor(*hash<auto> options) : AwsS3WatchDataProviderBase(options, WatchOptions) {
-        setWatchOptions(options);
+        setWatchOptions(DataProviderDataContextHelper::getOptions(WatchOptions, options));
     }
 
     string getName() { return ProviderInfo.name; }

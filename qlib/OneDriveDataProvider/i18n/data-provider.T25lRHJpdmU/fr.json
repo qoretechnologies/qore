@@ -1086,6 +1086,18 @@
         "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.desc": {
           "source": "Fires when a file or folder is created, modified, or deleted in OneDrive. Uses delta queries to track changes efficiently",
           "message": "Se déclenche lorsqu'un fichier ou un dossier est créé, modifié ou supprimé dans OneDrive. Utilise des requêtes delta pour suivre efficacement les modifications"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Intervalle d'interrogation en secondes (minimum `30`, par défaut `60`)"
         }
       }
     }

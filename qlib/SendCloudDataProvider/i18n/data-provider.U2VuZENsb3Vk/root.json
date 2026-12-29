@@ -2595,6 +2595,30 @@
           "source": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
           "message": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits."
         },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Polling interval in seconds"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Polling interval in seconds (minimum `30`, default `60`)"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Only report events after this date"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Only report events after this date/time. If not provided, starts from now."
+        },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.display_name": {
           "source": "Return updated",
           "message": "Return updated"
@@ -2606,6 +2630,30 @@
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.desc": {
           "source": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
           "message": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits."
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Polling interval in seconds"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Polling interval in seconds (minimum `30`, default `60`)"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Start date"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Only report events after this date"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Only report events after this date/time. If not provided, starts from now."
         }
       }
     }

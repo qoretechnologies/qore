@@ -9879,6 +9879,30 @@
           "source": "Fires when a new sales order is created in Katana (native webhook)",
           "message": "Aktivuje sa pri vytvorení novej zákazky odberateľa v Katana (natívny webhook)"
         },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.display_name": {
           "source": "Sales order updated",
           "message": "Predajná objednávka aktualizovaná"
@@ -9890,6 +9914,30 @@
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.desc": {
           "source": "Fires when a sales order is updated in Katana (native webhook)",
           "message": "Spustí sa, keď je predajná objednávka aktualizovaná v Katana (natívny webhook)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.display_name": {
           "source": "Sales order deleted",
@@ -9903,6 +9951,30 @@
           "source": "Fires when a sales order is deleted in Katana (native webhook)",
           "message": "Aktivuje sa pri odstránení zákazky odberateľa v Katana (natívny webhook)"
         },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.display_name": {
           "source": "Sales order packed",
           "message": "Predajná objednávka zabalená"
@@ -9914,6 +9986,30 @@
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.desc": {
           "source": "Fires when a sales order is packed in Katana (native webhook)",
           "message": "Spustí sa, keď je predajná objednávka zabalená v Katana (natívny webhook)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.display_name": {
           "source": "Sales order delivered",
@@ -9927,6 +10023,30 @@
           "source": "Fires when a sales order is delivered in Katana (native webhook)",
           "message": "Spustí sa, keď je predajná objednávka doručená v Katana (natívny webhook)"
         },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.display_name": {
           "source": "Purchase order created",
           "message": "Nákupná objednávka vytvorená"
@@ -9938,6 +10058,30 @@
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.desc": {
           "source": "Fires when a new purchase order is created in Katana (native webhook)",
           "message": "Spustí sa, keď je v Katana vytvorená nová nákupná objednávka (natívny webhook)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.display_name": {
           "source": "Purchase order updated",
@@ -9951,6 +10095,30 @@
           "source": "Fires when a purchase order is updated in Katana (native webhook)",
           "message": "Spustí sa, keď je nákupná objednávka v Katana aktualizovaná (natívny webhook)"
         },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.display_name": {
           "source": "Purchase order deleted",
           "message": "Nákupná objednávka vymazaná"
@@ -9962,6 +10130,30 @@
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.desc": {
           "source": "Fires when a purchase order is deleted in Katana (native webhook)",
           "message": "Spustí sa, keď je v Katana vymazaná nákupná objednávka (natívny webhook)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.display_name": {
           "source": "Purchase order partially received",
@@ -9975,6 +10167,30 @@
           "source": "Fires when a purchase order is partially received in Katana (native webhook)",
           "message": "Spustí sa, keď je nákupná objednávka v Katana čiastočne prijatá (natívny webhook)"
         },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.display_name": {
           "source": "Purchase order received",
           "message": "Nákupná objednávka prijatá"
@@ -9986,6 +10202,30 @@
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.desc": {
           "source": "Fires when a purchase order is fully received in Katana (native webhook)",
           "message": "Spustí sa, keď je nákupná objednávka v Katana kompletne prijatá (natívny webhook)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.display_name": {
           "source": "Purchase order row created",
@@ -9999,6 +10239,30 @@
           "source": "Fires when a purchase order row is created in Katana (native webhook)",
           "message": "Spustí sa, keď je v Katana vytvorený riadok nákupnej objednávky (natívny webhook)"
         },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.display_name": {
           "source": "Purchase order row updated",
           "message": "Riadok nákupnej objednávky aktualizovaný"
@@ -10010,6 +10274,30 @@
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.desc": {
           "source": "Fires when a purchase order row is updated in Katana (native webhook)",
           "message": "Spustí sa, keď je v Katana aktualizovaný riadok nákupnej objednávky (natívny webhook)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.display_name": {
           "source": "Purchase order row deleted",
@@ -10023,6 +10311,30 @@
           "source": "Fires when a purchase order row is deleted in Katana (native webhook)",
           "message": "Spustí sa, keď je v Katana vymazaný riadok nákupnej objednávky (natívny webhook)"
         },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.display_name": {
           "source": "Purchase order row received",
           "message": "Riadok nákupnej objednávky prijatý"
@@ -10034,6 +10346,30 @@
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.desc": {
           "source": "Fires when a purchase order row is received in Katana (native webhook)",
           "message": "Spustí sa, keď je v Katana prijatý riadok nákupnej objednávky (natívny webhook)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.display_name": {
           "source": "New products",
@@ -10047,6 +10383,30 @@
           "source": "Fires when a new product is detected in Katana (via polling)",
           "message": "Spustí sa, keď je v Katana zistený nový produkt (cez polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXByb2R1Y3Rz.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.display_name": {
           "source": "Updated products",
           "message": "Aktualizované produkty"
@@ -10058,6 +10418,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.desc": {
           "source": "Fires when a product is updated in Katana (via polling)",
           "message": "Spustí sa pri aktualizácii produktu v Katane (prostredníctvom dopytovania)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wcm9kdWN0cw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.display_name": {
           "source": "New materials",
@@ -10071,6 +10455,30 @@
           "source": "Fires when a new material is detected in Katana (via polling)",
           "message": "Spustí sa, keď je v Katana zistený nový materiál (cez polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hdGVyaWFscw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.display_name": {
           "source": "Updated materials",
           "message": "Aktualizované materiály"
@@ -10082,6 +10490,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.desc": {
           "source": "Fires when a material is updated in Katana (via polling)",
           "message": "Spustí sa pri aktualizácii materiálu v Katane (prostredníctvom dopytovania)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYXRlcmlhbHM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.display_name": {
           "source": "New manufacturing orders",
@@ -10095,6 +10527,30 @@
           "source": "Fires when a new manufacturing order is detected in Katana (via polling)",
           "message": "Spustí sa, keď je v Katana zistený nový výrobný príkaz (cez polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LW1hbnVmYWN0dXJpbmctb3JkZXJz.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.display_name": {
           "source": "Updated manufacturing orders",
           "message": "Aktualizované výrobné zákazky"
@@ -10106,6 +10562,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.desc": {
           "source": "Fires when a manufacturing order is updated in Katana (via polling)",
           "message": "Spustí sa pri aktualizácii výrobnej zákazky v Katane (prostredníctvom dopytovania)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.display_name": {
           "source": "New sales orders (polling)",
@@ -10119,6 +10599,30 @@
           "source": "Fires when a new sales order is detected in Katana (via polling); complements the `sales-order-created` webhook event",
           "message": "Spustí sa, keď je v Katana zistená nová predajná objednávka (cez polling); dopĺňa udalosť webhooku `sales-order-created`"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.display_name": {
           "source": "Updated sales orders (polling)",
           "message": "Aktualizované predajné objednávky (dopytovanie)"
@@ -10130,6 +10634,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.desc": {
           "source": "Fires when a sales order is updated in Katana (via polling); complements the `sales-order-updated` webhook event",
           "message": "Spustí sa pri aktualizácii predajnej objednávky v Katane (prostredníctvom dopytovania); dopĺňa udalosť webhooku `sales-order-updated`"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.display_name": {
           "source": "New purchase orders (polling)",
@@ -10143,6 +10671,30 @@
           "source": "Fires when a new purchase order is detected in Katana (via polling); complements the `purchase-order-created` webhook event",
           "message": "Spustí sa, keď je v Katana zistená nová nákupná objednávka (cez polling); dopĺňa udalosť webhooku `purchase-order-created`"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.display_name": {
           "source": "Updated purchase orders (polling)",
           "message": "Aktualizované nákupné objednávky (dopytovanie)"
@@ -10154,6 +10706,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.desc": {
           "source": "Fires when a purchase order is updated in Katana (via polling); complements the `purchase-order-updated` webhook event",
           "message": "Spustí sa pri aktualizácii nákupnej objednávky v Katane (prostredníctvom dopytovania); dopĺňa udalosť webhooku `purchase-order-updated`"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.display_name": {
           "source": "New customers",
@@ -10167,6 +10743,30 @@
           "source": "Fires when a new customer is detected in Katana (via polling)",
           "message": "Spustí sa, keď je v Katana zistený nový zákazník (cez polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LWN1c3RvbWVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.display_name": {
           "source": "Updated customers",
           "message": "Aktualizovaní zákazníci"
@@ -10178,6 +10778,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.desc": {
           "source": "Fires when a customer is updated in Katana (via polling)",
           "message": "Spustí sa, keď je v Katana aktualizovaný zákazník (cez polling)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1jdXN0b21lcnM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.display_name": {
           "source": "New suppliers",
@@ -10191,6 +10815,30 @@
           "source": "Fires when a new supplier is detected in Katana (via polling)",
           "message": "Spustí sa, keď je v Katana zistený nový dodávateľ (cez polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN1cHBsaWVycw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.display_name": {
           "source": "Updated suppliers",
           "message": "Aktualizovaní dodávatelia"
@@ -10202,6 +10850,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.desc": {
           "source": "Fires when a supplier is updated in Katana (via polling)",
           "message": "Spustí sa pri aktualizácii dodávateľa v Katane (prostredníctvom dopytovania)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zdXBwbGllcnM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.display_name": {
           "source": "Inventory updated",
@@ -10215,6 +10887,30 @@
           "source": "Fires when an inventory entry's stock level changes in Katana (via polling)",
           "message": "Spustí sa, keď sa v Katana zmení úroveň zásob položky (cez polling)"
         },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtaW52ZW50b3J5LXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.display_name": {
           "source": "New stock adjustments",
           "message": "Nové úpravy zásob"
@@ -10226,6 +10922,30 @@
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.desc": {
           "source": "Fires when a new stock adjustment is detected in Katana (via polling)",
           "message": "Spustí sa, keď je v Katana zistená nová úprava zásob (cez polling)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `60`, default `120`)",
+          "message": "Interval dopytovania v sekundách (minimum `60`, predvolená hodnota `120`)"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
+        },
+        "app.S2F0YW5h.action.d2F0Y2gtbmV3LXN0b2NrLWFkanVzdG1lbnRz.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         }
       }
     }

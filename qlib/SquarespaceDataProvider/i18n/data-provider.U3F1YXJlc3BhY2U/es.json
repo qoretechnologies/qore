@@ -2824,12 +2824,24 @@
           "message": "Intervalo de sondeo"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Con qué frecuencia se buscan registros nuevos (segundos)"
         },
         "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Con qué frecuencia buscar nuevos registros (mínimo 30 segundos)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervalo de sondeo en segundos (mínimo 30)"
+        },
+        "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Fecha de inicio"
+        },
+        "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora"
+        },
+        "app.U3F1YXJlc3BhY2U.action.b3JkZXItdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.display_name": {
           "source": "Product created/updated",
@@ -2848,12 +2860,24 @@
           "message": "Intervalo de sondeo"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Con qué frecuencia se buscan registros nuevos (segundos)"
         },
         "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Con qué frecuencia buscar nuevos registros (mínimo 30 segundos)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervalo de sondeo en segundos (mínimo 30)"
+        },
+        "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Fecha de inicio"
+        },
+        "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora"
+        },
+        "app.U3F1YXJlc3BhY2U.action.cHJvZHVjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.display_name": {
           "source": "Transaction created/updated",
@@ -2872,12 +2896,24 @@
           "message": "Intervalo de sondeo"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Con qué frecuencia se buscan registros nuevos (segundos)"
         },
         "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Con qué frecuencia buscar nuevos registros (mínimo 30 segundos)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervalo de sondeo en segundos (mínimo 30)"
+        },
+        "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Fecha de inicio"
+        },
+        "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora"
+        },
+        "app.U3F1YXJlc3BhY2U.action.dHJhbnNhY3Rpb24tdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
         }
       }
     }

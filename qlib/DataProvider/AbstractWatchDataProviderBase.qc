@@ -203,6 +203,127 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         self.poll_interval_secs = poll_interval_secs;
     }
 
+    #! Creates the object with the polling interval of its options
+    /** The interval is the \c poll_interval option.  If the options have none, it is taken from the values of the
+        action that the provider is made for (see @ref DataProviderDataContextHelper), so a trigger polls as its form
+        says.
+
+        @param options the options that the provider was created with
+        @param default_interval_secs the polling interval in seconds if neither the options nor the action have one
+        @param min_interval_secs the shortest polling interval in seconds; a shorter one is raised to it
+
+        @note a text that is no number is not an interval, so the default interval is used
+
+        @par Example
+        @code{.py}
+constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
+        : AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
+}
+        @endcode
+
+        @since DataProvider 3.70
+    */
+    constructor(*hash<auto> options, int default_interval_secs, int min_interval_secs) {
+        poll_interval_secs = max(AbstractWatchDataProviderBase::getInterval(options.poll_interval)
+            ?? AbstractWatchDataProviderBase::getInterval(DataProviderDataContextHelper::getHash().poll_interval)
+            ?? default_interval_secs, min_interval_secs);
+    }
+
+    #! Returns the seconds of a polling interval, or @ref NOTHING if the value is empty or no number
+    private:internal static *int getInterval(auto value) {
+        switch (value.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_DATE:
+                return value.toInt();
+            case NT_STRING:
+                return value =~ /^\s*[-+]?[0-9]/ ? trim(value).toInt() : NOTHING;
+        }
+    }
+
+    #! Returns the date/time value of a start date
+    /** A text is converted strictly.  A soft conversion makes 1970 of a text that is no date, and the trigger would
+        deliver everything that the service has.
+
+        @param value the start date; @ref NOTHING, @ref NULL, and an empty string mean that there is none
+
+        @throw WATCH-CHECKPOINT-ERROR the value is no absolute date/time value and no text with one
+
+        @since DataProvider 3.70
+    */
+    private static *date getStartDate(auto value) {
+        if (!exists value || value === NULL || value === "") {
+            return;
+        }
+        *date rv;
+        if (value.typeCode() == NT_DATE) {
+            rv = value;
+        } else if (value.typeCode() == NT_STRING) {
+            try {
+                rv = date(value);
+            } catch (hash<ExceptionInfo> ex) {
+                # ex: INVALID-DATE; the error below names the value
+            }
+        }
+        if (!exists rv || !rv.absolute()) {
+            throw "WATCH-CHECKPOINT-ERROR", sprintf("the watch start date must be an absolute date/time value; got "
+                "%y", value);
+        }
+        return rv;
+    }
+
+    #! Returns @ref True if the start date is a value of the action that the provider is made for
+    /** Such a date belongs in the checkpoint and not in the stream identity (@ref getWatchStreamIdentityImpl()): with
+        it, a trigger would not find the checkpoint any more that it stored before it used the date, and a date that is
+        computed at each start would never find one.  An action has its start date under the name \c start_date or
+        \c since.
+
+        @param start_date the start date that the provider was created with
+
+        @see keepsPosition()
+
+        @since DataProvider 3.70
+    */
+    private static bool isActionStartDate(*date start_date) {
+        if (!exists start_date) {
+            return False;
+        }
+        *hash<auto> values = DataProviderDataContextHelper::getHash();
+        foreach auto value in ((values.start_date, values.since)) {
+            try {
+                *date action_date = AbstractWatchDataProviderBase::getStartDate(value);
+                if (exists action_date && action_date == start_date) {
+                    return True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # ex: WATCH-CHECKPOINT-ERROR; the action has another value with this name
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a provider goes on at its stored position, whatever start date its action has now
+    /** A start date that is the same or a later one than the stored one does not count: it can be computed at each
+        start, such as "a week ago", and the records since the last delivery must not be lost.  An earlier one, or the
+        first one, takes the provider back to that date.  A date after the position never skips records.  A provider
+        that still waits for the stored date has not gone on from there: another date takes its place, also a later one,
+        and without a date the provider starts from now.
+
+        @param start_date the start date of the action
+        @param position the stored position
+        @param stored_start_date the start date that was stored with the position
+
+        @since DataProvider 3.70
+    */
+    private static bool keepsPosition(*date start_date, date position, auto stored_start_date) {
+        if (position == stored_start_date && position > now_us() && start_date != stored_start_date) {
+            return False;
+        }
+        return !exists start_date || start_date >= position
+            || (stored_start_date.typeCode() == NT_DATE && start_date >= stored_start_date);
+    }
+
     #! Returns the polling interval in seconds
     int getPollIntervalSeconds() {
         return poll_interval_secs;
@@ -674,6 +795,20 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
             throw "WATCH-CHECKPOINT-ERROR", sprintf("watch provider %y does not support checkpoints",
                 self.className());
         }
+    }
+
+    #! Returns @ref True if an option has the value that is set on the action that the provider is made for
+    /** To be called in a constructor.  A provider whose stream identity has an option that the values of its action did
+        not reach before must leave such a value out of the identity, or its stored checkpoint is not found any more.
+
+        @param name the name of the option
+        @param value the value that the constructor got for it
+
+        @since DataProvider 3.70
+    */
+    private static bool isActionValue(string name, auto value) {
+        auto action_value = DataProviderDataContextHelper::getHash(){name};
+        return exists value && exists action_value && string(value) == string(action_value);
     }
 
     #! Returns the configuration that defines which logical stream this provider follows

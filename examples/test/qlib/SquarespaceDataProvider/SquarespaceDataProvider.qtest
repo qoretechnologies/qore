@@ -37,6 +37,7 @@
 %requires RestClient
 
 %requires json
+%requires reflection
 
 %requires SquarespaceRestClient
 %requires SquarespaceDataProvider
@@ -44,6 +45,118 @@
 %requires HttpServer
 
 %exec-class SquarespaceDataProviderTest
+
+#! The service with orders, products and transactions, which takes the parameters as its documentation describes
+/** https://developers.squarespace.com/commerce-apis/retrieve-all-orders and
+    https://developers.squarespace.com/commerce-apis/transactions, read on 29 December 2026; a record at the start or at
+    the end of a range is not in it, as the documentation says only "after" and "before"
+*/
+class LocalSquarespaceLists inherits AbstractHttpRequestHandler {
+    public {
+        #! the records by the key of the list in the answer
+        hash<auto> lists = {"result": (), "products": (), "documents": ()};
+
+        #! the parameters of the requests
+        list<hash<auto>> requests = ();
+
+        #! the position in the list whose page is refused, if any
+        *int refused;
+
+        #! the names of the lists in the paths
+        const Paths = {"orders": "result", "products": "products", "transactions": "documents"};
+
+        const PageSize = 50;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> params = parse_uri_query(hdr.path).params ?? {};
+        push requests, params;
+        string kind = (hdr.path =~ x/commerce\/([a-z]+)/)[0];
+        string key = Paths{kind};
+        list<auto> records;
+        int first = 0;
+        if (exists params.cursor) {
+            (*string after, *string before, *string start) = params.cursor.split("|");
+            first = int(start);
+            if (params.size() > 1 || first === refused) {
+                return refuse("cursor");
+            }
+            records = select lists{key}, $1.modifiedOn > after && $1.modifiedOn < before;
+        } else {
+            if (kind == "orders" && (exists params.modifiedAfter) != (exists params.modifiedBefore)) {
+                return refuse("modifiedAfter and modifiedBefore are required together");
+            }
+            foreach string name in (("modifiedAfter", "modifiedBefore")) {
+                if (exists params{name} && params{name} !~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z$/) {
+                    return refuse(name);
+                }
+            }
+            params.modifiedAfter = params.modifiedAfter ?? "0";
+            params.modifiedBefore = params.modifiedBefore ?? "9";
+            if (params.modifiedAfter >= params.modifiedBefore) {
+                return refuse("empty range");
+            }
+            records = select lists{key}, $1.modifiedOn > params.modifiedAfter
+                && $1.modifiedOn < params.modifiedBefore;
+        }
+        *string cursor;
+        if (records.size() > first + PageSize) {
+            (*string after, *string before) = exists params.cursor
+                ? params.cursor.split("|")[0..1]
+                : (params.modifiedAfter, params.modifiedBefore);
+            cursor = sprintf("%s|%s|%d", after, before, first + PageSize);
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({
+                key: records.size() > first ? records[first..(first + PageSize - 1)] : (),
+                "pagination": {"hasNextPage": exists cursor} + (exists cursor ? {"nextPageCursor": cursor} : {}),
+            }),
+        };
+    }
+
+    private hash<HttpResponseInfo> refuse(string msg) {
+        return <HttpResponseInfo>{
+            "code": 400,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"type": "INVALID_REQUEST_ERROR", "message": msg}),
+        };
+    }
+}
+
+#! An event for orders that is polled by the test
+class LocalSquarespaceOrderEvent inherits SquarespaceDataProvider::SquarespaceWatchOrdersDataProvider {
+    public {
+        #! the IDs of the records that the last poll reported
+        list<string> reported = ();
+        #! the errors of the polls
+        list<string> errors = ();
+    }
+
+    constructor(SquarespaceRestClient::SquarespaceRestClientIo rest, *hash<auto> options)
+            : SquarespaceWatchOrdersDataProvider(rest, options) {
+    }
+
+    notifyObservers(string event_id, hash<auto> data_) {
+        push reported, data_.id;
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+        push errors, sprintf("%s: %s", ex.err, ex.desc);
+    }
+
+    #! Polls once, and returns the IDs of the orders that this poll reported
+    list<string> look() {
+        reported = ();
+        errors = ();
+        pollOnce();
+        return reported;
+    }
+}
 
 #! A local Squarespace API server that records requests
 class FakeSquarespaceHandler inherits AbstractHttpRequestHandler {
@@ -127,6 +240,7 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
         addTestCase("data type tests", \dataTypeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("ranges of time in requests", \testRequestRanges());
 
         # Integration tests (require Squarespace credentials)
         addTestCase("integration tests", \integrationTests());
@@ -964,6 +1078,90 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
             assertEq("REST-RESPONSE-ERROR", ex.err);
             assertEq(404, ex.arg.status_code);
             assertEq("transaction not found", ex.arg.body.message);
+        }
+    }
+
+    testRequestRanges() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LocalSquarespaceLists service();
+        server.setDefaultHandler("squarespace", service);
+        SquarespaceRestClient::SquarespaceRestClientIo rest({"url": "http://127.0.0.1:" + port, "token": "x"});
+
+        # one record before the start, one at the start, and 119 later ones: three pages from the start on
+        date start = 2026-01-02T12:00:00Z;
+        list<auto> records = map {"id": string($1)}
+            + {"modifiedOn": gmtime(start + seconds($1 - 1)).format("YYYY-MM-DDTHH:mm:SS.ms") + "Z"}, xrange(121);
+        map service.lists{$1} = records, keys service.lists;
+        # the same time in time zones east and west of UTC
+        list<date> starts = (2026-01-02T14:00:00+02:00, 2026-01-02T07:00:00-05:00);
+
+        assertEq(3, SquarespaceEventsDataProvider::ChildMap.size());
+        foreach hash<auto> i in (SquarespaceEventsDataProvider::ChildMap.pairIterator()) {
+            foreach date start_date in (starts) {
+                string desc = sprintf("%s from %y on", i.key, start_date);
+                object event = i.value.newObject(rest, {"start_date": start_date});
+                NormalMethod fetch = cast<NormalMethod>(Class::getClass(event).findMethod("fetchWatchItems").method);
+                service.requests = ();
+                date before = now_us();
+                auto items = fetch.call(event);
+                list<int> ids = map int($1.id), items;
+                assertEq({"count": 120, "first": 1, "last": 120},
+                    {"count": ids.size(), "first": min(ids), "last": max(ids)}, desc);
+                assertEq(3, service.requests.size(), desc);
+                assertEq("2026-01-02T11:59:59.999Z", service.requests[0].modifiedAfter, desc);
+                # the range ends at the time of the request
+                date end = date(service.requests[0].modifiedBefore);
+                assertTrue(end >= before - 1ms && end <= now_us(), desc);
+                assertEq((("cursor",), ("cursor",)), (map keys $1, service.requests[1..]), desc);
+            }
+        }
+
+        # what one poll reports, the next one leaves out
+        {
+            LocalSquarespaceOrderEvent event(rest, {"start_date": start});
+            # nothing is reported if the last page cannot be read, and the next poll has it all
+            service.refused = 100;
+            assertThrows("REST-RESPONSE-ERROR", "HTTP 400", \event.look());
+            assertEq((), event.reported);
+            delete service.refused;
+            assertEq((map string($1), xrange(1, 121)), event.look());
+            assertEq((), event.errors);
+            assertEq((), event.look());
+            # a record with the time of the last one that was reported
+            push service.lists.result, records[120] + {"id": "same time"};
+            assertEq(("same time",), event.look());
+            assertEq((), event.look());
+            # a record that is modified again
+            push service.lists.result, {"id": "119", "modifiedOn": "2026-01-03T00:00:00.000Z"};
+            assertEq(("119",), event.look());
+            assertEq((), event.errors);
+        }
+
+        # a start in the future: the service is asked for a range that ends after its start
+        {
+            LocalSquarespaceOrderEvent event(rest, {"start_date": now_us() + 1D});
+            assertEq((), event.look());
+            assertEq((), event.errors);
+        }
+
+        # searches
+        service.lists.result = records;
+        SquarespaceDataProvider::SquarespaceDataProvider provider(rest);
+        foreach string name in (("orders", "products", "transactions")) {
+            AbstractDataProvider search = provider.getChildProvider(name);
+            foreach date time in (starts) {
+                # the record at the time itself is neither after nor before it
+                assertEq(119, (map $1.id, search.searchRecords(NOTHING, {"modified_after": time})).size(), name);
+                assertEq(("0",), (map $1.id, search.searchRecords(NOTHING, {"modified_before": time})), name);
+                service.requests = ();
+                assertEq(("2", "3"), (map $1.id, search.searchRecords(NOTHING,
+                    {"modified_after": time, "modified_before": time + 3s})), name);
+                assertEq(({"modifiedAfter": "2026-01-02T12:00:00.000Z", "modifiedBefore": "2026-01-02T12:00:03.000Z"},),
+                    service.requests, name);
+            }
+            assertEq(121, (map $1.id, search.searchRecords()).size(), name);
         }
     }
 }

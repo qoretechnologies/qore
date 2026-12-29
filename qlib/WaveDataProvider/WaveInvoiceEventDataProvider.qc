@@ -79,7 +79,8 @@ public class WaveInvoiceEventDataProvider inherits WaveDataProviderBase, DataPro
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) : WaveDataProviderBase(options) {
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions,
+            DataProviderDataContextHelper::getOptions(ConstructorOptions, options));
         if (copts.businessId) {
             businessId = copts.businessId;
         }
@@ -90,7 +91,8 @@ public class WaveInvoiceEventDataProvider inherits WaveDataProviderBase, DataPro
 
     #! Creates the object with a REST client
     constructor(WaveRestClient::WaveRestClientIo rest, *hash<auto> options) : WaveDataProviderBase(rest) {
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions,
+            DataProviderDataContextHelper::getOptions(ConstructorOptions, options));
         if (copts.businessId) {
             businessId = copts.businessId;
         }

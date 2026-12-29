@@ -2879,6 +2879,30 @@
           "source": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details including dimensions and weight.",
           "message": "Wird ausgelöst, wenn per Polling ein neues Paket in Shippo erkannt wird. Stellt Paketdetails einschließlich Abmessungen und Gewicht bereit."
         },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
+        },
         "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.display_name": {
           "source": "New shipment",
           "message": "Neue Sendung"
@@ -2890,6 +2914,30 @@
         "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.desc": {
           "source": "Fires when a new shipment is detected in Shippo via polling. Provides shipment details including addresses, parcels, and available rates.",
           "message": "Wird ausgelöst, wenn per Polling eine neue Sendung in Shippo erkannt wird. Stellt Sendungsdetails einschließlich Adressen, Paketen und verfügbaren Tarifen bereit."
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         },
         "app.U2hpcHBv.action.bmV3LWxhYmVs.display_name": {
           "source": "New shipping label",
@@ -2903,6 +2951,30 @@
           "source": "Fires when a new shipping label (transaction) is detected in Shippo via polling. Provides label details including tracking number and label URL.",
           "message": "Wird ausgelöst, wenn per Polling ein neues Versandetikett (Transaktion) in Shippo erkannt wird. Stellt Etikettendetails einschließlich Sendungsverfolgungsnummer und Etiketten-URL bereit."
         },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
+        },
         "app.U2hpcHBv.action.bmV3LW9yZGVy.display_name": {
           "source": "New order",
           "message": "Neue Bestellung"
@@ -2914,6 +2986,30 @@
         "app.U2hpcHBv.action.bmV3LW9yZGVy.desc": {
           "source": "Fires when a new order is detected in Shippo via polling. Provides order details including shipping address, line items, and order status.",
           "message": "Wird ausgelöst, wenn per Polling eine neue Bestellung in Shippo erkannt wird. Stellt Bestelldetails einschließlich Versandadresse, Positionen und Bestellstatus bereit."
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         }
       }
     }

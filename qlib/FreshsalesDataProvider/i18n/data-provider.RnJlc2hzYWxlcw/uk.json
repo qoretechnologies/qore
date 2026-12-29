@@ -2879,6 +2879,30 @@
           "source": "Poll for new contacts created in Freshsales",
           "message": "Опитувати нові контакти, створені у Freshsales"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.display_name": {
           "source": "New deal event",
           "message": "Подія: нова угода"
@@ -2890,6 +2914,30 @@
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.desc": {
           "source": "Poll for new deals created in Freshsales",
           "message": "Опитувати нові угоди, створені у Freshsales"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.display_name": {
           "source": "New account event",
@@ -2903,6 +2951,30 @@
           "source": "Poll for new accounts created in Freshsales",
           "message": "Опитувати щодо нових облікових записів, створених у Freshsales"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.display_name": {
           "source": "New task event",
           "message": "Подія: нове завдання"
@@ -2915,6 +2987,30 @@
           "source": "Poll for new tasks created in Freshsales",
           "message": "Опитувати нові завдання, створені у Freshsales"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment event",
           "message": "Подія нової зустрічі"
@@ -2926,6 +3022,30 @@
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.desc": {
           "source": "Poll for new appointments created in Freshsales",
           "message": "Опитувати щодо нових зустрічей, створених у Freshsales"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         }
       }
     }

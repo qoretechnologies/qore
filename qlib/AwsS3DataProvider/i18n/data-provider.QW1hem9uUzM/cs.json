@@ -2076,8 +2076,8 @@
           "message": "Nehlásit nic staršího než toto"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "Nehlásit nic staršího než toto datum.\n\nPokud není nastaveno, sledování hlásí pouze to, co se objeví po jeho spuštění, takže existující bucket při prvním spuštění nevyvolá záplavu událostí."
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Nehlásit nic staršího než toto datum.\n\nPokud není nastaveno, sledování hlásí pouze to, co se objeví po jeho spuštění, takže existující bucket při prvním spuštění nevyvolá záplavu událostí..\n\nJakmile spouštěč něco doručí, pokračuje od tohoto místa: pozdější datum nic nepřeskočí; dřívější nebo poprvé zadané datum jej jednou vrátí k tomuto datu."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.display_name": {
           "source": "New or updated file",
@@ -2124,8 +2124,8 @@
           "message": "Nehlásit nic staršího než toto"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "Nehlásit nic staršího než toto datum.\n\nPokud není nastaveno, sledování hlásí pouze to, co se objeví po jeho spuštění, takže existující bucket při prvním spuštění nevyvolá záplavu událostí."
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Nehlásit nic staršího než toto datum.\n\nPokud není nastaveno, sledování hlásí pouze to, co se objeví po jeho spuštění, takže existující bucket při prvním spuštění nevyvolá záplavu událostí..\n\nJakmile spouštěč něco doručí, pokračuje od tohoto místa: pozdější datum nic nepřeskočí; dřívější nebo poprvé zadané datum jej jednou vrátí k tomuto datu."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cHJlZml4.display_name": {
           "source": "Prefix",

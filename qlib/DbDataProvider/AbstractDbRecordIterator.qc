@@ -46,6 +46,12 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
             already been released
         */
         bool done;
+
+        #! The last record, if the transaction was released when it was read
+        *hash<auto> last_record;
+
+        #! The description of the columns, saved when the transaction was released
+        *hash<auto> record_desc;
     }
 
     #! creates the iterator
@@ -77,6 +83,10 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         @return @ref True if the iterator is valid
     */
     bool valid() {
+        # the statement has no current record after its end
+        if (done) {
+            return exists last_record;
+        }
         return stmt ? stmt.valid() : False;
     }
 
@@ -86,6 +96,13 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
     hash<auto> getValue() {
         if (!stmt) {
             throw "INVALID-ITERATOR", "This object was invalidated when a bulk iterator was created from it";
+        }
+        if (exists last_record) {
+            return last_record;
+        }
+        if (done) {
+            # reading the statement after its end would start a new transaction
+            throw "INVALID-ITERATOR", "This object has no current record as the search has ended";
         }
         if (!sqlite_fields) {
             return stmt.getValue();
@@ -100,6 +117,9 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
     }
 
     #! Ensures that no rollback is performed when the object is destroyed
+    /** Call this method before the last record is read: the search then keeps its transaction, which is otherwise
+        released with the last record that it returns
+    */
     keepTransactionLock() {
         release_transaction = False;
     }
@@ -108,13 +128,16 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
     /** @return the record type of the query results
     */
     *hash<string, AbstractDataField> getRecordType() {
-        return DbDataProvider::getRecordTypeFromDescribeHash(describeRecordColumns(stmt));
+        return DbDataProvider::getRecordTypeFromDescribeHash(record_desc ?? describeRecordColumns(stmt));
     }
 
     #! Returns the bulk data interface
     /** @return the bulk data interface
 
-        @note This object cannot be used after this call
+        @note
+        - This object cannot be used after this call
+        - Records that this object has already returned count for \c limit, \c max_records, and \c requires_result,
+          so the interface returns only the records that are left
     */
     *AbstractDataProviderBulkRecordInterface getBulkApi(int block_size = DefaultBlockSize) {
         if (!stmt) {
@@ -122,6 +145,11 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         }
         if (block_size <= 0) {
             throw "INVALID-BLOCK-SIZE", sprintf("block_size %d is invalid; the block size must be positive", block_size);
+        }
+        # drivers differ in whether a block read after a row begins with that row or after it, and the statement cannot
+        # be read again after its end: the blocks are then made of the rows that this object still gives
+        if (done || getRecordCount()) {
+            return new DbRowBulkRecordInterface(block_size, self);
         }
         return new DbSelectBulkRecordInterface(block_size, remove release_transaction, remove stmt, requiresResult(),
             getMaxRecords(), getLimit(), sqlite_fields);
@@ -140,6 +168,7 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
             throw "INVALID-ITERATOR", "This object was invalidated when a bulk iterator was created from it";
         }
         if (done) {
+            remove last_record;
             return False;
         }
         bool result = stmt.next();
@@ -159,12 +188,48 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         }
         if (!result) {
             done = True;
-            if (release_transaction) {
-                stmt.rollback();
-                release_transaction = False;
-            }
+            releaseTransaction();
         }
         return result;
+    }
+
+    #! Releases an implicit transaction with the last record, which is kept
+    /** The caller can keep this object without another call to next(), and a transaction that is still open would then
+        take in the caller's next changes and roll them back (qore#10446)
+    */
+    private lastRecordImpl() {
+        if (!release_transaction) {
+            return;
+        }
+        last_record = getValue();
+        done = True;
+        try {
+            releaseTransaction();
+        } catch (hash<ExceptionInfo> ex) {
+            # MAX-RECORDS-EXCEEDED is the error to report
+            if (max_records <= 0 || record_count <= max_records) {
+                rethrow;
+            }
+        }
+    }
+
+    #! Releases the implicit transaction, if any
+    private:internal releaseTransaction() {
+        if (!release_transaction) {
+            return;
+        }
+        # a description after the rollback would prepare the statement again, which starts a new transaction
+        record_desc = getReleasedDescription();
+        # not rolled back a second time, also not after an error: the next transaction would be the caller's
+        release_transaction = False;
+        stmt.rollback();
+    }
+
+    #! Returns the description of the columns to keep when the transaction is released
+    /** reimplemented in subclasses that do not get their record type from the statement
+    */
+    private *hash<auto> getReleasedDescription() {
+        return DbTableReadHelper::getDescription(stmt);
     }
 }
 }

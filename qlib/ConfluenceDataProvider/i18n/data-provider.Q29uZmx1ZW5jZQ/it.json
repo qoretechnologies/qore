@@ -2663,6 +2663,10 @@
           "source": "archived",
           "message": "archived"
         },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
+        },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c29ydA.display_name": {
           "source": "Sort",
           "message": "Ordinamento"
@@ -3575,6 +3579,138 @@
           "source": "The pagination cursor: take the `cursor` query argument out of the `_links.next` URL in the previous response and pass it here.\n\nIt is opaque and must not be constructed by hand.",
           "message": "Il cursore di paginazione: prelevare l'argomento di query `cursor` dall'URL `_links.next` nella risposta precedente e passarlo qui.\n\nÈ opaco e non deve essere costruito manualmente."
         },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.display_name": {
+          "source": "New page",
+          "message": "Nuova pagina"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.short_desc": {
+          "source": "Fires when a page is created",
+          "message": "Si attiva quando viene creata una pagina"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.desc": {
+          "source": "Fires for each new page, across the site or in one space.\n\nThe event carries the page record Confluence returns: its ID, title, space, author and status. A page that is edited later does not fire this event again; it reports creation only.",
+          "message": "Si attiva per ogni nuova pagina, nell'intero sito o in un singolo spazio.\n\nL'evento include il record della pagina restituito da Confluence: ID, titolo, spazio, autore e stato. Una pagina modificata successivamente non attiva nuovamente questo evento, poiché segnala solo la creazione."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.display_name": {
+          "source": "Space",
+          "message": "Spazio"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.short_desc": {
+          "source": "Only report content in this space",
+          "message": "Segnala solo i contenuti di questo spazio"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.desc": {
+          "source": "Only report content created in this space; the whole site when unset",
+          "message": "Segnala solo i contenuti creati in questo spazio; l'intero sito se non è impostato"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Frequenza del polling, in secondi"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "Frequenza di interrogazione di Confluence, in secondi (minimo 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "A partire da"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Fornire i record creati in questo momento o successivamente"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "Consegna i record creati in questo momento o dopo.\n\nSenza questo valore la posizione parte dall'avvio della sottoscrizione, quindi non viene consegnato nulla di ciò che è già sul sito"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.display_name": {
+          "source": "New blog post",
+          "message": "Nuovo post del blog"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.short_desc": {
+          "source": "Fires when a blog post is created",
+          "message": "Si attiva quando viene creato un post del blog"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.desc": {
+          "source": "Fires for each new blog post, across the site or in one space.\n\nThe event carries the blog post record Confluence returns: its ID, title, space, author and status.",
+          "message": "Si attiva per ogni nuovo post del blog, nell'intero sito o in un singolo spazio.\n\nL'evento include il record del post del blog restituito da Confluence: ID, titolo, spazio, autore e stato."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.display_name": {
+          "source": "Space",
+          "message": "Spazio"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.short_desc": {
+          "source": "Only report content in this space",
+          "message": "Segnala solo i contenuti di questo spazio"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.desc": {
+          "source": "Only report content created in this space; the whole site when unset",
+          "message": "Segnala solo i contenuti creati in questo spazio; l'intero sito se non è impostato"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Frequenza del polling, in secondi"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "Frequenza di interrogazione di Confluence, in secondi (minimo 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "A partire da"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Fornire i record creati in questo momento o successivamente"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "Consegna i record creati in questo momento o dopo.\n\nSenza questo valore la posizione parte dall'avvio della sottoscrizione, quindi non viene consegnato nulla di ciò che è già sul sito"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.display_name": {
+          "source": "New attachment",
+          "message": "Nuovo allegato"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.short_desc": {
+          "source": "Fires when a file is attached to a page or blog post",
+          "message": "Si attiva quando un file viene allegato a una pagina o a un post del blog"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
+          "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
+          "message": "Si attiva per ogni nuovo allegato.\n\nL'evento include il record dell'allegato restituito da Confluence: ID, nome file, tipo di media, dimensioni e il contenuto a cui è allegato. **List Attachments** legge gli stessi record, operazione non supportata dall'applicazione sostituita da questo modulo."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Frequenza del polling, in secondi"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "Frequenza di interrogazione di Confluence, in secondi (minimo 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "A partire da"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Fornire i record creati in questo momento o successivamente"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "Consegna i record creati in questo momento o dopo.\n\nSenza questo valore la posizione parte dall'avvio della sottoscrizione, quindi non viene consegnato nulla di ciò che è già sul sito"
+        },
         "app.Q29uZmx1ZW5jZQ.action.c2VhcmNo.display_name": {
           "source": "Search records",
           "message": "Cerca record"
@@ -3694,46 +3830,6 @@
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `pages`, `blogposts`, `tasks`, `spaces`, `labels` or `attachments`",
           "message": "La tabella con cui operare: `pages`, `blogposts`, `tasks`, `spaces`, `labels` o `attachments`"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.display_name": {
-          "source": "New page",
-          "message": "Nuova pagina"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.short_desc": {
-          "source": "Fires when a page is created",
-          "message": "Si attiva quando viene creata una pagina"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.desc": {
-          "source": "Fires for each new page, across the site or in one space.\n\nThe event carries the page record Confluence returns: its ID, title, space, author and status. A page that is edited later does not fire this event again; it reports creation only.",
-          "message": "Si attiva per ogni nuova pagina, nell'intero sito o in un singolo spazio.\n\nL'evento include il record della pagina restituito da Confluence: ID, titolo, spazio, autore e stato. Una pagina modificata successivamente non attiva nuovamente questo evento, poiché segnala solo la creazione."
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.display_name": {
-          "source": "New blog post",
-          "message": "Nuovo post del blog"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.short_desc": {
-          "source": "Fires when a blog post is created",
-          "message": "Si attiva quando viene creato un post del blog"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.desc": {
-          "source": "Fires for each new blog post, across the site or in one space.\n\nThe event carries the blog post record Confluence returns: its ID, title, space, author and status.",
-          "message": "Si attiva per ogni nuovo post del blog, nell'intero sito o in un singolo spazio.\n\nL'evento include il record del post del blog restituito da Confluence: ID, titolo, spazio, autore e stato."
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.display_name": {
-          "source": "New attachment",
-          "message": "Nuovo allegato"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.short_desc": {
-          "source": "Fires when a file is attached to a page or blog post",
-          "message": "Si attiva quando un file viene allegato a una pagina o a un post del blog"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
-          "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
-          "message": "Si attiva per ogni nuovo allegato.\n\nL'evento include il record dell'allegato restituito da Confluence: ID, nome file, tipo di media, dimensioni e il contenuto a cui è allegato. **List Attachments** legge gli stessi record, operazione non supportata dall'applicazione sostituita da questo modulo."
-        },
-        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
-          "source": "trashed",
-          "message": "trashed"
         }
       }
     }

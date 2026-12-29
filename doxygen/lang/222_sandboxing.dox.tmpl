@@ -2314,6 +2314,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     over for their caller: each raises \c SHARED-OBJECT-ERROR before anything is changed.
     Reading the members is not affected.
 
+    @anchor sandbox_shared_builtin_methods
+    The same applies to code of a %Program without a sandbox that has a functional-domain restriction (a parse option
+    such as \c PO_NO_FILESYSTEM), unless that %Program created the object; the code of a user module is not restricted
+    by this. It also applies to the builtin methods that change such an object: configuring a logger or an appender,
+    processing the events of a \c LoggerAppenderQueue, stopping, configuring or submitting a task to a
+    @ref Qore::Thread::ThreadPool "ThreadPool", adding, dropping or renaming a column of a \c DataFrame, and fitting or
+    updating the objects of the \c ml module. The methods of @ref Qore::Thread::Queue "Queue",
+    @ref Qore::Thread::Channel "Channel" and @ref Qore::TreeMap "TreeMap" are refused only to sandboxed code, not for
+    parse options alone.
+
     This applies to every code that runs for sandboxed code: the methods of the object's own class, Reflection and
     the code that trusted library code runs for its caller.  A class whose objects maintain state that they build from
     themselves, such as the caches that they build on first use, also in a call for sandboxed code, makes each such
@@ -2892,11 +2902,11 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     sets a logger that the host's code (or other code whose %Program has no restricting parse options) created and gave
     it. A logger is published only the first time that code that no sandbox governs sets it: a logger that is set again
     (a server that restores the logger that it replaced when it stops) is neither published nor checked again, so what
-    other code attached to it since is not frozen, and the code that attaches it answers for it. Parse options alone do
-    not make code restricted for a shared object: code of a %Program with restricting parse options and no sandbox still
-    configures a frozen logger, and an appender that it attaches records its restrictions, which apply to that
-    appender's own code. An appender of the \c Logger module processes each event of restricted code in an update scope
-    for itself (see @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), so that
+    other code attached to it since is not frozen, and the code that attaches it answers for it. Code of a %Program with
+    restricting parse options and no sandbox logs through a frozen logger that it did not create, but cannot configure
+    it or process the events of its queues (see @ref sandbox_shared_builtin_methods "shared objects"). An appender
+    of the \c Logger module processes each event of restricted code in an update scope for itself
+    (see @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), so that
     restricted code that logs through a frozen logger does not stop an appender, also one written in %Qore, from keeping
     state in its own members (a buffer of events, for example). The scope runs no code of the caller: the event's
     message, whose parameters (\c LoggerEventParameter) run code that the caller gives, is rendered first, in the
@@ -3076,8 +3086,6 @@ SandboxManager::checkPublishedObjects({"entry": h});
       check their values with
       @ref Qore::SandboxManager::checkPublishedObjects() "checkPublishedObjects()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
-    - Code restricted by parse options without a @ref Qore::SandboxManager "SandboxManager" can still mutate frozen
-      values (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>).
     - Validating host member writes into already-registered objects so they cannot accept a @ref Qore::Program
       "Program", @ref Qore::Thread::Future "Future", or @ref Qore::Thread::Promise "Promise" holding tenant code is
       tracked in <a href="https://github.com/qoretechnologies/qore/issues/9346">issue 9346</a>.

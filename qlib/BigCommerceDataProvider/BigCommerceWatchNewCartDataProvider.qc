@@ -66,14 +66,8 @@ public class BigCommerceWatchNewCartDataProvider inherits BigCommerceWatchDataPr
             "status_id": "0",
             "min_date_created": formatDateTimeV2(since),
             "sort": "date_created:desc",
-            "limit": string(DefaultPageSize),
         };
-        auto response = doGetV2("orders", params);
-        # V2 returns a flat array directly
-        if (response.typeCode() == NT_LIST) {
-            return response;
-        }
-        return ();
+        return fetchAllPagesV2("orders", params);
     }
 
     #! Returns the event name

@@ -494,6 +494,9 @@ hashdecl MetadataDeserializeContext {
     TypedHash dp_msg_info_th;
     TypedHash dp_sig_info_th;
     TypedHash dp_arg_info_th;
+    TypedHash sensitive_entries_th;
+    TypedHash conn_pres_src_th;
+    TypedHash read_only_opt_th;
     # the processing and billing metadata of apps and actions (qore#6736)
     TypedHash processing_th;
     TypedHash billing_th;
@@ -3090,7 +3093,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             raw_info = raw_appinfomap{app};
         }
 
-        hash<auto> app_info;
+        *hash<auto> app_info;
         try {
             app_info = deserializeAppInfo(raw_info, getMetadataContext());
         } catch (hash<ExceptionInfo> ex) {
@@ -3098,15 +3101,19 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             if (IndexStopErrors{ex.err}) {
                 rethrow;
             }
+            # serialized entries must not be returned in place of typed ones
             addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable, NOTHING, app);
-            logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing app %y from the data provider index: %s",
-                app, get_exception_string(ex));
-            app_info = raw_info;
+            logDiagnostic(LoggerLevel::LevelError, "Omitting app %y from the data provider index metadata; it cannot "
+                "be read: %s: %s", app, ex.err, ex.desc);
         }
 
         {
             AutoLock al(m);
-            index.appinfomap{app} = app_info;
+            if (exists app_info) {
+                index.appinfomap{app} = app_info;
+            } else {
+                remove index.appinfomap{app};
+            }
             remove raw_appinfomap{app};
             app_metadata_initialized{app} = True;
         }
@@ -3340,21 +3347,21 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             raw_apps = raw_appinfomap;
         }
 
-        hash<string, hash<auto>> app_map;
-        try {
-            hash<MetadataDeserializeContext> ctx = getMetadataContext();
-            app_map = map {
-                $1.key: deserializeAppInfo($1.value, ctx),
-            }, raw_apps.pairIterator();
-        } catch (hash<ExceptionInfo> ex) {
-            # the next caller restores what this one could not
-            if (IndexStopErrors{ex.err}) {
-                rethrow;
+        hash<string, hash<auto>> app_map = {};
+        hash<MetadataDeserializeContext> ctx = getMetadataContext();
+        foreach hash<auto> i in (raw_apps.pairIterator()) {
+            try {
+                app_map{i.key} = deserializeAppInfo(i.value, ctx);
+            } catch (hash<ExceptionInfo> ex) {
+                # the next caller restores what this one could not
+                if (IndexStopErrors{ex.err}) {
+                    rethrow;
+                }
+                # serialized entries must not be returned in place of typed ones
+                addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable, NOTHING, i.key);
+                logDiagnostic(LoggerLevel::LevelError, "Omitting app %y from the data provider index metadata; it "
+                    "cannot be read: %s: %s", i.key, ex.err, ex.desc);
             }
-            addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable);
-            logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing apps from the data provider index: %s",
-                get_exception_string(ex));
-            app_map = raw_apps;
         }
 
         {
@@ -3637,7 +3644,35 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             "path_vars": (summary.path_vars
                 ? ctx.path_vars_th.doCastValues(summary.path_vars)
                 : NOTHING),
-        } + getProcessingBillingOverrides(summary, ctx));
+        } + getReadOnlyOptionsOverride(summary, ctx) + getProcessingBillingOverrides(summary, ctx));
+    }
+
+    #! Returns the cast of read_only_options on a serialized action or action summary
+    static private:internal hash<auto> getReadOnlyOptionsOverride(hash<auto> info,
+            hash<MetadataDeserializeContext> ctx) {
+        if (!exists info.read_only_options) {
+            return {};
+        }
+        return {
+            "read_only_options": (map ctx.read_only_opt_th.doCastWithOverrides($1,
+                exists $1.path ? {"path": cast<list<string>>($1.path)} : {}), info.read_only_options),
+        };
+    }
+
+    #! Returns the casts of typed members inherited from BaseOptionInfo on a serialized option
+    static private:internal hash<auto> getBaseOptionOverrides(hash<auto> opt, hash<MetadataDeserializeContext> ctx) {
+        return {
+            "sensitive_entries": deserialize_sensitive_entries(opt, ctx),
+            "allowed_values": (exists opt.allowed_values
+                ? map cast<hash<AllowedValueInfo>>($1), opt.allowed_values
+                : NOTHING),
+            "element_allowed_values": (exists opt.element_allowed_values
+                ? map cast<hash<AllowedValueInfo>>($1), opt.element_allowed_values
+                : NOTHING),
+            "messages": (exists opt.messages
+                ? map cast<hash<UiMessageInfo>>($1), opt.messages
+                : NOTHING),
+        };
     }
 
     #! Returns the casts of the processing and billing metadata of a serialized app or action (qore#6736)
@@ -5712,18 +5747,22 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         hash<MetadataDeserializeContext> ctx = createMetadataDeserializeContext();
 
-        try {
-            if (rv.appinfomap) {
-                rv.appinfomap = map {
-                    $1.key: deserializeAppInfo($1.value, ctx),
-                }, rv.appinfomap.pairIterator();
+        if (rv.appinfomap) {
+            hash<auto> typed_apps = {};
+            foreach hash<auto> i in (rv.appinfomap.pairIterator()) {
+                try {
+                    typed_apps{i.key} = deserializeAppInfo(i.value, ctx);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (IndexStopErrors{ex.err}) {
+                        rethrow;
+                    }
+                    # serialized entries must not be returned in place of typed ones
+                    addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable, NOTHING, i.key);
+                    logDiagnostic(LoggerLevel::LevelError, "Omitting app %y from the data provider index metadata; it "
+                        "cannot be read: %s: %s", i.key, ex.err, ex.desc);
+                }
             }
-        } catch (hash<ExceptionInfo> ex) {
-            if (IndexStopErrors{ex.err}) {
-                rethrow;
-            }
-            addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable);
-            logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
+            rv.appinfomap = typed_apps;
         }
         # rebuilt from the typed action metadata; serialized entries from the file are never returned
         rv.top_actioninfomap = {};
@@ -5774,6 +5813,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             "dp_msg_info_th": TypedHash::forName("DataProvider::IndexedDataProviderMessageInfo"),
             "dp_sig_info_th": TypedHash::forName("DataProvider::IndexedDataProviderSignatureTypeInfo"),
             "dp_arg_info_th": TypedHash::forName("DataProvider::DataProviderArgInfo"),
+            "sensitive_entries_th": TypedHash::forName("DataProvider::SensitiveEntriesInfo"),
+            "conn_pres_src_th": TypedHash::forName("DataProvider::ConnectionPresentationSource"),
+            "read_only_opt_th": TypedHash::forName("DataProvider::DataProviderReadOnlyOption"),
             "processing_th": TypedHash::forName("DataProvider::DataProviderProcessingInfo"),
             "billing_th": TypedHash::forName("DataProvider::DataProviderBillingInfo"),
             "type_map": type_map,
@@ -5793,14 +5835,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             info.connection_options
             ? {
                 "connection_options": ctx.conn_opt_th.doCastValuesWithOverrides(info.connection_options, map {
-                    $1.key: {
-                        "allowed_values": (exists $1.value.allowed_values
-                            ? map cast<hash<AllowedValueInfo>>($1), $1.value.allowed_values
-                            : NOTHING),
-                        "element_allowed_values": (exists $1.value.element_allowed_values
-                            ? map cast<hash<AllowedValueInfo>>($1), $1.value.element_allowed_values
-                            : NOTHING),
-                    },
+                    $1.key: getBaseOptionOverrides($1.value, ctx) + (exists $1.value.presentation_sources
+                        ? {"presentation_sources": ctx.conn_pres_src_th.doCastValues($1.value.presentation_sources)}
+                        : {}),
                 }, info.connection_options.pairIterator()),
             }
             : {}
@@ -5921,19 +5958,14 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         *IndexedTypeTable types = action.hasKey(IndexedTypeTableKey) ? action{IndexedTypeTableKey} : NOTHING;
         # dynamic callbacks and output types are not indexed; earlier indexes may contain output types
         action -= ("output_type", "get_output_type", "get_dynamic_options", IndexedTypeTableKey);
-        return ctx.action_info_th.doCastWithOverrides(action, getProcessingBillingOverrides(action, ctx) + {
+        return ctx.action_info_th.doCastWithOverrides(action,
+            getProcessingBillingOverrides(action, ctx) + getReadOnlyOptionsOverride(action, ctx) + {
             "path_vars": (action.path_vars
                 ? ctx.path_vars_th.doCastValues(action.path_vars)
                 : NOTHING),
             "options": (exists action.options ? ctx.option_info_th.doCastValuesWithOverrides(
                 (map {$1.key: $1.value - "type"}, action.options.pairIterator()), map {
-                $1.key: {
-                    "allowed_values": (exists $1.value.allowed_values
-                        ? map cast<hash<AllowedValueInfo>>($1), $1.value.allowed_values
-                        : NOTHING),
-                    "element_allowed_values": (exists $1.value.element_allowed_values
-                        ? map cast<hash<AllowedValueInfo>>($1), $1.value.element_allowed_values
-                        : NOTHING),
+                $1.key: getBaseOptionOverrides($1.value, ctx) + {
                     "type_info": cached_options{$1.key} ?? getOptionTypeInfo(action, $1.key, $1.value, ctx, types),
                     "default_view": indexed ? ctx.ui_view_map{$1.value.default_view} : $1.value.default_view,
                 }
@@ -6012,13 +6044,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             if (rv{key}) {
                 rv{key} = ctx.dp_opt_info_th.doCastValuesWithOverrides(
                     (map {$1.key: $1.value - "type"}, rv{key}.pairIterator()), map {
-                    $1.key: {
-                        "allowed_values": (exists $1.value.allowed_values
-                            ? map cast<hash<AllowedValueInfo>>($1), $1.value.allowed_values
-                            : NOTHING),
-                        "element_allowed_values": (exists $1.value.element_allowed_values
-                            ? map cast<hash<AllowedValueInfo>>($1), $1.value.element_allowed_values
-                            : NOTHING),
+                    $1.key: getBaseOptionOverrides($1.value, ctx) + {
                         "type_info": (map getTypeInfoForName($1, ctx), $1.value.type),
                     },
                 }, rv{key}.pairIterator());
@@ -6036,6 +6062,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                     "arg_info": (exists $1.value.arg_info ? map ctx.dp_arg_info_th.doCastWithOverrides($1, {
                         "allowed_values": (exists $1.allowed_values
                             ? map cast<hash<AllowedValueInfo>>($1), $1.allowed_values
+                            : NOTHING),
+                        "element_allowed_values": (exists $1.element_allowed_values
+                            ? map cast<hash<AllowedValueInfo>>($1), $1.element_allowed_values
                             : NOTHING),
                     }), $1.value.arg_info : NOTHING),
                     "return_type_info": exists $1.value.return_type_info
@@ -7519,6 +7548,35 @@ class IndexReadClaim {
     }
 }
 
+#! Restores a serialized SensitiveEntriesInfo declaration, failing closed on any unreadable declaration
+*hash<auto> sub deserialize_sensitive_entries(hash<auto> info, hash<MetadataDeserializeContext> ctx) {
+    if (!exists info.sensitive_entries) {
+        return NOTHING;
+    }
+    auto raw = info.sensitive_entries;
+    if (raw.typeCode() != NT_HASH) {
+        throw "PROVIDER-INDEX-ERROR", sprintf("invalid sensitive_entries declaration: expected hash, got %y",
+            raw.type());
+    }
+    if (!raw.hasKey("rule") || raw.rule.typeCode() != NT_STRING || !raw.rule.val()) {
+        throw "PROVIDER-INDEX-ERROR", sprintf("invalid sensitive_entries declaration: missing or invalid \"rule\" "
+            "member (%y)", raw.rule);
+    }
+    hash<auto> overrides = {};
+    if (exists raw.names) {
+        if (raw.names.typeCode() != NT_LIST) {
+            throw "PROVIDER-INDEX-ERROR", sprintf("invalid sensitive_entries declaration: expected list for "
+                "\"names\", got %y", raw.names.type());
+        }
+        overrides.names = cast<list<string>>(raw.names);
+    }
+    if (exists raw.names_option && raw.names_option.typeCode() != NT_STRING) {
+        throw "PROVIDER-INDEX-ERROR", sprintf("invalid sensitive_entries declaration: expected string for "
+            "\"names_option\", got %y", raw.names_option.type());
+    }
+    return ctx.sensitive_entries_th.doCastWithOverrides(raw, overrides);
+}
+
 #! The tables of distinct type and field descriptions of a metadata cache chunk
 /** Restores the descriptions stored by @ref IndexedTypeTableBuilder "IndexedTypeTableBuilder": each description is restored once, when it is
     first needed, and every description that refers to it shares the restored description, so restoring the option
@@ -7663,7 +7721,9 @@ class IndexedTypeTable {
             "type_graph": (info.type_graph
                 ? (map {$1.key: restoreTypeInfo($1.value, ctx, types)}, info.type_graph.pairIterator())
                 : NOTHING),
-        });
+        } + (info.tags.typeCode() == NT_HASH && exists info.tags.sensitive_entries
+            ? {"tags": info.tags + {"sensitive_entries": deserialize_sensitive_entries(info.tags, ctx)}}
+            : {}));
     }
 
     #! Returns the given serialized action with each option type description that is a position replaced by the complete description
@@ -7797,7 +7857,9 @@ class IndexedTypeTable {
             "element_allowed_values": (exists field.element_allowed_values
                 ? map cast<hash<AllowedValueInfo>>($1), field.element_allowed_values
                 : NOTHING),
-        });
+        } + (field.attr.typeCode() == NT_HASH && exists field.attr.sensitive_entries
+            ? {"attr": field.attr + {"sensitive_entries": deserialize_sensitive_entries(field.attr, ctx)}}
+            : {}));
     }
 
     #! Marks the given description as being restored or expanded by the current thread

@@ -40,6 +40,13 @@ class CountingTokenizer inherits DpqlTokenizer {
     }
 }
 
+#! A parser that shows how many characters of list and hash literals it read to find closing brackets
+class CountingParser inherits DpqlParser {
+    int getLiteralCharactersAhead() {
+        return literal_chars_ahead;
+    }
+}
+
 #! A parser that shows if the text was read by the same tokenizer from its start to its end
 class OneTokenizerParser inherits DpqlParser {
     private {
@@ -105,9 +112,13 @@ class DpqlReadAheadTest inherits QUnit::Test {
 
     constructor() : Test("DpqlReadAhead", "1.0", \ARGV) {
         addTestCase("the bytes read ahead grow with the text", \bytesTest());
+        addTestCase("the brackets of a literal are read ahead once", \literalTest());
+        addTestCase("the quoted values of a literal", \literalWordTest());
+        addTestCase("a literal in a part of a text that is read in another way", \literalPartTest());
         addTestCase("what is read ahead decides as the text of each group", \generatedTest());
         addTestCase("separators inside braces, brackets and groups", \separatorTest());
         addTestCase("a text is read once for its result", \oneReadingTest());
+        addTestCase("the places after characters of several bytes and line breaks", \placeTest());
         addTestCase("a text that is not valid", \invalidTextTest());
         addTestCase("the limits of the calling code", \limitTest());
         addTestCase("memory limits while a text is read", \memoryLimitTest());
@@ -135,6 +146,73 @@ class DpqlReadAheadTest inherits QUnit::Test {
                     sprintf("%s: %d characters are read at most %d times", name, text.size(), MaxReads));
             }
         }
+    }
+
+    private literalTest() {
+        foreach string kind in ("list", "hash") {
+            foreach int levels in (1, 10, 60) {
+                string start = kind == "list" ? "(1, " : "{a=1, b=";
+                string literal = strmul(start, levels) + "('x)', '(')" + strmul(kind == "list" ? ")" : "}", levels);
+                CountingParser parser();
+                hash<auto> exp = parser.parse("@a == " + literal);
+                string name = sprintf("%s with %d levels", kind, levels);
+                assertLe(literal.size(), parser.getLiteralCharactersAhead(), name + ": read once at most");
+                assertGt(literal.size() / 2, parser.getLiteralCharactersAhead(), name + ": read ahead");
+                auto value = exp.args[1];
+                int found = 0;
+                while (kind == "list" ? value[0] == 1 : value.a == 1) {
+                    value = kind == "list" ? value[1] : value.b;
+                    ++found;
+                }
+                assertEq(levels, found, name + ": the levels of the value");
+                assertEq(("x)", "("), value, name + ": the innermost value");
+            }
+            # more levels than an expression can have: the literal is refused, and read once for it as well
+            foreach int levels in (1000, 4000) {
+                string literal = strmul(kind == "list" ? "(1," : "{a=1,b=", levels) + "1"
+                    + strmul(kind == "list" ? ")" : "}", levels);
+                CountingParser parser();
+                string name = sprintf("%s with %d levels", kind, levels);
+                assertThrows("DPQL-PARSE-ERROR", \parser.parse(), "@a == " + literal, name);
+                assertLe(literal.size(), parser.getLiteralCharactersAhead(), name + ": read once at most");
+            }
+        }
+    }
+
+    #! While a literal is read, words stand for its quoted values: the text can have such words of its own
+    private literalWordTest() {
+        foreach string word in ("dpqlstr", "dpqlstr0_", "dpqlstr0_0_", "dpqlstr00_", "dpqlstrx", "dpqlstr\u00e4",
+            "dpqlstr1_dpqlstr0_", "xdpqlstr0_") {
+            hash<auto> exp = DataProvider::parseDpqlExpression(sprintf("@a == (%s, 'x', 'dpqlstr1_', '%s')", word,
+                word));
+            assertEq((word, "x", "dpqlstr1_", word), exp.args[1], word);
+            exp = DataProvider::parseDpqlExpression(sprintf("@a == {%s='x', 'dpqlstr1_'=%s}", word, word));
+            assertEq({word: "x", "dpqlstr1_": word}, exp.args[1], word + " as a key");
+        }
+        # the memory grows with the text and not with its square
+        string text = "@a == (dpqlstr" + strmul("x", 2000) + strmul(",''", 666) + ")";
+        list<auto> expected = getMessages(text);
+        SandboxManager sm();
+        Program p = getProgram(sm);
+        sm.setMemoryLimit(64 * 1024 * 1024);
+        p.callFunction("parse_one", text, expected);
+        assertFalse(p.callFunction("is_wrong"));
+        assertEq(667, DataProvider::parseDpqlExpression(text).args[1].size());
+    }
+
+    #! A quote in a placeholder starts a quoted value where a closing bracket is searched, but not in the literal
+    private literalPartTest() {
+        foreach list<string> brackets in ((("(", ")"), ("[", "]"))) {
+            string text = sprintf("@a == (1,$a<'>%s1,$b<'>%sa:b=2'%s'%s,'$c<'>)", brackets[0], brackets[0],
+                brackets[1], brackets[1]);
+            hash<auto> info = DataProvider::parseDpqlExpressionWithInfo(text);
+            assertEq(("DPQL-E013", 1, 7),
+                (info.diagnostics[0].code, info.diagnostics[0].line, info.diagnostics[0].column), text);
+        }
+        # the separator inside a placeholder ends no entry
+        string text = "@a == (1, $string<a,{b}c>)";
+        list<hash<DpqlDiagnostic>> diagnostics = DataProvider::parseDpqlExpressionWithInfo(text).diagnostics;
+        assertEq((("DPQL-E013", 7),), (map ($1.code, $1.column), diagnostics), text);
     }
 
     #! Returns True if a group starts a list by its own text, read from its \c '(' without anything that is known of it
@@ -338,6 +416,22 @@ class DpqlReadAheadTest inherits QUnit::Test {
         DpqlParser parser(DataProviderGenericExpressions);
         parser.parseWithInfo("@a == (1");
         assertEq(5, parser.parseWithInfo("@a == 1").tokens.size(), "the tokens are those of the last text");
+        assertTrue(parser.parseWithInfo(" \n @a == 1").success, "whitespace before the next text");
+    }
+
+    private placeTest() {
+        foreach string part in ("x\u00e4\u20acy", "x\ny", "\u00e4\n\u20acy", "xy") {
+            foreach string form in ("@a == '%s' && @z", "@a == \"%s\" && @z", "@\"%s\" == 1 && @z", "@a =~ /%s/i && @z",
+                "@a == (1, '%s') && @z", "@a == {k='%s'} && @z", "@a == '%s") {
+                string text = sprintf(form, part);
+                hash<DpqlTokenInfo> last = new DpqlTokenizer(text,
+                    DpqlParser::getOperatorWords(DataProviderGenericExpressions)).getAllTokens().last();
+                # the last token ends where the text ends
+                list<string> lines = text.split("\n");
+                assertEq((lines.size(), lines.last().length() + 1), (last.end_line, last.end_column),
+                    sprintf("%y", text));
+            }
+        }
     }
 
     #! Returns the first elements of a list

@@ -1627,6 +1627,30 @@
           "source": "Fires when new comments are posted in the Circle community",
           "message": "Si attiva quando vengono pubblicati nuovi commenti nella community Circle"
         },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Intervallo di polling in secondi (minimo 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
+        },
         "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.display_name": {
           "source": "New community",
           "message": "Nuova community"
@@ -1638,6 +1662,30 @@
         "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.desc": {
           "source": "Fires when new communities are created in Circle",
           "message": "Si attiva quando vengono create nuove community in Circle"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Intervallo di polling in secondi (minimo 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         },
         "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.display_name": {
           "source": "Member accepted an invitation",
@@ -1651,6 +1699,30 @@
           "source": "Fires when a member accepts an invitation to the Circle community",
           "message": "Si attiva quando un membro accetta un invito alla community Circle"
         },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Intervallo di polling in secondi (minimo 60)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
+        },
         "app.Q2lyY2xl.action.bmV3LXBvc3Q.display_name": {
           "source": "New post",
           "message": "Nuovo post"
@@ -1662,6 +1734,30 @@
         "app.Q2lyY2xl.action.bmV3LXBvc3Q.desc": {
           "source": "Fires when new posts are created in the Circle community",
           "message": "Si attiva quando vengono creati nuovi post nella community Circle"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Intervallo di polling in secondi (minimo 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         },
         "app.Q2lyY2xl.action.bmV3LXNwYWNl.display_name": {
           "source": "New space",
@@ -1675,6 +1771,30 @@
           "source": "Fires when new spaces are created in the Circle community",
           "message": "Si attiva quando vengono creati nuovi spazi nella community Circle"
         },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Intervallo di polling in secondi (minimo 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
+        },
         "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.display_name": {
           "source": "Member tagged",
           "message": "Membro taggato"
@@ -1686,6 +1806,30 @@
         "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.desc": {
           "source": "Fires when a member is tagged in the Circle community",
           "message": "Si attiva quando un membro viene taggato nella community Circle"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Intervallo di polling in secondi (minimo 60)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         }
       }
     }

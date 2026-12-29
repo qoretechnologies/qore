@@ -452,6 +452,21 @@ public class GrokDataProviderTest inherits QUnit::Test {
         assertEq("What is in this image?", rest.last_request.input[0].content[0].text);
         assertEq("input_image", rest.last_request.input[0].content[1].type);
         assertEq("https://example.com/image.jpg", rest.last_request.input[0].content[1].image_url);
+
+        # without a model in the path, the request must have one
+        assertThrows("INVALID-REQUEST", "model", \prov.doRequest(), {"input": ({"text": "Hello"},)});
+
+        # with the options of the form of the action, the model comes from the path
+        prov = new GrokModelCreateResponseDataProvider(rest, {"id": "grok-4.3"});
+        hash<string, AbstractDataField> fields = prov.getRequestType().getFields();
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Grok", "create-response");
+        assertEq((), keys (action.options - keys fields));
+        assertEq(("input",), (map $1.key, fields.pairIterator(), $1.value.isMandatory()));
+        prov.doRequest({"input": ({"text": "Hello"},)});
+        assertEq("grok-4.3", rest.last_request.model);
+        # a model in the request is used as before
+        prov.doRequest({"input": ({"text": "Hello"},), "model": "grok-4.7"});
+        assertEq("grok-4.7", rest.last_request.model);
     }
 
     getResponseTest() {
@@ -547,6 +562,10 @@ public class GrokDataProviderTest inherits QUnit::Test {
         FakeGrokRestClientIo rest();
         GrokModelCreateResponseDataProvider prov(rest);
 
+        # the service has no field for the key of the store: it is not sent, also if there is no store
+        prov.doRequest({"model": "grok-3", "input": ({"text": "Hello"},), "context_key": "session-1"});
+        assertFalse(rest.last_request.hasKey("context_key"));
+
         # Set up context store
         TestGrokConversationStore store();
         prov.setConversationContextStore(store);
@@ -557,6 +576,8 @@ public class GrokDataProviderTest inherits QUnit::Test {
             "input": ({"text": "Hello"},),
             "context_key": "session-1",
         });
+
+        assertFalse(rest.last_request.hasKey("context_key"));
 
         # Verify context was saved
         assertEq("session-1", store.last_save_key);

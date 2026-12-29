@@ -2836,12 +2836,24 @@
           "message": "폴링 간격"
         },
         "app.Q2xvc2U.action.bGVhZC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "폴링 간격(초)"
+          "source": "How often to poll for new events (seconds)",
+          "message": "새 이벤트를 폴링하는 간격(초)"
         },
         "app.Q2xvc2U.action.bGVhZC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "새 레코드를 확인하는 주기(최소 30초)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.Q2xvc2U.action.bGVhZC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.Q2xvc2U.action.bGVhZC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
+        },
+        "app.Q2xvc2U.action.bGVhZC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.display_name": {
           "source": "Lead updated",
@@ -2860,12 +2872,24 @@
           "message": "폴링 간격"
         },
         "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "폴링 간격(초)"
+          "source": "How often to poll for new events (seconds)",
+          "message": "새 이벤트를 폴링하는 간격(초)"
         },
         "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "새 레코드를 확인하는 주기(최소 30초)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
+        },
+        "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.display_name": {
           "source": "Lead deleted",
@@ -2884,12 +2908,24 @@
           "message": "폴링 간격"
         },
         "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "폴링 간격(초)"
+          "source": "How often to poll for new events (seconds)",
+          "message": "새 이벤트를 폴링하는 간격(초)"
         },
         "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "새 레코드를 확인하는 주기(최소 30초)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
+        },
+        "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.display_name": {
           "source": "Contact created",
@@ -2908,12 +2944,24 @@
           "message": "폴링 간격"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "폴링 간격(초)"
+          "source": "How often to poll for new events (seconds)",
+          "message": "새 이벤트를 폴링하는 간격(초)"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "새 레코드를 확인하는 주기(최소 30초)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
+        },
+        "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
@@ -2932,12 +2980,24 @@
           "message": "폴링 간격"
         },
         "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "폴링 간격(초)"
+          "source": "How often to poll for new events (seconds)",
+          "message": "새 이벤트를 폴링하는 간격(초)"
         },
         "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "새 레코드를 확인하는 주기(최소 30초)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
+        },
+        "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.display_name": {
           "source": "Contact deleted",
@@ -2956,12 +3016,24 @@
           "message": "폴링 간격"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "폴링 간격(초)"
+          "source": "How often to poll for new events (seconds)",
+          "message": "새 이벤트를 폴링하는 간격(초)"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "새 레코드를 확인하는 주기(최소 30초)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
+        },
+        "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.display_name": {
           "source": "Opportunity created",
@@ -2980,12 +3052,24 @@
           "message": "폴링 간격"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "폴링 간격(초)"
+          "source": "How often to poll for new events (seconds)",
+          "message": "새 이벤트를 폴링하는 간격(초)"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "새 레코드를 확인하는 주기(최소 30초)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
+        },
+        "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.display_name": {
           "source": "Opportunity updated",
@@ -3004,12 +3088,24 @@
           "message": "폴링 간격"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "폴링 간격(초)"
+          "source": "How often to poll for new events (seconds)",
+          "message": "새 이벤트를 폴링하는 간격(초)"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "새 레코드를 확인하는 주기(최소 30초)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
+        },
+        "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.display_name": {
           "source": "Opportunity deleted",
@@ -3028,12 +3124,24 @@
           "message": "폴링 간격"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "폴링 간격(초)"
+          "source": "How often to poll for new events (seconds)",
+          "message": "새 이벤트를 폴링하는 간격(초)"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "새 레코드를 확인하는 주기(최소 30초)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "폴링 간격(초, 최소 30)"
+        },
+        "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
+        },
+        "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         }
       }
     }

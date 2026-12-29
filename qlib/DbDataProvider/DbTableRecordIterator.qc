@@ -78,5 +78,9 @@ public class DbTableRecordIterator inherits AbstractDbRecordIterator {
     *hash<string, AbstractDataField> getRecordType() {
         return DbTableReadHelper::getSearchRecordType(table, {"recursive": recursive});
     }
+
+    #! The record type is that of the table
+    private *hash<auto> getReleasedDescription() {
+    }
 }
 }

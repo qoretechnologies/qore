@@ -102,6 +102,32 @@ if (NOT DEFINED QORE_QDX_COMMAND)
         set(QORE_QDX_COMMAND ${QORE_QDX_EXECUTABLE})
     endif ()
 endif ()
+
+# Sets <steps> to the commands that link the types of the language and of other modules in the documentation of a user
+# module, to be run before doxygen, and <post_args> to the arguments for the post-processing of its pages.  Both are
+# empty with a qdx of an earlier version, which refuses the options (its pages have no such links).
+function(_qore_qdx_type_link_args steps post_args doxyfile)
+    set(${steps} "" PARENT_SCOPE)
+    set(${post_args} "" PARENT_SCOPE)
+    # qdx is a script: its options are read from it, as it may not run before the build
+    list(GET QORE_QDX_COMMAND -1 _qdx)
+    if (NOT IS_ABSOLUTE "${_qdx}")
+        find_program(_qore_qdx_path "${_qdx}" PATHS ENV PATH NO_DEFAULT_PATH)
+        set(_qdx "${_qore_qdx_path}")
+        unset(_qore_qdx_path CACHE)
+    endif ()
+    if (NOT EXISTS "${_qdx}")
+        return()
+    endif ()
+    file(STRINGS "${_qdx}" _options REGEX "\"(U,use-namespaces|F,doxyfile=s)\"")
+    list(LENGTH _options _count)
+    if (_count EQUAL 2)
+        set(${steps} COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --use-namespaces
+            "${doxyfile}" PARENT_SCOPE)
+        set(${post_args} "--doxyfile=${doxyfile}" PARENT_SCOPE)
+    endif ()
+endfunction()
+
 option(QORE_GENERATE_JAVA_BINDINGS "Generate Java bindings with module documentation (requires JNI)" ON)
 
 # Every module's documentation target writes its Java bindings with qjar into the one ${CMAKE_BINARY_DIR}/java
@@ -4495,6 +4521,7 @@ MACRO (QORE_USER_MODULE _module_file)
                 "@INCLUDE = \"${MOD_DOXYFILE}\"\nWARN_IF_DOC_ERROR = NO\n")
         endif()
 
+        _qore_qdx_type_link_args(_type_link_steps _type_link_post_args "${MOD_DOXYFILE}")
         set(_html "${CMAKE_BINARY_DIR}/docs/modules/${f}/html")
         set(_prune_search)
         if (QORE_DOC_PRUNE_SEARCH)
@@ -4505,9 +4532,10 @@ MACRO (QORE_USER_MODULE _module_file)
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/docs/modules/${f}
                 COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} ${QDX_DOXYFILE_ARGS}
                 COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} ${QDX_QMDOXH_ARGS}
+                ${_type_link_steps}
                 COMMAND ${DOXYGEN_EXECUTABLE} ${_qore_user_doxyfile}
                 ${_prune_search}
-                COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post "${_html}/*.html" "${_html}/*.js"
+                COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${_type_link_post_args} "${_html}/*.html" "${_html}/*.js"
                 COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post "${_html}/search/*.html" "${_html}/search/*.js"
                 ${_qore_user_java_step}
                 COMMENT "Generating API documentation with Doxygen for module: ${f}"
@@ -4996,14 +5024,17 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
         set(QORE_QMOD_FNAME ${f}) # used for configure_file line below
 
         file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/docs/${f}/${qm_install_subdir}/)
+        _qore_qdx_type_link_args(_type_link_steps _type_link_post_args "${MOD_DOXYFILE}")
         add_custom_target(docs-${f}
             # Process the .qm file
             COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} ${QDX_QMDOXH_ARGS}
             # Process all .qc files
             ${_qdx_qc_commands}
+            # Link the types of the language and of the modules given without their namespace
+            ${_type_link_steps}
             # Run doxygen
             COMMAND ${DOXYGEN_EXECUTABLE} ${MOD_DOXYFILE}
-            COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${CMAKE_BINARY_DIR}/docs/${f}/html/*.html ${CMAKE_BINARY_DIR}/docs/${f}/html/*.js
+            COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${_type_link_post_args} ${CMAKE_BINARY_DIR}/docs/${f}/html/*.html ${CMAKE_BINARY_DIR}/docs/${f}/html/*.js
             COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${CMAKE_BINARY_DIR}/docs/${f}/html/search/*.html ${CMAKE_BINARY_DIR}/docs/${f}/html/search/*.js
 
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}

@@ -1,0 +1,552 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+
+%exec-class SearchEndTransactionTest
+
+#! A search that has ended holds no transaction, so that it cannot roll back a later change (qore#10446)
+/** Each case reads with one datasource, keeps the object of the search, updates a row with the same datasource, deletes
+    the object of the search, and reads the row back with another connection.  The tests run with an SQLite database
+    file, and with PostgreSQL if \c QORE_DB_CONNSTR_PGSQL is set.
+*/
+class SearchEndTransactionTest inherits QUnit::Test {
+    private {
+        #! the connections that search and update, keyed by driver
+        hash<string, Datasource> dsh;
+
+        #! the connections that check what was stored, keyed by driver
+        hash<string, Datasource> checkh;
+
+        #! the providers of the test table, keyed by driver
+        hash<string, DbTableDataProvider> provh;
+
+        #! the reasons that test cases are skipped for a driver
+        hash<string, string> skip_reasons;
+
+        #! the directory of the SQLite database
+        TmpDir tmp();
+
+        const TableName = "search_end_test";
+
+        #! the number of rows in the table
+        const RowCount = 5;
+
+        #! the statement of the searches with SQL text
+        const Sql = "select id, st from " + TableName + " order by id";
+
+        #! a condition that no database evaluates, so that the rows are filtered in this process
+        const ClientCondition = '(any @value == "NEW", split(@st, ","))';
+    }
+
+    constructor() : Test("SearchEndTransaction", "1.0") {
+        on_exit {
+            cleanup();
+        }
+        foreach string label in ("sqlite3", "pgsql") {
+            try {
+                connect(label);
+            } catch (hash<ExceptionInfo> ex) {
+                skip_reasons{label} = sprintf("cannot set up %s: %s: %s", label, ex.err, ex.desc);
+                remove dsh{label};
+            }
+            addTestCase(label + ": blocks of a table search", \tableBlockTest(), label);
+            addTestCase(label + ": rows of a table search", \tableRowTest(), label);
+            addTestCase(label + ": rows filtered in this process", \clientFilterTest(), label);
+            addTestCase(label + ": blocks of SQL text", \sqlBlockTest(), label);
+            addTestCase(label + ": rows of SQL text", \sqlRowTest(), label);
+            addTestCase(label + ": blocks after rows", \blockAfterRowsTest(), label);
+            addTestCase(label + ": errors", \errorTest(), label);
+            addTestCase(label + ": an error in another thread", \otherThreadTest(), label);
+            addTestCase(label + ": the record type after the end", \recordTypeTest(), label);
+            addTestCase(label + ": a transaction of the caller", \callerTransactionTest(), label);
+            addTestCase(label + ": a search that has not ended", \openSearchTest(), label);
+        }
+        set_return_value(main());
+    }
+
+    private connect(string label) {
+        string connstr;
+        if (label == "sqlite3") {
+            try {
+                load_module("sqlite3");
+            } catch (hash<ExceptionInfo> ex) {
+                skip_reasons{label} = "the sqlite3 driver is not available";
+                return;
+            }
+            connstr = "sqlite3:@" + join_paths(tmp.path, "test.db");
+        } else {
+            # live-provider-optin: the QORE_DB_CONNSTR_ variable of a local database server
+            *string value = ENV.QORE_DB_CONNSTR_PGSQL;
+            if (!value) {
+                skip_reasons{label} = "QORE_DB_CONNSTR_PGSQL is not set";
+                return;
+            }
+            PgsqlRunSchema::setup(value, "SearchEndTransaction");
+            connstr = value;
+        }
+        Datasource ds(connstr);
+        ds.exec("create table " + TableName + " (id integer not null primary key, st varchar(20))");
+        map ds.exec("insert into " + TableName + " values (%v, 'NEW')", $1), xrange(1, RowCount + 1);
+        ds.commit();
+        dsh{label} = ds;
+        checkh{label} = new Datasource(connstr);
+        provh{label} = new DbTableDataProvider((new SqlUtil::Table(ds, TableName)).getTable());
+    }
+
+    private cleanup() {
+        map $1.rollback(), dsh.iterator();
+        map $1.close(), checkh.iterator();
+        map $1.close(), dsh.iterator();
+        if (dsh.pgsql) {
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    private need(string label) {
+        if (!dsh{label}) {
+            testSkip(skip_reasons{label});
+        }
+    }
+
+    #! Updates a row while the object of a search is kept, and checks that the update is stored
+    private checkStored(string label, string name, auto search) {
+        assertFalse(dsh{label}.currentThreadInTransaction(), name + ": no transaction after the end of the search");
+        assertEq("DONE", updateAndRead(label, \search), name + ": the update is stored");
+    }
+
+    #! Updates a row, deletes the object of a search, and returns the value that another connection reads
+    private string updateAndRead(string label, reference<auto> search) {
+        on_exit {
+            dsh{label}.rollback();
+            dsh{label}.exec("update " + TableName + " set st = 'NEW'");
+            dsh{label}.commit();
+        }
+        assertEq(1, provh{label}.updateRecords({"st": "DONE"}, {"id": 1}));
+        delete search;
+        on_exit checkh{label}.rollback();
+        return checkh{label}.selectRow("select st from " + TableName + " where id = 1").st;
+    }
+
+    #! Reads blocks and returns the IDs
+    private list<auto> readBlocks(AbstractDataProviderBulkRecordInterface bulk, int count) {
+        list<auto> rv = ();
+        for (int i = 0; i < count; ++i) {
+            assertTrue(bulk.valid(), sprintf("before block %d", i + 1));
+            *hash<auto> block = bulk.getValue();
+            if (block) {
+                rv += map $1, block.id;
+            }
+        }
+        return rv;
+    }
+
+    #! Reads rows and returns the IDs; the last row is only read after next() was called
+    private list<auto> readRows(AbstractDataProviderRecordIterator iter, int count) {
+        list<auto> rv = ();
+        for (int i = 0; i < count; ++i) {
+            assertTrue(iter.next(), sprintf("row %d", i + 1));
+            assertTrue(iter.valid());
+            hash<auto> rec = iter.getValue();
+            # the row can be read again
+            assertEq(rec, iter.getValue());
+            push rv, rec.id;
+        }
+        return rv;
+    }
+
+    #! Checks that no more rows are returned
+    private checkRowEnd(AbstractDataProviderRecordIterator iter) {
+        assertFalse(iter.next());
+        assertFalse(iter.next());
+        assertFalse(iter.valid());
+    }
+
+    private tableBlockTest(string label) {
+        need(label);
+        # name: block size, search options, blocks to read, IDs
+        hash<string, list<auto>> cases = {
+            "the limit is one block": (1000, {"limit": 1}, 1, (1,)),
+            "the limit is the block size": (2, {"limit": 2}, 1, (1, 2)),
+            "the limit is reached with the second full block": (2, {"limit": 4}, 2, (1, 2, 3, 4)),
+            "the limit is reached with a short block": (2, {"limit": 3}, 2, (1, 2, 3)),
+            "the limit is the number of rows": (1000, {"limit": 5}, 1, (1, 2, 3, 4, 5)),
+            "the limit is larger than the number of rows": (1000, {"limit": 9}, 1, (1, 2, 3, 4, 5)),
+            "no limit": (1000, {}, 1, (1, 2, 3, 4, 5)),
+            "the maximum is not exceeded": (1000, {"max_records": 5}, 1, (1, 2, 3, 4, 5)),
+            "the limit is the maximum": (1000, {"limit": 2, "max_records": 2}, 1, (1, 2)),
+            "the limit is less than the maximum": (2, {"limit": 4, "max_records": 5}, 2, (1, 2, 3, 4)),
+            "a limit with an offset": (1000, {"limit": 1, "offset": 3}, 1, (4,)),
+            "a limit with a result required": (1000, {"limit": 1, "requires_result": True}, 1, (1,)),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            AbstractDataProviderBulkRecordInterface bulk = provh{label}.searchRecordsBulk(i.value[0], NOTHING,
+                {"orderby": ("id",)} + i.value[1]);
+            assertEq(i.value[3], readBlocks(bulk, i.value[2]), i.key);
+            assertFalse(bulk.valid(), i.key);
+            assertNothing(bulk.getShapedValue(), i.key);
+            assertNothing(bulk.getValue(), i.key);
+            checkStored(label, i.key, bulk);
+        }
+
+        # the same through the row iterator of the blocks
+        AbstractDataProviderRecordIterator iter = provh{label}.searchRecordsBulk(2, NOTHING,
+            {"orderby": ("id",), "limit": 2}).getRecordIterator();
+        assertEq((1, 2), readRows(iter, 2));
+        checkStored(label, "rows of the blocks", iter);
+    }
+
+    private tableRowTest(string label) {
+        need(label);
+        # name: search options, rows to read, IDs, call next() again?
+        hash<string, list<auto>> cases = {
+            "the last row of the limit is read": ({"limit": 1}, 1, (1,), False),
+            "the end of the limit is read": ({"limit": 2}, 2, (1, 2), True),
+            "the limit is the number of rows": ({"limit": 5}, 5, (1, 2, 3, 4, 5), False),
+            "the limit is larger than the number of rows": ({"limit": 9}, 5, (1, 2, 3, 4, 5), True),
+            "the limit is the maximum": ({"limit": 2, "max_records": 2}, 2, (1, 2), False),
+            "the maximum is reached": ({"max_records": 5}, 5, (1, 2, 3, 4, 5), True),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            AbstractDataProviderRecordIterator iter = provh{label}.searchRecords(NOTHING,
+                {"orderby": ("id",)} + i.value[0]);
+            assertEq(i.value[2], readRows(iter, i.value[1]), i.key);
+            assertEq(i.value[1], iter.getRecordCount(), i.key);
+            if (i.value[3]) {
+                checkRowEnd(iter);
+                assertThrows("INVALID-ITERATOR", \iter.getValue());
+            }
+            checkStored(label, i.key, iter);
+        }
+
+        # the last row stays readable after another change of the row
+        AbstractDataProviderRecordIterator iter = provh{label}.searchRecords({"id": 1}, {"limit": 1});
+        assertTrue(iter.next());
+        provh{label}.updateRecords({"st": "LATER"}, {"id": 1});
+        assertEq("NEW", iter.getValue().st);
+        assertEq("NEW", cast<DbTableRecordIterator>(iter).memberGate("st"));
+        checkRowEnd(iter);
+        checkStored(label, "the kept row", iter);
+    }
+
+    private clientFilterTest(string label) {
+        need(label);
+        hash<auto> opts = {"orderby": ("id",), "allow_client_side_filter": True};
+        # name: search options, rows to read, IDs, call next() again?
+        hash<string, list<auto>> cases = {
+            "the last row of the limit is read": ({"limit": 2}, 2, (1, 2), False),
+            "the end of the limit is read": ({"limit": 2}, 2, (1, 2), True),
+            "a limit with an offset": ({"limit": 1, "offset": 2}, 1, (3,), False),
+            "a limit with columns": ({"limit": 1, "columns": ("id",)}, 1, (1,), False),
+            "all rows": ({}, 5, (1, 2, 3, 4, 5), True),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            AbstractDataProviderRecordIterator iter = provh{label}.searchRecords(ClientCondition,
+                opts + i.value[0]);
+            assertEq(i.value[2], readRows(iter, i.value[1]), i.key);
+            if (i.value[3]) {
+                checkRowEnd(iter);
+            }
+            checkStored(label, i.key, iter);
+        }
+
+        AbstractDataProviderBulkRecordInterface bulk = provh{label}.searchRecordsBulk(2, ClientCondition,
+            opts + {"limit": 2});
+        assertEq((1, 2), readBlocks(bulk, 1));
+        checkStored(label, "blocks", bulk);
+
+        AbstractDataProviderRecordIterator iter = provh{label}.searchRecords(ClientCondition,
+            opts + {"max_records": 1});
+        assertTrue(iter.next());
+        assertThrows("MAX-RECORDS-EXCEEDED", \iter.next());
+        checkStored(label, "the maximum is exceeded", iter);
+    }
+
+    private sqlBlockTest(string label) {
+        need(label);
+        # name: block size, search options, blocks to read, IDs
+        hash<string, list<auto>> cases = {
+            "the limit is one block": (1000, {"limit": 1}, 1, (1,)),
+            "the limit is reached with the second full block": (2, {"limit": 4}, 2, (1, 2, 3, 4)),
+            "the limit is reached with a part of a block": (2, {"limit": 3}, 2, (1, 2, 3)),
+            "the limit is larger than the number of rows": (1000, {"limit": 9}, 1, (1, 2, 3, 4, 5)),
+            "no limit": (1000, {}, 1, (1, 2, 3, 4, 5)),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            DbSelectBulkRecordInterface bulk(i.value[0], dsh{label}, NOTHING, {"sql": Sql} + i.value[1]);
+            assertEq(i.value[3], readBlocks(bulk, i.value[2]), i.key);
+            assertFalse(bulk.valid(), i.key);
+            assertNothing(bulk.getShapedValue(), i.key);
+            checkStored(label, i.key, bulk);
+        }
+    }
+
+    private sqlRowTest(string label) {
+        need(label);
+        # name: search options, rows to read, IDs, call next() again?
+        hash<string, list<auto>> cases = {
+            "the last row of the limit is read": ({"limit": 1}, 1, (1,), False),
+            "the end of the limit is read, the statement has more rows": ({"limit": 2}, 2, (1, 2), True),
+            "the limit is larger than the number of rows": ({"limit": 9}, 5, (1, 2, 3, 4, 5), True),
+            "all rows": ({}, 5, (1, 2, 3, 4, 5), True),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            DbSelectRecordIterator iter(dsh{label}, NOTHING, {"sql": Sql} + i.value[0]);
+            assertEq(i.value[2], readRows(iter, i.value[1]), i.key);
+            if (i.value[3]) {
+                checkRowEnd(iter);
+                assertThrows("INVALID-ITERATOR", \iter.getValue());
+            }
+            checkStored(label, i.key, iter);
+        }
+    }
+
+    #! The rows already read count for the limit, the maximum and the required result of the blocks
+    private blockAfterRowsTest(string label) {
+        need(label);
+        # name: search options, rows to read, IDs of the rows, IDs of the blocks
+        hash<string, list<auto>> cases = {
+            "no row read": ({"limit": 2}, 0, (), (1, 2)),
+            "one row read": ({"limit": 3}, 1, (1,), (2, 3)),
+            "the limit was reached": ({"limit": 2}, 2, (1, 2), ()),
+            "a result is required and was read": ({"limit": 1, "requires_result": True}, 1, (1,), ()),
+            "a maximum": ({"limit": 3, "max_records": 4}, 2, (1, 2), (3,)),
+            "the maximum was reached": ({"max_records": 5}, 5, (1, 2, 3, 4, 5), ()),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach bool sql in (False, True) {
+                string name = i.key + (sql ? " (SQL text)" : " (table)");
+                AbstractDataProviderRecordIterator iter = sql
+                    ? new DbSelectRecordIterator(dsh{label}, NOTHING, {"sql": Sql} + i.value[0])
+                    : provh{label}.searchRecords(NOTHING, {"orderby": ("id",)} + i.value[0]);
+                assertEq(i.value[2], readRows(iter, i.value[1]), name);
+                AbstractDataProviderBulkRecordInterface bulk = iter.getBulkApi();
+                assertEq(i.value[3], readBlocks(bulk, 1), name);
+                assertNothing(bulk.getValue(), name);
+                assertEq(("id", "st"), sort(keys bulk.getRecordType()), name);
+                checkStored(label, name, bulk);
+            }
+        }
+
+        # the maximum counts all rows
+        AbstractDataProviderRecordIterator iter = provh{label}.searchRecords(NOTHING, {"max_records": 3});
+        readRows(iter, 2);
+        AbstractDataProviderBulkRecordInterface bulk = iter.getBulkApi();
+        assertThrows("MAX-RECORDS-EXCEEDED", \bulk.getValue());
+        checkStored(label, "the maximum is exceeded", bulk);
+        remove iter;
+
+        iter = provh{label}.searchRecords(NOTHING, {"max_records": 3});
+        readRows(iter, 3);
+        bulk = iter.getBulkApi();
+        assertThrows("MAX-RECORDS-EXCEEDED", \bulk.getValue());
+        assertFalse(dsh{label}.currentThreadInTransaction());
+    }
+
+    private errorTest(string label) {
+        need(label);
+        # name: condition, search options, reads before the error, error
+        hash<string, list<auto>> cases = {
+            "no record": ({"id": 99}, {"requires_result": True}, 0, "NO-DATA"),
+            "too many records": (NOTHING, {"max_records": 1}, 1, "MAX-RECORDS-EXCEEDED"),
+            "more records than the maximum of several blocks": (NOTHING, {"max_records": 4}, 4, "MAX-RECORDS-EXCEEDED"),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            AbstractDataProviderRecordIterator iter = provh{label}.searchRecords(i.value[0], i.value[1]);
+            readRows(iter, i.value[2]);
+            assertThrows(i.value[3], \iter.next());
+            checkStored(label, i.key + " (rows)", iter);
+
+            AbstractDataProviderBulkRecordInterface bulk = provh{label}.searchRecordsBulk(2, i.value[0], i.value[1]);
+            string err;
+            try {
+                while (bulk.getShapedValue()) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq(i.value[3], err, i.key);
+            assertFalse(bulk.valid(), i.key);
+            # the stream has ended
+            assertNothing(bulk.getShapedValue(), i.key);
+            checkStored(label, i.key + " (blocks)", bulk);
+        }
+    }
+
+    #! An error that another thread gets, as it does not own the transaction, does not end the search of its owner
+    private otherThreadTest(string label) {
+        need(label);
+        # a pool, as another thread would wait for the lock of a Datasource
+        DatasourcePool pool(dsh{label}.getConfigString());
+        DbTableDataProvider prov((new SqlUtil::Table(pool, TableName)).getTable());
+        hash<auto> opts = {"orderby": ("id",)};
+        hash<string, list<auto>> cases = {
+            "rows of a table": (auto sub () { return prov.searchRecords(NOTHING, opts); }, (1, 2, 3, 4, 5)),
+            "rows of SQL text": (auto sub () { return new DbSelectRecordIterator(pool, NOTHING, {"sql": Sql}); },
+                (1, 2, 3, 4, 5)),
+            "filtered rows": (auto sub () { return prov.searchRecords(ClientCondition,
+                opts + {"allow_client_side_filter": True}); }, (1, 2, 3, 4, 5)),
+            "blocks of a table": (auto sub () { return prov.searchRecordsBulk(2, NOTHING, opts); }, (1, 2, 3, 4, 5)),
+            "blocks of SQL text": (auto sub () { return new DbSelectBulkRecordInterface(2, pool, NOTHING,
+                {"sql": Sql}); }, (1, 2, 3, 4, 5)),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            auto search = i.value[0]();
+            list<auto> ids = readNext(search);
+            assertTrue(ids.val(), i.key);
+            Queue q();
+            background sub () {
+                try {
+                    q.push(readNext(search));
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            assertEq("SQLSTATEMENT-ERROR", q.get(), i.key + ": the other thread");
+            while (*list<auto> more = readNext(search)) {
+                ids += more;
+            }
+            assertEq(i.value[1], ids, i.key + ": all records");
+            delete search;
+            assertFalse(pool.currentThreadInTransaction(), i.key);
+            on_exit pool.rollback();
+            assertEq(1, prov.updateRecords({"st": "DONE"}, {"id": 1}));
+            assertEq("DONE", checkh{label}.selectRow("select st from " + TableName + " where id = 1").st, i.key);
+            checkh{label}.rollback();
+            prov.updateRecords({"st": "NEW"}, {"id": 1});
+        }
+    }
+
+    #! Returns the IDs of the next row or block
+    private static *list<auto> readNext(auto search) {
+        if (search instanceof AbstractDataProviderBulkRecordInterface) {
+            *hash<auto> block = search.getValue();
+            return block.id ? (map $1, block.id) : NOTHING;
+        }
+        return search.next() ? (search.getValue().id,) : NOTHING;
+    }
+
+    #! The record type is available after the end, and reading it starts no transaction
+    private recordTypeTest(string label) {
+        need(label);
+        DbSelectBulkRecordInterface bulk(1000, dsh{label}, NOTHING, {"sql": Sql, "limit": 1});
+        assertEq((1,), readBlocks(bulk, 1));
+        assertEq(("id", "st"), sort(keys bulk.getRecordType()));
+        checkStored(label, "the type of blocks", bulk);
+
+        foreach *int limit in (1, NOTHING) {
+            DbSelectRecordIterator iter(dsh{label}, NOTHING, {"sql": Sql, "limit": limit});
+            readRows(iter, limit ?? RowCount);
+            if (!limit) {
+                checkRowEnd(iter);
+            }
+            assertEq(("id", "st"), sort(keys iter.getRecordType()));
+            checkStored(label, "the type of rows", iter);
+        }
+
+        AbstractDataProviderRecordIterator iter = provh{label}.searchRecords(NOTHING, {"limit": 1});
+        readRows(iter, 1);
+        assertEq(("id", "st"), sort(keys iter.getRecordType()));
+        checkStored(label, "the type of a table", iter);
+    }
+
+    #! A transaction that the caller began before the search is not ended by the search
+    private callerTransactionTest(string label) {
+        need(label);
+        list<code> searches = (
+            auto sub () {
+                AbstractDataProviderBulkRecordInterface bulk = provh{label}.searchRecordsBulk(1000, NOTHING,
+                    {"limit": 1});
+                bulk.getValue();
+                return bulk;
+            },
+            auto sub () {
+                AbstractDataProviderBulkRecordInterface bulk = provh{label}.searchRecordsBulk(1000, NOTHING,
+                    {"max_records": 1});
+                assertThrows("MAX-RECORDS-EXCEEDED", \bulk.getValue());
+                return bulk;
+            },
+            auto sub () {
+                AbstractDataProviderRecordIterator iter = provh{label}.searchRecords(NOTHING, {"limit": 1});
+                readRows(iter, 1);
+                checkRowEnd(iter);
+                return iter;
+            },
+            auto sub () {
+                AbstractDataProviderRecordIterator iter = provh{label}.searchRecords(ClientCondition,
+                    {"limit": 1, "allow_client_side_filter": True});
+                readRows(iter, 1);
+                return iter;
+            },
+        );
+        foreach code search in (searches) {
+            dsh{label}.beginTransaction();
+            on_exit dsh{label}.rollback();
+            provh{label}.updateRecords({"st": "MINE"}, {"id": 2});
+            auto obj = search();
+            assertTrue(dsh{label}.currentThreadInTransaction(), "the transaction is still open");
+            delete obj;
+            assertTrue(dsh{label}.currentThreadInTransaction(), "the transaction is still open");
+            assertEq("MINE", dsh{label}.selectRow("select st from " + TableName + " where id = 2").st);
+        }
+    }
+
+    #! A search with more records to read keeps its transaction and releases it at its end
+    private openSearchTest(string label) {
+        need(label);
+        AbstractDataProviderBulkRecordInterface bulk = provh{label}.searchRecordsBulk(2, NOTHING, {"limit": 4,
+            "orderby": ("id",)});
+        assertEq((1, 2), readBlocks(bulk, 1));
+        assertTrue(bulk.valid());
+        assertTrue(dsh{label}.currentThreadInTransaction());
+        assertEq((3, 4), readBlocks(bulk, 1));
+        assertFalse(dsh{label}.currentThreadInTransaction());
+
+        # exactly the maximum in full blocks: only one more call finds the end
+        bulk = provh{label}.searchRecordsBulk(2, {"id": op_in(1, 2, 3, 4)}, {"max_records": 4, "orderby": ("id",)});
+        assertEq((1, 2, 3, 4), readBlocks(bulk, 2));
+        assertTrue(bulk.valid());
+        assertTrue(dsh{label}.currentThreadInTransaction());
+        assertNothing(bulk.getValue());
+        checkStored(label, "the maximum in full blocks", bulk);
+
+        AbstractDataProviderRecordIterator iter = provh{label}.searchRecords(NOTHING, {"limit": 2});
+        readRows(iter, 1);
+        assertTrue(dsh{label}.currentThreadInTransaction());
+        delete iter;
+        assertFalse(dsh{label}.currentThreadInTransaction());
+    }
+}

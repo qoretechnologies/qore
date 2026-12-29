@@ -71,6 +71,8 @@ class SharedObjectWriteDomainsTest inherits QUnit::Test {
             \hostCreatedInstanceOfCallerClassProtectedTest());
         addTestCase("error message accurately names functional-domain restriction for unsandboxed caller (S1)",
             \errorMessageAccurateForDomainRestrictedCallerTest());
+        addTestCase("PO-restricted Program still uses a shared Queue, Channel and TreeMap",
+            \sharedContainersStillUsableTest());
         set_return_value(main());
     }
 
@@ -347,6 +349,62 @@ string sub tryMutateOther(object o) {
         assertEq("SHARED-OBJECT-ERROR", p2.callFunction("tryMutateOther", own_inst),
             "another restricted Program cannot mutate first Program's shared object");
         assertEq(99, own_inst.n, "own instance unchanged by other Program");
+    }
+
+    sharedContainersStillUsableTest() {
+        # the methods of Queue, Channel and TreeMap ask only whether a sandbox restricts their caller
+        foreach list<auto> entry in (RestrictingDomains) {
+            string label = entry[0];
+            SharedBox b();
+            Queue q();
+            Channel c(2);
+            TreeMap t();
+            q.push("host");
+            t.put("/host", "host");
+            map SandboxManager::shareObject($1), (b, q, c, t);
+            map assertTrue(SandboxManager::isSharedObject($1), label + ": shared"), (b, q, c, t);
+
+            Program p(PO_NEW_STYLE | entry[1]);
+            p.importClass("SharedBox");
+            p.parse("
+%modern
+string sub tryOp(code fn) {
+    try {
+        fn();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+hash<string, string> sub useAll(SharedBox b, object q, object c, object t) {
+    return {
+        'member': tryOp(sub () { b.val = 99; }),
+        'queue get': tryOp(sub () { q.get(-1); }),
+        'queue push': tryOp(sub () { q.push('a'); }),
+        'queue clear': tryOp(sub () { q.clear(); }),
+        'queue push again': tryOp(sub () { q.push('tenant'); }),
+        'channel send': tryOp(sub () { c.send('a'); }),
+        'channel recv': tryOp(sub () { c.recv(); }),
+        'channel send again': tryOp(sub () { c.send('tenant'); }),
+        'tree put': tryOp(sub () { t.put('/tenant', 'tenant'); }),
+        'tree take': tryOp(sub () { t.take('/host'); }),
+    };
+}
+", "containers-" + label);
+
+            hash<string, string> res = p.callFunction("useAll", b, q, c, t);
+            # the Program is one that the rule for shared objects refuses
+            assertEq("SHARED-OBJECT-ERROR", remove res.member, label + ": member write refused");
+            assertEq(9, res.size());
+            map assertEq("OK", $1.value, label + ": " + $1.key), res.pairIterator();
+            # the calls had their effect
+            assertEq(1, q.size(), label);
+            assertEq("tenant", q.get(-1), label);
+            assertEq(1, c.size(), label);
+            assertEq("tenant", c.recv(), label);
+            assertEq("tenant", t.get("/tenant"), label);
+            assertEq(NOTHING, t.get("/host"), label);
+        }
     }
 
     errorMessageAccurateForDomainRestrictedCallerTest() {

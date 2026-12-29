@@ -11,6 +11,10 @@
 %requires FsUtil
 %requires QUnit
 
+# imported into the program of lateThreadTest()
+our Counter gate;
+our Queue tids;
+
 %exec-class DebugProgramControlTest
 
 class TestDebugProgramControl inherits DebugProgramControl {
@@ -172,6 +176,74 @@ class HeldLaunchDebugProgramControl inherits DebugProgramControl {
     }
 }
 
+#! Records the threads of a program when it is removed from debugging, and the threads whose end is reported
+/** The thread that the program started waits at a gate, which is opened when the end of the program's main code has been
+    handled: when the control waits for the threads of the program, or when the program has been removed.
+*/
+class LateThreadDebugProgramControl inherits DebugProgramControl {
+    public {
+        #! the threads of the program when it was removed from debugging
+        *list<int> threads_at_removal;
+        #! the threads that were reported to have left the program
+        list<int> detached = ();
+        #! opened when the end of the main code has been handled
+        Counter gate(1);
+    }
+
+    private {
+        Mutex m();
+    }
+
+    constructor() : DebugProgramControl("test-server") {
+    }
+
+    public sendDataImpl(hash<auto> cx, auto data) {
+    }
+
+    public broadcastDataImpl(auto data) {
+    }
+
+    #! Runs the program as the debugger runs it
+    *int run(Program pgm) {
+        return runAndDetach(pgm);
+    }
+
+    private waitForProgramThreads(Program pgm) {
+        openGate();
+        DebugProgramControl::waitForProgramThreads(pgm);
+    }
+
+    nothing removeProgram(ProgramControl program) {
+        threads_at_removal = program.getThreadList();
+        DebugProgramControl::removeProgram(program);
+        openGate();
+    }
+
+    onDetach(ProgramControl pgm, reference rs, reference runToStatementId) {
+        {
+            AutoLock al(m);
+            push detached, gettid();
+        }
+        rs = DebugRun;
+    }
+
+    # there is no client that could resume a stopped thread
+    onAttach(ProgramControl pgm, reference rs, reference runToStatementId) {
+        rs = DebugRun;
+    }
+
+    onExit(ProgramControl pgm, int statementId, reference result, reference rs, reference runToStatementId) {
+        rs = DebugRun;
+    }
+
+    private openGate() {
+        AutoLock al(m);
+        if (gate.getCount()) {
+            gate.dec();
+        }
+    }
+}
+
 #! A debug control whose events and answers of stopped threads are kept in queues, for data breakpoints
 class DataBreakpointDebugProgramControl inherits DebugProgramControl {
     public {
@@ -219,6 +291,7 @@ public class DebugProgramControlTest inherits QUnit::Test {
         addTestCase("integration", \integrationTests());
         addTestCase("a created program is returned when its thread has entered it", \createEntersProgramTest());
         addTestCase("a program ended while the create command waits for its thread ends", \terminateWhileCreateTest());
+        addTestCase("a program is debugged until its last thread has ended", \lateThreadTest());
         addTestCase("data breakpoints through the protocol", \dataBreakpointProtocolTest());
         addTestCase("data breakpoint targets and values", \dataBreakpointFormatTest());
         addTestCase("data breakpoint conditions, members and foreign writers", \dataBreakpointOptionsTest());
@@ -746,6 +819,40 @@ public class DebugProgramControlTest inherits QUnit::Test {
         connected = False;
         d.ended.waitForZero();
         assertEq(0, d.ended.getCount());
+    }
+
+    #! a thread that the program started and that ends after the main code is debugged until it ends, also when the main
+    #! code ends with an exception
+    lateThreadTest() {
+        foreach bool raises in (False, True) {
+            LateThreadDebugProgramControl d();
+            Program pgm(PO_NEW_STYLE);
+            pgm.importGlobalVariable("gate");
+            pgm.importGlobalVariable("tids");
+            pgm.parse(sprintf("%%exec-class Main\n"
+                "class Main {\n"
+                "    constructor() {\n"
+                "        background late();\n%s"
+                "    }\n"
+                "    late() {\n"
+                "        tids.push(gettid());\n"
+                "        gate.waitForZero();\n"
+                "    }\n"
+                "}\n", raises ? "        throw \"MAIN-ERROR\", \"main\";\n" : ""), "late-thread");
+            gate = d.gate;
+            tids = new Queue();
+            d.addProgram(pgm.getProgram());
+            if (raises) {
+                assertThrows("MAIN-ERROR", \d.run(), pgm);
+            } else {
+                d.run(pgm);
+            }
+            int tid = tids.get();
+            assertEq((), d.threads_at_removal);
+            assertTrue(inlist(tid, d.detached), sprintf("TID %d: %y", tid, d.detached));
+            assertTrue(inlist(gettid(), d.detached), sprintf("TID %d: %y", gettid(), d.detached));
+            assertEq((), d.getAllPrograms());
+        }
     }
 
     #! a program that another client ends while the create command waits for its thread to enter it ends: the thread

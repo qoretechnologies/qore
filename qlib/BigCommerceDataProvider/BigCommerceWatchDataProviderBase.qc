@@ -29,6 +29,9 @@ public namespace BigCommerceDataProvider {
 public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBase,
         DataProvider::AbstractTimestampWatchDataProvider {
     public {
+        #! The most addresses that are asked for by their IDs in one request
+        const MaxIdsInRequest = 50;
+
         #! Constructor options for watch providers
         const WatchConstructorOptions = BaseConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
@@ -40,9 +43,9 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Only detect records created after this date",
+                "short_desc": "Only report events from this date/time on",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only detect records created after this date/time",
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
             },
         };
     }
@@ -50,8 +53,7 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
     #! Creates the object with a REST client
     constructor(BigCommerceRestClient::BigCommerceRestClientIo rest, *hash<auto> options)
             : BigCommerceDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread
@@ -75,6 +77,18 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
     #! Returns the record's position in the feed using the provider's own accessor
     private *date getWatchRecordTimestamp(hash<auto> record) {
         return getRecordTimestamp(record);
+    }
+
+    #! Returns the store, if the records are known by their IDs
+    /** All records of another store would look new, so the provider enters the feed anew.  Records with a date need no
+        choice: their position is a time
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        if (getUndatedRecords() == WUR_IGNORE) {
+            return {};
+        }
+        *string store_hash = (rest.getUrl() =~ x/\/stores\/([^\/?]+)/)[0];
+        return store_hash ? {"store_hash": store_hash} : {};
     }
 
     #! Logs an error raised during a polling cycle
@@ -112,11 +126,14 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
         # Try to get a real record from the API
         try {
             # the example data is requested once, without retries
-            list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
-                return fetchRecords(now_us() - 30D);
-            });
-            if (records) {
-                return records[0];
+            # all pages are read, so the longer time is asked for only if the last day has no record
+            foreach date period in ((1D, 30D)) {
+                list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
+                    return fetchRecords(now_us() - period);
+                });
+                if (records) {
+                    return records[0];
+                }
             }
         } catch () {
             # Fall through to fake data if API call fails
@@ -132,6 +149,73 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
             "date_created": "2026-01-30T10:30:00+00:00",
             "date_modified": "2026-01-30T10:30:00+00:00",
         };
+    }
+
+    #! Fetches all customer addresses
+    /** The addresses have no date, and the API can neither filter nor sort them, so every look reads all of them
+
+        @throw WATCH-LIST-ERROR the list is not complete, or there are more than
+        @ref AbstractTimestampWatchDataProvider::MaxUndatedIds "MaxUndatedIds" addresses
+    */
+    private list<hash<auto>> fetchCustomerAddresses() {
+        list<hash<auto>> rv = ();
+        # an address can be on two pages, if the list changes while it is read
+        hash<string, bool> ids = {};
+        int total = 0;
+        int pages = 1;
+        for (int page = 1; page <= pages; ++page) {
+            hash<auto> response = doGetV3("customers/addresses", {"limit": MaxPageSize, "page": page});
+            *hash<auto> pagination = response.meta.pagination;
+            if (response.data.typeCode() != NT_LIST || !exists pagination.total) {
+                throw "WATCH-LIST-ERROR", sprintf("BigCommerce returned no list of customer addresses with their "
+                    "number on page %d", page);
+            }
+            if (isExampleRequest()) {
+                return response.data;
+            }
+            if (pagination.total < total) {
+                # a deleted address moves another one to a page that was read already
+                throw "WATCH-LIST-ERROR", "the number of customer addresses changed while they were read; the next "
+                    "look reads them again";
+            }
+            total = pagination.total;
+            pages = pagination.total_pages;
+            if (total > MaxUndatedIds) {
+                throw "WATCH-LIST-ERROR", sprintf("the store has %d customer addresses; BigCommerce returns no date "
+                    "for them, so new ones can only be found among up to %d addresses", total, MaxUndatedIds);
+            }
+            rv += response.data;
+            map ids{$1.id} = True, response.data;
+        }
+        if (ids.size() != total) {
+            throw "WATCH-LIST-ERROR", sprintf("BigCommerce listed %d of %d customer addresses; the next look reads "
+                "them again", ids.size(), total);
+        }
+        # if one address is deleted and another one added while the pages are read, the number is right, but an address
+        # can be missing; it must not be forgotten, or it would be taken for a new one later
+        list<string> missing = map $1, keys getKnownAddresses(), !ids{$1};
+        while (missing) {
+            list<string> part = extract missing, 0, MaxIdsInRequest;
+            hash<auto> response = doGetV3("customers/addresses", {"id:in": part.join(","), "limit": MaxPageSize});
+            if (response.data.typeCode() != NT_LIST) {
+                throw "WATCH-LIST-ERROR", "BigCommerce returned no list of customer addresses for their IDs";
+            }
+            rv += response.data;
+        }
+        return rv;
+    }
+
+    #! The addresses that are missing in the list are asked for, see @ref fetchCustomerAddresses()
+    private bool isUndatedListConfirmed() {
+        return True;
+    }
+
+    #! Returns the IDs of the customer addresses that are known from earlier looks
+    private hash<string, bool> getKnownAddresses() {
+        hash<string, bool> rv = {};
+        # the ID of a record can have a part for the content after the ID of the address
+        map rv{$1.split("-")[0]} = True, getKnownUndatedIds();
+        return rv;
     }
 
     #! Returns the record ID as a string

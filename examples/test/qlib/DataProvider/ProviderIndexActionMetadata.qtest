@@ -353,6 +353,7 @@ public class ProviderIndexActionMetadataTest inherits QUnit::Test {
                 "type": types{name},
             };
         }
+        options.item.sensitive_entries = SensitiveOptionEntries::HttpHeaderEntries;
         hash<DataProviderActionInfo> registration = <DataProviderActionInfo>{
             "app": CachedApp,
             "action": "large",
@@ -374,6 +375,7 @@ public class ProviderIndexActionMetadataTest inherits QUnit::Test {
             }
             hash<auto> action = ProviderIndexUtil::tryGetActionMetadata(CachedApp, "large");
             assertEq("large", action.action);
+            assertEq(SensitiveOptionEntries::HttpHeaderEntries, action.options.item.sensitive_entries);
             assertEq(make_json(expected), make_json(action.options.small.type_info));
             foreach string name in ("item", "other", "wrapped") {
                 hash<DataTypeInfo> info = action.options{name}.type_info;
