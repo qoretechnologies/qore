@@ -131,6 +131,22 @@ class SingleBodyWriteHandler inherits DataStreamRequestHandler::AbstractDataStre
         if (err_resp) {
             return err_resp;
         }
+        if (own =~ /^frame/) {
+            hash<auto> hdr = {"Content-Type": ConnectStreamMimeTypeYaml};
+            binary msg = binary(make_yaml(own == "frame-hash" ? {"rows": 3}
+                : {"err": "OWN-ERROR", "desc": "own text", "arg": {"rows": 3}}));
+            binary body;
+            if (own == "frame-gzip") {
+                hdr{ConnectContentEncodingHdr} = "gzip";
+                body = connect_frame_message(gzip(msg), CONNECT_FLAG_COMPRESSED);
+            } else {
+                body = connect_frame_message(msg);
+                if (own == "frame-short") {
+                    body = body.substr(0, body.size() - 1);
+                }
+            }
+            return {"code": 422, "hdr": hdr, "body": body, "raw_response": True};
+        }
         if (own == "created") {
             return {"code": 201, "body": {"count": received.size()}};
         }
@@ -355,10 +371,10 @@ l50Xb2GWQesIt9k5jF5IOw==
         # connects with the request: the server handles one connection at a time
         DataStreamClient csync(opts, True);
         foreach hash<auto> i in (
-            {"name": "DataStreamClientIo", "err": "CONNECT-HTTP-ERROR", "send": sub () {
+            {"name": "DataStreamClientIo", "err": "ORDER-ERROR", "send": sub () {
                 cio.sendDataStream(auto sub () { return NOTHING; }, "POST", "/test", Guard);
             }},
-            {"name": "DataStreamClient", "err": "CONNECT-HTTP-ERROR", "send": sub () {
+            {"name": "DataStreamClient", "err": "ORDER-ERROR", "send": sub () {
                 csync.sendDataStream(auto sub () { return NOTHING; }, "POST", "/test", Guard);
             }},
         ) {
@@ -367,7 +383,7 @@ l50Xb2GWQesIt9k5jF5IOw==
                 fail(i.name + ": no exception");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq(i.err, ex.err, i.name + ": the error of the HTTP response");
-                assertEq(422, ex.arg.status_code, i.name + ": the HTTP status");
+                assertEq(i.name == "DataStreamClient" ? {"status_code": 422} : NOTHING, ex.arg, i.name);
             }
         }
 
@@ -498,7 +514,8 @@ l50Xb2GWQesIt9k5jF5IOw==
                         assertFalse(rv.body.val(), label);
                     }
                 }
-                foreach string kind in ("typed", "hash", "text", "empty") {
+                foreach string kind in ("typed", "hash", "text", "empty", "frame", "frame-gzip",
+                        "frame-hash", "frame-short") {
                     string label = sprintf("HTTP %s, async %y, %s", ver, async_client, kind);
                     object client = async_client ? new DataStreamClientIo(opts)
                         : new DataStreamClient(opts + {"ssl_verify_cert": False}, True);
@@ -511,12 +528,23 @@ l50Xb2GWQesIt9k5jF5IOw==
                     } catch (hash<ExceptionInfo> ex) {
                         caught = ex;
                     }
-                    if (kind == "typed") {
+                    if (kind == "frame" || kind == "frame-gzip") {
+                        assertEq("OWN-ERROR", caught.err, label);
+                        assertTrue(caught.desc =~ /own text/, label);
+                        assertEq(async_client ? {"rows": 3} : {"rows": 3, "status_code": 422}, caught.arg, label);
+                    } else if (kind == "typed") {
                         assertEq("OWN-ERROR", caught.err, label);
                         assertEq("own text", caught.desc, label);
                         assertEq(async_client ? NOTHING : {"status_code": 500}, caught.arg, label);
                     } else {
                         assertEq("CONNECT-HTTP-ERROR", caught.err, label);
+                        if (kind =~ /^frame/) {
+                            assertEq(422, caught.arg.status_code, label);
+                            if (kind == "frame-hash") {
+                                assertEq({"rows": 3}, parse_yaml(caught.arg.body), label);
+                            }
+                            continue;
+                        }
                         assertEq(500, caught.arg.status_code, label);
                         if (kind == "hash") {
                             assertEq({"status": "error", "rows": 3}, parse_yaml(caught.arg.body), label);

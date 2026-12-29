@@ -1871,6 +1871,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         bool missing_content_type = False;
         *int response_status;
         *binary error_body;
+        *string error_encoding;
         int error_limit = max_msg_size > 0 ? max_msg_size : CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
 
         code deliver_headers = sub (*hash<auto> maybe_hdr) {
@@ -1903,6 +1904,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             answer.status_code = response_status;
             answer.connect = content_type =~ /^application\/connect\+/i;
             if (response_status != 200) {
+                error_encoding = http_get_list_field(hdr, ConnectContentEncodingHdr)
+                    ?? http_get_list_field(hdr, "content-encoding");
                 error_body = buf;
                 buf = binary();
                 if (error_body.size() > error_limit) {
@@ -2006,7 +2009,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     deliver_headers();
                     # The error body, if any, is complete.
                     if (exists error_body) {
-                        connect_raise_http_error(response_status, error_body, \RestDiagnostics::noteRemoteError());
+                        connect_raise_http_error(response_status, error_body, \RestDiagnostics::noteRemoteError(),
+                            True, error_encoding, getMaxDecodedSize());
                     }
                     if (!incomplete && !end_record_received) {
                         eod_callback(buf ? ConnectTruncatedError : ConnectMissingEndRecordError);

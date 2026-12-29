@@ -1420,10 +1420,11 @@ rest.setContentEncoding("gzip");
     }
 
     #! Even a short or unreadable error body must not hide an HTTP refusal
-    private:internal static checkConnectStatus(reference<hash<auto>> answer, *hash<ExceptionInfo> ex) {
+    private:internal checkConnectStatus(reference<hash<auto>> answer, *hash<ExceptionInfo> ex) {
         if (exists answer.error_body && ex.err != "THREAD-CANCELLED" && ex.err != "PROGRAM-INTERRUPTED") {
             binary body = remove answer.error_body;
-            connect_raise_http_error(answer.status_code, body, \RestDiagnostics::noteRemoteError(), !ex);
+            connect_raise_http_error(answer.status_code, body, \RestDiagnostics::noteRemoteError(), !ex,
+                answer.error_encoding, getMaxDecodedSize(), True);
         }
     }
 
@@ -1443,6 +1444,10 @@ rest.setContentEncoding("gzip");
                 int resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
                 *string ct = fields."content-type";
                 answer.status_code = resp_status;
+                if (resp_status != 200) {
+                    answer.error_encoding = http_get_list_field(fields, ConnectContentEncodingHdr)
+                        ?? http_get_list_field(fields, "content-encoding");
+                }
                 if (ct =~ /^application\/connect\+/i) {
                     answer.connect = True;
                 } else if (resp_status == 200) {

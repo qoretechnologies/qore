@@ -1799,13 +1799,28 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @param body the response bytes, empty if the configured message limit was exceeded
         @param note_error the client's callback for the argument of a remote exception
         @param complete whether the whole response was received
+        @param encoding content encoding of a compressed Connect message
+        @param max_decoded_size maximum size after decompression
+        @param include_status keep the status in the synchronous client's framed DataStream error argument
 
         @since DataStreamUtil 1.13
     */
-    public nothing sub connect_raise_http_error(int status, binary body, code note_error, bool complete = True) {
+    public nothing sub connect_raise_http_error(int status, binary body, code note_error, bool complete = True,
+            *string encoding, int max_decoded_size = DataStreamDefaultMaxDecodedSize, bool include_status = False) {
+        # Earlier DataStream handlers sent a single Connect message under the refusal status. Read its
+        # error document without delivering data or allowing it to turn the refusal into a success.
+        bool framed = complete && connect_next_frame_size(body) == body.size()
+            && (body[0] == 0 || body[0] == CONNECT_FLAG_COMPRESSED);
         auto text;
         auto parsed;
         try {
+            if (framed) {
+                binary data = body.substr(5);
+                if (body[0] == CONNECT_FLAG_COMPRESSED) {
+                    data = connect_decode_payload(ds_get_content_decode(encoding, max_decoded_size), data);
+                }
+                body = data;
+            }
             text = body.toString("utf-8");
             if (complete && text.val()) {
                 try {
@@ -1830,10 +1845,11 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             }
             if (parsed.err.typeCode() == NT_STRING && parsed.err.val() && parsed.desc.typeCode() == NT_STRING
                     && parsed.err != "THREAD-CANCELLED" && parsed.err != "PROGRAM-INTERRUPTED") {
-                note_error(parsed.arg);
+                auto arg = framed && include_status ? ds_http_error_arg(parsed.arg, status) : parsed.arg;
+                note_error(arg);
                 throw parsed.err, parsed.file
                     ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), parsed.desc)
-                    : sprintf("server-side error: %s", parsed.desc), parsed.arg;
+                    : sprintf("server-side error: %s", parsed.desc), arg;
             }
         }
         throw "CONNECT-HTTP-ERROR", sprintf("HTTP status code %d received for Connect request", status),
