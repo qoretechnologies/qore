@@ -234,6 +234,9 @@ struct QoreBindRetryState {
     const QoreTypeInfo* convert_type = nullptr;
     //! the type that the value was converted to: a store into an lvalue of this type is not put off again for it
     const QoreTypeInfo* converted_type = nullptr;
+    //! the type of the target for which the last round left the store unmade, or nullptr if none is known
+    //! (getTargetType(), qore#9672)
+    const QoreTypeInfo* target_type = nullptr;
     //! the description of the store's target for an exception of the conversion
     std::string convert_desc;
     //! the name of the hashdecl whose member the target is, for an exception of the conversion, or an empty string
@@ -342,10 +345,11 @@ public:
         not take is handed to \a lvh, which releases it after its locks
         @param pairs the references to bind, which the retry takes
         @param error the exception that the check raised after it recorded the references, which the retry takes
+        @param ti the type of the target of an assignment, or nullptr for an operation on a container
         @param lvh the helper of the store, which holds an lvalue lock
     */
     DLLLOCAL void setPending(QoreValue& value, QoreReferenceBindPairList& pairs, ExceptionSink& error,
-            LValueHelper& lvh);
+            const QoreTypeInfo* ti, LValueHelper& lvh);
 
     //! records that the store has to be made again with its value converted to \a ti by again() (qore#9672)
     /** For a value whose conversion reads an iterator (QoreTypeInfo::storeReadsIterator()): the methods of the iterator
@@ -368,6 +372,16 @@ public:
     //! returns true if again() has converted the value of the store to \a ti
     DLLLOCAL bool isConverted(const QoreTypeInfo* ti) const {
         return state && state->converted_type == ti;
+    }
+
+    //! returns the type of the target for which the last round left the store unmade, or nullptr if none is known
+    /** The first value of a new container of a union selects the alternative of the union.  The value that the retry
+        keeps can be converted already, so it could select another one: the next round takes the one with elements of
+        this type again, if the union has one.  It is the type of the last step of the path only, not of the
+        containers on the way to it (see LValueHelper::selectUnionContainer(); qore#9672)
+    */
+    DLLLOCAL const QoreTypeInfo* getTargetType() const {
+        return state ? state->target_type : nullptr;
     }
 
     //! returns true if again() has converted a value of the store: the value that it keeps replaces the one of the site

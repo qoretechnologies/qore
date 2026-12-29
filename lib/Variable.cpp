@@ -1290,7 +1290,7 @@ QoreValue QoreBindRetry::takeValue() {
 }
 
 void QoreBindRetry::setPending(QoreValue& value, QoreReferenceBindPairList& pairs, ExceptionSink& error,
-        LValueHelper& lvh) {
+        const QoreTypeInfo* ti, LValueHelper& lvh) {
     if (!state) {
         state = new QoreBindRetryState(lvh.vl.xsink);
     }
@@ -1301,6 +1301,7 @@ void QoreBindRetry::setPending(QoreValue& value, QoreReferenceBindPairList& pair
     pairs.moveTo(st.pending);
     keepValue(value, lvh);
     st.error.assimilate(error);
+    st.target_type = ti;
     st.is_pending = true;
 }
 
@@ -1338,6 +1339,7 @@ QORE_INTERN_COLD void QoreBindRetry::setConversion(QoreValue& value, const QoreT
     st.convert_hashdecl = hashdecl;
     keepValue(value, lvh);
     st.convert_type = ti;
+    st.target_type = ti;
     st.convert_vts = vts;
     st.convert_lexical = policy;
     if (policy) {
@@ -4592,6 +4594,8 @@ struct UnionContainerChoice {
     const TypedHashDecl* decl = nullptr;
     bool several = false;
     bool has_declarations = false;
+    //! if set, only an alternative with elements of this type is selected (qore#9672)
+    const QoreTypeInfo* only = nullptr;
 
     const QoreTypeInfo* element(const QoreTypeInfo* member) const {
         if (kind == NT_HASH) {
@@ -4627,6 +4631,13 @@ struct UnionContainerChoice {
             }
             const QoreTypeInfo* ti = element(member);
             if (gap && !QoreTypeInfo::runtimeTakesNothing(ti)) {
+                continue;
+            }
+            if (only) {
+                if (ti == only) {
+                    selected = member;
+                    return;
+                }
                 continue;
             }
             if (!first) {
@@ -4665,7 +4676,21 @@ QORE_INTERN_NOINLINE int LValueHelper::selectUnionContainer(const QoreValue* val
     auto& slot = vivified.back();
     UnionContainerChoice choice{slot.list ? NT_LIST : NT_HASH, slot.list && slot.list->length > 1, value, next};
     choice.key = slot.key.c_str();
-    choice.visit(container.alternatives);
+    // a store that is made again takes the alternative that the value selected in its first round: the value can be
+    // converted already and select another one.  A container on the way to the target is selected by the next step
+    // alone, which is the same in each round (qore#9672)
+    if (value) {
+        if (const QoreBindRetry* retry = getBindRetry()) {
+            choice.only = retry->getTargetType();
+            if (choice.only) {
+                choice.visit(container.alternatives);
+                choice.only = nullptr;
+            }
+        }
+    }
+    if (!choice.selected) {
+        choice.visit(container.alternatives);
+    }
     container.alternatives = nullptr;
     const QoreTypeInfo* member = choice.selected ? choice.selected : choice.converting;
     if (!member) {
@@ -8575,7 +8600,8 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
                     n = weak_source.refSelf();
                 }
             }
-            return deferBinds(n, probe.pairs);
+            // the value has selected the alternative of a new container of a union already
+            return deferBinds(n, probe.pairs, typeInfo);
         }
     }
     if (*vl.xsink) {
@@ -8590,7 +8616,7 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
     return 0;
 }
 
-int LValueHelper::deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs) {
+int LValueHelper::deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs, const QoreTypeInfo* ti) {
     assert(!pairs.empty());
     if (!allocBindRetry()) {
         // a store that cannot bind outside its locks fails closed: binding here would lock the referenced lvalue
@@ -8612,7 +8638,7 @@ int LValueHelper::deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs) {
     // every caller of assign() already stops at a non-zero return value without storing, so no intermediate code needs
     // a new result code, and the store site tells a store made again from a failure with its retry
     leaveStoreUnmade();
-    bind_retry->setPending(n, pairs, *vl.xsink, *this);
+    bind_retry->setPending(n, pairs, *vl.xsink, ti, *this);
     assert(!*vl.xsink);
     return -1;
 }
@@ -8884,7 +8910,7 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
         case NT_NOTHING:
         case NT_NULL: {
             // the operation stores the default value of the lvalue's type first (+=), or an empty list (push,
-            // unshift)
+            // unshift); += to a new container of a union assigns its operand, which looks for an iterator itself
             const QoreTypeInfo* ti = merge ? lvh.getTypeInfo() : lvh.getNewListTypeInfo();
             if ((list_elem = merge ? QoreTypeInfo::getReturnComplexListOrNothing(ti)
                     : qore_list_push_nothing_element(ti))) {
@@ -9022,7 +9048,10 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
     if (probe->recorded()) {
         // the operation is made again after the references have been bound; it takes its operand again
         QoreValue none;
-        lvh.deferBinds(none, probe->pairs);
+        // No type is taken again: the operation finds the container of its next round itself.  If that is a new one of
+        // a union, the empty list of push and unshift selects its alternative, as getNewListTypeInfo() tells the
+        // probe of that round (qore#9672)
+        lvh.deferBinds(none, probe->pairs, nullptr);
         probe.reset();
         return -1;
     }

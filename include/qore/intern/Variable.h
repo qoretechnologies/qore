@@ -3660,9 +3660,14 @@ public:
         are dropped, and the retry takes \a n, \a pairs and the exception that the check raised after it recorded
         them, if any; without a retry, the store fails closed with REFERENCE-BIND-ERROR.
 
+        @param n the value
+        @param pairs the references to bind
+        @param ti the type of the target that the next round takes again if the store makes a container of a union for
+        it, or nullptr for an operation on a container (see QoreBindRetry::getTargetType(); qore#9672)
+
         @return -1
     */
-    DLLLOCAL int deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs);
+    DLLLOCAL int deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs, const QoreTypeInfo* ti);
 
     //! allocates the retry of a store site that has one, if it has none yet; returns false if the site has no retry
     DLLLOCAL bool allocBindRetry();

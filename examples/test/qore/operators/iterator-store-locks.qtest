@@ -36,7 +36,7 @@ class IteratorStoreLocksTest inherits QUnit::Test {
         const Modes = ("ast", "ir", "jit", "tiered");
         #! the number of checks that the program makes
         const Checks = {
-            "locks": 892,
+            "locks": 963,
             "threads": 264,
         };
         #! seconds after which a program that hangs is ended

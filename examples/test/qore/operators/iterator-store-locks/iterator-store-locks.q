@@ -795,6 +795,327 @@ sub locks() {
 
     captured();
     local_variable();
+    chosen_alternative();
+    chosen_alternative_two_levels();
+    chosen_alternative_three_levels();
+    container_removed();
+}
+
+#! unions whose first alternative refuses the value that is stored, but takes the value that it is converted to
+typedef Refused = *union<hash<string, list<softlist<string>>>, hash<string, *list<list<int>>>>;
+typedef Taken = *union<hash<string, list<softlist<int>>>, hash<string, list<list<int>>>>;
+typedef ListTaken = *union<list<list<softlist<int>>>, list<list<list<int>>>>;
+typedef Bound = *union<hash<string, list<list<reference<int>>>>, hash<string, list<softlist<reference<int>>>>>;
+
+class Unions {
+    public {
+        Refused refused;
+        Taken taken;
+        ListTaken list_taken;
+        Bound bound;
+    }
+}
+
+our Refused global_refused;
+our Taken global_taken;
+our ListTaken global_list_taken;
+our Bound global_bound;
+
+#! the first value selects the alternative of a union once, also if the store is made again: as for a local variable,
+#! which has no lock and whose store is made once
+sub chosen_alternative() {
+    int n = 1;
+    Unions u();
+    {
+        Refused v;
+        v.a = (new It(),);
+        u.refused.a = (new It(),);
+        global_refused.a = (new It(),);
+        check("alternative that refuses the list, local variable", {"a": (L,)}, v);
+        check("alternative that refuses the list, member", v, u.refused);
+        check("alternative that refuses the list, member's type", v.fullType(), u.refused.fullType());
+        check("alternative that refuses the list, global variable", v, global_refused);
+        check("alternative that refuses the list, global variable's type", v.fullType(), global_refused.fullType());
+    }
+    {
+        Refused v;
+        remove u.refused;
+        remove global_refused;
+        v.a += (new It(),);
+        u.refused.a += (new It(),);
+        global_refused.a += (new It(),);
+        check("+=, alternative that refuses the list, local variable", {"a": (L,)}, v);
+        check("+=, alternative that refuses the list, member", v, u.refused);
+        check("+=, alternative that refuses the list, member's type", v.fullType(), u.refused.fullType());
+        check("+=, alternative that refuses the list, global variable", v, global_refused);
+        check("+=, alternative that refuses the list, global variable's type", v.fullType(),
+            global_refused.fullType());
+    }
+    {
+        Taken v;
+        v.a = (new It(),);
+        u.taken.a = (new It(),);
+        global_taken.a = (new It(),);
+        check("alternative that takes the list, local variable", {"a": (L,)}, v);
+        check("alternative that takes the list, member", v, u.taken);
+        check("alternative that takes the list, member's type", v.fullType(), u.taken.fullType());
+        check("alternative that takes the list, global variable's type", v.fullType(), global_taken.fullType());
+    }
+    {
+        Taken v;
+        remove u.taken;
+        remove global_taken;
+        v.a += (new It(),);
+        u.taken.a += (new It(),);
+        global_taken.a += (new It(),);
+        check("+=, alternative that takes the list, member", v, u.taken);
+        check("+=, alternative that takes the list, member's type", v.fullType(), u.taken.fullType());
+        check("+=, alternative that takes the list, global variable's type", v.fullType(), global_taken.fullType());
+        # the type decides what a later store does
+        string err = "ok";
+        try {
+            push u.taken.b, 5;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        check("+=, a later push to the member", "RUNTIME-TYPE-ERROR", err);
+    }
+    {
+        ListTaken v;
+        v[0] = (new It(),);
+        u.list_taken[0] = (new It(),);
+        global_list_taken[0] = (new It(),);
+        check("alternative of a list, local variable", ((L,),), v);
+        check("alternative of a list, member", v, u.list_taken);
+        check("alternative of a list, member's type", v.fullType(), u.list_taken.fullType());
+        check("alternative of a list, global variable's type", v.fullType(), global_list_taken.fullType());
+    }
+    {
+        # the references are bound with no lock held, and the store is made again as well
+        Bound v;
+        v.a = (\n,);
+        u.bound.a = (\n,);
+        global_bound.a = (\n,);
+        check("alternative with a reference, member's type", v.fullType(), u.bound.fullType());
+        check("alternative with a reference, global variable's type", v.fullType(), global_bound.fullType());
+    }
+}
+
+#! unions where the target of a longer path has the type of an element of another alternative one level above
+typedef TwoHashes = *union<hash<string, hash<string, list<list<int>>>>, hash<string, list<list<int>>>>;
+typedef TwoLists = *union<list<list<list<list<int>>>>, list<list<list<int>>>>;
+typedef TwoValues = *union<hash<string, hash<string, hash<string, list<int>>>>, hash<string, hash<string, list<int>>>>;
+typedef TwoReferences = *union<hash<string, hash<string, list<reference<int>>>>, hash<string, list<reference<int>>>>;
+typedef InnerUnion = union<hash<string, *list<reference<int>>>, hash<string, *list<reference<string>>>>;
+typedef TwoUnions = *union<hash<string, InnerUnion>, hash<string, auto>>;
+
+hashdecl NestedLists {
+    *list<list<int>> a;
+}
+
+typedef BesideDecl = *union<hash<NestedLists>, hash<string, list<softlist<string>>>, hash<string, *list<list<int>>>>;
+
+class TwoLevels {
+    public {
+        TwoHashes hashes;
+        TwoLists lists;
+        TwoValues values;
+        TwoReferences references;
+        TwoUnions pushed;
+        TwoUnions unshifted;
+        BesideDecl beside_decl;
+    }
+}
+
+our TwoHashes global_hashes;
+our TwoLists global_lists;
+our TwoValues global_values;
+our TwoReferences global_references;
+our TwoUnions global_pushed;
+
+#! the containers on the way to the target get the same alternative too if the store is made again
+sub chosen_alternative_two_levels() {
+    TwoLevels u();
+    {
+        TwoHashes v;
+        v.a.b = (new It(),);
+        u.hashes.a.b = (new It(),);
+        global_hashes.a.b = (new It(),);
+        check("two levels of hashes, local variable", {"a": {"b": (L,)}}, v);
+        check("two levels of hashes, member", v, u.hashes);
+        check("two levels of hashes, member's type", v.fullType(), u.hashes.fullType());
+        check("two levels of hashes, global variable", v, global_hashes);
+        check("two levels of hashes, global variable's type", v.fullType(), global_hashes.fullType());
+    }
+    {
+        TwoHashes v;
+        remove u.hashes;
+        remove global_hashes;
+        v.a.b += (new It(),);
+        u.hashes.a.b += (new It(),);
+        global_hashes.a.b += (new It(),);
+        check("+=, two levels of hashes, member", v, u.hashes);
+        check("+=, two levels of hashes, member's type", v.fullType(), u.hashes.fullType());
+        check("+=, two levels of hashes, global variable's type", v.fullType(), global_hashes.fullType());
+    }
+    {
+        TwoLists v;
+        v[0][0] = (new It(),);
+        u.lists[0][0] = (new It(),);
+        global_lists[0][0] = (new It(),);
+        check("two levels of lists, local variable", (((L,),),), v);
+        check("two levels of lists, member", v, u.lists);
+        check("two levels of lists, member's type", v.fullType(), u.lists.fullType());
+        check("two levels of lists, global variable's type", v.fullType(), global_lists.fullType());
+    }
+    {
+        TwoValues v;
+        v.a.b = {"k": new It()};
+        u.values.a.b = {"k": new It()};
+        global_values.a.b = {"k": new It()};
+        check("two levels, hash with a list, local variable", {"a": {"b": {"k": L}}}, v);
+        check("two levels, hash with a list, member", v, u.values);
+        check("two levels, hash with a list, member's type", v.fullType(), u.values.fullType());
+        check("two levels, hash with a list, global variable's type", v.fullType(), global_values.fullType());
+    }
+    {
+        # variables without a type, so that each reference gets its type by the store
+        auto n0 = 1;
+        auto n1 = 1;
+        auto n2 = 1;
+        TwoReferences v;
+        v.a.b = (\n0,);
+        u.references.a.b = (\n1,);
+        global_references.a.b = (\n2,);
+        check("two levels, reference, member's type", v.fullType(), u.references.fullType());
+        check("two levels, reference, global variable's type", v.fullType(), global_references.fullType());
+    }
+    {
+        auto n0 = 1;
+        auto n1 = 1;
+        auto n2 = 1;
+        TwoUnions v;
+        push v.a.b, \n0;
+        push u.pushed.a.b, \n1;
+        push global_pushed.a.b, \n2;
+        check("push, union in a union, member's type", v.fullType(), u.pushed.fullType());
+        check("push, union in a union, type of the member's element", v.a.fullType(), u.pushed.a.fullType());
+        check("push, union in a union, global variable's type", v.fullType(), global_pushed.fullType());
+        string err = "ok";
+        try {
+            u.pushed.c = 5;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        check("push, union in a union, a later store to the member", "RUNTIME-TYPE-ERROR", err);
+    }
+    {
+        auto n0 = 1;
+        auto n1 = 1;
+        TwoUnions v;
+        unshift v.a.b, \n0;
+        unshift u.unshifted.a.b, \n1;
+        check("unshift, union in a union, member's type", v.fullType(), u.unshifted.fullType());
+        check("unshift, union in a union, type of the member's element", v.a.fullType(), u.unshifted.a.fullType());
+    }
+    {
+        BesideDecl v;
+        v.a = (new It(),);
+        u.beside_decl.a = (new It(),);
+        check("alternative beside a hashdecl, local variable", {"a": (L,)}, v);
+        check("alternative beside a hashdecl, member", v, u.beside_decl);
+        check("alternative beside a hashdecl, member's type", v.fullType(), u.beside_decl.fullType());
+    }
+}
+
+typedef ThirdLevel = union<hash<string, list<softlist<string>>>, hash<string, *list<list<int>>>>;
+typedef SecondLevel = union<hash<string, list<int>>, hash<string, ThirdLevel>>;
+typedef ThreeHashes = *union<hash<string, list<int>>, hash<string, SecondLevel>>;
+
+class ThreeLevels {
+    public {
+        ThreeHashes hashes;
+        Refused first;
+        Taken second;
+    }
+}
+
+#! three levels of unions, and two targets of one assignment, each with a union of its own
+sub chosen_alternative_three_levels() {
+    ThreeLevels u();
+    ThreeHashes v;
+    v.a.b.c = (new It(),);
+    u.hashes.a.b.c = (new It(),);
+    check("three levels of hashes, local variable", {"a": {"b": {"c": (L,)}}}, v);
+    check("three levels of hashes, member", v, u.hashes);
+    check("three levels of hashes, member's type", v.fullType(), u.hashes.fullType());
+    check("three levels of hashes, type of the last container", "hash<string, *list<list<int>>>",
+        u.hashes.a.b.fullType());
+    (u.first.a, u.second.a) = ((new It(),), (new It(),));
+    check("two targets, first", {"a": (L,)}, u.first);
+    check("two targets, first type", "hash<string, *list<list<int>>>", u.first.fullType());
+    check("two targets, second", {"a": (L,)}, u.second);
+    check("two targets, second type", "hash<string, list<list<int>>>", u.second.fullType());
+}
+
+typedef References = *union<hash<string, *list<int>>, hash<string, *list<reference<int>>>>;
+
+class ReferencesHolder {
+    public {
+        References u;
+    }
+}
+
+#! runs code when its member gets a new type, as a reference to it is bound
+class Notifier {
+    public {
+        auto r = 1;
+        #! the notification that runs the code: the first one comes with the reference, the second one with its bind
+        int at = 2;
+        int calls = 0;
+        *code action;
+    }
+
+    memberNotification(string name) {
+        if (action && ++calls == at) {
+            action();
+        }
+    }
+}
+
+#! the container is removed while the store waits for a reference to be bound: the next round makes a new one.  An
+#! assignment takes the alternative of its first round again; the other operations select one as for a container that
+#! never existed
+sub container_removed() {
+    hash<string, code> stores = {
+        "push": sub (ReferencesHolder h, Notifier n) { push h.u.b, \n.r; },
+        "unshift": sub (ReferencesHolder h, Notifier n) { unshift h.u.b, \n.r; },
+        "+=": sub (ReferencesHolder h, Notifier n) { h.u.b += (\n.r,); },
+        "=": sub (ReferencesHolder h, Notifier n) { h.u.b = (\n.r,); },
+    };
+    code outcome = string sub (code store, ReferencesHolder h, Notifier n) {
+        try {
+            store(h, n);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return h.u.fullType();
+    };
+    foreach hash<auto> i in (stores.pairIterator()) {
+        # the first alternative is selected, whose list takes no reference
+        check(i.key + ", no container", "RUNTIME-TYPE-ERROR",
+            outcome(i.value, new ReferencesHolder(), new Notifier()));
+        ReferencesHolder h();
+        h.u = cast<hash<string, *list<reference<int>>>>({});
+        Notifier n();
+        bool removed = False;
+        n.action = sub () {
+            removed = exists remove h.u;
+        };
+        check(i.key + ", container removed during the bind",
+            i.key == "=" ? "hash<string, *list<reference<int>>>" : "RUNTIME-TYPE-ERROR", outcome(i.value, h, n));
+        check(i.key + ", the container was there", True, removed);
+    }
 }
 
 #! two threads write their own object with an iterator that reads the one of the other
