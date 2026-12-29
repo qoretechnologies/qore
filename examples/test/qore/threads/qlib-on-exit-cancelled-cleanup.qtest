@@ -940,7 +940,7 @@ class QlibOnExitCancelledCleanupTest inherits QUnit::Test {
         Queue q();
         int tid = background sub () {
             try {
-                run_worker.call({"id": batch_id}, ("/bin/sh", "-c", "sleep 30"), tmp.path, 30000, gen);
+                run_worker.call({"id": batch_id}, ("/bin/sh", "-c", "exec sleep 30"), tmp.path, 30000, gen);
                 q.push("NONE");
             } catch (hash<ExceptionInfo> ex) {
                 q.push(ex.err);
