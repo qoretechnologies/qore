@@ -375,11 +375,12 @@ public class VscDebugAdapter inherits DebugCommandLine {
 
     #! push event from debug server in queue
     public nothing pushEvent(auto event) {
+        # The session can depend on this event even if the logger blocks or throws.
+        m_queue.push(event);
         if (event.type != "vsc_output") {
             # only the type of the event: its data has values of the debugged program (qore#9192)
             debug("Event: type: %y cmd: %y", event.type, event.cmd);
         }
-        m_queue.push(event);
     }
 
     #! Ends the debug session when the connection to a remote debug server has been closed
