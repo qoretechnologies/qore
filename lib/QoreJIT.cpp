@@ -2334,8 +2334,8 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
     - only step events, catch sites (#6392) and/or exact scalar stores (qore#8143), which bound the instructions (and exit
       PHI inputs) that they save, in a function that is not split and whose bodies were not copied or removed after
       the lowering, with those of the slots or not: the lowered \a module (with \a added) is checked if its size is
-      already over the budget without shared catch helpers or if its size plus the most instructions that the reductions save is within the budget
-      (the code of the size reference mode is within it as well). Over the budget, the code of the size reference mode
+      already over the budget without shared catch helpers or if its size plus the most instructions that the
+      reductions save is within the budget (the code of the size reference mode is within it as well). Over the budget, the code of the size reference mode
       is over it as well: the step events are made there with all their instructions, and the coercions of the exact
       scalar stores only add theirs, with their exception checks; their cleanup slots are not registered there, and the
       blocks and exit edges of their checks are not counted for the big-fn threshold

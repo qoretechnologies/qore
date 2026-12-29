@@ -193,8 +193,8 @@ is not %modern can only be executed by the interpreter (qore) in AST mode (--exe
     An executable built from multiple sources or linked from <tt>.qo</tt> objects initializes global
     variables and then creates the class that a source names with @ref exec-class "%exec-class", or
     calls \c main() if there is none. Specify <tt>-e FN</tt> or <tt>\--entry=FN</tt> when linking the
-    executable to call another function. The link fails if no source defines the function. The \c -c option rejects an entry function because <tt>.qo</tt> objects
-    do not record it. See @ref aot_artifacts for the restrictions on top-level statements.
+    executable to call another function. The link fails if no source defines the function. The \c -c option
+    rejects an entry function because <tt>.qo</tt> objects do not record it. See @ref aot_artifacts for the restrictions on top-level statements.
 
     Multi-file applications can be compiled directly to an executable:
 

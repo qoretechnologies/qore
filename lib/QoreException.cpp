@@ -232,7 +232,8 @@ QoreExceptionBase::QoreExceptionBase(const QoreExceptionBase& old) : type(old.ty
         desc(old.desc.refSelf()), arg(old.arg.refSelf()), debug_id(old.debug_id),
         diagnostic_pgm_id(old.diagnostic_pgm_id), diagnostic_index(old.diagnostic_index),
         diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed),
-        host_origin(old.host_origin), parser_origin(old.parser_origin), sandbox_budget_id(old.sandbox_budget_id), loc_pids(old.loc_pids) {
+        host_origin(old.host_origin), parser_origin(old.parser_origin), sandbox_budget_id(old.sandbox_budget_id),
+        loc_pids(old.loc_pids) {
 #ifdef DEBUG
     QoreDbgExceptionConstructionScope dbg_scope;
 #endif
