@@ -60,6 +60,57 @@ module Qdx {
     Functions:
     - @ref Qdx::formatParseDiagnostics() "formatParseDiagnostics()"
 
+    @section qdxcheck Checking Documentation Comments
+
+    \c qdx \c --check lists the public declarations in %Qore source files that have no documentation comments, and
+    comments that are incomplete, with the lines of the source files.  A directory stands for all source files of a
+    separated module:
+
+    @verbatim
+$ qdx --check qlib/Util.qm qlib/QoreApiMetadata
+qlib/Util.qm:2878: function Util::slice() has no @return text for the type "list<auto>" [return]
+qlib/Util.qm:5097: method Util::TerminalColor::red() has no @param text for "text" [param]
+    @endverbatim
+
+    The name in brackets is the rule:
+    |!Rule|!Default|!Reports
+    |\c comment|yes|a public declaration without a documentation comment
+    |\c param|yes|a parameter without a <tt>\@param</tt> text
+    |\c param-name|yes|a <tt>\@param</tt> name that is not in the signature
+    |\c return|yes|a return type other than \c nothing without a <tt>\@return</tt> text, if the description does \
+        not start with "Return" or "Returns"
+    |\c throw|yes|a <tt>\@throw</tt> tag without an exception name or without a text
+    |\c override|no|a method without a comment in a class with a base class in another module, as the method can \
+        override a method that has a comment
+    |\c constructor|no|a constructor without parameters, a destructor, or a copy method without a comment
+    |\c throw-name|no|a \c throw statement with a literal exception name in the body without a <tt>\@throw</tt> tag \
+        for the name
+
+    Declarations are public if they and their namespaces are declared \c public; in classes, members that are not
+    private are checked.  Code between <tt>\@cond</tt> and <tt>\@endcond</tt> and declarations with
+    <tt>\@internal</tt> or <tt>\@private</tt> in their comments are not checked.  A method without a comment is not
+    reported if a base class in the given files has a comment for it.
+
+    The exceptions that a function can throw are not in its signature and can come from any code that it calls, so the
+    check cannot find all missing <tt>\@throw</tt> tags.
+
+    Options:
+    - \c -R, \c --check-rules=ARG: a comma-separated list of the rules to check; \c default and \c all stand
+      for the default rules and for all rules, for example \c --check-rules=default,override
+    - \c -j, \c --json: writes a JSON object with the number of files (\c files), of checked declarations
+      (\c checked) and of methods that only the \c override rule would report (\c unknown_overrides), and the lists
+      \c findings (each with \c file, \c line, \c kind, \c name, \c rule, \c item, and \c message) and \c errors (each
+      with \c file, \c err, and \c desc)
+    - \c -D, \c --define=ARG and the \c QORE_DOC_DEFINES environment variable: symbols for conditional
+      parsing, as for the generation of documentation
+
+    The findings are written to stdout, and a summary and errors to stderr.  The exit code can be used in CI jobs:
+    |!Code|!Meaning
+    |\c 0|nothing is missing
+    |\c 1|an option is invalid, a directory has no source files, or a file could not be read or parsed; the other \
+        files are still checked
+    |\c 2|something is missing
+
     @section qdxrelnotes Release Notes
 
     @subsection qdx_1_1_3 Qdx v1.1.3

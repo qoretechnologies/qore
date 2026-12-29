@@ -37,7 +37,7 @@
 %requires Util
 
 module QoreApiMetadata {
-    version = "1.0.2";
+    version = "1.1";
     desc = "structured API metadata extraction for Qore";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -84,7 +84,18 @@ module QoreApiMetadata {
     The @ref QoreApiMetadata::QoreApiMetadata "QoreApiMetadata" facade class provides the
     main entry points for metadata extraction, merging, search, and serialization.
 
+    @par Documentation Check
+
+    The @ref QoreApiMetadata::DocumentationChecker "DocumentationChecker" class finds public declarations without
+    documentation comments and incomplete comments in source files; \c qdx \c --check is the command for it,
+    which is described in the documentation of the \c Qdx module.
+
     @section qoreapimetadata_relnotes Release Notes
+
+    @subsection qoreapimetadata_v1_1 v1.1
+    - added the @ref QoreApiMetadata::DocumentationChecker "DocumentationChecker" class, which finds public declarations
+      without documentation comments and incomplete comments; \c qdx \c --check uses it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10428">issue 10428</a>)
 
     @subsection qoreapimetadata_v1_0_2 v1.0.2
     - @ref QoreApiMetadata::AstMetadataExtractor "AstMetadataExtractor" returns the documentation comments of hashdecl

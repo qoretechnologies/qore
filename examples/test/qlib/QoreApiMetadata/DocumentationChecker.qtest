@@ -1,0 +1,614 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DocumentationChecker.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+# the check for public declarations without documentation comments and for incomplete comments (#10428)
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires QoreApiMetadata
+
+%exec-class DocumentationCheckerTest
+
+class DocumentationCheckerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DocumentationChecker", "1.0", \ARGV) {
+        addTestCase("comment: types and their members", \commentTest());
+        addTestCase("comment: what is public", \publicTest());
+        addTestCase("comment: excluded code", \excludedTest());
+        addTestCase("comment: methods of base classes", \overrideTest());
+        addTestCase("constructor", \constructorTest());
+        addTestCase("param", \paramTest());
+        addTestCase("param-name", \paramNameTest());
+        addTestCase("return", \returnTest());
+        addTestCase("throw", \throwTest());
+        addTestCase("throw-name", \throwNameTest());
+        addTestCase("comments with the text of another comment", \copydocTest());
+        addTestCase("conditional parsing", \defineTest());
+        addTestCase("rules", \ruleTest());
+        addTestCase("report", \reportTest());
+        addTestCase("files", \fileTest());
+        addTestCase("errors", \errorTest());
+        set_return_value(main());
+    }
+
+    #! Returns the findings for one source as "<line> <rule> <kind> <name>[ <item>]"
+    private list<string> check(string source, list<string> rules = DefaultDocumentationRules, *list<string> defines) {
+        DocumentationChecker checker(rules, defines);
+        checker.addSource(source, "test.qm");
+        return getFindings(checker);
+    }
+
+    private list<string> getFindings(DocumentationChecker checker) {
+        return map sprintf("%d %s %s %s%s", $1.line, $1.rule, $1.kind, $1.name, $1.item ? " " + $1.item : ""),
+            checker.getReport().findings;
+    }
+
+    commentTest() {
+        assertEq((
+            "2 comment class N::C",
+            "4 comment member N::C::m",
+            "5 comment constant N::C::K",
+            "7 comment constructor N::C::constructor()",
+            "8 comment method N::C::f()",
+            "9 comment method N::C::s()",
+            "11 comment hashdecl N::H",
+            "12 comment field N::H::a",
+            "14 comment enum N::E",
+            "15 comment enum value N::E::V",
+            "17 comment typedef N::T",
+            "18 comment constant N::X",
+            "19 comment function N::g()",
+        ), check("public namespace N {
+public class C {
+    public {
+        int m;
+        const K = 1;
+    }
+    constructor(int i) {}
+    int f(int i) { return i; }
+    static s() {}
+}
+public hashdecl H {
+    int a;
+}
+public enum E {
+    V = 1,
+}
+public typedef int T;
+public const X = 1;
+public int sub g(int i) { return i; }
+}
+"));
+
+        # the same declarations with comments of all forms
+        assertEq((), check("#! namespace
+public namespace N {
+#! class
+public class C {
+    public {
+        #! member
+        int m;
+        /** constant */
+        const K = 1;
+    }
+    #! constructor
+    /** @param i the number
+    */
+    constructor(int i) {}
+
+    #! method
+    /** @param i the number
+        @return the number
+    */
+    int f(int i) { return i; }
+
+    #! static method
+    static s() {}
+}
+#! hashdecl
+public hashdecl H {
+    #! field
+    int a;
+}
+#! enum
+public enum E {
+    #! value
+    V = 1,
+}
+#! typedef
+public typedef int T;
+#! constant
+public const X = 1;
+/** function
+    @param i the number
+    @return the number
+*/
+public int sub g(int i) { return i; }
+}
+"));
+
+        # one comment describes one declaration, and other comments are not documentation
+        assertEq(("3 comment constant B", "5 comment constant C", "6 comment constant D"),
+            check("#! both\npublic const A = 1;\npublic const B = 2;\n# plain\npublic const C = 3;\n"
+                "public const D = 4; #!< at the end\n"));
+    }
+
+    publicTest() {
+        # declarations and members that are not public
+        assertEq((), check("class C { f() {} public { int m; } }
+hashdecl H { int a; }
+enum E { V = 1 }
+const X = 1;
+sub g() {}
+namespace N {
+public class D { f() {} }
+public const Y = 1;
+}
+public namespace O {
+namespace P {
+public class D { f() {} }
+}
+}
+namespace Q {
+public namespace R {
+public const Z = 1;
+}
+}
+"));
+        assertEq(("3 comment member C::b", "8 comment method C::f()", "9 comment method C::g()"), check("#! class
+public class C {
+    public { int b; }
+    private { int c; const K = 1; }
+    private:internal { int d; }
+    private h() {}
+    private:internal i() {}
+    f() {}
+    public static g() {}
+    private:hierarchy static j() {}
+}
+"));
+        # a path in one declaration makes all of its namespaces public
+        assertEq(("2 comment constant A::B::X",), check("public namespace A::B {\npublic const X = 1;\n}\n"));
+
+        # a namespace that another file declares public
+        DocumentationChecker checker();
+        checker.addSource("namespace N {\npublic const X = 1;\n}\n", "a.qc");
+        assertEq((), getFindings(checker));
+        assertEq(0, checker.getReport().checked);
+        checker.addSource("public namespace N {\n}\n", "b.qm");
+        assertEq(("2 comment constant N::X",), getFindings(checker));
+        assertEq(1, checker.getReport().checked);
+    }
+
+    excludedTest() {
+        assertEq(("6 comment constant C",), check("#! @cond nodoc
+public const A = 1;
+public class B { f() {} }
+#! @endcond
+
+public const C = 3;
+"));
+        # nested sections, and a section without an end
+        assertEq(("7 comment constant C",), check("#! @cond a
+#! @cond b
+public const A = 1;
+#! @endcond
+public const B = 2;
+#! @endcond
+public const C = 3;
+#! @cond c
+public const D = 4;
+"));
+        # an end without a section
+        assertEq(("2 comment constant A",), check("#! @endcond\npublic const A = 1;\n"));
+        # methods in a class
+        assertEq(("7 comment method C::c()",), check("#! class
+public class C {
+#! @cond nodoc
+    a() {}
+    b() {}
+#! @endcond
+    c() {}
+}
+"));
+        # marked as not public; the members of a type also
+        assertEq(("9 comment constant E",), check("#! @internal
+public const A = 1;
+#! @private for this module
+public class B {
+    f() {}
+}
+#! @internal
+public hashdecl H { int a; }
+public const E = 1;
+"));
+        # the commands in the text of a comment are not used
+        assertEq((
+            "2 param function f() a",
+            "3 comment constant A",
+            "6 param function g() b",
+        ), check("#! Text about <tt>\\@cond</tt>, <tt>\\@internal</tt> and <tt>\\@copydoc</tt>
+public sub f(int a) {}
+public const A = 1;
+/** Text about @internal, @private, @copydoc and @throw
+*/
+public sub g(int b) {}
+"));
+        # not markers of a section
+        assertEq(("2 comment constant A",), check("const X = \"@cond\";\npublic const A = 1;\n"));
+    }
+
+    overrideTest() {
+        string base = "#! class
+public class A {
+    #! the documented method
+    f() {}
+}
+";
+        string derived = "#! class
+public class B inherits A {
+    f() {}
+    g() {}
+}
+";
+        # the base class is in the same source, in another file before or after it, or unknown
+        assertEq(("9 comment method B::g()",), check(base + derived));
+        foreach list<string> sources in ((base, derived), (derived, base)) {
+            DocumentationChecker checker();
+            map checker.addSource($1, "test.qm"), sources;
+            assertEq(("4 comment method B::g()",), getFindings(checker));
+            assertEq(0, checker.getReport().unknown_overrides);
+        }
+
+        DocumentationChecker checker();
+        checker.addSource(derived, "test.qm");
+        assertEq((), getFindings(checker));
+        assertEq(2, checker.getReport().unknown_overrides);
+        checker = new DocumentationChecker(DocumentationRules);
+        checker.addSource(derived, "test.qm");
+        assertEq(("3 override method B::f()", "4 override method B::g()"), getFindings(checker));
+        assertEq(0, checker.getReport().unknown_overrides);
+        checker = new DocumentationChecker((DOCRULE_PARAM,));
+        checker.addSource(derived, "test.qm");
+        assertEq(0, checker.getReport().unknown_overrides);
+
+        # an indirect base class, with a path, an access modifier or type arguments; the base class is not public
+        foreach string parent in ("A", "N::A", "private A", "public N::A", "A<int>", "X, A", "A, X") {
+            DocumentationChecker derived_checker();
+            derived_checker.addSource(sprintf("class A {\n#! text\n f() {} }\nclass X {}\nclass M inherits %s {}\n"
+                "#! class\npublic class C inherits M { f() {} }\n", parent), "test.qm");
+            hash<DocumentationReport> report = derived_checker.getReport();
+            assertEq((), report.findings, parent);
+            assertEq(0, report.unknown_overrides, parent);
+        }
+        # the base class has no comment for the method
+        assertEq(("4 comment method B::f()",),
+            check("class A { f() {} }\n#! class\npublic class B inherits A {\n f() {} }\n"));
+        # classes that inherit each other are invalid but parsed
+        assertEq(("4 comment method B::f()",),
+            check("class A inherits B {}\n#! class\npublic class B inherits A {\n f() {} }\n"));
+        # the comments of other kinds of members do not count
+        assertEq(("5 comment constant B::K",),
+            check("class A { public {\n#! text\n const K = 1; } }\n#! class\npublic class B inherits A { public { "
+                "const K = 2; } }\n"));
+    }
+
+    constructorTest() {
+        string source = "#! class
+public class C {
+    constructor() {}
+    destructor() {}
+    copy(C old) {}
+}
+#! class
+public class D {
+    constructor(int i) {}
+    #! text
+    destructor() {}
+    #! text
+    copy(D old) {}
+}
+#! class
+public class E {
+    #! text
+    constructor() {}
+}
+";
+        assertEq(("9 comment constructor D::constructor()",), check(source));
+        assertEq((
+            "3 constructor constructor C::constructor()",
+            "4 constructor destructor C::destructor()",
+            "5 constructor copy method C::copy()",
+        ), check(source, (DOCRULE_CONSTRUCTOR,)));
+    }
+
+    paramTest() {
+        assertEq((
+            "2 param function f() a",
+            "2 param function f() b",
+            "6 param function g() b",
+            "10 param function h() a",
+            "14 param constructor C::constructor() x",
+            "16 param method C::m() y",
+        ), check("#! text
+public sub f(int a, *string b = \"x\") {}
+/** text
+    @param a the number
+*/
+public sub g(int a, *string b = \"x\") {}
+/** text
+    @param a
+*/
+public sub h(int a) {}
+#! class
+public class C {
+    #! text
+    constructor(int x) {}
+    #! text
+    m(reference<int> y) {}
+}
+"));
+        assertEq((), check("/** text
+    @param a the number
+    @param[in] b the text
+    @param[in,out] c the reference
+    @param d
+    the text on the next line
+    \\param e with a backslash
+    \\param i with a backslash
+    @param g,h two parameters
+*/
+public sub f(int a, string b, reference<int> c, int d, int e, int g, int h, int i) {}
+#! text
+public sub g() {}
+"));
+        # a declaration without a comment has only one finding
+        assertEq(("1 comment function f()",), check("public int sub f(int a) { return a; }\n"));
+    }
+
+    paramNameTest() {
+        assertEq((
+            "5 param-name function f() old",
+            "9 param-name function g() a",
+            "13 param-name function h() ...",
+            "20 param-name copy method C::copy() x",
+        ), check("/** text
+    @param a the number
+    @param old the removed parameter
+*/
+public sub f(int a) {}
+/** text
+    @param a the number
+*/
+public sub g() {}
+/** text
+    @param ... more
+*/
+public sub h() {}
+#! class
+public class C {
+    /** text
+        @param old the object
+        @param x another
+    */
+    copy(C old) {}
+}
+"));
+        assertEq((), check("/** text
+    @param a the number
+    @param ... more
+*/
+public sub f(int a, ...) {}
+/** text
+    @param ... all
+*/
+public sub g(...) {}
+/** text
+    @param ... all
+*/
+public sub h() { print(argv); }
+"));
+        # the tag is in a code example
+        assertEq((), check("/** text\n    @code{.py}\n    @param x\n    @endcode\n*/\npublic sub f() {}\n"));
+    }
+
+    returnTest() {
+        assertEq((
+            "2 return function f()",
+            "4 return function g()",
+            "8 return function h()",
+            "10 return function i()",
+        ), check("#! Gets the number
+public int sub f() { return 1; }
+#! Gets the numbers
+public *list<hash<auto>> sub g() {}
+/** Gets the number
+    @return
+*/
+public int sub h() { return 1; }
+#! Returning is what this does
+public int sub i() { return 1; }
+"));
+        assertEq((), check("#! Returns the number
+public int sub f() { return 1; }
+#! return the number
+public int sub g() { return 1; }
+/** Gets the number
+    @return the number
+*/
+public int sub h() { return 1; }
+/** Gets the number
+    @returns the number
+*/
+public int sub i() { return 1; }
+/** Gets the number
+    \\return the number
+*/
+public int sub j() { return 1; }
+#! Does something
+public nothing sub k() {}
+#! Does something
+public sub l() {}
+"));
+        DocumentationChecker checker();
+        checker.addSource("#! Gets\npublic *list<hash<auto>> sub g() {}\n", "test.qm");
+        assertEq("has no @return text for the type \"*list<hash<auto>>\"", checker.getReport().findings[0].message);
+    }
+
+    throwTest() {
+        assertEq((
+            "4 throw function f() X-ERROR",
+            "8 throw function g()",
+        ), check("/** text
+    @throw X-ERROR
+*/
+public sub f() {}
+/** text
+    @throw
+*/
+public sub g() {}
+"));
+        assertEq((), check("/** text
+    @throw X-ERROR if it fails
+    @throws Y-ERROR
+    the text on the next line
+    @exception Z-ERROR if it fails
+*/
+public sub f() {}
+"));
+    }
+
+    throwNameTest() {
+        string source = "/** text
+    @throw A-ERROR text
+*/
+public sub f() {
+    if (a) {
+        throw \"A-ERROR\", \"documented\";
+    }
+    throw \"B-ERROR\", \"x\";
+}
+#! text
+public sub g() {
+    try {
+        throw \"C-ERROR\", \"caught\";
+    } catch (hash<ExceptionInfo> ex) {
+        throw 'D-ERROR', \"x\";
+    }
+    code c = sub () { throw \"E-ERROR\"; };
+    throw err, \"x\";
+    throw \"D-ERROR\", \"again\";
+}
+public sub h() {
+    throw \"F-ERROR\";
+}
+";
+        assertEq((
+            "4 throw-name function f() B-ERROR",
+            "11 throw-name function g() D-ERROR",
+        ), check(source, (DOCRULE_THROW_NAME,)));
+        # not by default
+        assertEq(("21 comment function h()",), check(source));
+    }
+
+    copydocTest() {
+        foreach string tag in ("copydoc", "copydetails", "overload") {
+            assertEq((), check(sprintf("/** @%s other()\n*/\npublic int sub f(int a) { return a; }\n", tag)), tag);
+        }
+        # the text of another tag of the same name does not count
+        assertEq(("4 param function f() a",),
+            check("/** Returns a number\n    @copydocument\n*/\npublic int sub f(int a) { return a; }\n"));
+    }
+
+    defineTest() {
+        string source = "%ifdef FOO\npublic const A = 1;\n%else\npublic const B = 1;\n%endif\n";
+        assertEq(("4 comment constant B",), check(source));
+        assertEq(("2 comment constant A",), check(source, DefaultDocumentationRules, ("FOO",)));
+    }
+
+    ruleTest() {
+        string source = "public const A = 1;\n#! text\npublic int sub f(int a) { return a; }\n";
+        assertEq(("1 comment constant A", "3 param function f() a", "3 return function f()"), check(source));
+        assertEq(("3 param function f() a",), check(source, (DOCRULE_PARAM,)));
+        assertEq((), check(source, ()));
+        assertThrows("DOCUMENTATION-RULE-ERROR", "\"parm\".*param-name", sub () {
+            DocumentationChecker checker((DOCRULE_PARAM, "parm"));
+        });
+    }
+
+    reportTest() {
+        DocumentationChecker checker();
+        assertEq(<DocumentationReport>{}, checker.getReport());
+        checker.addSource("#! text\npublic const A = 1;\n\npublic const B = 1;\n", "a.qm");
+        checker.addSource("#! text\npublic sub f(int i) {}\nconst X = 1;\n", "b.qm");
+        assertEq(<DocumentationReport>{
+            "files": 2,
+            "checked": 3,
+            "findings": (
+                <DocumentationFinding>{
+                    "file": "a.qm",
+                    "line": 4,
+                    "kind": "constant",
+                    "name": "B",
+                    "rule": "comment",
+                    "message": "has no documentation comment",
+                },
+                <DocumentationFinding>{
+                    "file": "b.qm",
+                    "line": 2,
+                    "kind": "function",
+                    "name": "f()",
+                    "rule": "param",
+                    "item": "i",
+                    "message": "has no @param text for \"i\"",
+                },
+            ),
+        }, checker.getReport());
+    }
+
+    fileTest() {
+        TmpDir tmp();
+        string path = tmp.path + DirSep + "t.qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY);
+        # columns are byte offsets
+        f.write("#! text\npublic const A = \"äöü\"; public const B = 1;\n");
+        f.close();
+        DocumentationChecker checker();
+        checker.addFile(path);
+        assertEq((path,), (map $1.file, checker.getReport().findings));
+        assertEq(("2 comment constant B",), getFindings(checker));
+    }
+
+    errorTest() {
+        DocumentationChecker checker();
+        assertThrows("PARSE-ERROR", "bad.qm", \checker.addSource(), ("public class {\n", "bad.qm"));
+        assertThrows("FILE-OPEN2-ERROR", \checker.addFile(), "/nonexistent/file.qm");
+        assertEq(0, checker.getReport().files);
+        # the checker can be used after an error
+        checker.addSource("public const A = 1;\n", "a.qm");
+        assertEq(("1 comment constant A",), getFindings(checker));
+        assertEq(1, checker.getReport().files);
+    }
+}
