@@ -289,12 +289,13 @@ class CustomerIoWebhooks inherits CustomerIoDataProviderBase {
         hash<auto> response = rest.restPost("/reporting_webhooks", body);
         checkResponse(response);
         string id = DataProvider::WebhookDelivery::getRegistrationId(response.body);
-        log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: registered webhook %y (ID: %s) for %y",
-            DataProviderWebhook::getMaskedUrl(body.endpoint), id, body.events);
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "CustomerIoBaseEventDataProvider", body.endpoint, id,
+            body.events);
         return id;
     }
 
-    #! Deletes a webhook; an error is only logged
+    #! Deletes a webhook; an error of the service is only logged
     /** @param id the ID of the webhook
     */
     deleteWebhook(string id) {
@@ -302,6 +303,10 @@ class CustomerIoWebhooks inherits CustomerIoDataProviderBase {
             doDelete(sprintf("/reporting_webhooks/%s", encode_url(id, True)));
             log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: deleted Customer.io webhook %s", id);
         } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
             log(LoggerLevel::ERROR, "CustomerIoBaseEventDataProvider: error deleting Customer.io webhook %s: %s", id,
                 http_get_masked_exception_string(ex));
         }

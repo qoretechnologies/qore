@@ -1097,8 +1097,9 @@ printf("Created order: %d\n", result.orderId);
       others is logged and not sent again
     - ShipStation gets the answer to a delivery when all of its events have been processed; reading its orders or
       shipments can wait up to 75 seconds for each page if ShipStation's limit for requests is reached
-    - if the orders or shipments of a delivery cannot be read for a moment, there is no event, and ShipStation gets an
-      error instead of a success, so that it can send the delivery again
+    - if the orders or shipments of a delivery cannot be read for a moment, or if the certificate of the API is refused,
+      there is no event, and ShipStation gets an error instead of a success, so that it can send the delivery again; as
+      long as this stays the same, each delivery has an error
     - a delivery that comes while the trigger is stopped has no event, and a trigger that is stopped during its start
       deletes its webhook at ShipStation; starting a trigger that is active does nothing
     - a redirect of the API is not followed when the data of an event are read

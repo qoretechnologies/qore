@@ -373,7 +373,7 @@ module JotformDataProvider {
             "action": EVENT_NEW_PAYMENT,
             "groups": "Triggers",
             "display_name": "New payment",
-            "short_desc": "Trigger when a payment is received",
+            "short_desc": "Trigger when a form is submitted with a payment",
             "desc": "Fires when a form with payment integration is submitted with a payment.\n\n"
                 "**Note:** This trigger only works for payments made through the form UI. "
                 "The service does not sign its deliveries; the address that receives them is random and new at each "
@@ -447,7 +447,8 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
       webhooks
     - the triggers take only the number of the submission from a delivery, and read the submission with the JotForm API;
       a delivery for a submission of another form is refused and logged; if the submission cannot be read for a moment,
-      JotForm gets an error instead of a success for the delivery
+      or if the certificate of the API is refused, JotForm gets an error instead of a success for the delivery, each
+      time that it sends it
     - a delivery that comes while the trigger is stopped has no event, and a trigger that is stopped during its start
       deletes its webhook at JotForm; starting a trigger that is active does nothing
     - \c answers and \c rawRequest of an event have the form of the API: the answers with their names and types, and the

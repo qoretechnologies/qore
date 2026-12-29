@@ -307,6 +307,11 @@ class JotformWebhooksTest inherits QUnit::Test {
         }
         addTestCase("a submission that cannot be read for a moment", \temporaryErrorTest());
         addTestCase("a thread that is cancelled", \cancelTest());
+        addTestCase("a stop in a cancelled thread", \cancelledStopTest());
+        foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+            addTestCase("a stop after " + limit, \limitTest(), (limit,));
+            addTestCase("the end of a trigger after " + limit, \limitTest(), (limit, True));
+        }
         addTestCase("a trigger that is stopped", \stopTest());
         addTestCase("a trigger that is stopped during its start", \stopDuringStartTest());
         addTestCase("a trigger that is stopped or deleted before there is a webhook", \earlyStopTest());
@@ -1167,6 +1172,99 @@ class JotformWebhooksTest inherits QUnit::Test {
         delete provider;
         assertTrue(called);
         assertEq((), (select api.requests, $1 =~ /^POST/));
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! Nothing is deleted in a cancelled thread; the next stop deletes the webhook at JotForm, whose ID can be another
+    cancelledStopTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        assertEq((OtherAddress, Address), api.hooks);
+        Queue results();
+        int tid = background sub () {
+            string rv = "stopped";
+            try {
+                (new Queue()).get(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    provider.stopEvents();
+                } catch (hash<ExceptionInfo> ex1) {
+                    rv = ex1.err;
+                }
+            }
+            clear_thread_cancel();
+            results.push(rv);
+        }();
+        cancel_thread(tid, "test");
+        assertEq("THREAD-CANCELLED", results.get(60s));
+        assertEq((OtherAddress, Address), api.hooks);
+        # another client deletes the first webhook, so the ID changes
+        api.hooks = (Address,);
+        provider.stopEvents();
+        assertEq((), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! Runs a function in a sandbox whose limit was reached before; returns the exception that it raised
+    /** @param limit \c "SANDBOX-TIMEOUT" or \c "SANDBOX-MEMORY-LIMIT"
+        @param call the function, which is called by code of the sandbox
+    */
+    private *hash<ExceptionInfo> runLimited(string limit, code call) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("our string held;
+sub hold() { held = strmul('x', 1000000); }
+sub use_up(string limit) {
+    try {
+        while (limit == 'SANDBOX-TIMEOUT') {
+            usleep(1000);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != limit) {
+            rethrow;
+        }
+    }
+}
+sub run(string limit, code call) { use_up(limit); call(); }
+", "sandbox");
+        p.run();
+        if (limit == "SANDBOX-TIMEOUT") {
+            sm.setWallTimeLimit(20);
+        } else {
+            # memory is counted only with a limit
+            sm.setMemoryLimit(100000000);
+            p.callFunction("hold");
+            # less than what the sandbox holds already
+            sm.setMemoryLimit(500000);
+        }
+        on_exit {
+            sm.setWallTimeLimit(0);
+            sm.setMemoryLimit(0);
+        }
+        try {
+            p.callFunction("run", limit, call);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! Nothing is deleted when a limit of the sandbox was reached; the next stop does it, or the error tells of it
+    limitTest(string limit, bool end = False) {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        string name = provider.className();
+        *hash<ExceptionInfo> ex = runLimited(limit, end ? sub () { delete provider; } : \provider.stopEvents());
+        assertEq(limit, ex.err);
+        assertEq((OtherAddress, Address), api.hooks);
+        if (end) {
+            assertRegex("; " + name + ": the webhook https?://[^/]+/<masked> may be left at the service: delete it",
+                ex.desc);
+            assertEq(-1, ex.desc.find(Address), ex.desc);
+            return;
+        }
+        provider.stopEvents();
         assertEq((OtherAddress,), api.hooks);
         assertNothing(webhook.config);
     }

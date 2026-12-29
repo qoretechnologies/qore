@@ -632,8 +632,8 @@
           "message": "新付款"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.short_desc": {
-          "source": "Trigger when a payment is received",
-          "message": "收到付款時觸發"
+          "source": "Trigger when a form is submitted with a payment",
+          "message": "當表單連同付款一起提交時觸發"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.desc": {
           "source": "Fires when a form with payment integration is submitted with a payment.\n\n**Note:** This trigger only works for payments made through the form UI. The service does not sign its deliveries; the address that receives them is random and new at each start.",

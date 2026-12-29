@@ -1155,6 +1155,11 @@ public class MyEventProvider inherits MyDataProviderBase, DelayedObservable {
         try {
             client.restDel("/webhooks/" + encode_url(id, True));
         } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the thread was cancelled, or a limit of a sandbox was reached: the state keeps the webhook for the
+                # next stop
+                rethrow;
+            }
             # log it with http_get_masked_exception_string(ex)
         }
     }

@@ -179,7 +179,6 @@ public class LinearDataProviderBase inherits DataProvider::AbstractDataProvider 
             string err_msg = body.errors[0].message ?? "Unknown GraphQL error";
             throw "GRAPHQL-ERROR", err_msg, body.errors;
         }
-        @debug(log(LoggerLevel::DEBUG, "doGraphQL: success, response keys: %y", keys body.data));
         return body.data;
     }
 
