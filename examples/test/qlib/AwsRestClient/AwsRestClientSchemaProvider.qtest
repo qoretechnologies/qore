@@ -1,0 +1,58 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires json
+%requires AwsRestClient
+
+%exec-class AwsRestClientSchemaProviderTest
+
+#! An AWS connection returns the data provider of the schema in its options
+/** No request is sent
+*/
+class AwsRestClientSchemaProviderTest inherits QUnit::Test {
+    public {
+        const Url = "http://127.0.0.1:1";
+        const Options = {
+            "aws_keyid": "test",
+            "aws_secret": "test",
+            "aws_region": "test",
+            "aws_service": "test",
+        };
+        const Info = {"title": "own", "version": "1"};
+        const Paths = {"/item": {"get": {"responses": {"200": {"description": "OK"}}}}};
+    }
+
+    constructor() : Test("AwsRestClientSchemaProviderTest", "1.0", \ARGV) {
+        addTestCase("the openapi3 option", sub () {
+            schemaTest("openapi3", {"openapi": "3.0.3", "info": Info, "paths": Paths}, "OpenApi3DataProvider");
+        });
+        addTestCase("the swagger option", sub () {
+            schemaTest("swagger", {"swagger": "2.0", "info": Info, "paths": Paths}, "SwaggerDataProvider");
+        });
+        addTestCase("without a schema", \noSchemaTest());
+        set_return_value(main());
+    }
+
+    schemaTest(string option, hash<auto> document, string provider) {
+        TmpDir dir();
+        string path = dir.path + "/api.json";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(make_json(document));
+        f.close();
+        AwsRestConnection conn("test", "test", Url, NOTHING, Options + {option: "file://" + path});
+        assertEq(provider, conn.getDataProvider().className());
+    }
+
+    noSchemaTest() {
+        AwsRestConnection conn("test", "test", Url, NOTHING, Options);
+        assertEq("AwsRestClientDataProvider", conn.getDataProvider().className());
+    }
+}

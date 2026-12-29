@@ -43,7 +43,7 @@
 %requires Util >= 3.13
 
 module AwsRestClient {
-    version = "1.18";
+    version = "1.18.1";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -158,6 +158,9 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_18_1 AwsRestClient v1.18.1
+    - a connection with the \c openapi3 option returns the data provider of that schema instead of the general one
 
     @subsection awsrestclientv1_18 AwsRestClient v1.18
     - requests with a response size limit are signed
@@ -1868,13 +1871,14 @@ public class AwsRestConnection inherits RestClient::RestConnection {
     /** @param constructor_options any additional constructor options for the data provider
 
         @return a data provider object for this connection; the data provider is:
-        - \c SwaggerDataProvider: if an appropriate schema is configured
+        - the data provider of the schema, such as \c SwaggerDataProvider or \c OpenApi3DataProvider: if the options
+          have \c validator, \c swagger or \c openapi3
         - \c RestClientDataProvider: if there is no schema configured
 
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
-        if (opts.validator || opts.swagger) {
+        if (opts.validator || opts.swagger || opts.openapi3) {
             # get an async REST client object without connecting
             AwsRestClientIo rest = getAsync(False);
             # get any validator
