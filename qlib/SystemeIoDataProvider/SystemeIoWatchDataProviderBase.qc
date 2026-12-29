@@ -118,6 +118,16 @@ public class SystemeIoWatchDataProviderBase inherits SystemeIoDataProviderBase,
 
     #! Fetches recent records for polling
     abstract list<hash<auto>> fetchRecords(date since);
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 } # namespace SystemeIoDataProvider

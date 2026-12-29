@@ -93,6 +93,11 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
             "created_at": now_us().format("YYYY-MM-DDTHH:mm:SSZ"),
         };
     }
+
+    # Returns UCUR_CLIENT while Tableau webhook triggers do not register a remote webhook at the service
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
 }
 
 } # namespace TableauDataProvider

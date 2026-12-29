@@ -429,6 +429,10 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             },
         };
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace ShipStationDataProvider

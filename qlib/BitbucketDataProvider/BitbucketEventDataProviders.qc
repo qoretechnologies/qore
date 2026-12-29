@@ -113,6 +113,12 @@ public class BitbucketWatchDataProviderBase inherits DataProvider::AbstractTimes
         #! The REST client used for API calls
         *BitbucketRestClient::BitbucketRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *BitbucketRestClient::BitbucketRestClientIo active_poll_rest;
+
         #! The workspace being watched
         /** Optional here rather than required, because the provider is also constructed as a <b>template</b>
             when the application's children are enumerated, before anybody has chosen one.  It is required
@@ -215,7 +221,7 @@ public class BitbucketWatchDataProviderBase inherits DataProvider::AbstractTimes
                     qargs += sprintf("%s=%s", i.key, encode_url(i.value.toString(), True));
                 }
             }
-            hash<RestClient::RestResponseInfo> resp = rest.restGet(path + "?" + join("&", qargs));
+            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(path + "?" + join("&", qargs));
             auto values = resp.body.values;
             if (!exists values) {
                 break;
@@ -287,7 +293,66 @@ public class BitbucketWatchDataProviderBase inherits DataProvider::AbstractTimes
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *BitbucketRestClient::BitbucketRestClientIo cur_rest = rest;
+        *BitbucketRestClient::BitbucketRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    #! Returns the REST client under @ref rest_lock
+    *BitbucketRestClient::BitbucketRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
+        return rest;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private *BitbucketRestClient::BitbucketRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Snapshots @ref rest once for the entire poll cycle and releases it on exit
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        AbstractTimestampWatchDataProvider::pollOnce(commit);
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof BitbucketRestClient::BitbucketRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"BitbucketRestClient::BitbucketRestClientIo\" object; got "
+                "%y instead", self.className(), connobj.className());
+        }
+        BitbucketRestClient::BitbucketRestClientIo r = cast<BitbucketRestClient::BitbucketRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *BitbucketRestClient::BitbucketRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

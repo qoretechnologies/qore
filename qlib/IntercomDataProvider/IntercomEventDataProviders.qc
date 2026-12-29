@@ -101,6 +101,12 @@ public class IntercomWatchDataProviderBase inherits DataProvider::AbstractTimest
     private {
         #! The REST client used for API calls
         *IntercomRestClient::IntercomRestClientIo rest;
+
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *IntercomRestClient::IntercomRestClientIo active_poll_rest;
     }
 
     #! Creates the object
@@ -178,7 +184,7 @@ public class IntercomWatchDataProviderBase inherits DataProvider::AbstractTimest
             if (starting_after.val()) {
                 pagination.starting_after = starting_after;
             }
-            hash<RestClient::RestResponseInfo> resp = rest.restPost(path, {
+            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restPost(path, {
                 "query": query,
                 "pagination": pagination,
             });
@@ -319,7 +325,66 @@ public class IntercomWatchDataProviderBase inherits DataProvider::AbstractTimest
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *IntercomRestClient::IntercomRestClientIo cur_rest = rest;
+        *IntercomRestClient::IntercomRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    #! Returns the REST client under @ref rest_lock
+    *IntercomRestClient::IntercomRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
+        return rest;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private *IntercomRestClient::IntercomRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Snapshots @ref rest once for the entire poll cycle and releases it on exit
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        AbstractTimestampWatchDataProvider::pollOnce(commit);
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof IntercomRestClient::IntercomRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"IntercomRestClient::IntercomRestClientIo\" object; got "
+                "%y instead", self.className(), connobj.className());
+        }
+        IntercomRestClient::IntercomRestClientIo r = cast<IntercomRestClient::IntercomRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *IntercomRestClient::IntercomRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

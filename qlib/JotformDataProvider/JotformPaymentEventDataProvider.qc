@@ -240,6 +240,10 @@ public class JotformPaymentEventDataProvider inherits JotformDataProviderBase, D
             payload.total.val() || payload.transactionID.val() ||
             payload.transaction_id.val());
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace JotformDataProvider

@@ -37,6 +37,12 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     private {
         #! The REST client object for API calls
         *RestClientIo::RestClientIo rest;
+
+        #! Lock protecting @ref rest and @ref rest_generation
+        transient Mutex rest_lock();
+
+        #! Monotonic counter incremented when @ref rest is replaced
+        int rest_generation = 0;
     }
 
     # the caches are shared by every caller of the module: only this class reaches them, so that a subclass cannot
@@ -86,7 +92,16 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *RestClientIo::RestClientIo cur_rest = rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (cur_rest,));
     }
 
     #! Prepares a request with a request type created from the Discovery API
@@ -105,20 +120,41 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         return prepareRequestIntern(request_type, req, implicit_path_args, backfill_request_body);
     }
 
-    #! Update any connection used by the data provider
-    /** @param conn the new AbstractConnection object
-        @param connobj the new connection object itself (ex: RestClient for a "rest" connection)
-
-        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
-    */
-    updateConnectionObjects(object conn, object connobj) {
-        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+    #! Replaces the REST client in place without mutating the caller-supplied client
+    private updateConnectionObjectsImpl(object conn, object connobj) {
         if (!(connobj instanceof RestClientIo::RestClientIo)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"RestClientIo\" object; got "
                 "%y instead", self.className(), connobj.className());
         }
-        rest = cast<RestClientIo::RestClientIo>(connobj);
-        rest.setConnectionPath("/");
+        RestClientIo::RestClientIo r = cast<RestClientIo::RestClientIo>(connobj);
+        # forward logger outside the lock, matching EmpathicBuildingDataProviderBase
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            ++rest_generation;
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *RestClientIo::RestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+    }
+
+    #! Snapshots the current REST client and swap generation under @ref rest_lock
+    private hash<auto> snapshotRestClient() {
+        AutoLock al(rest_lock);
+        return {
+            "rest": rest,
+            "gen": rest_generation,
+        };
     }
 
     #! Override REST client
@@ -131,10 +167,13 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     */
     setRestClient(RestClientIo::RestClientIo rest) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the REST client of");
+        AutoLock al(rest_lock);
         self.rest = rest;
+        ++rest_generation;
     }
 
-    RestClientIo::RestClientIo getRestClient() {
+    *RestClientIo::RestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 

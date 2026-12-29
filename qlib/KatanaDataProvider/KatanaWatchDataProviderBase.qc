@@ -138,6 +138,16 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
 
     #! Returns fake example data when the API is unreachable
     abstract hash<auto> getFakeExampleData();
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 } # namespace KatanaDataProvider

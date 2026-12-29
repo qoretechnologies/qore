@@ -299,5 +299,13 @@ public class RestClientDataProviderBase inherits DataProvider::AbstractDataProvi
                 return v.toString();
         }
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
+
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+    }
 }
 }

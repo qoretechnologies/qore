@@ -146,6 +146,10 @@ public class BigCommerceWatchUpdatedOrderStatusDataProvider inherits BigCommerce
             "date_modified": "Fri, 31 Jan 2026 14:45:00 +0000",
         };
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
 }
 
 } # namespace BigCommerceDataProvider

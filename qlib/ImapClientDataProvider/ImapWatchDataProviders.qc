@@ -227,6 +227,10 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
         };
     }
 
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
     #! Restores the mailbox UID checkpoint
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1

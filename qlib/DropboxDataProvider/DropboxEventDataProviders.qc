@@ -164,6 +164,10 @@ public class DropboxWatchDataProviderBase inherits DropboxDataProviderBase,
         };
     }
 
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
     #! Restores the cursor and the index of identities already seen
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1

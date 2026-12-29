@@ -174,6 +174,10 @@ public class SquareWatchOrdersDataProvider inherits SquareWatchDataProviderBase 
             "version": 1,
         };
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
 }
 
 #! Watch for new or updated payments in Square
@@ -416,6 +420,10 @@ public class SquareNewInvoiceDataProvider inherits SquareWatchDataProviderBase {
             "status": "DRAFT",
             "payment_requests": ({"request_type": "BALANCE"},),
         };
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
     }
 }
 

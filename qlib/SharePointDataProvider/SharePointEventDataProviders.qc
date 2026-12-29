@@ -128,6 +128,10 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
         };
     }
 
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
     #! Restores the delta link
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1

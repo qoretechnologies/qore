@@ -136,6 +136,12 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
         #! The REST client object for API calls
         ZohoInventoryRestClient::ZohoInventoryRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *ZohoInventoryRestClient::ZohoInventoryRestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *ZohoInventoryRestClient::ZohoInventoryRestConnection conn;
     }
@@ -174,6 +180,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
 
     #! Returns the REST client
     ZohoInventoryRestClient::ZohoInventoryRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -188,6 +195,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
 
     #! Returns the connection, if any
     *ZohoInventoryRestClient::ZohoInventoryRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -201,9 +209,18 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *ZohoInventoryRestClient::ZohoInventoryRestClientIo cur_rest = rest;
+        *ZohoInventoryRestClient::ZohoInventoryRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     #! Returns the options of the form of an action that creates or updates a record
@@ -265,7 +282,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
     private string getRequiredOrganizationId(*softstring org_id) {
         string rv = trim(org_id ?? "");
         if (!rv) {
-            rv = trim(rest.getOrganizationId() ?? "");
+            rv = trim(getActiveRestClient().getOrganizationId() ?? "");
         }
         if (!hasIdText(rv)) {
             throw "ZOHOINVENTORY-ERROR", "organization_id is required: choose an organization";
@@ -413,7 +430,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
                 if (!exists send_body) {
                     throw "ZOHOINVENTORY-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = rest.restDoRequest(method, path, send_body ? body : NOTHING);
+                hash<auto> response = getActiveRestClient().restDoRequest(method, path, send_body ? body : NOTHING);
 
                 # Check for rate limiting (response header names are lowercase); there is no wait while a data
                 # provider requests example data in this thread (see DataProviderRetryUtil::runWithoutRetries())
@@ -576,7 +593,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
         list<hash<AllowedValueInfo>> rv = ();
         try {
             # Note: /organizations endpoint doesn't require organization_id
-            hash<auto> response = rest.restGet("/organizations");
+            hash<auto> response = getActiveRestClient().restGet("/organizations");
             if (response.body.organizations) {
                 foreach hash<auto> org in (response.body.organizations) {
                     string display_name = org.name ?? sprintf("Organization %s", org.organization_id);
@@ -949,6 +966,49 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
         return rv;
     }
 
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private ZohoInventoryRestClient::ZohoInventoryRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof ZohoInventoryRestClient::ZohoInventoryRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"ZohoInventoryRestClient::ZohoInventoryRestClientIo\" object; got "
+                "%y instead", self.className(), connobj.className());
+        }
+        ZohoInventoryRestClient::ZohoInventoryRestClientIo r = cast<ZohoInventoryRestClient::ZohoInventoryRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof ZohoInventoryRestClient::ZohoInventoryRestConnection) {
+                self.conn = cast<ZohoInventoryRestClient::ZohoInventoryRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *ZohoInventoryRestClient::ZohoInventoryRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+    }
 }
 
 } # namespace ZohoInventoryDataProvider

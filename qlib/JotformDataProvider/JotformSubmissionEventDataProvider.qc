@@ -215,6 +215,10 @@ public class JotformSubmissionEventDataProvider inherits JotformDataProviderBase
 
         notifyObservers(EVENT_NEW_SUBMISSION, event_data);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace JotformDataProvider

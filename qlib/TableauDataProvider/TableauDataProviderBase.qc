@@ -60,6 +60,12 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         #! The REST client object for API calls
         TableauRestClient::TableauRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *TableauRestClient::TableauRestClientIo active_poll_rest;
+
         #! The connection object, if applicable
         *TableauRestClient::TableauRestConnection conn;
     }
@@ -92,6 +98,7 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
 
     #! Returns the REST client
     TableauRestClient::TableauRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
         return rest;
     }
 
@@ -106,6 +113,7 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
 
     #! Returns the connection, if any
     *TableauRestClient::TableauRestConnection getConnection() {
+        AutoLock al(rest_lock);
         return conn;
     }
 
@@ -119,9 +127,18 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *TableauRestClient::TableauRestClientIo cur_rest = rest;
+        *TableauRestClient::TableauRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
     #! Makes a GET request to the Tableau API
@@ -278,7 +295,7 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
                 if (!exists send_body) {
                     throw "TABLEAU-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = rest.restDoRequest(method, path, send_body ? body : NOTHING);
+                hash<auto> response = getActiveRestClient().restDoRequest(method, path, send_body ? body : NOTHING);
 
                 checkResponse(response);
                 return response.body ?? {};
@@ -439,6 +456,49 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         } catch (hash<ExceptionInfo> ex) {
         }
         return rv;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private TableauRestClient::TableauRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Runs a polling cycle with a single snapshot of @ref rest and releases it on exit
+    private auto runWithRestSnapshot(code call) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        return call();
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof TableauRestClient::TableauRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"TableauRestClient::TableauRestClientIo\" object; got "
+                "%y instead", self.className(), connobj.className());
+        }
+        TableauRestClient::TableauRestClientIo r = cast<TableauRestClient::TableauRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+            if (conn instanceof TableauRestClient::TableauRestConnection) {
+                self.conn = cast<TableauRestClient::TableauRestConnection>(conn);
+            } else {
+                remove self.conn;
+            }
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *TableauRestClient::TableauRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

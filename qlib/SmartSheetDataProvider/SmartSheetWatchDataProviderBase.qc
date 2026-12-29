@@ -103,6 +103,10 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
         };
     }
 
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.stream_position.typeCode() != NT_STRING || !checkpoint.stream_position.val()) {

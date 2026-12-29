@@ -132,6 +132,10 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
         };
     }
 
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
     #! Restores the page token and the instant the cursor was established
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1

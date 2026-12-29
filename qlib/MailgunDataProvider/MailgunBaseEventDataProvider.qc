@@ -277,6 +277,10 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
     private hash<auto> getEventSpecificFields(hash<auto> event_data) {
         return {};
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace MailgunDataProvider

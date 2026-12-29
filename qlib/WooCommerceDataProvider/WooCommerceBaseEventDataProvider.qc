@@ -197,6 +197,10 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
             remove webhook_info;
         }
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace WooCommerceDataProvider

@@ -9984,6 +9984,9 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         #! Observers ready flag
         bool observers_ready;
+
+        #! Serializes concurrent connection updates
+        transient Mutex update_lock();
     }
 
     #! Creates the object from constructor options
@@ -10092,6 +10095,11 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         client.reconnect();
     }
 
+    #! Opts in to in-place connection updates
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
     #! Update any connection used by the data provider
     /** @param conn the new AbstractConnection object
         @param connobj the new connection object itself
@@ -10107,9 +10115,11 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "\"WebSocketClientWithSerialization\" object; got %y instead", self.className(), connobj.className());
         }
         WebSocketClientWithSerialization new_client = cast<WebSocketClientWithSerialization>(connobj);
-        if (logger) {
-            Logger::LoggerWrapper::setLoggerOf(new_client, logger, self);
+        *LoggerInterface l = logger;
+        if (l) {
+            Logger::LoggerWrapper::setLoggerOf(new_client, l, self);
         }
+        AutoLock al(update_lock);
         info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
             client.uniqueHash(), client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
         client.handoverObservers(new_client);

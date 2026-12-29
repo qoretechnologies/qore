@@ -145,5 +145,13 @@ public class PerplexityDataProviderCommon inherits DataProvider::AbstractDataPro
     setLogger(*LoggerInterface logger) {
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
+
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+    }
 }
 }

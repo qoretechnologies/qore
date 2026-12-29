@@ -388,6 +388,14 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
         }
         return records;
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
+
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+    }
 }
 
 } # namespace LemlistDataProvider

@@ -246,6 +246,10 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
 
         notifyObservers(event_type, payload);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace CustomerIoDataProvider

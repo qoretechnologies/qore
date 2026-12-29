@@ -99,6 +99,10 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
 
         @since OneDriveDataProvider 1.0
     */
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
     private *hash<auto> getWatchStreamIdentityImpl() {
         return {
             "drive": getDriveBasePath() + "/root",

@@ -111,6 +111,16 @@ public class FreshsalesWatchDataProviderBase inherits FreshsalesDataProviderBase
 
     #! Fetches records newer than the given date — must be overridden
     abstract list<hash<auto>> fetchRecords(date last_check);
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 } # namespace FreshsalesDataProvider

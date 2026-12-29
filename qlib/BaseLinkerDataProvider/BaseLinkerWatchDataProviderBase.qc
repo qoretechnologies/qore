@@ -117,6 +117,10 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
 
         @since BaseLinkerDataProvider 1.0
     */
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
     private *hash<auto> getWatchStreamIdentityImpl() {
         return {
             "since": since,

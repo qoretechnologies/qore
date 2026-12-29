@@ -554,5 +554,9 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         }
         return AbstractTable::getTable(ds, table_string);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
 }
 }

@@ -123,6 +123,12 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
         #! The Platform API client
         *UnstructuredRestClient::UnstructuredPlatformRestClientIo rest;
 
+        #! Lock protecting @ref rest
+        transient Mutex rest_lock();
+
+        #! Cycle-scoped snapshot of @ref rest during a poll (owned by the polling thread)
+        *UnstructuredRestClient::UnstructuredPlatformRestClientIo active_poll_rest;
+
         #! The workflow to watch, if any
         *string workflow_id;
     }
@@ -181,7 +187,7 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
         if (workflow_id.val()) {
             path += "?workflow_id=" + workflow_id;
         }
-        auto body = rest.restGet(path).body;
+        auto body = getActiveRestClient().restGet(path).body;
         list<hash<auto>> rv = ();
         foreach auto job in (body.typeCode() == NT_LIST ? body : ()) {
             if (!TerminalStatuses{job.status}) {
@@ -259,7 +265,66 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        bool locked = False;
+        on_exit if (locked) {
+            rest_lock.unlock();
+        }
+        rest_lock.lock();
+        locked = True;
+        *UnstructuredRestClient::UnstructuredPlatformRestClientIo cur_rest = rest;
+        *UnstructuredRestClient::UnstructuredPlatformRestClientIo cur_poll_rest = active_poll_rest;
+        rest_lock.unlock();
+        locked = False;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger,
+            cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    #! Returns the REST client under @ref rest_lock
+    *UnstructuredRestClient::UnstructuredPlatformRestClientIo getRestClient() {
+        AutoLock al(rest_lock);
+        return rest;
+    }
+
+    #! Returns the cycle-scoped REST client snapshot when polling, or snapshots @ref rest under @ref rest_lock
+    private *UnstructuredRestClient::UnstructuredPlatformRestClientIo getActiveRestClient() {
+        return active_poll_rest ?? getRestClient();
+    }
+
+    #! Snapshots @ref rest once for the entire poll cycle and releases it on exit
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        active_poll_rest = getRestClient();
+        on_exit remove active_poll_rest;
+        AbstractTimestampWatchDataProvider::pollOnce(commit);
+    }
+
+    #! Replaces @ref rest in place under @ref rest_lock
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (!(connobj instanceof UnstructuredRestClient::UnstructuredPlatformRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"UnstructuredRestClient::UnstructuredPlatformRestClientIo\" object; got "
+                "%y instead", self.className(), connobj.className());
+        }
+        UnstructuredRestClient::UnstructuredPlatformRestClientIo r = cast<UnstructuredRestClient::UnstructuredPlatformRestClientIo>(connobj);
+        *LoggerInterface l = logger;
+        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(r, l, self);
+        }
+        {
+            AutoLock al(rest_lock);
+            rest = r;
+        }
+    }
+
+    #! Updates a renewed token in place on the running REST client
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        *UnstructuredRestClient::UnstructuredPlatformRestClientIo r = getRestClient();
+        if (!r) {
+            return False;
+        }
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
     }
 }
 

@@ -155,6 +155,16 @@ public class AwsS3WatchDataProviderBase inherits AwsS3DataProviderBase,
 
     #! Returns the data type of the event this provider raises
     abstract private AbstractDataProviderType getRecordDataType();
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
+
+    private pollOnce(DataProvider::WatchCheckpointCommit commit) {
+        runWithRestSnapshot(sub () {
+            AbstractTimestampWatchDataProvider::pollOnce(commit);
+        });
+    }
 }
 
 #! Reports each bucket created in the account

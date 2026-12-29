@@ -1,0 +1,918 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires DataProvider
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires Logger
+%requires ApolloRestClient
+%requires ApolloDataProvider
+%requires BigCommerceRestClient
+%requires BigCommerceDataProvider
+%requires ChargebeeRestClient
+%requires ChargebeeDataProvider
+%requires WaveRestClient
+%requires WaveDataProvider
+%requires TableauRestClient
+%requires TableauDataProvider
+%requires SquareRestClient
+%requires SquareDataProvider
+%requires GoogleRestClient
+%requires GoogleDataProvider
+%requires GmailDataProvider
+%requires GoogleDriveDataProvider
+%requires DropboxRestClient
+%requires DropboxDataProvider
+%requires OneDriveRestClient
+%requires OneDriveDataProvider
+%requires SharePointDataProvider
+%requires SmartSheetRestClient
+%requires SmartSheetDataProvider
+%requires BaseLinkerRestClient
+%requires BaseLinkerDataProvider
+%requires ImapClient
+%requires ImapClientDataProvider
+%requires EmpathicBuildingDataProvider
+%requires StripeRestClient
+%requires StripeDataProvider
+%requires GitHubRestClient
+%requires GitHubDataProvider
+%requires SendCloudRestClient
+%requires SendCloudDataProvider
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires XeroRestClient
+%requires XeroDataProvider
+%requires Cin7CoreRestClient
+%requires Cin7CoreDataProvider
+%requires ServerSentEventClient
+%requires WebSocketClient
+
+%exec-class EventSourceConnectionUpdateTest
+
+class TrackedRestClientIo inherits RestClientIo::RestClientIo {
+    public {
+        string label;
+        Counter destroyed;
+    }
+    constructor(hash<auto> opts, string label, Counter destroyed) : RestClientIo(opts) {
+        self.label = label;
+        self.destroyed = destroyed;
+    }
+    destructor() {
+        destroyed.dec();
+    }
+}
+
+class TrackedApolloRestClientIo inherits ApolloRestClient::ApolloRestClientIo {
+    public {
+        string label;
+        Counter destroyed;
+    }
+    constructor(hash<auto> opts, string label, Counter destroyed) : ApolloRestClientIo(opts) {
+        self.label = label;
+        self.destroyed = destroyed;
+    }
+    destructor() {
+        destroyed.dec();
+    }
+}
+
+class TrackedGoogleRestClientIo inherits GoogleRestClient::GoogleRestClientIo {
+    public {
+        string label;
+        Counter destroyed;
+    }
+    constructor(hash<auto> opts, string label, Counter destroyed) : GoogleRestClientIo(opts) {
+        self.label = label;
+        self.destroyed = destroyed;
+    }
+    destructor() {
+        destroyed.dec();
+    }
+}
+
+class RecordingObserver inherits DataProvider::Observer {
+    public {
+        Mutex m();
+        list<hash<auto>> events = ();
+        Queue q();
+    }
+    update(string event_id, hash<auto> data_) {
+        {
+            AutoLock al(m);
+            push events, {"event_id": event_id, "data": data_};
+        }
+        q.push({"event_id": event_id, "data": data_});
+    }
+    hash<auto> waitEvent(timeout t = 10s) {
+        return q.get(t);
+    }
+    int count() {
+        AutoLock al(m);
+        return events.size();
+    }
+}
+
+class PollGateHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<hash<auto>> requests = ();
+        *Queue enter_q;
+        *Queue release_q;
+        bool hold_first = False;
+        int call_num = 0;
+        code responder;
+    }
+    constructor(code responder) {
+        self.responder = responder;
+    }
+    armHoldFirst() {
+        AutoLock al(m);
+        hold_first = True;
+        enter_q = new Queue();
+        release_q = new Queue();
+    }
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        int n;
+        bool should_hold = False;
+        *Queue eq;
+        *Queue rq;
+        {
+            AutoLock al(m);
+            n = ++call_num;
+            push requests, {
+                "num": n,
+                "method": hdr.method,
+                "path": hdr.path,
+                "authorization": hdr.authorization,
+            };
+            if (hold_first && n == 1) {
+                should_hold = True;
+                eq = enter_q;
+                rq = release_q;
+            }
+        }
+        if (should_hold) {
+            eq.push(n);
+            rq.get(15s);
+        }
+        return responder(n, hdr, body);
+    }
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+}
+
+class DummyObj {}
+
+class OfflineWsClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1:1"}) {}
+    hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) { return {}; }
+}
+
+class TestWsProvider inherits WebSocketClient::WebSocketClientDataProviderBase {
+    constructor(OfflineWsClient c) : WebSocketClientDataProviderBase({"wsclient": c}) {}
+    object current() { return client; }
+    string getName() { return "ws-test"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "ws-test", "type": "TestWsProvider"};
+    }
+}
+
+class TestGoogleProvider inherits GoogleDataProvider::GoogleDataProviderBase {
+    constructor(RestClientIo::RestClientIo r) : GoogleDataProviderBase(r) {}
+    string getName() { return "google-test"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "google-test", "type": "TestGoogleProvider"};
+    }
+}
+
+class FastApolloWatch inherits ApolloDataProvider::ApolloWatchContactsCreatedDataProvider {
+    constructor(ApolloRestClient::ApolloRestClientIo r, *hash<auto> opts)
+            : ApolloWatchContactsCreatedDataProvider(r, opts) {
+        poll_interval_secs = 1;
+    }
+}
+
+class FastOneDriveWatch inherits OneDriveDataProvider::OneDriveWatchChangesDataProvider {
+    constructor(OneDriveRestClient::OneDriveRestClientIo r, *hash<auto> opts)
+            : OneDriveWatchChangesDataProvider(r, opts) {
+        poll_interval_secs = 1;
+    }
+}
+
+class FastGmailWatch inherits GmailDataProvider::GmailMessageWatchDataProvider {
+    constructor(GoogleRestClient::GoogleRestClientIo r, *hash<auto> opts)
+            : GmailMessageWatchDataProvider(r, opts) {
+        poll_interval_secs = 1;
+    }
+    hash<string, bool> getCoveredMsg() {
+        return covered_msg;
+    }
+}
+
+class TestSendCloudDerivedProvider inherits SendCloudDataProvider::SendCloudDataProviderBase {
+    constructor(RestClientIo::RestClientIo r, hash<auto> creds) : SendCloudDataProviderBase(r) {
+        sc_creds = creds;
+    }
+    string getName() { return "sc-derived-test"; }
+    RestClientIo::RestClientIo makeDerived(string url) {
+        return getBaseUrlClient(url);
+    }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "sc-derived-test", "type": "TestSendCloudDerivedProvider"};
+    }
+}
+
+public class EventSourceConnectionUpdateTest inherits QUnit::Test {
+    constructor() : Test("EventSourceConnectionUpdateTest", "1.0") {
+        addTestCase("swap mid-look with two consecutive swaps and client release", \testSwapMidLookAndRelease());
+        addTestCase("swap before first look, after stop, and wrong client type", \testSwapLifecycleAndTypeCheck());
+        addTestCase("Google path non-mutation, Gmail covered_msg clear, and EmpathicBuilding last_event",
+            \testGoogleGmailAndEmpathic());
+        addTestCase("Chargebee and Wave manual webhooks swap in place", \testChargebeeAndWaveSwap());
+        addTestCase("refusals by reason (webhook, position, client) and polling continues", \testRefusalsByReason());
+        addTestCase("three OAuth2 token renewals in a row without recreation or cache drop", \testTokenRenewals());
+        addTestCase("concurrent swaps from two threads", \testConcurrentSwaps());
+        addTestCase("sandboxed non-owner denied on concrete providers", \testSandboxOwnership());
+        set_return_value(main());
+    }
+
+    private hash<auto> startServer(PollGateHandler handler) {
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        srv.setDefaultHandler("test", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        return {"srv": srv, "port": port, "url": sprintf("http://127.0.0.1:%d", port)};
+    }
+
+    testSwapMidLookAndRelease() {
+        PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            string auth = hdr.authorization ?? "";
+            string id = sprintf("c-%d-%s", n, auth =~ /login-3/ ? "acct3" : "acct1");
+            return {
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({
+                    "contacts": ({
+                        "id": id,
+                        "name": "User " + id,
+                        "created_at": now_us().format("YYYY-MM-DDTHH:mm:SS.msZ"),
+                    },),
+                }),
+            };
+        });
+        handler.armHoldFirst();
+        hash<auto> s = startServer(handler);
+        on_exit s.srv.stop();
+
+        Counter c1_dead(1);
+        Counter c2_dead(1);
+        Counter c3_dead(1);
+
+        FastApolloWatch prov;
+        RecordingObserver obs();
+        {
+            TrackedApolloRestClientIo c1({"url": s.url, "headers": {"Authorization": "Bearer login-1"}, "apikey": "k1"},
+                "c1", c1_dead);
+            prov = new FastApolloWatch(c1, {
+                "poll_interval": 1,
+                "start_date": now_us() - 1h,
+            });
+            prov.registerObserver(obs);
+            prov.observersReady();
+
+            # Wait deterministically until look 1 is inside the HTTP handler on c1
+            assertEq(1, handler.enter_q.get(10s));
+
+            # Two swaps in a row while look 1 is in flight on c1!
+            {
+                TrackedApolloRestClientIo c2({"url": s.url, "headers": {"Authorization": "Bearer login-2"}, "apikey": "k2"},
+                    "c2", c2_dead);
+                prov.updateConnectionObjects(c2, c2);
+            }
+            {
+                TrackedApolloRestClientIo c3({"url": s.url, "headers": {"Authorization": "Bearer login-3"}, "apikey": "k3"},
+                    "c3", c3_dead);
+                prov.updateConnectionObjects(c3, c3);
+            }
+            # c2 was already replaced and had no active poll -> released immediately
+            assertEq(0, c2_dead.waitForZero(5s));
+            # c1 is still held by look 1 in flight -> not destroyed yet
+            assertEq(1, c1_dead.getCount());
+
+            # Release look 1
+            handler.release_q.push(True);
+        }
+        on_exit {
+            prov.stopEvents();
+            delete prov;
+        }
+
+        # Look 1 completes on c1 and releases c1
+        hash<auto> ev1 = obs.waitEvent(10s);
+        assertRegex("acct1", ev1.data.id);
+        assertEq(0, c1_dead.waitForZero(5s), "old client c1 must be released once look 1 ends");
+
+        # Look 2 runs on c3
+        hash<auto> ev2 = obs.waitEvent(10s);
+        assertRegex("acct3", ev2.data.id);
+
+        # Verify look 1 used login-1 and look 2 used login-3 (c2 never polled)
+        list<hash<auto>> reqs = handler.getRequests();
+        assertTrue(reqs.size() >= 2);
+        assertRegex("login-1", reqs[0].authorization ?? "");
+        assertRegex("login-3", reqs[1].authorization ?? "");
+    }
+
+    testSwapLifecycleAndTypeCheck() {
+        PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            return {
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({
+                    "contacts": ({
+                        "id": "pre-" + n,
+                        "created_at": now_us().format("YYYY-MM-DDTHH:mm:SS.msZ"),
+                    },),
+                }),
+            };
+        });
+        hash<auto> s = startServer(handler);
+        on_exit s.srv.stop();
+
+        ApolloRestClient::ApolloRestClientIo c1({"url": s.url, "apikey": "k1", "headers": {"Authorization": "Bearer pre-1"}});
+        ApolloRestClient::ApolloRestClientIo c2({"url": s.url, "apikey": "k2", "headers": {"Authorization": "Bearer pre-2"}});
+        ApolloRestClient::ApolloRestClientIo c3({"url": s.url, "apikey": "k3", "headers": {"Authorization": "Bearer pre-3"}});
+
+        ApolloWatchContactsCreatedDataProvider prov(c1, {"poll_interval": 1, "start_date": now_us() - 1h});
+
+        # Wrong client type leaves old client untouched
+        DummyObj bad();
+        assertThrows("UPDATE-CONNECTION-ERROR", \prov.updateConnectionObjects(), (bad, bad));
+        assertTrue(prov.getRestClient() === c1);
+
+        # Swap BEFORE first look -> first look uses c2
+        prov.updateConnectionObjects(c2, c2);
+        assertTrue(prov.getRestClient() === c2);
+
+        RecordingObserver obs();
+        prov.registerObserver(obs);
+        prov.observersReady();
+        on_exit prov.stopEvents();
+
+        obs.waitEvent(10s);
+        list<hash<auto>> reqs = handler.getRequests();
+        assertRegex("pre-2", reqs[0].authorization ?? "");
+
+        # Stop, then swap AFTER stop -> succeeds and installs c3
+        prov.stopEvents();
+        prov.updateConnectionObjects(c3, c3);
+        assertTrue(prov.getRestClient() === c3);
+    }
+
+    testGoogleGmailAndEmpathic() {
+        # 1. GoogleDataProviderBase does NOT mutate caller's connection path and forwards logger
+        {
+            RestClientIo::RestClientIo g1({"url": "http://127.0.0.1:1/keep/one"});
+            RestClientIo::RestClientIo g2({"url": "http://127.0.0.1:1/keep/two"});
+            Logger log("g-test", LoggerLevel::getLevelInfo());
+            TestGoogleProvider gp(g1);
+            gp.setLogger(log);
+            gp.updateConnectionObjects(g2, g2);
+            assertEq("/keep/two", g2.getConnectionPath(), "GoogleDataProviderBase must not overwrite connection path");
+            assertTrue(gp.getRestClient() === g2);
+            assertThrows("UPDATE-CONNECTION-ERROR", \gp.updateConnectionObjects(), (new DummyObj(), new DummyObj()));
+            assertTrue(gp.getRestClient() === g2);
+        }
+
+        # 2. GmailMessageWatchDataProvider: swap clears covered_msg; token renewal preserves covered_msg
+        {
+            Mutex hm();
+            int msg_fetches = 0;
+            Queue fetch_q();
+            int fixed_ms = (mktime(now_us()) - 10) * 1000;
+            PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                string path = hdr.path;
+                if (path =~ /messages\?/) {
+                    return {
+                        "code": 200,
+                        "hdr": {"Content-Type": "application/json"},
+                        "body": make_json({"messages": ({"id": "msg-shared-id", "threadId": "t1"},)}),
+                    };
+                }
+                int fc;
+                {
+                    AutoLock al(hm);
+                    fc = ++msg_fetches;
+                }
+                fetch_q.push(hdr.authorization ?? "");
+                # After swap (login-2), return a slightly newer message under the same ID so it would be
+                # missed if covered_msg had NOT been cleared!
+                int ms = (hdr.authorization =~ /gmail-tok-2/) ? fixed_ms + 5000 : fixed_ms;
+                return {
+                    "code": 200,
+                    "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "id": "msg-shared-id",
+                        "threadId": "t1",
+                        "internalDate": string(ms),
+                        "payload": {"headers": ({"name": "Subject", "value": "Hi"},), "mimeType": "text/plain"},
+                    }),
+                };
+            });
+            hash<auto> s = startServer(handler);
+            on_exit s.srv.stop();
+
+            GoogleRestClient::GoogleRestClientIo gc1({"url": s.url, "token": "gmail-tok-1"});
+            GoogleRestClient::GoogleRestClientIo gc2({"url": s.url, "token": "gmail-tok-2"});
+            FastGmailWatch gm(gc1, {"q": "in:inbox", "start_date": now_us() - 1h});
+            Queue cp_q();
+            gm.setCheckpointPersistence(NOTHING, sub (hash<auto> cp) { cp_q.push(cp); });
+            RecordingObserver gobs();
+            gm.registerObserver(gobs);
+            gm.observersReady();
+            on_exit gm.stopEvents();
+
+            # Look 1 fetches, emits msg-shared-id, and commits cursor (adding it to covered_msg)
+            gobs.waitEvent(10s);
+            cp_q.get(10s);
+            assertRegex("gmail-tok-1", fetch_q.get(10s));
+            assertTrue(gm.getCoveredMsg(){"msg-shared-id"}, "msg-shared-id must be cached in covered_msg");
+
+            # Token renewal works in place without dropping covered_msg
+            assertTrue(gm.updateConnectionToken(<ConnectionTokenInfo>{
+                "token": "gmail-tok-1-renewed",
+                "token_expiry": now_us() + 1h,
+            }));
+            assertEq("gmail-tok-1-renewed", gc1.getToken());
+            assertTrue(gm.getCoveredMsg(){"msg-shared-id"}, "token renewal must preserve covered_msg");
+
+            # Connection swap clears covered_msg on next poll -> msg-shared-id is fetched again under gc2!
+            gm.updateConnectionObjects(gc2, gc2);
+            assertTrue(gm.getRestClient() === gc2);
+            gobs.waitEvent(10s);
+            assertRegex("gmail-tok-2", fetch_q.get(10s));
+            assertEq(2, gobs.count());
+        }
+
+        # 3. EmpathicBuildingWatchSensorDataProvider: clears last_event on swap, preserves on token renewal
+        {
+            Mutex em();
+            int seq = 0;
+            PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+                AutoLock al(em);
+                ++seq;
+                return {
+                    "code": 200,
+                    "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({
+                        "id": "s1",
+                        "name": "Temp",
+                        "type": "temperature",
+                        "measurements": ({"type": "temperature", "value": 21.5, "time": 1700000000000},),
+                    }),
+                };
+            });
+            hash<auto> s = startServer(handler);
+            on_exit s.srv.stop();
+
+            RestClientIo::RestClientIo eb1({"url": s.url, "token": "eb-tok-1"});
+            RestClientIo::RestClientIo eb2({"url": s.url, "token": "eb-tok-2"});
+            EmpathicBuildingWatchSensorDataProvider ebw;
+            {
+                DataProviderDataContextHelper dch({"poll_interval_ms": 1000});
+                ebw = new EmpathicBuildingWatchSensorDataProvider(eb1, NOTHING, {"id": "o1", "name": "Org"},
+                    {"id": "l1", "name": "Loc"}, {"id": "s1", "name": "Sens"});
+            }
+            RecordingObserver obs();
+            ebw.registerObserver(obs);
+            ebw.observersReady();
+            on_exit ebw.stopEvents();
+
+            # First poll emits event 1
+            obs.waitEvent(10s);
+            assertEq(1, obs.count());
+
+            # Token renewal does NOT clear last_event
+            assertTrue(ebw.updateConnectionToken(<ConnectionTokenInfo>{
+                "token": "eb-tok-1-renewed",
+                "token_expiry": now_us() + 1h,
+            }));
+            assertEq("eb-tok-1-renewed", eb1.getToken());
+
+            # Connection swap clears last_event -> same sensor reading is emitted again on next poll!
+            ebw.updateConnectionObjects(eb2, eb2);
+            obs.waitEvent(10s);
+            assertEq(2, obs.count());
+        }
+    }
+
+    testChargebeeAndWaveSwap() {
+        # Chargebee (4 manual-URL webhooks): must swap in place and NEVER refuse
+        ChargebeeRestClient::ChargebeeRestClientIo cb1({"url": "http://127.0.0.1:1", "api_key": "k1", "site": "s1"});
+        ChargebeeRestClient::ChargebeeRestClientIo cb2({"url": "http://127.0.0.1:1", "api_key": "k2", "site": "s2"});
+        ChargebeeWatchCustomersEventDataProvider cbp(cb1);
+        cbp.updateConnectionObjects(cb2, cb2);
+        assertTrue(cbp.getRestClient() === cb2);
+        assertThrows("UPDATE-CONNECTION-ERROR", \cbp.updateConnectionObjects(), (new DummyObj(), new DummyObj()));
+        assertTrue(cbp.getRestClient() === cb2);
+
+        # Wave (1 manual-URL webhook): must swap in place and NEVER refuse
+        WaveRestClient::WaveRestClientIo w1({"url": "http://127.0.0.1:1", "token": "w1"});
+        WaveRestClient::WaveRestClientIo w2({"url": "http://127.0.0.1:1", "token": "w2"});
+        WaveInvoiceEventDataProvider wp(w1);
+        wp.updateConnectionObjects(w2, w2);
+        assertTrue(wp.getRestClient() === w2);
+        assertThrows("UPDATE-CONNECTION-ERROR", \wp.updateConnectionObjects(), (new DummyObj(), new DummyObj()));
+        assertTrue(wp.getRestClient() === w2);
+    }
+
+    private assertRefuses(AbstractDataProvider prov, object new_client, string expected_reason, string label) {
+        try {
+            prov.updateConnectionObjects(new_client, new_client);
+            fail(sprintf("%s: expected UPDATE-CONNECTION-UNSUPPORTED(%s)", label, expected_reason));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UPDATE-CONNECTION-UNSUPPORTED", ex.err, label);
+            assertEq({"reason": expected_reason}, ex.arg, label);
+        }
+    }
+
+    testRefusalsByReason() {
+        DummyObj d();
+
+        # 1. "webhook" refusals (self-registering)
+        StripeRestClient::StripeRestClientIo st1({"url": "http://127.0.0.1:1", "token": "sk_1"});
+        StripeRestClient::StripeRestClientIo st2({"url": "http://127.0.0.1:1", "token": "sk_2"});
+        StripeChargeSucceededEventDataProvider stp(st1);
+        assertRefuses(stp, st2, UCUR_WEBHOOK, "Stripe webhook");
+
+        GitHubRestClient::GitHubRestClientIo gh1({"url": "http://127.0.0.1:1", "token": "gh1"});
+        GitHubRestClient::GitHubRestClientIo gh2({"url": "http://127.0.0.1:1", "token": "gh2"});
+        GitHubNewIssueDataProvider ghp(gh1, {"owner": "o", "repo": "r"});
+        assertRefuses(ghp, gh2, UCUR_WEBHOOK, "GitHub webhook");
+
+        # 2. "position" refusals (all 7 position modules!)
+        BaseLinkerRestClient::BaseLinkerRestClientIo bl1({"url": "http://127.0.0.1:1", "token": "bl1"});
+        BaseLinkerRestClient::BaseLinkerRestClientIo bl2({"url": "http://127.0.0.1:1", "token": "bl2"});
+        BaseLinkerWatchOrderCreatedDataProvider blp(bl1);
+        assertRefuses(blp, bl2, UCUR_POSITION, "BaseLinker position");
+        assertTrue(blp.getRestClient() === bl1);
+
+        DropboxRestClient::DropboxRestClientIo db1({"url": "http://127.0.0.1:1", "token": "db1"});
+        DropboxRestClient::DropboxRestClientIo db2({"url": "http://127.0.0.1:1", "token": "db2"});
+        DropboxWatchNewFileDataProvider dbp(db1, {"path": "/inbox"});
+        assertRefuses(dbp, db2, UCUR_POSITION, "Dropbox position");
+        assertTrue(dbp.getRestClient() === db1);
+
+        GoogleRestClient::GoogleRestClientIo gd1({"url": "http://127.0.0.1:1", "token": "gd1"});
+        GoogleRestClient::GoogleRestClientIo gd2({"url": "http://127.0.0.1:1", "token": "gd2"});
+        GoogleDriveWatchNewFileDataProvider gdp(gd1);
+        assertRefuses(gdp, gd2, UCUR_POSITION, "GoogleDrive position");
+        assertTrue(gdp.getRestClient() === gd1);
+
+        OneDriveRestClient::OneDriveRestClientIo od1({"url": "http://127.0.0.1:1", "token": "od1"});
+        OneDriveRestClient::OneDriveRestClientIo od2({"url": "http://127.0.0.1:1", "token": "od2"});
+        OneDriveWatchChangesDataProvider odp(od1);
+        assertRefuses(odp, od2, UCUR_POSITION, "OneDrive position");
+        assertTrue(odp.getRestClient() === od1);
+
+        SharePointNewFileDataProvider spp(od1, {"site_id": "s1", "drive_id": "d1"});
+        assertRefuses(spp, od2, UCUR_POSITION, "SharePoint position");
+        assertTrue(spp.getRestClient() === od1);
+
+        SmartSheetRestClient::SmartSheetRestClientIo ss1({"url": "http://127.0.0.1:1", "token": "ss1"});
+        SmartSheetRestClient::SmartSheetRestClientIo ss2({"url": "http://127.0.0.1:1", "token": "ss2"});
+        SmartSheetWatchRowCreatedDataProvider ssp(ss1, {"sheet_id": "123"});
+        assertRefuses(ssp, ss2, UCUR_POSITION, "SmartSheet position");
+        assertTrue(ssp.getRestClient() === ss1);
+
+        ImapClient::ImapClient im1("imaps://127.0.0.1:1", {"username": "user1", "token": "im-tok-1"});
+        ImapClient::ImapClient im2("imaps://127.0.0.1:1", {"username": "user2", "token": "im-tok-2"});
+        ImapMessageWatchDataProvider imp(im1);
+        assertRefuses(imp, im2, UCUR_POSITION, "IMAP position");
+        assertTrue(imp.getImapClient() === im1);
+
+        # 3. "client" refusals (mixed-module non-swappers + Cin7 + Tableau non-registering webhook + SendCloud + SSE)
+        BigCommerceRestClient::BigCommerceRestClientIo bc1({"url": "http://127.0.0.1:1", "access_token": "bc1", "store_hash": "sh1"});
+        BigCommerceRestClient::BigCommerceRestClientIo bc2({"url": "http://127.0.0.1:1", "access_token": "bc2", "store_hash": "sh2"});
+        BigCommerceWatchUpdatedOrderStatusDataProvider bcp(bc1);
+        assertRefuses(bcp, bc2, UCUR_CLIENT, "BigCommerce order status client");
+        assertTrue(bcp.getRestClient() === bc1);
+        # While sibling BigCommerceWatchNewOrderDataProvider SWAPS!
+        BigCommerceWatchNewOrderDataProvider bco(bc1);
+        bco.updateConnectionObjects(bc2, bc2);
+        assertTrue(bco.getRestClient() === bc2);
+
+        SquareRestClient::SquareRestClientIo sq1({"url": "http://127.0.0.1:1", "token": "sq1"});
+        SquareRestClient::SquareRestClientIo sq2({"url": "http://127.0.0.1:1", "token": "sq2"});
+        SquareWatchOrdersDataProvider sqo(sq1);
+        assertRefuses(sqo, sq2, UCUR_CLIENT, "Square orders client");
+        SquareNewInvoiceDataProvider sqi(sq1);
+        assertRefuses(sqi, sq2, UCUR_CLIENT, "Square invoice client");
+        # While sibling SquareWatchCustomersDataProvider SWAPS!
+        SquareWatchCustomersDataProvider sqc(sq1);
+        sqc.updateConnectionObjects(sq2, sq2);
+        assertTrue(sqc.getRestClient() === sq2);
+
+        TableauRestClient::TableauRestClientIo tb1({"url": "http://127.0.0.1:1", "token_name": "tn", "token_secret": "ts", "site_name": ""});
+        TableauRestClient::TableauRestClientIo tb2({"url": "http://127.0.0.1:1", "token_name": "tn2", "token_secret": "ts2", "site_name": ""});
+        TableauWatchDatasourceCreatedDataProvider tbw(tb1);
+        assertRefuses(tbw, tb2, UCUR_CLIENT, "Tableau non-registering webhook -> client");
+        # While sibling TableauWatchDatasourcesDataProvider (poll) SWAPS!
+        TableauWatchDatasourcesDataProvider tbp(tb1);
+        tbp.updateConnectionObjects(tb2, tb2);
+        assertTrue(tbp.getRestClient() === tb2);
+
+        Cin7CoreRestClient::Cin7CoreRestClientIo c71({"url": "http://127.0.0.1:1", "account_id": "a1", "apikey": "k1"});
+        Cin7CoreRestClient::Cin7CoreRestClientIo c72({"url": "http://127.0.0.1:1", "account_id": "a2", "apikey": "k2"});
+        Cin7CoreNewSaleInvoiceWatchDataProvider c7p(c71);
+        assertRefuses(c7p, c72, UCUR_CLIENT, "Cin7Core client");
+
+        SendCloudRestClient::SendCloudRestClientIo sc1({"url": "http://127.0.0.1:1", "public_key": "pk1", "secret_key": "sk1"});
+        SendCloudRestClient::SendCloudRestClientIo sc2({"url": "http://127.0.0.1:1", "public_key": "pk2", "secret_key": "sk2"});
+        SendCloudWatchReturnUpdatedDataProvider scr(sc1);
+        assertRefuses(scr, sc2, UCUR_CLIENT, "SendCloud return updated client");
+
+        # Family 2 mixed module (CdsRest): CdsEntityWatchDataProvider SWAPS, CdsCustomEntityWatchDataProvider REFUSES "client"
+        CdsRestClient::CdsRestClientIo cds1({"url": "http://127.0.0.1:1", "token": "cds1",
+            "oauth2_client_id": "cid1", "oauth2_client_secret": "csec1", "tenant": "t1"});
+        CdsRestClient::CdsRestClientIo cds2({"url": "http://127.0.0.1:1", "token": "cds2",
+            "oauth2_client_id": "cid2", "oauth2_client_secret": "csec2", "tenant": "t2"});
+        CdsEntityWatchDataProvider cdsw(cds1, NOTHING, "new-account", {
+            "entity_set": "accounts",
+            "logical_name": "account",
+            "id_field": "accountid",
+            "desc": "Watch accounts",
+        });
+        cdsw.updateConnectionObjects(cds2, cds2);
+        assertTrue(cdsw.getRestClient() === cds2);
+        CdsCustomEntityWatchDataProvider cdsc(cds1, {"entityName": "new_custom"});
+        assertRefuses(cdsc, cds2, UCUR_CLIENT, "CdsCustomEntityWatch client");
+        assertTrue(cdsc.getRestClient() === cds1);
+
+        # Family 2 swapping module (Xero): swaps in place and renews token in place
+        XeroRestClient::XeroRestClientIo xr1({"url": "http://127.0.0.1:1", "token": "xr1"});
+        XeroRestClient::XeroRestClientIo xr2({"url": "http://127.0.0.1:1", "token": "xr2"});
+        XeroNewContactDataProvider xrw(xr1);
+        xrw.updateConnectionObjects(xr2, xr2);
+        assertTrue(xrw.getRestClient() === xr2);
+        assertTrue(xrw.updateConnectionToken(<ConnectionTokenInfo>{"token": "xr2-new", "token_expiry": now_us() + 1h}));
+        assertEq("xr2-new", xr2.getToken());
+
+        # 4. Polling continues on the OLD client after a refusal!
+        PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            return {
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({
+                    "value": n == 1 ? () : ({"id": "item-" + n, "name": "f.txt"},),
+                    "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=t" + n,
+                }),
+            };
+        });
+        hash<auto> s = startServer(handler);
+        on_exit s.srv.stop();
+
+        OneDriveRestClient::OneDriveRestClientIo od_live1({"url": s.url, "token": "keep-old-tok"});
+        OneDriveRestClient::OneDriveRestClientIo od_live2({"url": s.url, "token": "refused-new-tok"});
+        FastOneDriveWatch odp_live(od_live1, {"poll_interval": 1});
+        RecordingObserver obs();
+        odp_live.registerObserver(obs);
+        odp_live.observersReady();
+        on_exit odp_live.stopEvents();
+
+        # Refuse connection replacement while running
+        assertRefuses(odp_live, od_live2, UCUR_POSITION, "OneDrive live refusal");
+        assertTrue(odp_live.getRestClient() === od_live1);
+
+        # Polling continues with the OLD client and delivers event on poll 2!
+        hash<auto> ev = obs.waitEvent(10s);
+        assertEq("item-2", ev.data.id);
+        foreach hash<auto> req in (handler.getRequests()) {
+            assertEq("Bearer keep-old-tok", req.authorization);
+        }
+    }
+
+    testTokenRenewals() {
+        # Three renewals in a row on a webhook trigger, a position trigger, and a time trigger:
+        # no recreation, next poll uses renewed token, older expiry ignored!
+        date t1 = now_us() + 1h;
+        date t2 = now_us() + 2h;
+        date t3 = now_us() + 3h;
+        date t_old = now_us() + 30m;
+
+        # 1. Webhook trigger (GitHub)
+        GitHubRestClient::GitHubRestClientIo gh({"url": "http://127.0.0.1:1", "token": "gh-0"});
+        GitHubNewIssueDataProvider ghp(gh, {"owner": "o", "repo": "r"});
+        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{"token": "gh-1", "token_expiry": t1}));
+        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{"token": "gh-2", "token_expiry": t2}));
+        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{"token": "gh-3", "token_expiry": t3}));
+        assertEq("gh-3", gh.getToken());
+        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{"token": "gh-stale", "token_expiry": t_old}));
+        assertEq("gh-3", gh.getToken(), "older token must not replace newer on webhook trigger");
+
+        # 2. Position trigger (OneDrive) polling a loopback server sees renewed token on next poll!
+        Queue saw_tok3();
+        PollGateHandler handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            if (hdr.authorization == "Bearer od-tok-3") {
+                saw_tok3.push(hdr.authorization);
+            }
+            return {
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({
+                    "value": (),
+                    "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=t" + n,
+                }),
+            };
+        });
+        hash<auto> s = startServer(handler);
+        on_exit s.srv.stop();
+
+        OneDriveRestClient::OneDriveRestClientIo od({"url": s.url, "token": "od-tok-0"});
+        FastOneDriveWatch odp(od, {"poll_interval": 1});
+        odp.registerObserver(new RecordingObserver());
+        odp.observersReady();
+        on_exit odp.stopEvents();
+
+        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{"token": "od-tok-1", "token_expiry": t1}));
+        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{"token": "od-tok-2", "token_expiry": t2}));
+        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{"token": "od-tok-3", "token_expiry": t3}));
+        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{"token": "od-stale", "token_expiry": t_old}));
+        assertEq("Bearer od-tok-3", saw_tok3.get(10s));
+
+        # 3. IMAP position trigger monotonic token renewal
+        ImapClient::ImapClient im("imaps://127.0.0.1:1", {"username": "user1", "token": "im-0"});
+        ImapMessageWatchDataProvider imp(im);
+        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{"token": "im-1", "token_expiry": t1}));
+        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{"token": "im-2", "token_expiry": t2}));
+        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{"token": "im-3", "token_expiry": t3}));
+        assertEq("im-3", im.getToken());
+        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{"token": "im-stale", "token_expiry": t_old}));
+        assertEq("im-3", im.getToken(), "older token must not replace newer on IMAP trigger");
+
+        # 4. Time trigger (Apollo) three renewals in a row
+        ApolloRestClient::ApolloRestClientIo ap({"url": "http://127.0.0.1:1", "token": "ap-0",
+            "oauth2_client_id": "cid", "oauth2_client_secret": "csec"});
+        ApolloWatchContactsCreatedDataProvider app(ap);
+        assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{"token": "ap-1", "token_expiry": t1}));
+        assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{"token": "ap-2", "token_expiry": t2}));
+        assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{"token": "ap-3", "token_expiry": t3}));
+        assertEq("ap-3", ap.getToken());
+
+        # 5. SendCloud derived base_url_clients receive renewed token too (H.2)
+        RestClientIo::RestClientIo sc_root({"url": "http://127.0.0.1:1", "token": "sc-0"});
+        TestSendCloudDerivedProvider scp(sc_root, {
+            "public_key": "pk",
+            "secret_key": "sk",
+            "oauth2": True,
+            "oauth2_token_url": "http://127.0.0.1:1/token",
+        });
+        RestClientIo::RestClientIo sc_v3 = scp.makeDerived("http://127.0.0.1:1/api/v3");
+        assertEq("sc-0", sc_v3.getToken());
+        assertTrue(scp.updateConnectionToken(<ConnectionTokenInfo>{"token": "sc-1", "token_expiry": t1}));
+        assertEq("sc-1", sc_root.getToken());
+        assertEq("sc-1", sc_v3.getToken(), "existing derived SendCloud base_url_client must get renewed token");
+        # A newly derived client created AFTER renewal also inherits the renewed token
+        RestClientIo::RestClientIo sc_sp = scp.makeDerived("http://127.0.0.1:1/servicepoints");
+        assertEq("sc-1", sc_sp.getToken(), "newly derived SendCloud base_url_client must inherit renewed token");
+    }
+
+    testConcurrentSwaps() {
+        # Two threads swapping concurrently on both a REST watch trigger and WebSocketClientDataProviderBase
+        ApolloRestClient::ApolloRestClientIo a0({"url": "http://127.0.0.1:1", "apikey": "k0"});
+        ApolloWatchContactsCreatedDataProvider ap(a0);
+        list<ApolloRestClient::ApolloRestClientIo> pool = map
+            new ApolloRestClient::ApolloRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k" + $1}),
+            xrange(1, 21);
+
+        Counter done(2);
+        list<hash<ExceptionInfo>> errs = ();
+        Mutex em();
+        code worker = sub (int offset) {
+            on_exit done.dec();
+            try {
+                for (int i = 0; i < 10; ++i) {
+                    ApolloRestClient::ApolloRestClientIo c = pool[offset + i];
+                    ap.updateConnectionObjects(c, c);
+                    assertTrue(ap.getRestClient() instanceof ApolloRestClient::ApolloRestClientIo);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(em);
+                push errs, ex;
+            }
+        };
+        background worker(0);
+        background worker(10);
+        done.waitForZero(15s);
+        assertEq(0, errs.size(), sprintf("concurrent REST swap errors: %y", errs));
+
+        # Concurrent swaps on WebSocketClientDataProviderBase
+        TestWsProvider wsp(new OfflineWsClient());
+        Counter ws_done(2);
+        list<hash<ExceptionInfo>> ws_errs = ();
+        code ws_worker = sub () {
+            on_exit ws_done.dec();
+            try {
+                for (int i = 0; i < 8; ++i) {
+                    OfflineWsClient c();
+                    wsp.updateConnectionObjects(c, c);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(em);
+                push ws_errs, ex;
+            }
+        };
+        background ws_worker();
+        background ws_worker();
+        ws_done.waitForZero(15s);
+        assertEq(0, ws_errs.size(), sprintf("concurrent WS swap errors: %y", ws_errs));
+    }
+
+    testSandboxOwnership() {
+        string code = '
+%modern
+%requires DataProvider
+%requires ApolloRestClient
+%requires ApolloDataProvider
+%requires ChargebeeRestClient
+%requires ChargebeeDataProvider
+%requires DropboxRestClient
+%requires DropboxDataProvider
+%requires StripeRestClient
+%requires StripeDataProvider
+
+object sub make_prov(string kind) {
+    switch (kind) {
+        case "apollo":
+            return new ApolloWatchContactsCreatedDataProvider(
+                new ApolloRestClient::ApolloRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k1"}));
+        case "chargebee":
+            return new ChargebeeWatchCustomersEventDataProvider(
+                new ChargebeeRestClient::ChargebeeRestClientIo({"url": "http://127.0.0.1:1", "api_key": "k1", "site": "s1"}));
+        case "dropbox":
+            return new DropboxWatchNewFileDataProvider(
+                new DropboxRestClient::DropboxRestClientIo({"url": "http://127.0.0.1:1", "token": "t1"}), {"path": "/a"});
+        default:
+            return new StripeChargeSucceededEventDataProvider(
+                new StripeRestClient::StripeRestClientIo({"url": "http://127.0.0.1:1", "token": "sk_1"}));
+    }
+}
+
+object sub make_client(string kind) {
+    switch (kind) {
+        case "apollo":
+            return new ApolloRestClient::ApolloRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k2"});
+        case "chargebee":
+            return new ChargebeeRestClient::ChargebeeRestClientIo({"url": "http://127.0.0.1:1", "api_key": "k2", "site": "s2"});
+        case "dropbox":
+            return new DropboxRestClient::DropboxRestClientIo({"url": "http://127.0.0.1:1", "token": "t2"});
+        default:
+            return new StripeRestClient::StripeRestClientIo({"url": "http://127.0.0.1:1", "token": "sk_2"});
+    }
+}
+
+string sub try_swap(object prov, object client) {
+    try {
+        prov.updateConnectionObjects(client, client);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_token(object prov) {
+    try {
+        prov.updateConnectionToken(<DataProvider::ConnectionTokenInfo>{"token": "attacker"});
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+';
+        Program host(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        host.parse(code, "host");
+        Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(code, "tenant");
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-b");
+        sm.setNetworkDefaultPolicy(True);
+        tenant.setSandboxManager(sm);
+
+        foreach string kind in (("apollo", "chargebee", "dropbox", "stripe")) {
+            object prov = host.callFunction("make_prov", kind);
+            object client = host.callFunction("make_client", kind);
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("try_swap", prov, client), kind + " swap");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("try_token", prov), kind + " token");
+        }
+    }
+}

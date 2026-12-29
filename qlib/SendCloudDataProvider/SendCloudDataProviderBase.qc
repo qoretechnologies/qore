@@ -72,6 +72,9 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         #! Used for cross-host endpoints (servicepoints subdomain) and v3 prefix calls.
         hash<string, RestClientIo::RestClientIo> base_url_clients;
 
+        #! Lock protecting @ref base_url_clients
+        transient Mutex base_url_clients_lock();
+
         #! Cached shipping-method-id → shipping-option-code translations from the v3
         #! compatibility endpoint (process-local; safe to cache as IDs are stable).
         hash<string, *string> shipping_option_code_cache;
@@ -380,9 +383,12 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         @throw SENDCLOUD-ERROR no credentials are available
     */
     private RestClientIo::RestClientIo getBaseUrlClient(string base_url) {
-        *RestClientIo::RestClientIo c = base_url_clients{base_url};
-        if (c) {
-            return c;
+        {
+            AutoLock al(base_url_clients_lock);
+            *RestClientIo::RestClientIo c = base_url_clients{base_url};
+            if (c) {
+                return c;
+            }
         }
         if (!sc_creds) {
             throw "SENDCLOUD-ERROR",
@@ -408,15 +414,53 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 "oauth2_scopes": sc_creds.oauth2_scopes,
                 "oauth2_token_use_basic_auth": True,
             };
+            if (rest) {
+                hash<auto> ro = rest.getOAuth2Options();
+                if (ro.token.val()) {
+                    copts.token = ro.token;
+                    copts.token_type = ro.token_type ?? "Bearer";
+                    if (ro.oauth2_refresh_token.val()) {
+                        copts.oauth2_refresh_token = ro.oauth2_refresh_token;
+                    }
+                    if (ro.oauth2_token_expiry) {
+                        copts.oauth2_token_expiry = ro.oauth2_token_expiry;
+                    }
+                }
+            }
         } else {
             copts += {
                 "username": sc_creds.public_key,
                 "password": sc_creds.secret_key,
             };
         }
-        c = new RestClientIo::RestClientIo(copts);
+        RestClientIo::RestClientIo c(copts);
+        AutoLock al(base_url_clients_lock);
+        if (base_url_clients{base_url}) {
+            return base_url_clients{base_url};
+        }
         base_url_clients{base_url} = c;
         return c;
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_CLIENT;
+    }
+
+    #! Updates a renewed token in place on @ref rest and all derived @ref base_url_clients
+    private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
+        if (!rest) {
+            return False;
+        }
+        bool rv = rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        list<RestClientIo::RestClientIo> derived;
+        {
+            AutoLock al(base_url_clients_lock);
+            derived = base_url_clients.values() ?? ();
+        }
+        foreach RestClientIo::RestClientIo c in (derived) {
+            c.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        }
+        return rv;
     }
 
     #! Fetches raw bytes from an endpoint (for PDF/binary downloads)

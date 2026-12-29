@@ -269,6 +269,10 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
             payload.data.identifier ?? "<unknown>");
         notifyObservers(event_type, payload);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace LinearDataProvider

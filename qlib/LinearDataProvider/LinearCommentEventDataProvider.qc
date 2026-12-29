@@ -191,6 +191,10 @@ public class LinearCommentEventDataProvider inherits LinearDataProviderBase, Dat
             payload.data.issue.identifier ?? "<unknown>");
         notifyObservers(EVENT_COMMENT_CREATED, payload);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 } # namespace LinearDataProvider
