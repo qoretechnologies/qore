@@ -9352,44 +9352,71 @@ QoreIROpcode QoreIRLowering::selectNumericOpcode(const QoreValue& left, const Qo
                 if ((left_is_int && right_is_float) || (left_is_float && right_is_int)) {
                     return float_op;
                 }
-                // Same-type *int/int and *float/float operations keep the typed opcode when at most one operand may
-                // be NOTHING (typedOpNeedsNothingFallback() already routed two potentially-NOTHING operands of +, -
-                // and * to any_op, and the remaining integer bitwise/shift/mod ops treat NOTHING as 0 just like AST).
-                if (!QoreTypeInfo::getReturnEnum(left_known) && !QoreTypeInfo::getReturnEnum(right_known)) {
-                    const QoreTypeInfo* left_val = qore_get_value_type(left_known);
-                    const QoreTypeInfo* right_val = qore_get_value_type(right_known);
-                    if (left_val && right_val) {
-                        switch (int_op) {
-                            case QoreIROpcode::AddInt:
-                            case QoreIROpcode::SubInt:
-                            case QoreIROpcode::MulInt:
-                            case QoreIROpcode::ModInt:
-                            case QoreIROpcode::AndInt:
-                            case QoreIROpcode::OrInt:
-                            case QoreIROpcode::XorInt:
-                            case QoreIROpcode::ShlInt:
-                            case QoreIROpcode::ShrInt:
-                                if (QoreTypeInfo::isType(left_val, NT_INT)
-                                        && QoreTypeInfo::isType(right_val, NT_INT)) {
-                                    return int_op;
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        switch (float_op) {
-                            case QoreIROpcode::AddFloat:
-                            case QoreIROpcode::SubFloat:
-                            case QoreIROpcode::MulFloat:
-                                if (QoreTypeInfo::isType(left_val, NT_FLOAT)
-                                        && QoreTypeInfo::isType(right_val, NT_FLOAT)) {
-                                    return float_op;
-                                }
-                                break;
-                            default:
-                                break;
-                        }
+                // Keep the typed int/float opcode only when both operands' pre-widening parse analysis is
+                // non-optional int or float and the operand was widened solely as a class/hashdecl member or global
+                // (typedOpNeedsNothingFallback() already routed two potentially-NOTHING operands of +, - and * to
+                // any_op, and the remaining integer bitwise/shift/mod ops treat NOTHING as 0 as in AST).
+                // Operations on places declared *int/*float, list/hash/buffer elements, bare/static members,
+                // unassigned/deleted locals, or ?: stay generic.
+                auto isWidenedMemberOrGlobalScalar = [&](const QoreValue& operand, const QoreTypeInfo* known,
+                        qore_type_t target_type) -> bool {
+                    if (!known || QoreTypeInfo::getReturnEnum(known)) {
+                        return false;
                     }
+                    if (QoreTypeInfo::isType(known, target_type)) {
+                        return true;
+                    }
+                    if (!operand.hasNode()) {
+                        return false;
+                    }
+                    const AbstractQoreNode* node = operand.getInternalNode();
+                    bool widened_member_or_global = false;
+                    if (const auto* var = dynamic_cast<const VarRefNode*>(node)) {
+                        qore_var_t vt = var->getType();
+                        widened_member_or_global = (vt != VT_LOCAL && vt != VT_CLOSURE && vt != VT_LOCAL_TS);
+                    } else if (dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
+                        widened_member_or_global = true;
+                    }
+                    if (!widened_member_or_global) {
+                        return false;
+                    }
+                    const QoreParseAnalysis& raw = static_cast<const ParseNode*>(node)->getParseAnalysis();
+                    if (!raw.hasFlag(QoreParseAnalysis::KnownTypeInfo)) {
+                        return false;
+                    }
+                    const QoreTypeInfo* raw_ti = selectAnalysisType(raw);
+                    return raw_ti && !QoreTypeInfo::getReturnEnum(raw_ti)
+                        && QoreTypeInfo::isType(raw_ti, target_type);
+                };
+                switch (int_op) {
+                    case QoreIROpcode::AddInt:
+                    case QoreIROpcode::SubInt:
+                    case QoreIROpcode::MulInt:
+                    case QoreIROpcode::ModInt:
+                    case QoreIROpcode::AndInt:
+                    case QoreIROpcode::OrInt:
+                    case QoreIROpcode::XorInt:
+                    case QoreIROpcode::ShlInt:
+                    case QoreIROpcode::ShrInt:
+                        if (isWidenedMemberOrGlobalScalar(left, left_known, NT_INT)
+                                && isWidenedMemberOrGlobalScalar(right, right_known, NT_INT)) {
+                            return int_op;
+                        }
+                        break;
+                    default:
+                        break;
+                }
+                switch (float_op) {
+                    case QoreIROpcode::AddFloat:
+                    case QoreIROpcode::SubFloat:
+                    case QoreIROpcode::MulFloat:
+                        if (isWidenedMemberOrGlobalScalar(left, left_known, NT_FLOAT)
+                                && isWidenedMemberOrGlobalScalar(right, right_known, NT_FLOAT)) {
+                            return float_op;
+                        }
+                        break;
+                    default:
+                        break;
                 }
             }
         }
