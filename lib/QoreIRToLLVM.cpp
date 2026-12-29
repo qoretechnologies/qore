@@ -2696,6 +2696,13 @@ void QoreIRToLLVM::declareRuntimeHelpers(llvm::Module& module) {
     allocation_helper("qore_rt_pseudo_toNumber_v2", conversion_type);
     allocation_helper("qore_rt_sprintf_int_fixed_v2",
         llvm::FunctionType::get(i64_type, {i64_type, i64_type, i64_type, ptr_type}, false));
+    allocation_helper("qore_rt_hash_reserve_v2", llvm::FunctionType::get(void_type,
+        {i64_type, i64_type, ptr_type}, false));
+    allocation_helper("qore_rt_list_append_exact_v2", llvm::FunctionType::get(i32_type,
+        {i64_type, i64_type, ptr_type}, false));
+    allocation_helper("qore_rt_list_push_bool_in_place_unchecked_v2", arith_ft);
+    allocation_helper("qore_rt_list_push_float_in_place_unchecked_v2", llvm::FunctionType::get(i64_type,
+        {i64_type, double_type, ptr_type}, false));
     module.getOrInsertFunction("qore_rt_catch_exception",
             llvm::FunctionType::get(i64_type, {ptr_type}, false));
     module.getOrInsertFunction("qore_rt_catch_end",
@@ -43280,14 +43287,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_EXACT_STRING_LIST_APPEND");
             if (exact_string_value) {
                 auto exact_helper = module.getOrInsertFunction(
-                    "qore_rt_list_append_exact",
-                    llvm::FunctionType::get(void_type,
-                        {i64_type, i64_type}, false));
+                    "qore_rt_list_append_exact_v2",
+                    llvm::FunctionType::get(i32_type, {i64_type, i64_type, ptr_type}, false));
+                auto append = [&]() {
+                    auto* failed = builder->CreateCall(exact_helper, {list_boxed, value_boxed, xsink_arg});
+                    emitExceptionBranch(module, llvm_func, inst, false, builder->CreateIsNotNull(failed));
+                };
                 if (facts
                         && facts->assigned_state == QoreIRAssignedState::Assigned
                         && facts->never_nothing) {
-                    builder->CreateCall(exact_helper,
-                        {list_boxed, value_boxed});
+                    append();
                     return true;
                 }
 
@@ -43307,17 +43316,18 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 builder->SetInsertPoint(generic_block);
                 builder->CreateCall(helper,
                     {list_boxed, value_boxed, xsink_arg});
+                emitExceptionCheck(module, llvm_func, inst);
                 builder->CreateBr(cont_block);
 
                 builder->SetInsertPoint(direct_block);
-                builder->CreateCall(exact_helper,
-                    {list_boxed, value_boxed});
+                append();
                 builder->CreateBr(cont_block);
 
                 builder->SetInsertPoint(cont_block);
                 return true;
             }
             builder->CreateCall(helper, {list_boxed, value_boxed, xsink_arg});
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::ListPush: {
@@ -43353,6 +43363,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && facts->never_nothing;
                 bool native_specialization =
                     !QORE_ENV_IS_SET("QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH");
+                auto check_push = [&]() {
+                    auto* failed = builder->CreateICmpEQ(values[inst->result.id],
+                        llvm::ConstantInt::get(i64_type, VAL_NOTHING));
+                    emitExceptionBranch(module, llvm_func, inst, false, failed);
+                };
                 // an exact int to a list<int>: the element and the value must be the builtin int type itself, as a
                 // scalar base-type match also accepts an enum element (#5578); the value must be lowered as a native
                 // int (an operand with NativeInt facts held NaN-boxed, which no source lowers today, takes the
@@ -43363,16 +43378,17 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && inst->element_type == bigIntTypeInfo
                         && val->getType() == i64_type
                         && !nanboxed_values.count(inst->operands[1].id)) {
-                    auto helper = module.getOrInsertFunction("qore_rt_list_push_int_in_place_unchecked_v1",
-                        llvm::FunctionType::get(i64_type, {i64_type, i64_type}, false));
+                    auto helper = module.getOrInsertFunction("qore_rt_list_push_int_in_place_unchecked_v2",
+                        llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
                     // AOT native code references the helper weakly, so that an image reaches the AOT runtime identity
                     // check with immediate binding on a runtime without it (the declaration is an identity source),
                     // and strongly in an executable linked statically with libqore (qcc -S), where a weak reference
                     // would not take its object out of the archive; without the helper, the push takes the generic
                     // in-place path
                     if (!aot_mode || qore_aot_compile_static_link()) {
-                        values[inst->result.id] = builder->CreateCall(helper, {list_boxed, val},
+                        values[inst->result.id] = builder->CreateCall(helper, {list_boxed, val, xsink_arg},
                             "list_push_int_in_place");
+                        check_push();
                         nanboxed_values.insert(inst->result.id);
                         return true;
                     }
@@ -43384,7 +43400,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     builder->CreateCondBr(builder->CreateIsNotNull(helper_fn), native_bb, generic_bb,
                         llvm::MDBuilder(ctx).createBranchWeights(2000, 1));
                     builder->SetInsertPoint(native_bb);
-                    llvm::Value* native_result = builder->CreateCall(helper, {list_boxed, val},
+                    llvm::Value* native_result = builder->CreateCall(helper, {list_boxed, val, xsink_arg},
                         "list_push_int_in_place");
                     builder->CreateBr(done_bb);
                     builder->SetInsertPoint(generic_bb);
@@ -43403,6 +43419,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     result->addIncoming(native_result, native_bb);
                     result->addIncoming(generic_result, generic_end);
                     values[inst->result.id] = result;
+                    check_push();
                     nanboxed_values.insert(inst->result.id);
                     return true;
                 }
@@ -43411,11 +43428,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && QoreTypeInfo::parseReturnsPlain(inst->element_type, NT_FLOAT)
                         && val->getType() == double_type) {
                     auto helper = module.getOrInsertFunction(
-                        "qore_rt_list_push_float_in_place_unchecked",
+                        "qore_rt_list_push_float_in_place_unchecked_v2",
                         llvm::FunctionType::get(i64_type,
-                            {i64_type, double_type}, false));
+                            {i64_type, double_type, ptr_type}, false));
                     values[inst->result.id] = builder->CreateCall(helper,
-                        {list_boxed, val}, "list_push_float_in_place");
+                        {list_boxed, val, xsink_arg}, "list_push_float_in_place");
+                    check_push();
                     nanboxed_values.insert(inst->result.id);
                     return true;
                 }
@@ -43424,13 +43442,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && QoreTypeInfo::parseReturnsPlain(inst->element_type, NT_BOOLEAN)
                         && val->getType() == i1_type) {
                     auto helper = module.getOrInsertFunction(
-                        "qore_rt_list_push_bool_in_place_unchecked",
+                        "qore_rt_list_push_bool_in_place_unchecked_v2",
                         llvm::FunctionType::get(i64_type,
-                            {i64_type, i64_type}, false));
+                            {i64_type, i64_type, ptr_type}, false));
                     llvm::Value* bool_value = builder->CreateZExt(val, i64_type,
                         "list_push_bool_value");
                     values[inst->result.id] = builder->CreateCall(helper,
-                        {list_boxed, bool_value}, "list_push_bool_in_place");
+                        {list_boxed, bool_value, xsink_arg}, "list_push_bool_in_place");
+                    check_push();
                     nanboxed_values.insert(inst->result.id);
                     return true;
                 }
@@ -48207,9 +48226,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     error = "MakeHash capacity hint is not a native integer";
                     return false;
                 }
-                auto reserve_ft = llvm::FunctionType::get(void_type, {i64_type, i64_type}, false);
-                auto reserve = module.getOrInsertFunction("qore_rt_hash_reserve", reserve_ft);
-                builder->CreateCall(reserve, {hash_result, capacity});
+                auto reserve_ft = llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false);
+                auto reserve = module.getOrInsertFunction("qore_rt_hash_reserve_v2", reserve_ft);
+                builder->CreateCall(reserve, {hash_result, capacity, xsink_arg});
+                // Even when the constructor used invoke, the reserve is a plain call and can fail.
+                skip_next_exception_check = false;
             }
             values[inst->result.id] = hash_result;
             nanboxed_values.insert(inst->result.id);

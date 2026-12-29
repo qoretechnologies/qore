@@ -26103,8 +26103,8 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             selected_output_index = builder.createBinaryOp(QoreIROpcode::AddInt,
                 output_index, one, select->loc)->result;
         } else {
-            auto* append_inst = builder.createListAppend(result_list, element_val,
-                select->loc);
+            auto* append_inst = withExceptionTarget(builder.createListAppend(result_list, element_val,
+                select->loc));
             if (elem_is_string) {
                 append_inst->element_type = elem_type;
             }
@@ -26327,7 +26327,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
 
     // Append block: add element to result list
     builder.setBlock(append_block);
-    builder.createListAppend(result_list, element_val, select->loc);
+    withExceptionTarget(builder.createListAppend(result_list, element_val, select->loc));
     builder.createBranch(cont_block, select->loc);
 
     // Continue block: increment index and loop back
@@ -30017,7 +30017,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
                 // No common type is needed, so do not carry the fold state across iterations (qore#10175).
                 withExceptionTarget(builder.createListAppendElement(result_list, element_val, zero, loc));
             } else {
-                builder.createListAppend(result_list, element_val, loc);
+                withExceptionTarget(builder.createListAppend(result_list, element_val, loc));
             }
             add_continue(state, loc);
         }
@@ -32254,7 +32254,7 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
         // (qore#10175)
         withExceptionTarget(builder.createListAppendElement(result_list, element_val, zero, loc));
     } else {
-        builder.createListAppend(result_list, element_val, loc);
+        withExceptionTarget(builder.createListAppend(result_list, element_val, loc));
     }
     if (is_drop) {
         builder.createBranch(cont_block, loc);

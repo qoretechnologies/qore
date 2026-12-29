@@ -97,6 +97,11 @@ sink under API 2.4 (#8958), with the same linkage and runtime identity requireme
 int to a fresh list<int> in place.  The native code declares it weakly in the same way (strongly in an executable
 linked statically, qcc -S), and pushes with the generic in-place helper if it is not defined.
 
+`qore_rt_list_push_int_in_place_unchecked_v2()`, `qore_rt_list_push_float_in_place_unchecked_v2()`,
+`qore_rt_list_push_bool_in_place_unchecked_v2()`, `qore_rt_list_append_exact_v2()` and `qore_rt_hash_reserve_v2()`
+take an exception sink for storage growth under API 2.4 (#8958). They use the same weak references in dynamic
+images and strong references in static links as the native integer push above.
+
 `qore_get_startup_environment()` and `qore_get_startup_environment_value()`, with their feature macro
 `_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
 existing declaration or layout changes.

@@ -209,7 +209,7 @@ DLLLOCAL inline void qore_dbg_closure_creation_fail_point() {
 //! helper that follows in the current thread fail with std::bad_alloc (debug builds only; qore#8958): the creation of
 //! a parse, local or member hash reference, with each of the nodes that it makes before the reference exists; the
 //! construction of a hashdecl, complex hash, complex list or complex buffer; fixed integer formatting, type names and
-//! conversion to a number and date constants; 0 disarms it
+//! conversion to a number, date constants, exact string append and hash reservation; 0 disarms it
 DLLLOCAL void qore_dbg_fail_rt_helper_creation(int64 n);
 //! true if the debug hook armed with qore_dbg_fail_rt_helper_creation() makes this step fail
 DLLLOCAL bool qore_dbg_rt_helper_creation_fails();

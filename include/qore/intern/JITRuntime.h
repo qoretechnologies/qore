@@ -1149,7 +1149,15 @@ uint64_t qore_rt_list_push_in_place_throwing(uint64_t list_bits, uint64_t val_bi
 //! Push an exact native scalar to a fresh assigned list without repeated type validation.
 //! The compiler must prove that the list is valid, exclusively owned, and has the matching element type.
 uint64_t qore_rt_list_push_float_in_place_unchecked(uint64_t list_bits, double value);
+
+//! Pushes a native float into a fresh list, returning NOTHING on allocation failure (qore#8958)
+uint64_t qore_rt_list_push_float_in_place_unchecked_v2(uint64_t list_bits,
+        double value, ExceptionSink* xsink);
 uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t value);
+
+//! Pushes a native bool into a fresh list, returning NOTHING on allocation failure (qore#8958)
+uint64_t qore_rt_list_push_bool_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink);
 
 //! Append an exact native integer to a proven fresh, assigned list<int>.
 /** @param list_bits borrowed list; the compiler proves exclusive ownership and exact element type
@@ -1159,6 +1167,10 @@ uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t v
     (see design/module-api-version.md).
 */
 uint64_t qore_rt_list_push_int_in_place_unchecked_v1(uint64_t list_bits, int64_t value);
+
+//! Pushes a native int into a fresh list, returning NOTHING on allocation failure (qore#8958)
+uint64_t qore_rt_list_push_int_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink);
 
 // --- Statement execution helpers ---
 
@@ -1743,6 +1755,9 @@ void qore_rt_hash_set_key_value(uint64_t hash_bits, uint64_t key_bits, uint64_t 
 //! Reserves storage in a newly constructed hash for a nonnegative capacity hint.
 void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capacity);
 
+//! Reserves capacity in a new hash, raising an exception on failure (qore#8958)
+void qore_rt_hash_reserve_v2(uint64_t hash_bits, int64_t capacity, ExceptionSink* xsink);
+
 // --- Reverse iterator creation helper ---
 
 //! Create a reverse iterator from a list/iterable (for foldr); returns opaque iterator pointer
@@ -2263,6 +2278,10 @@ uint64_t qore_rt_list_get_value_noref_held(uint64_t list_val, int64_t index, uin
 
 //! Append a value of a list declared as \c list<string>; the type of the list follows a value of another type
 void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits);
+
+//! Appends an exact string, returning -1 on allocation failure and 0 on success (qore#8958)
+int32_t qore_rt_list_append_exact_v2(uint64_t list_bits, uint64_t value_bits,
+        ExceptionSink* xsink);
 
 //! Create a list with pre-allocated capacity; returns NaN-boxed QoreListNode*.
 uint64_t qore_rt_create_sized_list(int64_t capacity, ExceptionSink* xsink);

@@ -8065,6 +8065,13 @@ extern "C" DLLEXPORT void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capac
     }
 }
 
+extern "C" DLLEXPORT void qore_rt_hash_reserve_v2(uint64_t hash_bits, int64_t capacity, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    qore_rt_hash_reserve(hash_bits, capacity);
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
+
 // --- Reverse iterator creation helper ---
 
 extern "C" DLLEXPORT void* qore_rt_iterator_create_reverse(uint64_t iterable_bits, ExceptionSink* xsink) {
@@ -9112,6 +9119,15 @@ extern "C" DLLEXPORT void qore_rt_list_append_exact(uint64_t list_bits, uint64_t
     priv->pushIntern(value.refSelf());
 }
 
+extern "C" DLLEXPORT int32_t qore_rt_list_append_exact_v2(uint64_t list_bits, uint64_t value_bits,
+        ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    qore_rt_list_append_exact(list_bits, value_bits);
+    return 0;
+} QORE_RT_CATCH_ALLOCATION_FAILURE(-1)
+
 static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     if (list_val.getType() == NT_LIST) {
@@ -9196,15 +9212,45 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_push_float_in_place_unchecked(
         QoreValue(value));
 }
 
+template <typename T>
+static inline uint64_t qore_rt_push_scalar(uint64_t list_bits, T value, ExceptionSink* xsink) try {
+    QoreListNode* list = fromBits(list_bits).get<QoreListNode>();
+    auto* priv = qore_list_private::get(*list);
+    // Grow before boxing the scalar: a failed growth must not leave a wide value without an owner.
+    if (__builtin_expect(priv->length + 1 >= priv->allocated, 0) && priv->growOrRaise(priv->length + 1, xsink)) {
+        return toBits(QoreValue());
+    }
+    // Only int, float and bool reach this path. None needs a scan or a weak share. Commit the slot
+    // after constructing the value, which may allocate a box for a wide integer.
+    QoreValue boxed(value);
+    priv->entry[priv->length++] = boxed;
+    return list_bits;
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
+extern "C" DLLEXPORT uint64_t qore_rt_list_push_float_in_place_unchecked_v2(uint64_t list_bits,
+        double value, ExceptionSink* xsink) {
+    return qore_rt_push_scalar(list_bits, value, xsink);
+}
+
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_bool_in_place_unchecked(
         uint64_t list_bits, int64_t value) {
     return qore_rt_list_push_native_in_place_unchecked(list_bits,
         QoreValue(value != 0));
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_list_push_bool_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink) {
+    return qore_rt_push_scalar(list_bits, value != 0, xsink);
+}
+
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_int_in_place_unchecked_v1(
         uint64_t list_bits, int64_t value) {
     return qore_rt_list_push_native_in_place_unchecked(list_bits, QoreValue(value));
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_list_push_int_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink) {
+    return qore_rt_push_scalar(list_bits, value, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_by_type_path(uint64_t list_bits, uint64_t val_bits,

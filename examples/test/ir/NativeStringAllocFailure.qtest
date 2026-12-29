@@ -21,6 +21,7 @@ class NativeStringAllocFailureTest inherits QUnit::Test {
     constructor() : Test("Native string allocation failure", "1.0", \ARGV) {
         addTestCase("the failure is the same in every mode and compiled", \results());
         addTestCase("native list, date, formatting, type name and number helpers", \numberResults());
+        addTestCase("native list growth and hash reservation", \growthResults());
         set_return_value(main());
     }
 
@@ -101,6 +102,23 @@ class NativeStringAllocFailureTest inherits QUnit::Test {
             assertEq(expected, run((qore, "--exec-mode=" + mode, fixture)), mode);
         }
         TmpDir dir("qore-native-number-");
+        assertEq(expected, run((compile(dir, "-O3", fixture),)), "qcc -O3");
+    }
+
+    private growthResults() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        string fixture = get_script_dir() + "/NativeGrowthAllocFailure.qr";
+        string input = "source=[\"one\", \"two\", \"three\"]\n";
+        string success = "to_hash=3\nfiltered=3\n" + input + "push_int=128\npush_bool=128\npush_float=128\n";
+        string expected = success + "to_hash=MEMORY-ALLOCATION-ERROR\nfiltered=MEMORY-ALLOCATION-ERROR\n"
+            + input + "push_int=MEMORY-ALLOCATION-ERROR\npush_bool=MEMORY-ALLOCATION-ERROR\n"
+            + "push_float=MEMORY-ALLOCATION-ERROR\n" + success;
+        foreach string mode in (("jit", "tiered")) {
+            assertEq(expected, run((qore, "--exec-mode=" + mode, fixture)), mode);
+        }
+        TmpDir dir("qore-native-growth-");
         assertEq(expected, run((compile(dir, "-O3", fixture),)), "qcc -O3");
     }
 }
