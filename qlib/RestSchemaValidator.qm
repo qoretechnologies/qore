@@ -4711,7 +4711,7 @@ public namespace RestSchemaValidator {
             #! The part of a sandbox's memory limit that the kept types can take: one tenth
             const CallerTypesMemoryPart = 10;
 
-            #! An estimate of the memory that one kept type or field takes; measured: 1 to 4 KiB
+            #! An estimate of the memory that one kept type or field takes; measured: up to 4.8 KiB
             const CallerTypeBytes = 5 * 1024;
 
             #! Owns the lists of the schemas that keep types for a caller; see limitCallerTypes()
@@ -5290,6 +5290,9 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         }
 
         #! Returns the list of the schemas that keep types for the given caller; it is made if there is none yet
+        /** If two threads of a caller make the list at the same time, the one that is stored last is used from then on;
+            a schema in the other one does not count for the limit until the caller uses it again.
+        */
         private:internal static CallerSchemas getCallerSchemas(string caller_key) {
             *CallerSchemas rv = SandboxManager::getProgramCacheValue(caller_schemas_owner, caller_key);
             if (!rv) {
