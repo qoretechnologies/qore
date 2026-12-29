@@ -78,6 +78,11 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
                     "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OA", "new": 2},
                 {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<IB> i; *hash<OA> back; *hash<OA> a; } "
                     "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OA", "new": 2},
+                # OB names its own group first, which stays open when the pair is finished
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<OA> back; *hash<IB> i; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OA", "new": 2},
+                {"src": "hashdecl OA { *hash<OB> x; } hashdecl OB { *hash<OA> back; *hash<IB> i; } "
+                    "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "OB", "new": 0},
                 # the pair alone
                 {"src": "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "IA", "new": 0},
                 {"src": "hashdecl IA { *hash<IB> x; } hashdecl IB { *hash<IA> y; int i = 1; }", "use": "IB", "new": 0},
@@ -152,6 +157,8 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_type_retirement_info")) {
             testSkip("the library has no debugging functions");
         }
+        # without this counter the work is not known to be linear, and no group may be used
+        assertTrue(exists info()."fingerprinted declarations", "the library counts the declarations written");
     }
 
     private static hash<auto> info() {
@@ -203,16 +210,20 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
 
     classTest() {
         checkDebug();
-        int size = 30;
-        string src;
-        for (int i = 0; i < size; ++i) {
-            src += sprintf("class K%02d<T: K%02d, U: K%02d> [legacy_raw] {}\n", i, (i + 1) % size, (i + 1) % size);
+        # the work must be linear with these sizes before the greatest one is used
+        foreach int size in ((5, 12, 30)) {
+            string src;
+            for (int i = 0; i < size; ++i) {
+                src += sprintf("class K%d_%02d<T: K%d_%02d, U: K%d_%02d> [legacy_raw] {}\n", size, i, size,
+                    (i + 1) % size, size, (i + 1) % size);
+            }
+            hash<auto> h = retire(src, sprintf("K%d_00", size));
+            assertEq(size, h.classes, sprintf("%d: one stand-in for each class", size));
+            assertGe(size, h.written, sprintf("%d: each class is written", size));
+            assertLe(size * MaxWritten, h.written, sprintf("%d: classes written", size));
+            h = retire(src, sprintf("K%d_04", size));
+            assertEq(0, h.classes, sprintf("%d: the same classes used through another one", size));
         }
-        hash<auto> h = retire(src, "K00");
-        assertEq(size, h.classes);
-        assertLe(size * MaxWritten, h.written);
-        h = retire(src, "K07");
-        assertEq(0, h.classes, "the same classes used through another one");
     }
 
     #! a class names a hash declaration in the limit of its type parameter, and the hash declaration names the class
@@ -294,6 +305,12 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
     #! declarations too deep to be identified are kept as before; the walk stops at once, and the next one is right
     deepChainTest() {
         checkDebug();
+        # the work must be linear with these sizes before the deep one is used
+        foreach int size in ((5, 10, 15)) {
+            hash<auto> h = retire(ring(sprintf("S%d_", size), size), sprintf("hash<S%d_00>", size));
+            assertGe(size, h.written, sprintf("%d: each declaration is written", size));
+            assertLe(size * MaxWritten, h.written, sprintf("%d: declarations written", size));
+        }
         hash<auto> before = info();
         auto kept;
         {
