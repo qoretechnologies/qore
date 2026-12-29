@@ -521,6 +521,12 @@ class MongoDbBulkInserter inherits DataProvider::DefaultBulkInserter {
         return True;
     }
 
+    # Empty documents are inserted individually and can also leave a successful prefix.
+    private flushEmptyRecordsImpl(int count) {
+        on_error discard();
+        AbstractDataProviderBulkOperation::flushEmptyRecordsImpl(count);
+    }
+
     private flushImpl() {
         on_error discard();
         DefaultBulkInserter::flushImpl();

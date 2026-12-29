@@ -76,6 +76,21 @@ class MongoBulkCreate inherits QUnit::Test {
         assertEq(0, coll.countDocuments({"_id": 1101}));
         assertThrows("CREATE-RECORD-ERROR", "positive", \dp.getBulkInserter(), (0,));
 
+        # Empty documents use the separate empty-record flush path. A unique non-sparse index
+        # allows only one document with a missing key, so the second insert fails.
+        db.runCommand({"createIndexes": "empty", "indexes": (
+            {"key": {"missing": 1}, "name": "one_missing", "unique": True},
+        )});
+        MongoDbCollectionDataProvider empty_dp(client, db, "empty");
+        auto empty_op = empty_dp.getBulkInserter(2);
+        on_exit empty_op.discard();
+        empty_op.queueData({});
+        assertThrows("CREATE-RECORD-ERROR", sub () { empty_op.queueData({}); });
+        assertEq(1, empty_dp.getCollection().countDocuments());
+        empty_op.flush();
+        assertEq(0, empty_op.getRecordCount());
+        assertEq(1, empty_dp.getCollection().countDocuments());
+
         hash<auto> mixed = {"name": ("c", "d"), "kind": "constant"};
         hash<auto> written = dp.createRecordsBulk(mixed);
         assertFalse(exists mixed._id);

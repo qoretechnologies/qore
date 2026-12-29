@@ -463,7 +463,7 @@ AbstractDataProviderRecordIterator i = products.searchRecords(<DataProviderExpre
     @section qdrantdataprovider_relnotes Release Notes
 
     @subsection qdrantdataprovider_v1_5 QdrantDataProvider v1.5
-    - creating or upserting a point now rejects unknown top-level fields before sending the write request
+    - creating, upserting or updating a point now rejects unsupported top-level fields before sending the write request
       (see @ref QdrantDataProvider::QdrantCollectionTableDataProvider::validatePointFields "validatePointFields()",
       <a href="https://github.com/qoretechnologies/qore/issues/10430">issue 10430</a>)
 

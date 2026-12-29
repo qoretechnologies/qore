@@ -192,15 +192,22 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         return new QdrantSearchRecordIterator(rest, collection_name, where_cond, search_options);
     }
 
-    #! Checks the top-level fields written by both single and bulk point upserts
+    #! Checks the top-level fields of a point write
     /** Custom fields belong inside \c payload. A search result can also contain read-only fields such as
         \c score, which cannot be written to a point.
 
+        @param update when set, only the vector and payload can change
+
         @throw QDRANT-CREATE-ERROR a field would be lost when writing the point
+        @throw QDRANT-UPDATE-ERROR a field cannot be updated
     */
-    static validatePointFields(hash<auto> rec) {
+    static validatePointFields(hash<auto> rec, bool update = False) {
         foreach string field in (keys rec) {
-            if (field != "id" && field != "vector" && field != "payload") {
+            if (field != "vector" && field != "payload" && (update || field != "id")) {
+                if (update) {
+                    throw "QDRANT-UPDATE-ERROR", sprintf("cannot update point field %y, only 'vector' and 'payload' "
+                        "can be updated", field);
+                }
                 throw "QDRANT-CREATE-ERROR", sprintf("unknown point field %y, put custom fields in 'payload'", field);
             }
         }
@@ -243,6 +250,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         @return the number of points updated; points that do not exist are not counted
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        validatePointFields(set, True);
         list<auto> id_list = getPointIds(where_cond, "update");
 
         *hash<auto> payload_data = set.payload;
