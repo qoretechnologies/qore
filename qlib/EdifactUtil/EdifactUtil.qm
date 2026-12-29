@@ -423,6 +423,9 @@ w.writeInterchangeTrailer();
 string edifact_output = w.getData();
     @endcode
 
+    For a complete program that reads messages and answers them, see <tt>examples/edifact-orders.qr</tt>: it checks
+    the lines of purchase orders (\c ORDERS) against prices and stock, and writes order responses (\c ORDRSP).
+
     @subsection edifactutil_write_options Writer Options
 
     |!Option|!Type|!Description
