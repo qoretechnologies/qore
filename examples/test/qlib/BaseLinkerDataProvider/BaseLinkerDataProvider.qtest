@@ -58,6 +58,9 @@ class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
         bool inclusive;
         #! the error returned, if any
         *string error;
+
+        #! the number of calls that the service allows, if not 0
+        int limit;
         #! the calls received
         list<hash<auto>> calls = ();
     }
@@ -74,6 +77,8 @@ class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
             answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": "too many calls"};
         } else if (error) {
             answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": error};
+        } else if (limit && calls.size() > limit) {
+            answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": "limit exceeded"};
         } else if (args.method == "getJournalList") {
             int last = calls.last().parameters.last_log_id ?? 0;
             answer = {"status": "SUCCESS", "logs": (select logs, $1.log_id > last || (inclusive && $1.log_id == last))[0..1]};
@@ -405,6 +410,31 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         assertEq((17,), obs.take());
         watch.look();
         assertEq((), obs.take());
+
+        # the journal needs more calls than the service allows: the next look goes on after the entries that were read;
+        # after a restart it begins again, and the old entries are not reported either
+        foreach bool restart in (False, True) {
+            handler.logs = ();
+            map handler.add($1), xrange(61, 70);
+            handler.calls = ();
+            saved = NOTHING;
+            watch = start();
+            handler.limit = 3;
+            assertThrows("BASELINKER-API-ERROR", \watch.look());
+            handler.limit = 0;
+            assertNothing(saved);
+            if (restart) {
+                watch = start();
+            }
+            handler.calls = ();
+            watch.look();
+            assertEq(restart ? NOTHING : 66, handler.calls[0].parameters.last_log_id);
+            assertEq((), obs.take());
+            assertEq({"version": 1, "last_log_id": 69}, saved);
+            handler.add(70);
+            watch.look();
+            assertEq((70,), obs.take());
+        }
 
         # an empty journal: the first entry after the first look is reported, also after a restart
         foreach bool restart in (False, True) {

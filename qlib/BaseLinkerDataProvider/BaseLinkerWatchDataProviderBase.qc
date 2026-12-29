@@ -42,7 +42,7 @@ public const WatchConstructorOptions = BaseLinkerDataProviderBase::BaseConstruct
     },
     "since": <DataProviderOptionInfo>{
         "display_name": "Since",
-        "short_desc": "Only return journal entries after this date/time",
+        "short_desc": "Only return journal entries from this date/time on",
         "type": AbstractDataProviderType::get(DateOrNothingType),
         "desc": "Report only journal entries from this date/time on. If not provided, the trigger starts "
             "from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; "
@@ -61,7 +61,7 @@ public const WatchConstructorOptions = BaseLinkerDataProviderBase::BaseConstruct
 public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase,
         DataProvider::AbstractOrderedWatchDataProvider {
     private {
-        #! Last journal <tt>log_id</tt> seen; BaseLinker returns entries strictly after this value
+        #! Last journal <tt>log_id</tt> seen; only entries with a higher one are read
         /** 0 if the journal has had no entry yet
         */
         softint last_log_id = 0;
@@ -102,7 +102,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         stopEventsIntern();
     }
 
-    #! The BaseLinker journal is returned in ascending <tt>log_id</tt> order
+    #! The entries are reported in ascending <tt>log_id</tt> order
     string getSourceOrdering() {
         return WSO_ASCENDING;
     }
@@ -114,7 +114,6 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         return last_log_id;
     }
 
-    #! Restores the journal cursor
     #! Returns the configuration that defines which journal scan this provider follows
     /** The lower bound decides where the journal is entered, so changing it defines a different
         scan and must start a new cursor.  The poll interval is excluded: it changes how often the
@@ -128,6 +127,7 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         };
     }
 
+    #! Restores the journal cursor
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.last_log_id.typeCode() != NT_INT || checkpoint.last_log_id < 0) {
@@ -166,14 +166,17 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
     #! Sets the cursor to the newest journal entry, so that only later ones are reported
     /** An empty journal gives the position 0: every entry that comes later is reported.  Entries that come before the
         first poll that succeeds are not reported.
+
+        A long journal can take more requests than the service allows in a minute: the next poll goes on after the last
+        entry that was read.  The position is stored at the end only, as a stored one means that the later entries are
+        reported.
     */
     private skipJournal() {
-        softint newest = 0;
         # the documentation does not say that one answer has all entries
-        while (*softint log_id = max(map int($1.log_id), getJournal(newest))) {
-            newest = log_id;
+        while (*softint log_id = max(map int($1.log_id), getJournal(last_log_id))) {
+            last_log_id = log_id;
         }
-        commitCheckpoint(newest);
+        commitCheckpoint(last_log_id);
     }
 
     #! Fetches the journal entries after the current cursor

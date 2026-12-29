@@ -1201,6 +1201,7 @@ module BaseLinkerDataProvider {
     - a new trigger without a start date starts from now, as its description says; before, its first look reported all
       entries of BaseLinker's journal, which holds the last 3 days
     - a trigger with a start date reports only entries from that date on; before, the date had no effect
+    - a running trigger without a start date that has not reported any entry yet starts from now after the update, too
 
     @subsection baselinker_dataprovider_v1_2_1 BaseLinkerDataProvider v1.2.1
     - fixed searching the products, prices and stock of an inventory, which raised a \c RUNTIME-TYPE-ERROR exception
