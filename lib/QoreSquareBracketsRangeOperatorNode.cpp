@@ -297,16 +297,22 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
                 // stepping past it, which would overflow (qore#8330)
                 if (start < stop) {
                     for (int64 i = start; ; ++i) {
-                        qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink);
-                        assert(!*xsink);
+                        // an element that the list refuses ends the range: the list is released with the
+                        // exception (qore#9987)
+                        if (qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink)) {
+                            return QoreValue();
+                        }
                         if (i == stop) {
                             break;
                         }
                     }
                 } else {
                     for (int64 i = start; ; --i) {
-                        qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink);
-                        assert(!*xsink);
+                        // an element that the list refuses ends the range: the list is released with the
+                        // exception (qore#9987)
+                        if (qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink)) {
+                            return QoreValue();
+                        }
                         if (i == stop) {
                             break;
                         }
