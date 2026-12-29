@@ -17292,18 +17292,20 @@ static bool qore_mark_code_entered(const void* td, const QoreStackLocation* stac
         // the code of the frames entered after the mark: builtin code acts for the code that calls it, which has a
         // frame of its own after the mark if it was entered after it; module code that sandboxed code called after
         // the mark has the frame of that code below its own
+        QoreFrameOwnerWalk owners;
         for (const QoreStackLocation* w = t->current_stack_location.load(std::memory_order_relaxed); w != stack_loc;
                 w = w->getNext()) {
             // the mark's frame is no longer on the stack (fails closed)
             if (!w) {
                 return true;
             }
+            // asked for every frame of the walk
+            const QoreProgram* pgm = owners.get(w);
             if (w->getCallType() == CT_BUILTIN) {
                 continue;
             }
             // the Program that compiled the frame's code, or, for a frame of a module (ex: foreign-language code),
             // the Program that it runs in
-            const QoreProgram* pgm = qore_stack_loc_code_program(w);
             if (!pgm) {
                 pgm = w->getProgram();
             }
@@ -29852,11 +29854,25 @@ static const QoreProgram* qore_stack_loc_code_program(const QoreStackLocation* w
     return nullptr;
 }
 
+const QoreProgram* QoreFrameOwnerWalk::get(const QoreStackLocation* w) {
+    if (!w) {
+        return nullptr;
+    }
+    if (reached && w != owner_frame) {
+        const QoreInternalStackLocation* isl = dynamic_cast<const QoreInternalStackLocation*>(w);
+        owner_frame = isl ? isl->getCodeOwnerFrame() : w;
+        owner = qore_stack_loc_code_program(owner_frame);
+    }
+    reached = w == owner_frame;
+    return owner;
+}
+
 //! Shared predicate for both visibleTids() and stackRunsProgram() (qore#9219 B1): returns true iff any frame on
 //! @p loc runs code compiled by @p pgm_id.
 static bool qore_stack_runs_program(const QoreStackLocation* loc, qore_program_id_t pgm_id) {
+    QoreFrameOwnerWalk owners;
     for (const QoreStackLocation* w = loc; w; w = w->getNext()) {
-        const QoreProgram* pgm = qore_stack_loc_code_program(w);
+        const QoreProgram* pgm = owners.get(w);
         if (pgm && pgm->getProgramId() == pgm_id) {
             return true;
         }
@@ -30163,9 +30179,10 @@ QoreListNode* qore_get_thread_call_stack(ExceptionSink* xsink) {
             return thread_list.getCallStack(loc);
         }
         ReferenceHolder<QoreListNode> stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), nullptr);
+        QoreFrameOwnerWalk owners;
         for (const QoreStackLocation* w = loc; w; w = w->getNext()) {
             // the list takes the hash whatever the outcome of the push
-            stack->push(view.getFrameHash(*w), nullptr);
+            stack->push(view.getFrameHash(*w, owners), nullptr);
         }
         return stack.release();
     } catch (const std::bad_alloc&) {
@@ -30221,7 +30238,8 @@ QoreHashNode* qore_get_parent_caller_location_for_caller(size_t offset, Exceptio
     try {
         // as get_thread_call_stack() gives the frame to the calling code (qore#9255)
         QoreCallStackLocationView view;
-        return view.getFrameHash(*w);
+        QoreFrameOwnerWalk owners;
+        return view.getFrameHash(*w, owners);
     } catch (const std::bad_alloc&) {
         qore_raise_allocation_failure(xsink, "get_parent_caller_location()");
         return nullptr;
@@ -30369,8 +30387,8 @@ QoreHashNode* qore_get_location_for_caller_and_receiver(const QoreHashNode* loc,
     }
 }
 
-QoreCallStackFramePids qore_get_runtime_location_pids() {
-    QoreCallStackFramePids rv;
+QoreRuntimeLocationPids qore_get_runtime_location_pids() {
+    QoreRuntimeLocationPids rv;
     ThreadData* td = thread_data.get();
     if (!td) {
         return rv;
@@ -30381,6 +30399,12 @@ QoreCallStackFramePids qore_get_runtime_location_pids() {
     if (w && w->getCallType() == CT_BUILTIN) {
         rv = qore_get_call_stack_frame_pids(w);
         rv.callee_pid = 0;
+        // code that the builtin code runs or parses in another Program without a frame of its own: top-level code
+        // (Program::run()), a source and its initializers (Program::parse())
+        if (td->current_pgm != w->getProgram()) {
+            rv.entered = true;
+            rv.entered_pid = td->current_pgm ? td->current_pgm->getProgramId() : 0;
+        }
         return rv;
     }
     // otherwise as the call-site location of a frame made here: the recorded Program is the current Program, and the
@@ -30397,10 +30421,15 @@ QoreCallStackFramePids qore_get_runtime_location_pids() {
 }
 
 QoreCallStackFramePids qore_get_call_stack_frame_pids(const QoreStackLocation* w) {
+    QoreFrameOwnerWalk owners;
+    return qore_get_call_stack_frame_pids(w, owners);
+}
+
+QoreCallStackFramePids qore_get_call_stack_frame_pids(const QoreStackLocation* w, QoreFrameOwnerWalk& owners) {
     assert(w);
-    const QoreProgram* cpgm = qore_stack_loc_code_program(w);
+    const QoreProgram* cpgm = owners.get(w);
     const QoreProgram* fpgm = w->getProgram();
-    const QoreProgram* lpgm = w->getNext() ? qore_stack_loc_code_program(w->getNext()) : cpgm;
+    const QoreProgram* lpgm = w->getNext() ? owners.get(w->getNext()) : cpgm;
     QoreCallStackFramePids rv;
     rv.callee_pid = cpgm ? cpgm->getProgramId() : 0;
     rv.loc_caller_pid = fpgm ? fpgm->getProgramId() : 0;
@@ -30653,16 +30682,21 @@ bool QoreCallStackLocationView::keepLocation(const QoreCallStackFramePids& f) {
     return !restricted || (locVisible(f.loc_caller_pid) && locVisible(f.loc_next_pid));
 }
 
+bool QoreCallStackLocationView::keepLocation(const QoreRuntimeLocationPids& l) {
+    return keepLocation(static_cast<const QoreCallStackFramePids&>(l))
+        && (!trusted_code || !l.entered || locVisible(l.entered_pid));
+}
+
 qore_program_id_t QoreCallStackLocationView::redactedProgramId(const QoreCallStackFramePids& f) {
     // only the visible Program of the frame's code: host Program IDs are never given (qore#9219)
     return locVisible(f.callee_pid) ? f.callee_pid : 0;
 }
 
-QoreHashNode* QoreCallStackLocationView::getFrameHash(const QoreStackLocation& w) {
+QoreHashNode* QoreCallStackLocationView::getFrameHash(const QoreStackLocation& w, QoreFrameOwnerWalk& owners) {
     if (!restricted) {
         return QoreThreadList::getCallStackHash(w);
     }
-    QoreCallStackFramePids f = qore_get_call_stack_frame_pids(&w);
+    QoreCallStackFramePids f = qore_get_call_stack_frame_pids(&w, owners);
     if (keepLocation(f)) {
         return QoreThreadList::getCallStackHash(w);
     }
@@ -30766,8 +30800,9 @@ QoreHashNode* QoreThreadList::getAllCallStacks(const QoreThreadVisibility& vis) 
 
     auto snapshot_frames = [](const QoreStackLocation* loc) -> std::vector<PendingFrame> {
         std::vector<PendingFrame> out;
+        QoreFrameOwnerWalk owners;
         for (const QoreStackLocation* w = loc; w; w = w->getNext()) {
-            QoreCallStackFramePids pids = qore_get_call_stack_frame_pids(w);
+            QoreCallStackFramePids pids = qore_get_call_stack_frame_pids(w, owners);
             PendingFrame pf;
             pf.callee_pid = pids.callee_pid;
             pf.loc_caller_pid = pids.loc_caller_pid;
@@ -30927,12 +30962,13 @@ QoreListNode* QoreThreadList::getCallStack(const QoreStackLocation* stack_locati
         qore_program_id_t cut_pgm_id) const {
     ReferenceHolder<QoreListNode> stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), nullptr);
 
+    QoreFrameOwnerWalk owners;
     for (const QoreStackLocation* w = stack_location; w; w = w->getNext()) {
         // with a cut, only the frames compiled by the Program are given (qore#6750); keep the call-site location
         // only when BOTH the recorded call-site Program (w->getProgram()) and the next outer frame's compiled code
         // owner match cut_pgm_id, otherwise redact its location fields to <builtin>:-1 (qore#9219)
         if (cut_pgm_id) {
-            const QoreProgram* pgm = qore_stack_loc_code_program(w);
+            const QoreProgram* pgm = owners.get(w);
             if (!pgm || pgm->getProgramId() != cut_pgm_id) {
                 continue;
             }
@@ -30941,7 +30977,7 @@ QoreListNode* QoreThreadList::getCallStack(const QoreStackLocation* stack_locati
             // among them a function of the cut Program that is called through a child Program that imported it
             // (qore#9219)
             const QoreProgram* call_site_pgm = w->getProgram();
-            const QoreProgram* loc_pgm = w->getNext() ? qore_stack_loc_code_program(w->getNext()) : pgm;
+            const QoreProgram* loc_pgm = w->getNext() ? owners.get(w->getNext()) : pgm;
             if (!call_site_pgm || call_site_pgm->getProgramId() != cut_pgm_id
                     || !loc_pgm || loc_pgm->getProgramId() != cut_pgm_id) {
                 stack->push(qore_get_call_stack_hash_redacted_loc(*w, cut_pgm_id), nullptr);

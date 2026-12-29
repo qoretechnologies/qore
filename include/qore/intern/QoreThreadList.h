@@ -265,6 +265,28 @@ struct QoreReceiverLocationView {
     }
 };
 
+//! Finds the Programs that compiled the code of the frames of a call stack, from the innermost frame outwards
+/** A frame can have the owner of its caller's code (QoreInternalStackLocation::getCodeOwnerFrame()), which can be as
+    many frames out as the stack allows: the answer is kept until the frame that names the owner has been asked for, so
+    that a walk takes one step per frame.  Every frame from the first one asked for must be asked for, in order; a frame
+    can be asked for again as long as no outer one has been
+*/
+class QoreFrameOwnerWalk {
+public:
+    //! Returns the Program that compiled the code of \a w, or nullptr if it is not known; \a w can be nullptr
+    DLLLOCAL const QoreProgram* get(const QoreStackLocation* w);
+
+private:
+    //! the frame that names the owner
+    const QoreStackLocation* owner_frame = nullptr;
+    //! the owner
+    const QoreProgram* owner = nullptr;
+    //! true: \a owner_frame has been asked for, and the owner is that of no frame further out
+    bool reached = true;
+};
+
+struct QoreRuntimeLocationPids;
+
 //! What the calling code sees of the call-site locations of call stack frames (qore#9219, qore#9255)
 /** Code with a restricted view of the process (see qore_get_thread_visibility(); also code restricted with
     PO_NO_EXTERNAL_INFO, through a lent host Program as well) sees the location of a frame only if both the recorded
@@ -337,15 +359,26 @@ public:
     */
     DLLLOCAL bool keepLocation(const QoreCallStackFramePids& f);
 
+    //! Returns true if the runtime location with the Programs \a l is visible
+    /** The view of trusted code sees it only if the Program that builtin code entered, if any, is visible as well: the
+        location is in that Program's code, and an exception raised there can have a text of its choice.  The view of
+        restricted code does not ask for it, as the Program can be gone when the exception is caught
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL bool keepLocation(const QoreRuntimeLocationPids& l);
+
     //! Returns the \c programid of a frame with the Programs \a f whose location is redacted, or 0 for none
     /** @throw std::bad_alloc if memory cannot be allocated
     */
     DLLLOCAL qore_program_id_t redactedProgramId(const QoreCallStackFramePids& f);
 
     //! Returns a new CallStackInfo hash for the frame \a w of the calling thread's call stack, as the view sees it
-    /** @throw std::bad_alloc if memory cannot be allocated
+    /** \a owners is that of the walk of the stack
+
+        @throw std::bad_alloc if memory cannot be allocated
     */
-    DLLLOCAL QoreHashNode* getFrameHash(const QoreStackLocation& w);
+    DLLLOCAL QoreHashNode* getFrameHash(const QoreStackLocation& w, QoreFrameOwnerWalk& owners);
 
     //! Returns a new CallStackInfo hash for the call stack entry \a h with its location redacted, as
     //! get_all_thread_call_stacks() gives a frame: \a pid is its \c programid, if not 0
@@ -369,14 +402,20 @@ private:
 //! Returns the Programs of the frame \a w that decide whether its location is visible (qore#9219, qore#9255)
 DLLLOCAL QoreCallStackFramePids qore_get_call_stack_frame_pids(const QoreStackLocation* w);
 
+//! As above, for a walk of the stack from the innermost frame outwards that asks for each frame
+DLLLOCAL QoreCallStackFramePids qore_get_call_stack_frame_pids(const QoreStackLocation* w,
+        QoreFrameOwnerWalk& owners);
+
 //! Returns the Programs of the current runtime location of the thread, as those of the call-site location of a frame
 //! made there (qore#9255)
 /** While builtin code runs (the innermost frame is a builtin call), the runtime location is the call site of that
     frame, and the Programs are those of the frame; otherwise \c loc_caller_pid is the current Program, and
     \c loc_next_pid the Program that compiled the code of the innermost frame (or without a frame the current
-    Program); \c callee_pid is 0
+    Program); \c callee_pid is 0.  If the builtin code entered another Program than that of its call site, such as
+    Program::run() and Program::parse(), the location is in the code of that Program, which has no frame of its own:
+    \c entered_pid is its ID
 */
-DLLLOCAL QoreCallStackFramePids qore_get_runtime_location_pids();
+DLLLOCAL QoreRuntimeLocationPids qore_get_runtime_location_pids();
 
 //! Returns the CallStackInfo hash of the frame at \a offset of the current thread's call stack, as the calling code
 //! sees it (see QoreCallStackLocationView), or nullptr if there is none (qore#9255)

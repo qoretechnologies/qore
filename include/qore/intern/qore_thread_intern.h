@@ -7270,6 +7270,14 @@ public:
     //! executing/caller Program for builtin frames, or nullptr if the code owner cannot be determined (callers fail
     //! closed on nullptr).
     DLLLOCAL virtual const QoreProgram* getCodeProgram() const = 0;
+
+    //! Returns the frame whose code has the owner that getCodeProgram() returns
+    /** This frame, or for a frame that has the owner of its caller's code the next outer one that names its own.  Every
+        frame between the two has the same owner (see QoreFrameOwnerWalk)
+    */
+    DLLLOCAL virtual const QoreStackLocation* getCodeOwnerFrame() const {
+        return this;
+    }
 };
 
 #ifdef DEBUG

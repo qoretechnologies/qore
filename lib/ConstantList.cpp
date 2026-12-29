@@ -1033,7 +1033,7 @@ struct ConstantInitFailure {
     std::string err;
     QoreString desc;
     QoreExceptionLocation loc;
-    QoreCallStackFramePids loc_pids;
+    QoreRuntimeLocationPids loc_pids;
     // the marks of the exception, which decide what restricted code sees of it
     qore_program_id_t sandboxed_pgm_id;
     bool sandboxed;

@@ -222,8 +222,18 @@ gets `<builtin>:-1` as well.  Trusted code that must know where an exception was
   Program that is gone is not seen.
 - **Exceptions made from a hash** (`QoreExceptionBase::from_info`, set by `makeFromInfo()`, kept by copies) have no
   location in this view, as theirs is only what the hash says.
-- **The values** (`err`, `desc`, `arg`) are those of the catch block without objects and code of restricted Programs
-  (`qore_without_restricted_code()`), so that the callback cannot run such code by reading, converting or releasing one.
+- **Only the Programs decide** (`qore_exception_location_for_view()`): the code that raised the exception (`loc_pids`)
+  and each call stack entry up to the one whose location an exception without its own takes must be seen, also an entry
+  whose source is named `<builtin>`.
+- **Code without a frame of its own**: builtin code can run or parse the source of another Program than that of its
+  call site (`Program::run()`, `Program::parse()`, an initializer).  The innermost frame is then that of the builtin
+  code, whose Programs are those of the call site, while the location is in the other Program's source.
+  `qore_get_runtime_location_pids()` records that Program as well (`QoreRuntimeLocationPids::entered_pid`), for the
+  location of an exception, a rethrow and an exception of a parse, and this view must see it.  The view of restricted
+  code does not ask for it, as the Program can be gone when its exception is caught.
+- **The values** (`err`, `desc`, `arg`) are those of the catch block without any object or code value
+  (`qore_without_restricted_code()`), so that the callback cannot run restricted code by reading, converting or
+  releasing one, also one that an object of trusted code holds.
 - **Who may call it**: only the code of the Program that created it, while it is not restricted, for an exception that
   this Program handles on the thread (`QoreException::handler_pgm`).  The other capabilities refuse it as their
   callback.

@@ -735,6 +735,8 @@ try {
     The callback gets the places in the code of %Programs that are not restricted; every other place stays hidden, also
     if a restricted %Program gave its source the name of a file of the host. Return a text only if the place of the
     error and of every @ref rethrow "rethrow" in its call stack is trusted, and never return the places themselves.
+    A trusted place does not make every word of the text trusted: an error of the host that quotes an argument, such as
+    a name that was not found, holds what the restricted code gave.
 
     @since %Qore 3.0
 

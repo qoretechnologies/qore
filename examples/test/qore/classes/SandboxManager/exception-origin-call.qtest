@@ -14,10 +14,19 @@
 
 #! the capability, made once before any restricted code runs
 our *code Origin;
+#! a capability whose callback is the judge of the documentation
+our *code Reason;
 
 #! the fixed callback: gives the error as it gets it
 hash<auto> sub origin_info(hash<ExceptionInfo> ex) {
     return ex;
+}
+
+#! the judge of the example in the documentation of SandboxManager::createExceptionOriginCall()
+*string sub origin_reason(hash<ExceptionInfo> ex) {
+    if (ex.file != "<builtin>" && !(map True, ex.callstack, $1.typecode == CT_Rethrow)) {
+        return ex.desc;
+    }
 }
 
 #! a fixed callback that raises an exception
@@ -32,6 +41,12 @@ class HostValue {
     }
 }
 
+#! an object of trusted code that holds a value of restricted code
+class HostHolder {
+    public { auto v; }
+    constructor(auto v) { self.v = v; }
+}
+
 #! reads a value as a judging callback could, in each way that can run a method or code
 string sub read_all(auto v) {
     if (v.callp()) {
@@ -43,6 +58,9 @@ string sub read_all(auto v) {
         case NT_LIST:
             return "[" + (foldl $1 + "," + $2, (map read_all($1), v)) + "]";
         case NT_OBJECT:
+            if (v instanceof HostHolder) {
+                return read_all(v.v);
+            }
             return v instanceof HostValue ? v.toString() : v.toString() + v.any_member + v.anyMethod();
         case NT_NOTHING:
             return "-";
@@ -64,10 +82,88 @@ class HostApi {
     public {
         #! the code that ran of restricted Programs, as it tells itself
         static list<string> ran = ();
+        #! code of the host that was made when no restricted code ran: what is made then counts as that code's
+        static hash<string, code> made_code = {};
+        #! the Program of the code \c "unnamed"
+        static *Program unnamed;
     }
 
     static fail(string text) {
         throw "HOST-ERR", text; # @HOST-THROW
+    }
+
+    static object holding(auto v) {
+        return new HostHolder(v);
+    }
+
+    #! code of the host, made before (makeCode())
+    static code hostCode(string name) {
+        return HostApi::made_code{name};
+    }
+
+    #! makes the code of the host
+    static makeCode() {
+        HostApi::made_code = {
+            "closure": string sub () { HostApi::note("host closure"); return "host text"; },
+            "reference": \HostApi::hostText(),
+        };
+        # a function of a trusted Program whose source has no name; it raises an error of the runtime
+        Program p(PO_NEW_STYLE);
+        p.parse("%modern\nint sub f() { int zero = 0; return 1 / zero; }\nstring sub g() { return f().toString(); }\n"
+            "code sub get() { return \\g(); }\n", "<builtin>");
+        HostApi::made_code.unnamed = p.callFunction("get");
+        HostApi::unnamed = p;
+    }
+
+    #! a function of the host that a reference is made to
+    static string hostText() {
+        HostApi::note("host function");
+        return "host text";
+    }
+
+    #! an error that a builtin function raises for trusted code
+    static failBuiltin() {
+        create_object("no-such-class"); # @HOST-BUILTIN
+    }
+
+    #! runs the top-level code of a source for a caller, and asks if that fails
+    static hash<auto> runFor(string source, string label, bool restricted, ExecMode mode) {
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(mode);
+        p.importClass("HostApi");
+        if (restricted) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(source, label);
+        return HostApi::ask(sub () { p.run(); });
+    }
+
+    #! parses a source for a caller, and asks if that fails
+    /** @param how "parse", "pending" (parsePending() and parseCommit()), or "gone" for a Program that is gone when the
+        error is caught
+        @param restricted whether the Program has a sandbox
+    */
+    static hash<auto> parseFor(string source, string label, string how, bool restricted) {
+        *Program kept;
+        code make = Program sub () {
+            Program p(PO_NEW_STYLE);
+            if (restricted) {
+                p.setSandboxManager(new SandboxManager());
+            }
+            return p;
+        };
+        if (how != "gone") {
+            kept = make();
+        }
+        return HostApi::ask(sub () {
+            Program p = kept ?? make();
+            if (how == "pending") {
+                p.parsePending(source, label);
+                p.parseCommit();
+            } else {
+                p.parse(source, label);
+            }
+        });
     }
 
     #! asks in its own catch block, while the restricted code that called it is on the stack
@@ -76,7 +172,7 @@ class HostApi {
             c();
         } catch (hash<ExceptionInfo> ex) {
             # without the capability there is only the error as it is caught
-            return {"seen": ex, "origin": Origin ? Origin() : ex};
+            return {"seen": ex, "origin": Origin ? Origin() : ex, "reason": Reason ? Reason() : ex.desc};
         }
         throw "NO-ERROR", "the code raised no error";
     }
@@ -232,6 +328,36 @@ hash<auto> sub askInherited() { return HostApi::ask(sub () { Sub s(); s.failInhe
 hash<auto> sub askBuiltin() {
     return HostApi::ask(sub () { string p = '('; regex('x', p); });
 }
+int sub wrongReturn() { auto v = 'CALL 555'; return v; }
+# errors that the runtime raises, with a text of the caller's choice
+sub runtimeError(string what) {
+    auto v = 'CALL 555';
+    int zero = 0;
+    switch (what) {
+        case 'class': create_object(v); break;
+        case 'function': call_function(v); break;
+        case 'argument': call_function('regex', {v: 1}); break;
+        case 'method': call_object_method(new Sub(), v); break;
+        case 'static': call_static_method('HostApi', v); break;
+        case 'type': { hash<string, int> h = {}; h{v} = v; break; }
+        case 'return': wrongReturn(); break;
+        case 'division': zero = 1 / zero; break;
+        case 'pattern': regex('x', '(' + v); break;
+    }
+}
+hash<auto> sub askRuntime(string what) { return HostApi::ask(sub () { runtimeError(what); }); }
+hash<auto> sub askRuntimeFrom(code c) { return HostApi::ask(c); }
+# the same from a Program that this code makes, whose source it names itself
+hash<auto> sub askRuntimeInChild(string label) {
+    Program p(PO_NEW_STYLE);
+    p.parse(\"code sub get() { return sub () { create_object('CALL 555'); }; }\", label);
+    return HostApi::ask(p.callFunction('get'));
+}
+hash<auto> sub askUnnamed() { code c = HostApi::hostCode('unnamed'); return HostApi::ask(sub () { c(); }); }
+hash<auto> sub askHostBuiltin() { return HostApi::ask(sub () { HostApi::failBuiltin(); }); }
+hash<auto> sub askParse(string source, string label, string how) {
+    return HostApi::parseFor(source, label, how, True);
+}
 string sub refused(code c) {
     try {
         HostApi::fail('in own catch');
@@ -293,7 +419,8 @@ hash<auto> sub askCode(*code cap, string pos) {
     Evil e();
     code c = string sub () { HostApi::note('closure'); return 'x'; };
     hash<auto> arg = {'plain': 'text', 'list': (1, e, {'deep': e}), 'obj': e, 'sub': new EvilSub(), 'code': c,
-        'ref': \\e.toString(), 'box': <Box>{'v': e}, 'host': HostApi::made()};
+        'ref': \\e.toString(), 'box': <Box>{'v': e}, 'host': HostApi::made(), 'held': HostApi::holding(e),
+        'hostcode': HostApi::hostCode('closure'), 'hostref': HostApi::hostCode('reference')};
     return HostApi::askWithCode(cap, sub () {
         switch (pos) {
             case 'arg': throw 'E', 'd', arg;
@@ -326,6 +453,12 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
         addTestCase("the place in restricted code is hidden, also under a trusted file name", \restrictedPlaceTest());
         addTestCase("the places of calls between trusted and restricted code", \callPlacesTest());
         addTestCase("a text that restricted code shaped is never at trusted places only", \shapedTextTest());
+        addTestCase("the place of an error of the runtime goes by the Programs, whatever the name of the source",
+            \runtimeErrorTest());
+        addTestCase("the place of an error of top-level code is that of the Program with the code", \topLevelTest());
+        addTestCase("an error of trusted code without a name of its source, called by restricted code",
+            \unnamedSourceTest());
+        addTestCase("the place of an error of a parse is that of the Program that was parsed", \parseErrorTest());
         addTestCase("a trusted rethrow with a text of its own", \rethrownTest());
         addTestCase("chained errors", \chainedTest());
         addTestCase("an error of the runtime, and one of an inherited method", \otherErrorsTest());
@@ -366,6 +499,7 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
         file = get_thread_call_stack()[0].file;
         lines = ReadOnlyFile::readTextFile(get_script_path()).split("\n");
         Origin = makeOrigin(\origin_info());
+        Reason = makeOrigin(\origin_reason());
     }
 
     #! makes a capability; without the feature there is none, and the test cases fail
@@ -573,6 +707,130 @@ auto sub handle(code c) { try { throw 'OTHER', 'other'; } catch () { return Host
         assertEq("NO-FUNCTION", r.origin.err);
     }
 
+    runtimeErrorTest() {
+        foreach string label in ("restricted.q", "<builtin>", file) {
+            eachProgram(sub (Program p, string l) {
+                foreach string what in ("class", "function", "argument", "method", "static", "type", "return",
+                        "division", "pattern") {
+                    string info = sprintf("%s %s %s", label, l, what);
+                    hash<auto> r = p.callFunction("askRuntime", what);
+                    assertTrue(r.origin.err.val(), info);
+                    assertHidden(r.origin, info);
+                }
+                foreach string child in ("<builtin>", file) {
+                    hash<auto> r = p.callFunction("askRuntimeInChild", child);
+                    assertRegex("CALL 555", r.origin.desc, l);
+                    assertHidden(r.origin, sprintf("%s %s in a child named %s", label, l, child));
+                }
+                # the same error of trusted code has its place
+                hash<auto> r = p.callFunction("askHostBuiltin").origin;
+                assertPlace("HOST-BUILTIN", r, label + " " + l);
+            }, label);
+        }
+    }
+
+    topLevelTest() {
+        # the code that the host runs, the text of the error, and the host's place that is the first of the error
+        hash<string, hash<auto>> sources = {
+            "throw": {"src": "throw 'E', 'CALL 555';"},
+            "rethrow": {"src": "try { throw 'E', 'CALL 555'; } catch () { rethrow; }", "rethrows": 1},
+            "text": {"src": "try { throw 'E', 'x'; } catch () { rethrow 'E', 'CALL 555'; }", "rethrows": 1},
+            "operator": {"src": "our int zero = 0; our int rv = 1 / zero;", "desc": "division by zero"},
+            "type": {"src": "our auto v = 'CALL 555'; our int i = v;", "desc": "."},
+            "builtin": {"src": "create_object('CALL555');", "desc": "CALL555"},
+            "function": {"src": "sub f() { throw 'E', 'CALL 555'; } f();"},
+            "host": {"src": "HostApi::fail('CALL 555');", "place": "HOST-THROW"},
+            "host-rethrow": {"src": "try { HostApi::fail('CALL 555'); } catch () { rethrow; }",
+                "place": "HOST-THROW", "rethrows": 1},
+            "host-text": {"src": "try { HostApi::fail('x'); } catch () { rethrow 'E', 'CALL 555'; }",
+                "place": "HOST-THROW", "rethrows": 1},
+        };
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            foreach string label in ("restricted.q", "<builtin>", file) {
+                foreach hash<auto> i in (sources.pairIterator()) {
+                    string source = "%modern\n" + i.value.src + "\n";
+                    string info = sprintf("%s %s %s", m.key, label, i.key);
+                    hash<auto> r = HostApi::runFor(source, label, True, m.value);
+                    assertRegex(i.value.desc ?? "CALL 555", r.origin.desc, info);
+                    if (i.value.place) {
+                        assertPlace(i.value.place, r.origin, info);
+                    } else {
+                        assertHidden(r.origin, info);
+                    }
+                    list<auto> again = rethrows(r.origin);
+                    assertEq(i.value.rethrows ?? 0, again.size(), info);
+                    map assertHidden($1, info + " rethrow"), again;
+                    # the judge of the documentation: a text is given only if trusted code raised it and nothing again
+                    assertEq(i.key == "host" ? "CALL 555" : NOTHING, r.reason, info + " judged");
+                }
+            }
+            # the same of trusted code has its places, whatever it is
+            foreach string what in ("throw", "rethrow", "text", "operator", "function") {
+                hash<auto> r = HostApi::runFor("%modern\n" + sources{what}.src + "\n", "own.q", False, m.value);
+                string info = sprintf("%s trusted %s", m.key, what);
+                assertEq(("own.q", 2), (r.origin.file, r.origin.line), info);
+                map assertEq(("own.q", 2), ($1.file, $1.line), info), rethrows(r.origin);
+                assertEq(rethrows(r.origin) ? NOTHING : r.origin.desc, r.reason, info);
+            }
+        }
+    }
+
+    #! INVARIANT: an error is at its own place, also in a trusted source without a name: at no place of its callers
+    unnamedSourceTest() {
+        makeHostCode();
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askUnnamed");
+            assertEq("DIVISION-BY-ZERO", r.origin.err, l);
+            # the second line of that source, where "f" divides by zero, and not a line of this file or of the Program
+            assertEq(("<builtin>", 2), (r.origin.file, r.origin.line), l);
+        }, "<builtin>");
+    }
+
+    parseErrorTest() {
+        hash<string, string> sources = {
+            "class": "class A inherits CALL555 {}",
+            "initializer": "our auto x = CALL555();",
+            "body": "sub f() { CALL555(); }",
+            "constant": "const C = CALL555;",
+            "type": "CALL555 sub f() {}",
+            "syntax": "sub f( CALL555 { ",
+            "module": "%requires CALL555",
+            "raised": "const C = create_object('CALL555');",
+            "thrown": "sub f() { throw 'E', 'CALL555'; } const C = f();",
+        };
+        foreach string how in ("parse", "pending", "gone") {
+            foreach hash<auto> i in (sources.pairIterator()) {
+                foreach string label in ("restricted.q", "<builtin>", file) {
+                    # by trusted code itself, which parses the source for somebody else
+                    hash<auto> r = HostApi::parseFor(i.value + "\n", label, how, True);
+                    string info = sprintf("%s %s %s", how, i.key, label);
+                    assertTrue(r.origin.err.val(), info);
+                    assertNothing(r.reason, info);
+                    *hash<auto> ex = r.origin;
+                    while (ex) {
+                        assertHidden(ex, info);
+                        ex = ex.next;
+                    }
+                }
+                # a source of trusted code has its place while its Program is there
+                hash<auto> r = HostApi::parseFor(i.value + "\n", "own.q", how, False);
+                if (how == "gone") {
+                    assertHidden(r.origin, how + " " + i.key);
+                } else if (!inlist(i.key, ("module", "raised", "thrown"))) {
+                    assertEq(("own.q", 1), (r.origin.file, r.origin.line), how + " " + i.key);
+                }
+            }
+        }
+        eachProgram(sub (Program p, string l) {
+            foreach string source in (sources.iterator()) {
+                foreach string how in ("parse", "pending", "gone") {
+                    assertHidden(p.callFunction("askParse", source + "\n", file, how).origin,
+                        sprintf("%s %s %s", l, how, source));
+                }
+            }
+        });
+    }
+
     #! a place counts only if the Program that calls and the one whose code has the call are both trusted
     callPlacesTest() {
         Program q(PO_NEW_STYLE);
@@ -740,9 +998,19 @@ string sub ask() {
         });
     }
 
+    #! makes the code of the host while no restricted code runs
+    private makeHostCode() {
+        HostApi::makeCode();
+        foreach hash<auto> i in (HostApi::made_code.pairIterator()) {
+            assertFalse(SandboxManager::isCodeFromRestrictedProgram(i.value), "code of the host: " + i.key);
+        }
+    }
+
     noRestrictedCodeTest() {
         *code reads = makeOrigin(\origin_reads());
-        string all = "{plain=text,list=[1,-,{deep=-}],obj=-,sub=-,code=-,ref=-,box={v=-},host=host value}";
+        makeHostCode();
+        string all = "{plain=text,list=[1,-,{deep=-}],obj=-,sub=-,code=-,ref=-,box={v=-},host=-,held=-,"
+            "hostcode=-,hostref=-}";
         hash<auto> expected = {
             "arg": {"err": "E", "desc": "d", "arg": all},
             "whole": {"err": "E", "desc": "d", "arg": "-"},
@@ -758,7 +1026,7 @@ string sub ask() {
             }
             # control: the same code, given the error as it is caught, runs the methods and the closure
             hash<auto> control = p.callFunction("askCode", NOTHING, "arg");
-            foreach string what in ("typeCode", "toString", "anyMethod", "closure") {
+            foreach string what in ("typeCode", "toString", "anyMethod", "closure", "host closure", "host function") {
                 assertTrue(inlist(what, control.ran), l + " control: " + what);
             }
             # the error as it is caught is unchanged

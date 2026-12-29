@@ -2992,8 +2992,15 @@ static code SandboxManager::createTrustedBuildCall(code call, bool caller_policy
       text, a text is that of trusted code only if the place of the error and of each of these entries is trusted
     - the errors chained to it (\c next) are given by the same rules; one that was set with
       @ref Qore::set_exception_chain() "set_exception_chain()" has no place, as its places are only values
-    - \c err, \c desc and \c arg are given as in the catch block, but objects and code of restricted %Programs in them
-      are left out (@ref nothing), so that @p call cannot run code of a restricted %Program with a value of the error
+    - an error of a source that trusted code parses or runs for somebody else, with
+      @ref Qore::Program::parse() "Program::parse()" or @ref Qore::Program::run() "Program::run()" for example, has a
+      place only if the %Program with the source is such a %Program as well
+    - \c err, \c desc and \c arg are given as in the catch block, but every object, code value, weak reference and
+      buffer in them, and every value of a type without a rule here, is left out (@ref nothing), also one of trusted
+      code, as it can hold one of a restricted %Program: @p call cannot run code of a restricted %Program with a value
+      of the error
+    - a trusted place says who raised the error, not where the words of its text are from: an error of trusted code that
+      quotes an argument has a trusted place, and its text holds what the caller gave
 
     The capability takes no arguments.  It does not change the policy, the limits or the isolation domain that apply to
     the thread, and the callback can return the places: it returns only what the caller may have.

@@ -43,6 +43,22 @@
 // stack frame; qore#9219, qore#9255) is public: include/qore/qore_thread.h
 
 class QoreCallStackLocationView;
+
+//! The Programs that decide which code sees a runtime location
+/** @see qore_get_runtime_location_pids()
+*/
+struct QoreRuntimeLocationPids : public QoreCallStackFramePids {
+    //! the Program that builtin code entered, in whose code the location is; 0 if it is not known
+    qore_program_id_t entered_pid = 0;
+    //! true if builtin code entered another Program than that of its call site
+    bool entered = false;
+
+    DLLLOCAL QoreRuntimeLocationPids() = default;
+
+    //! The Programs of a call stack entry
+    DLLLOCAL QoreRuntimeLocationPids(const QoreCallStackFramePids& f) : QoreCallStackFramePids(f) {
+    }
+};
 struct QoreReceiverLocationView;
 
 // Forward declaration for loc_builtin fallback
@@ -183,10 +199,10 @@ struct QoreExceptionBase {
     const void* deleted_obj = nullptr;
     //! the Programs of each entry of \a callStack, in the same order, which decide whether code with a restricted
     //! view of the process sees its location (qore#9255); if the sizes differ, every entry is unknown (fails closed)
-    std::vector<QoreCallStackFramePids> frame_pids;
+    std::vector<QoreRuntimeLocationPids> frame_pids;
     //! the Programs of the location of the exception, which is in the code that raised it, as if it were the
     //! call-site location of a frame made there (see qore_get_runtime_location_pids(); qore#9255)
-    QoreCallStackFramePids loc_pids;
+    QoreRuntimeLocationPids loc_pids;
 
     //! Takes the values given; if the construction fails, it releases them and the call stack made so far
     DLLLOCAL QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValue n_arg = QoreValue(),
@@ -204,8 +220,8 @@ struct QoreExceptionBase {
     //! Takes the values and the call stack given, made from an ExceptionInfo hash, with the Programs of its entries
     //! and of the location; cannot fail (qore#8755, qore#9255)
     DLLLOCAL QoreExceptionBase(qore_call_t n_type, QoreValue n_err, QoreValue n_desc, QoreValue n_arg,
-            QoreListNode* n_callStack, std::vector<QoreCallStackFramePids>&& n_frame_pids,
-            const QoreCallStackFramePids& n_loc_pids) noexcept : type(n_type), callStack(n_callStack), err(n_err),
+            QoreListNode* n_callStack, std::vector<QoreRuntimeLocationPids>&& n_frame_pids,
+            const QoreRuntimeLocationPids& n_loc_pids) noexcept : type(n_type), callStack(n_callStack), err(n_err),
             desc(n_desc), arg(n_arg), frame_pids(std::move(n_frame_pids)), loc_pids(n_loc_pids) {
     }
 
@@ -303,8 +319,8 @@ class QoreException : public QoreExceptionBase, public QoreExceptionLocation {
     //! Makes an exception from the values of an ExceptionInfo hash, taking the values, the call stack and the strings
     //! of the location given; cannot fail (qore#8755)
     DLLLOCAL QoreException(FromInfoTag, qore_call_t n_type, QoreValue n_err, QoreValue n_desc, QoreValue n_arg,
-            QoreListNode* n_callStack, std::vector<QoreCallStackFramePids>&& n_frame_pids,
-            const QoreCallStackFramePids& n_loc_pids, QoreExceptionLocation& loc) noexcept
+            QoreListNode* n_callStack, std::vector<QoreRuntimeLocationPids>&& n_frame_pids,
+            const QoreRuntimeLocationPids& n_loc_pids, QoreExceptionLocation& loc) noexcept
             : QoreExceptionBase(n_type, n_err, n_desc, n_arg, n_callStack, std::move(n_frame_pids), n_loc_pids) {
         take(loc);
     }

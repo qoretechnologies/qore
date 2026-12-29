@@ -16825,16 +16825,26 @@ public:
     //! returns the Program that compiled this frame's code, or nullptr if it is not known, so that restricted callers
     //! fail closed (qore#9219)
     DLLLOCAL const QoreProgram* getCodeProgram() const override {
+        if (!QoreFrameCode::isSameAsCaller(statements)) {
+            return QoreFrameCode::getOwner(statements);
+        }
+        // not this frame, and not one that has the owner of its caller's code: no recursion
+        const QoreInternalStackLocation* isl
+            = dynamic_cast<const QoreInternalStackLocation*>(getCodeOwnerFrame());
+        assert(isl != this);
+        return isl ? isl->getCodeProgram() : nullptr;
+    }
+
+    DLLLOCAL const QoreStackLocation* getCodeOwnerFrame() const override {
         const QoreStackLocation* w = this;
         // a loop: calls of functions of one unit can be nested as deeply as the stack allows
         while (const QoreNativeCallStackLocation* f = dynamic_cast<const QoreNativeCallStackLocation*>(w)) {
             if (!QoreFrameCode::isSameAsCaller(f->statements)) {
-                return QoreFrameCode::getOwner(f->statements);
+                break;
             }
             w = f->getNext();
         }
-        const QoreInternalStackLocation* isl = dynamic_cast<const QoreInternalStackLocation*>(w);
-        return isl ? isl->getCodeProgram() : nullptr;
+        return w;
     }
 
     //! returns the statement of the caller that made the call, as the frames of the AST interpreter do

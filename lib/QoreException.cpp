@@ -264,8 +264,9 @@ void QoreExceptionBase::init(const char* n_err) {
         // populate call stack, with the Programs that decide which code sees the location of each entry (qore#9255)
         const QoreStackLocation* w = get_runtime_stack_location();
         const QoreStackLocation* last = qore_exit_block_call_stack_end();
+        QoreFrameOwnerWalk owners;
         while (w) {
-            frame_pids.push_back(qore_get_call_stack_frame_pids(w));
+            frame_pids.push_back(qore_get_call_stack_frame_pids(w, owners));
             callStack->push(QoreThreadList::getCallStackHash(*w), nullptr);
             if (w == last) {
                 break;
@@ -621,8 +622,8 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
     ReferenceHolder<QoreListNode> call_stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), xsink);
     // the locations of the hash are those that the code that gives it has: they are seen by the code that sees the
     // locations of that code (qore#9255)
-    QoreCallStackFramePids giver_pids = qore_get_runtime_location_pids();
-    std::vector<QoreCallStackFramePids> frame_pids;
+    QoreRuntimeLocationPids giver_pids = qore_get_runtime_location_pids();
+    std::vector<QoreRuntimeLocationPids> frame_pids;
     {
         QoreValue v = info.getKeyValue("callstack");
         if (!v.isNothing()) {
@@ -1373,9 +1374,10 @@ QoreHashNode* QoreException::makeExceptionObjectFor(bool no_external_info, int l
 static constexpr unsigned QORE_ORIGIN_MAX_DEPTH = 64;
 
 //! Returns \a v without the values that could run code of a restricted Program
-/** An object whose class is that of a restricted Program, code that is or was made by restricted code, and a value of a
-    type that is not known here (or one that is nested too deeply) become NOTHING.  Reading a member of such an object,
-    calling a method of it (also one with the name of a pseudo-method) or releasing it would run its Program's code.
+/** Every object, every code value, and a value of a type that is not known here (or one that is nested too deeply)
+    become NOTHING.  Reading a member of an object of a restricted Program, calling a method of it (also one with the
+    name of a pseudo-method) or releasing it would run that Program's code, and an object or a closure of trusted code
+    can hold such an object: who judges an error needs its text and its places, not its objects.
 
     @param v the value
     @param depth the depth of the value
@@ -1397,12 +1399,6 @@ static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth
         case NT_DATE:
         case NT_BINARY:
             return QoreValue();
-        case NT_OBJECT:
-            return qore_object_program_is_restricted(v.get<const QoreObject>()) ? withhold() : QoreValue();
-        case NT_FUNCREF:
-        case NT_RUNTIME_CLOSURE:
-            return qore_sandbox_code_is_restricted(v.get<const ResolvedCallReferenceNode>()) ? withhold()
-                : QoreValue();
         case NT_LIST: {
             if (depth >= QORE_ORIGIN_MAX_DEPTH) {
                 return withhold();
@@ -1461,6 +1457,10 @@ static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth
             changed = true;
             return rv.release();
         }
+        // also objects and code of trusted code, which can hold those of a restricted Program
+        case NT_OBJECT:
+        case NT_FUNCREF:
+        case NT_RUNTIME_CLOSURE:
         default:
             return withhold();
     }
@@ -1479,8 +1479,12 @@ QoreHashNode* QoreException::makeExceptionObjectForOrigin() const {
         for (const char* key : {"err", "desc", "arg"}) {
             QoreValue v = from->getKeyValue(key);
             bool changed = false;
-            QoreValue n = qore_without_restricted_code(v, 0, changed);
-            ph->setKeyValueIntern(key, changed ? n : v.refSelf());
+            ValueHolder n(qore_without_restricted_code(v, 0, changed), nullptr);
+            if (!changed) {
+                n = v.refSelf();
+            }
+            // releases the value given if memory cannot be allocated
+            ph->setKeyValueIntern(key, n.release());
         }
         QoreValue next_to = to->getKeyValue("next");
         QoreValue next_from = from->getKeyValue("next");
@@ -1506,12 +1510,18 @@ QoreHashNode* QoreException::makeExceptionObjectForReceiver(const QoreReceiverLo
 /** The location of an exception raised without one (at \c <builtin>:-1) is that of the first entry of its call stack
     that has one, which the view must see as it sees the location of that entry; any other location is in the code
     that raised the exception (QoreExceptionBase::loc_pids)
+
+    The view of trusted code decides if a text is that of trusted code, so it goes by the Programs alone.  The name of a
+    source is the choice of who parses it, so an entry that is passed over because its file is \c <builtin> must be seen
+    as well, and so must the code that raised the exception
 */
 static void qore_exception_location_for_view(const QoreException& e, QoreExceptionLocation& loc,
         QoreCallStackLocationView& view) {
     assert(view.isRestricted());
     bool visible = false;
-    if (e.isBuiltin() && e.callStack) {
+    if (view.isTrustedCode() && !view.keepLocation(e.loc_pids)) {
+        assert(!visible);
+    } else if (e.isBuiltin() && e.callStack) {
         bool known = e.frame_pids.size() == e.callStack->size();
         ConstListIterator i(e.callStack);
         while (i.next()) {
@@ -1524,9 +1534,13 @@ static void qore_exception_location_for_view(const QoreException& e, QoreExcepti
                 continue;
             }
             QoreStringValueHelper str(kv);
+            const bool seen = known && view.keepLocation(e.frame_pids[i.index()]);
             if (strcmp(str->c_str(), "<builtin>")) {
                 // the entry whose location QoreException::getLocation() takes
-                visible = known && view.keepLocation(e.frame_pids[i.index()]);
+                visible = seen;
+                break;
+            }
+            if (!seen && view.isTrustedCode()) {
                 break;
             }
         }
@@ -1548,11 +1562,11 @@ static void qore_exception_location_for_view(const QoreException& e, QoreExcepti
 */
 template <bool no_external_info>
 static QoreListNode* qore_call_stack_for_view(const QoreListNode& stack,
-        const std::vector<QoreCallStackFramePids>& frame_pids, QoreCallStackLocationView& view) {
+        const std::vector<QoreRuntimeLocationPids>& frame_pids, QoreCallStackLocationView& view) {
     assert(view.isRestricted());
     bool known = frame_pids.size() == stack.size();
     // the Programs of a frame whose Programs were not recorded: unknown, so its location is redacted (fails closed)
-    const QoreCallStackFramePids unknown;
+    const QoreRuntimeLocationPids unknown;
     ReferenceHolder<QoreListNode> rv(new QoreListNode(stack.getValueTypeInfo()), nullptr);
     ConstListIterator i(&stack);
     while (i.next()) {
@@ -1562,7 +1576,7 @@ static QoreListNode* qore_call_stack_for_view(const QoreListNode& stack,
             continue;
         }
         const QoreHashNode* h = v.get<const QoreHashNode>();
-        const QoreCallStackFramePids& pids = known ? frame_pids[i.index()] : unknown;
+        const QoreRuntimeLocationPids& pids = known ? frame_pids[i.index()] : unknown;
         if (!view.keepLocation(pids)) {
             // the list owns the hash whatever the outcome of the push
             rv->push(QoreCallStackLocationView::getRedactedHash(*h, view.redactedProgramId(pids)), nullptr);
@@ -1631,7 +1645,7 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
     // copy with the locations that it does not see redacted (qore#9255)
     if (view) {
         add("callstack", qore_call_stack_for_view<no_external_info>(*callStack,
-            given ? std::vector<QoreCallStackFramePids>() : frame_pids, *view));
+            given ? std::vector<QoreRuntimeLocationPids>() : frame_pids, *view));
     } else if constexpr (no_external_info) {
         add("callstack", qore_restrict_call_stack_paths(*callStack));
     } else {
