@@ -391,6 +391,11 @@ public hashdecl DataTypeGraphInfo {
     provided by this module, and are part of the type's description, so that a type restored from its description
     with @ref AbstractDataProviderType::get() "AbstractDataProviderType::get()" enforces them too.
 
+    The \c minimum, \c maximum, \c exclusive_minimum and \c exclusive_maximum comparisons use all decimal
+    digits needed to recover a float, both for the value and for the limit. The same applies to numbers
+    indistinguishable from widened floats. For example, the float sum \c 0.1 + \c 0.2 is 0.30000000000000004
+    and exceeds a maximum of 0.3. Only \c multiple_of allows for accumulated float rounding error.
+
     @since DataProvider 3.8
 */
 public hashdecl DataTypeConstraintInfo {
@@ -408,7 +413,8 @@ public hashdecl DataTypeConstraintInfo {
 
     #! Numbers must be a multiple of this value
     /** For floats and numbers indistinguishable from widened floats, the quotient may differ from
-        an integer by up to 1e-12 of its magnitude, capped at 0.000001. Whole operands are checked exactly.
+        an integer by up to 1e-12 of the quotient's magnitude, capped at one millionth of a step (1e-6).
+        Whole operands are checked exactly.
     */
     *softnumber multiple_of;
 

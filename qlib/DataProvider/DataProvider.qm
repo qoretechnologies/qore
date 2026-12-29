@@ -2561,9 +2561,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_69 DataProvider v3.69
-    - @ref DataProvider::AbstractDataProviderType::isMultipleOf() and the \c multiple_of constraint check whole
-      numbers exactly and decimals within their precision, including beyond 64 bits, with the constraint allowing
-      bounded rounding error for calculated floats and numbers indistinguishable from them
+    - @ref DataProvider::AbstractDataProviderType::isMultipleOf() checks numeric multiples beyond 64 bits
+      and optionally allows bounded rounding error for calculated floats
 
     @section dataprovider_v3_68 DataProvider v3.68
     - malformed condition operators are now refused with \c WHERE-ERROR (before records are read or changed on
