@@ -7481,7 +7481,7 @@ if (provider.supportsRequestObservation()) {
         *hash<auto> expinfo;
         # a name that is not valid in its encoding is no operator; looking it up would raise
         # ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
-        if (!DataProvider::AbstractDataProvider::isEncodingInvalid(exp.exp)) {
+        if (exp.exp.typeCode() != NT_STRING || exp.exp.isEncodingValid()) {
             if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
                 expinfo = custom_map{exp.exp};
                 if (expinfo) {
@@ -7648,9 +7648,12 @@ if (provider.supportsRequestObservation()) {
                 }
             }
         }
-        dp_check_condition(cond);
-        tc = dp_condition_context(tc);
-        if (cond instanceof hash<DataProviderExpression>) {
+        if (!tc{DpConditionKey}) {
+            tc = dp_condition_context(tc);
+        }
+        if (!(cond instanceof hash<DataProviderExpression>)) {
+            dp_check_condition(cond);
+        } else {
             hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(cond);
             # "value" and "template" stand for their argument: what is not a condition is refused in them as well, also
             # before the code that an application has registered for them is called

@@ -1001,7 +1001,15 @@ auto sub dp_get_option(auto value, int index, reference<*hash<auto>> fields) {
 
 #! Evaluates an argument of a condition: a condition that is compared can be unknown
 auto sub dp_eval_arg3(hash<auto> rec, hash<DataProviderExpression> exp, int index, *hash<auto> tc) {
-    return dp_eval_in_condition(rec, exp.args[index], dp_condition_context(tc));
+    auto arg = exp.args[index];
+    # a constant is its own value, and a field is read
+    if (arg.typeCode() != NT_HASH) {
+        return arg;
+    }
+    if (arg instanceof hash<DataProviderFieldReference>) {
+        return AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
+    }
+    return dp_eval_in_condition(rec, arg, dp_condition_context(tc));
 }
 
 #! Evaluates a part of a condition; the result of a condition is @ref nothing "NOTHING" if it is unknown
