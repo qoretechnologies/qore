@@ -793,8 +793,8 @@ bool sub dp_is_missing(auto value) {
     @param asked @ref True if "no value" is written in the condition, which then asks if the other value is missing
 */
 *bool sub dp_eq3(auto a, auto b, bool asked = False) {
-    bool a_missing = dp_is_missing(a);
-    bool b_missing = dp_is_missing(b);
+    bool a_missing = !exists a || a === NULL;
+    bool b_missing = !exists b || b === NULL;
     if (a_missing || b_missing) {
         return asked ? a_missing && b_missing : NOTHING;
     }
@@ -810,7 +810,7 @@ auto sub dp_nullif(auto value, auto other) {
 
 #! Returns if two values are in the given order, or @ref nothing "NOTHING" (unknown) if one of them is missing
 *bool sub dp_order3(string op, auto a, auto b) {
-    if (dp_is_missing(a) || dp_is_missing(b)) {
+    if (!exists a || !exists b || a === NULL || b === NULL) {
         return;
     }
     switch (op) {
@@ -828,17 +828,17 @@ auto sub dp_nullif(auto value, auto other) {
 */
 *bool sub dp_in3(auto value, auto values) {
     # without a list there is no answer
-    if (dp_is_missing(values)) {
+    if (!exists values || values === NULL) {
         return;
     }
     softlist<auto> l = values;
     if (!l) {
         return False;
     }
-    if (dp_is_missing(value)) {
+    if (!exists value || value === NULL) {
         return;
     }
-    list<auto> known = select l, !dp_is_missing($1);
+    list<auto> known = select l, exists $1 && $1 !== NULL;
     if (dp_inlist(value, known)) {
         return True;
     }
@@ -896,7 +896,7 @@ hash<auto> sub dp_condition_context(*hash<auto> tc) {
 
 #! Returns @ref True if an arithmetic operation has no result: in a condition, one of the operands is missing
 bool sub dp_no_result(*hash<auto> tc, list<auto> operands) {
-    return tc{DpConditionKey} && (any dp_is_missing($1), operands);
+    return tc{DpConditionKey} && (any !exists $1 || $1 === NULL, operands);
 }
 
 #! The operators with a source that must have a value: a list, a hash or a string
@@ -969,15 +969,19 @@ hash<auto> sub dp_add_value_args(hash<auto> impls) {
         if (i >= args.size()) {
             break;
         }
-        auto value = dp_eval_arg(rec, exp, i, tc);
-        if (dp_is_missing(value)) {
+        # a constant is its own value
+        auto value = args[i];
+        if (value.typeCode() == NT_HASH) {
+            value = dp_eval_arg(rec, exp, i, tc);
+        }
+        if (!exists value || value === NULL) {
             # "no value" that is written for the source is a mistake in the condition: the operator raises its error
             if (expinfo.has_source && dp_is_written_missing(exp.args[i])) {
                 continue;
             }
             return;
         }
-        args[i] = dp_add_literal(value, i, \fields);
+        args[i] = value.typeCode() == NT_HASH ? dp_add_literal(value, i, \fields) : value;
     }
     foreach int i in (expinfo.option_args) {
         if (i >= args.size()) {
@@ -1014,9 +1018,12 @@ auto sub dp_eval_arg3(hash<auto> rec, hash<DataProviderExpression> exp, int inde
 
 #! Evaluates a part of a condition; the result of a condition is @ref nothing "NOTHING" if it is unknown
 auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
-    return arg instanceof hash<DataProviderExpression> && AbstractDataProvider::isGenericCondition(arg)
+    if (!(arg instanceof hash<DataProviderExpression>)) {
+        return AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
+    }
+    return AbstractDataProvider::isGenericCondition(arg)
         ? AbstractDataProvider::evalConditionPart(rec, arg, tc)
-        : AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
+        : AbstractDataProvider::evalGenericExpression(rec, arg, tc);
 }
 
 #! Evaluates "not"; one without an argument is not an unknown condition, but an error
@@ -1058,11 +1065,16 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
 */
 *bool sub dp_cond_range(string upper_op, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
-    *bool lower = dp_order3(DP_SEARCH_OP_GE, arg0, dp_eval_arg3(rec, exp, 1, tc));
+    # the bounds are constants in most conditions
+    auto bound = exp.args[1];
+    *bool lower = dp_order3(DP_SEARCH_OP_GE, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 1, tc) : bound);
     if (exists lower && !lower) {
         return False;
     }
-    return dp_and3(lower, dp_order3(upper_op, arg0, dp_eval_arg3(rec, exp, 2, tc)));
+    bound = exp.args[2];
+    *bool upper = dp_order3(upper_op, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 2, tc) : bound);
+    # with an unknown lower bound, only a value beyond the upper one decides
+    return exists lower || (exists upper && !upper) ? upper : NOTHING;
 }
 
 #! Evaluates "in" as a condition
@@ -1074,7 +1086,8 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
     auto value = dp_eval_arg3(rec, exp, 0, tc);
     list<auto> values = ();
     for (int i = 1; i < exp.args.size(); ++i) {
-        push values, dp_eval_arg3(rec, exp, i, tc);
+        auto arg = exp.args[i];
+        push values, arg.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, i, tc) : arg;
     }
     if (values.size() == 1 && values[0].typeCode() == NT_LIST) {
         values = values[0];
@@ -1091,15 +1104,19 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
     list<auto> values = ();
     *hash<auto> fields;
     foreach int i in (0, 1) {
-        auto value = dp_eval_arg3(rec, exp, i, tc);
-        if (dp_is_missing(value)) {
+        auto value = args[i];
+        if (value.typeCode() == NT_HASH) {
+            value = dp_eval_arg3(rec, exp, i, tc);
+        }
+        if (!exists value || value === NULL) {
             return;
         }
         # a hash is no text; the comparison raises its own error for it
-        push values, dp_add_literal(value, i, \fields);
+        push values, value.typeCode() == NT_HASH ? dp_add_literal(value, i, \fields) : value;
     }
     return impl(fields ? dp_add_fields(rec, fields) : rec,
-        <DataProviderExpression>{"exp": exp.exp, "args": values + args[2..]}, dp_condition_context(tc));
+        <DataProviderExpression>{"exp": exp.exp, "args": values + args[2..]},
+        tc{DpConditionKey} ? tc : dp_condition_context(tc));
 }
 
 #! Returns if the list in the first argument has one of the values, or @ref nothing "NOTHING" if that is unknown
@@ -1501,7 +1518,8 @@ hash<auto> sub dp_item_context(*hash<auto> tc, auto item, int index, int size) {
 #! Evaluates an optional streaming predicate against an iteration record
 bool sub dp_stream_accept(hash<auto> iter_rec, *auto predicate, *hash<auto> tc) {
     # a predicate is a condition: an item for which it is unknown is not accepted
-    return !exists predicate || dp_eval_in_condition(iter_rec, predicate, dp_condition_context(tc)).toBool();
+    return !exists predicate || dp_eval_in_condition(iter_rec, predicate,
+        tc{DpConditionKey} ? tc : dp_condition_context(tc)).toBool();
 }
 
 #! Raises a consistent streaming-operator source type error
