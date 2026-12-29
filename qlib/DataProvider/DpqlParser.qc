@@ -52,9 +52,22 @@ public hashdecl DpqlParseResult {
 */
 public const DpqlMaxExpressionLevels = 128;
 
+#! The largest number of levels of lists in an argument of an expression, with the expressions around them
+/** Lists that hold only values can have more levels than expressions (@ref DpqlMaxExpressionLevels), as reading them
+    takes less of the stack: with one expression around it, a list argument can have 224 lists inside each other.  An
+    expression inside such lists is still refused if there are more than @ref DpqlMaxExpressionLevels levels around it.
+
+    @since %DataProvider 3.66
+*/
+public const DpqlMaxValueLevels = 224;
+
 #! What a diagnostic says of an expression with too many levels
 const string DpqlTooManyLevelsMessage = sprintf("This expression has too many levels: at most %d expressions, function "
     "calls and pairs of parentheses can be inside each other.", DpqlMaxExpressionLevels);
+
+#! What an error or a diagnostic says of an expression with an argument with too many levels of lists
+const string DpqlTooManyValueLevelsMessage = sprintf("This expression has a list with too many levels: at most %d "
+    "lists and expressions can be inside each other.", DpqlMaxValueLevels);
 
 #! The arithmetic operators that take any number of arguments and apply them from left to right
 const hash<string, bool> DpqlChainOperators = {
@@ -548,8 +561,8 @@ public class DpqlParser {
     */
     list<hash<DpqlDiagnostic>> validate(hash<DataProviderExpression> exp,
             hash<string, AbstractDataField> fields) {
-        if (DpqlParser::hasTooManyLevels(exp)) {
-            return (DpqlParser::getTooManyLevelsDiagnostic(),);
+        if (*string problem = DpqlParser::getLevelProblem(exp)) {
+            return (DpqlParser::getTooManyLevelsDiagnostic(problem),);
         }
         list<hash<DpqlDiagnostic>> diags = ();
         validateExprRecursive(exp, fields, \diags);
@@ -572,8 +585,8 @@ public class DpqlParser {
     */
     list<hash<DpqlDiagnostic>> validateSearchExpression(hash<DataProviderExpression> exp,
             hash<string, hash<DataProviderExpressionInfo>> server_expressions) {
-        if (DpqlParser::hasTooManyLevels(exp)) {
-            return (DpqlParser::getTooManyLevelsDiagnostic(),);
+        if (*string problem = DpqlParser::getLevelProblem(exp)) {
+            return (DpqlParser::getTooManyLevelsDiagnostic(problem),);
         }
         list<hash<DpqlDiagnostic>> diags = ();
 
@@ -1277,18 +1290,31 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         throw "DPQL-PARSE-ERROR", DpqlTooManyLevelsMessage;
     }
 
-    #! Returns True if an expression has more levels than @ref DpqlMaxExpressionLevels
+    #! Returns True if an expression has more levels than @ref DpqlMaxExpressionLevels or @ref DpqlMaxValueLevels
+    /** @param exp the expression (see @ref getLevelProblem())
+
+        @return True if there are more than @ref DpqlMaxExpressionLevels expressions inside each other, or more than
+        @ref DpqlMaxValueLevels with the lists inside each other in an argument
+
+        @since %DataProvider 3.51
+    */
+    static bool hasTooManyLevels(auto exp) {
+        return exists DpqlParser::getLevelProblem(exp);
+    }
+
+    #! Returns what is wrong with an expression that has too many levels, or @ref nothing
     /** This method doesn't call itself, so that it needs no stack for the levels.
 
         @param exp the expression: a typed one or a hash in the JSON / YAML format, or a list, whose expressions are
         read; any other value has no levels.  The expressions in a list argument count as well, and so does a list in a
         list; the expressions in the values of a hash that is no expression do not
 
-        @return True if there are more than @ref DpqlMaxExpressionLevels expressions inside each other
+        @return a text that names the limit if there are more than @ref DpqlMaxExpressionLevels expressions inside each
+        other, or more than @ref DpqlMaxValueLevels with the lists inside each other in an argument
 
-        @since %DataProvider 3.51
+        @since %DataProvider 3.66
     */
-    static bool hasTooManyLevels(auto exp) {
+    static *string getLevelProblem(auto exp) {
         # the values that are still to be read, and the level of each. The last one is read first, so that the lists
         # never have more than the arguments of one expression on each level. If each level were read as a whole, they
         # would double with each level that has the same expression twice, as aliases in YAML can give it. Such an
@@ -1306,11 +1332,17 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         while (nodes) {
             auto node = pop nodes;
             int level = pop node_levels;
-            if (level > DpqlMaxExpressionLevels) {
-                return True;
-            }
             # an argument that is not in a list is accepted in the JSON / YAML format
             bool in_list = node.typeCode() == NT_LIST;
+            if (level > DpqlMaxExpressionLevels) {
+                # lists of values may have more; an expression in them is refused when it is read
+                if (!in_list) {
+                    return DpqlTooManyLevelsMessage;
+                }
+                if (level > DpqlMaxValueLevels) {
+                    return DpqlTooManyValueLevelsMessage;
+                }
+            }
             foreach auto arg in (in_list ? node : node.args) {
                 # most values in a long list are neither: only their type is read
                 int type = arg.typeCode();
@@ -1327,28 +1359,27 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 }
             }
         }
-        return False;
     }
 
-    #! Throws an exception if an expression has more levels than @ref DpqlMaxExpressionLevels
+    #! Throws an exception if an expression has more levels than @ref DpqlMaxExpressionLevels or @ref DpqlMaxValueLevels
     /** @param err the exception code
-        @param exp the expression (see @ref hasTooManyLevels())
+        @param exp the expression (see @ref getLevelProblem())
 
         @since %DataProvider 3.51
     */
     static checkLevels(string err, auto exp) {
-        if (DpqlParser::hasTooManyLevels(exp)) {
-            throw err, DpqlTooManyLevelsMessage;
+        if (*string problem = DpqlParser::getLevelProblem(exp)) {
+            throw err, problem;
         }
     }
 
     #! Returns the diagnostic for an expression with too many levels, which has no position in a text
     /** @since %DataProvider 3.51
     */
-    private static hash<DpqlDiagnostic> getTooManyLevelsDiagnostic() {
+    private static hash<DpqlDiagnostic> getTooManyLevelsDiagnostic(string message) {
         return <DpqlDiagnostic>{
             "severity": "error",
-            "message": DpqlTooManyLevelsMessage,
+            "message": message,
             "code": "DPQL-E015",
             "line": 1,
             "column": 1,
