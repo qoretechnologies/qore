@@ -65,8 +65,8 @@ class ConnectionOptionDollarSignsTest inherits QUnit::Test {
     }
 
     filesystemTest() {
-        FilesystemConnection c({"name": "test", "desc": "test", "url": "file:///tmp/a$$!/b$$.d", "opts": {}});
-        assertEq("/tmp/a$$!/b$$.d", c.urlh.path);
-        assertEq("file:///tmp/a$$!/b$$.d", c.url);
+        FilesystemConnection c({"name": "test", "desc": "test", "url": "file:///data/a$$!/b$$.d", "opts": {}});
+        assertEq("/data/a$$!/b$$.d", c.urlh.path);
+        assertEq("file:///data/a$$!/b$$.d", c.url);
     }
 }
