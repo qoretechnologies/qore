@@ -1094,6 +1094,11 @@
     @ref call_reference_deleted_object "call references to deleted objects"; <a
     href="https://github.com/qoretechnologies/qore/issues/6083">issue 6083</a>).
 
+    @par Child Processes End Without the Exit-Time Code of Native Libraries
+    A child process of @ref Qore::fork() "fork()" ends with \c _exit() after %Qore's own cleanup, so the \c atexit()
+    handlers and static destructors of native libraries and modules, such as the reports of coverage tools, no longer
+    run there (<a href="https://github.com/qoretechnologies/qore/issues/9941">issue 9941</a>).
+
     @par A Function with an Exit Block Needs 32 KB of Free Stack
     An \c on_exit, \c on_success or \c on_error statement raises \c STACK-LIMIT-EXCEEDED if less than 32 KB of stack are
     left when it is reached, and its code still runs, so that what it releases is released wherever the stack limit is

@@ -13231,8 +13231,8 @@ static int qore_aot_run_program(
     qore_cleanup();
     // an unhandled exception in the teardown makes the exit status non-zero, as one in the program does
     rc = qore_teardown_exit_status(rc, teardown_exception_count);
-    // a child process created with fork() whose modules requested it ends without running exit-time handlers, as
-    // when the main program of qore and qr ends (see qore_fork_child_exit_quickly())
+    // a child process created with fork() ends without running exit-time handlers, as when the main program of qore
+    // and qr ends (see qore_fork_child_exits_quickly())
     qore_fork_child_quick_exit(rc);
     return rc;
 }

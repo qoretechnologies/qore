@@ -1265,6 +1265,9 @@ if (pid = fork()) {
     - on some platforms, after a fork(), the only safe call is @ref exec(), many system calls are not async-signal
       safe, including pthread_create() which is used to start new threads; on these platforms, the %Qore process will
       crash if unsafe operations are called after a fork()
+    - a child process ends without running the exit-time code of native libraries (\c atexit() handlers and static
+      destructors), which is not safe there; the exit status, the end of %Qore's own programs and modules and the
+      output to the standard output and error are not changed by this
     - the signal-handling thread cannot be reliably started on some platforms after a fork(), so signal handling is
       currently disabled in the child process after a fork() on all platforms but Linux and macOS
     - a child process created by a thread other than the main thread (the thread that initialized the library, which

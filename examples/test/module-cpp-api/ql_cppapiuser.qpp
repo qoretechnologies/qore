@@ -254,13 +254,16 @@ void record_fork_child() {
 }
 
 // waits for a child process; returns its exit status, -1 if it did not exit normally, or -2 if waitpid() failed
-// (errno is then set)
-int wait_child(pid_t pid) {
+// (errno is then set); sets the signal that ended the child, or 0
+int wait_child(pid_t pid, int* sig = nullptr) {
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {
         if (errno != EINTR) {
             return -2;
         }
+    }
+    if (sig) {
+        *sig = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
@@ -2442,6 +2445,23 @@ int cpp_api_wait_child(int pid) [dom=PROCESS] {
         return xsink->raiseErrnoException("FORK-ERROR", errno, "waitpid() failed");
     }
     return rc;
+}
+
+//! waits for a child process created with the Qore fork() function and says how it ended
+/** @param pid the PID of the child process
+
+    @return \c "exit <status>" for a child that exited, or \c "signal <number>" for one that a signal ended
+
+    @throw FORK-ERROR waitpid() failed
+*/
+string cpp_api_wait_child_end(int pid) [dom=PROCESS] {
+    int sig = 0;
+    int rc = wait_child(static_cast<pid_t>(pid), &sig);
+    if (rc == -2) {
+        xsink->raiseErrnoException("FORK-ERROR", errno, "waitpid() failed");
+        return QoreValue();
+    }
+    return new QoreStringNodeMaker("%s %d", sig ? "signal" : "exit", sig ? sig : rc);
 }
 
 //! keeps an exception in a sink managed outside of Qore, then adopts it in the calling thread

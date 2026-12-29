@@ -10515,8 +10515,8 @@ static int link_script_objects_to_executable(const std::string& output,
         "    }\n"
         "    qore_destroy_program(pgm);\n"
         "    qore_cleanup();\n"
-        "    // a child process created with fork() whose modules requested it ends without running exit-time\n"
-        "    // handlers, as when the main program of qore and qr ends (see qore_fork_child_exit_quickly())\n"
+        "    // a child process created with fork() ends without running exit-time handlers, as when the main program\n"
+        "    // of qore and qr ends (see qore_fork_child_exits_quickly())\n"
         "    qore_fork_child_quick_exit(rc);\n"
         "    return rc;\n"
         "}\n",
