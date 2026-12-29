@@ -10633,18 +10633,24 @@ printf("%d connection(s) migrated\n", migrated);
                 }
                 removeConnectionFromPool(key, conn);
             }
-            recordClose(conn, sprintf("its I/O operation failed: %s", log_get_masked_exception_summary(result.ex)));
-            recordH3FamilyFailure(key, conn, result.ex.err);
+            # everything that later requests need is remembered before the first message is logged: an error of the
+            # logger must not make the next request repeat the attempt that failed
+            hash<auto> close_entry = recordClose(conn, sprintf("its I/O operation failed: %s",
+                log_get_masked_exception_summary(result.ex)), False);
+            bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex);
             # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
             # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
             # isH2cIncompatible() set must not be used here (this callback runs
             # on the I/O thread and cannot see the sibling H3 candidate)
-            if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex)) {
-                {
-                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                    on_exit HttpClientDeferredLog::writeUnlock(al);
-                    cacheProtocol(key, "h1");
-                }
+            if (h1_fallback) {
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
+                cacheProtocol(key, "h1");
+            }
+            # logs its message after the family is remembered
+            recordH3FamilyFailure(key, conn, result.ex.err);
+            logRecordedClose(close_entry);
+            if (h1_fallback) {
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
             }
             log(LoggerLevel::ERROR, "connection %d error: %s",
@@ -10666,16 +10672,19 @@ printf("%d connection(s) migrated\n", migrated);
             # Cache the h1 fallback only on a definitive ALPN refusal (see the
             # result.ex branch above and isDefinitiveH2AlpnRefusal())
             *hash<auto> op_err = op.getError();
-            recordClose(conn, op_err
+            # remembered before the first message is logged, as above
+            hash<auto> close_entry = recordClose(conn, op_err
                 ? sprintf("its I/O operation closed: %s", log_get_masked_exception_summary(op_err))
-                : "its I/O operation closed");
+                : "its I/O operation closed", False);
+            bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err);
+            if (h1_fallback) {
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
+                cacheProtocol(key, "h1");
+            }
             recordH3FamilyFailure(key, conn, op_err.err);
-            if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err)) {
-                {
-                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                    on_exit HttpClientDeferredLog::writeUnlock(al);
-                    cacheProtocol(key, "h1");
-                }
+            logRecordedClose(close_entry);
+            if (h1_fallback) {
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
             }
             log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
