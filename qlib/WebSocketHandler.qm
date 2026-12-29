@@ -2761,8 +2761,8 @@ conn.stop(4001, "login expired");
     /** @param msg the message to validate (reference; wire string text frames are preserved unchanged)
         @param headers optional headers hash for validation
 
-        @note If validation fails, the exception propagates to the caller. Override this method to implement
-        custom error handling (e.g., logging and continuing instead of disconnecting).
+        @note If validation fails, the exception propagates to the caller; the server logs it and drops the message,
+        and the connection stays open. Override this method to implement custom error handling.
 
         @throws SCHEMA-VALIDATION-ERROR if the message fails validation
 
@@ -3890,6 +3890,9 @@ class WebSocketStreamProcessor {
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
                             return;
+                        }
+                        if (endsThread(ex)) {
+                            rethrow;
                         }
                         logError("H2/H3 WebSocket incoming message validation error: %s",
                             log_get_masked_exception_summary(ex));

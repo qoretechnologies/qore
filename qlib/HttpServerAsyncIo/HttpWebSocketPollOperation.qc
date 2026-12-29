@@ -1435,7 +1435,15 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 sendClose(fail.code, fail.reason);
                 return;
             }
-            call_object_method(wsc, "validateIncomingMessage", \msg);
+            # a message that is not valid is dropped, and the connection stays open (qore#10429)
+            try {
+                call_object_method(wsc, "validateIncomingMessage", \msg);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!dropMessage("validateIncomingMessage", ex)) {
+                    rethrow;
+                }
+                return;
+            }
             # Wrap user-code dispatch in the handler's thread-local save/restore
             # so any framework context (e.g. Qorus service-context tld) is
             # initialized on this worker-pool thread before gotMessage() runs.
