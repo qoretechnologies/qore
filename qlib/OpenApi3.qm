@@ -252,10 +252,15 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
     @endverbatim
 
     @par Parameter Location Prefixes
-    - No prefix: body parameter (for POST/PUT/PATCH)
-    - \c Q: query parameter
+    - No prefix: query parameter for GET, otherwise body parameter
+    - \c Q: query parameter (for every HTTP method)
     - \c P or path parameter name in URI: path parameter (for every HTTP method; the name must be in the path)
-    - \c H: header parameter
+    - \c H: header parameter (for every HTTP method)
+
+    Any other single letter in this place, and a prefix in a nested line, is refused with \c OPENAPI3-SCHEMA-ERROR.
+
+    @note this module keeps the parameters of an operation by name: a header parameter must not have the name of a
+    path parameter, as it would take its place when requests are checked
 
     @par Type Mapping
     |!Qore Type|!OpenAPI Type|!Format
@@ -530,6 +535,11 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       with no other parameters does not accept a request body any more
     - the error for a query parameter that is not declared names the declared query parameters only, not those in the
       path, header, or cookies
+    - the schema generator writes parameters with the prefix \c H (header) for every HTTP method, and those with the
+      prefix \c Q (query) also for methods other than GET; they were left out of the schema, so that a server with it
+      refused a request with such a query parameter.  A server with the schema now also refuses a request without a
+      header parameter that is documented as required.  Another letter before the name, and a prefix in a nested line,
+      are refused with \c OPENAPI3-SCHEMA-ERROR
 
     @section openapi3_1_18 OpenApi3 v1.18
     - a \c not is applied to all values, not only to objects, and is evaluated by the text of its schema; a value for
@@ -11513,6 +11523,12 @@ public class OpenApi3SchemaTokenizer {
         const TokenSee = "@see";
         const TokenExamples = "@examples";
         const TokenNote = "@note";
+
+        #! The location prefixes of the parameters in \@params with the locations that they give
+        /** @since OpenApi3 1.19
+        */
+        const ParamLocations = {"Q": "query", "P": "path", "H": "header"};
+
         const TokenAiSummary = "@x-ai-summary";
         const TokenAiToolName = "@x-ai-tool-name";
         const TokenContentType = "@content_type";
@@ -11863,17 +11879,34 @@ public class OpenApi3SchemaTokenizer {
     }
 
     #! Parse a parameter line
+    /** @param line the line
+        @param depth the nesting depth of the line
+
+        @return the parameter; @ref nothing if the line does not declare one
+
+        @throw OPENAPI3-SCHEMA-ERROR the letter before the name of the parameter is not a location prefix, or a nested
+        line has a location prefix
+    */
     static *hash<ParamInfo> parseParamLine(string line, int depth) {
-        # Pattern: - [Q |P ]name (type): description
-        # Q prefix indicates query parameter, P prefix indicates path parameter
-        *list<auto> parts = (line =~ x/^-\s+([QP]\s+)?([a-zA-Z_][a-zA-Z0-9_-]*)\s+\(([^)]+)\):\s*(.*)$/);
+        # Pattern: - [Q |P |H ]name (type): description
+        # the prefix gives the location of the parameter: Q: query, P: path, H: header
+        *list<auto> parts = (line =~ x/^-\s+([a-zA-Z]\s+)?([a-zA-Z_][a-zA-Z0-9_-]*)\s+\(([^)]+)\):\s*(.*)$/);
         if (!parts || parts.size() < 4) {
             return;
         }
         # parts[0] is the optional prefix, parts[1] is name, parts[2] is type, parts[3] is description
         # a parameter without a prefix whose name is in the path is also a path parameter; the generator knows the path
-        string location = !exists parts[0] ? "body" : (parts[0][0] == "P" ? "path" : "query");
         string name = parts[1].toString();
+        *string prefix = exists parts[0] ? parts[0].toString().substr(0, 1) : NOTHING;
+        *string location = prefix ? ParamLocations{prefix} : "body";
+        if (!location) {
+            throw "OPENAPI3-SCHEMA-ERROR", sprintf("@params: parameter %y has the unknown location prefix %y; known "
+                "prefixes: %y", name, prefix, keys ParamLocations);
+        }
+        if (depth > 0 && prefix) {
+            throw "OPENAPI3-SCHEMA-ERROR", sprintf("@params: the nested field %y has the location prefix %y; only a "
+                "parameter has a location", name, prefix);
+        }
         string type_str = parts[2].toString();
         string description = parts[3].toString();
 
@@ -12391,16 +12424,15 @@ public class OpenApi3SchemaGenerator {
             path_param_set{pn} = True;
         }
 
-        # Add the types and descriptions of path parameters, and query parameters for GET methods
+        # Add the types and descriptions of path parameters, and the query and header parameters
         if (method_info.schema.params) {
-            bool get = method_info.http_method == "GET";
             foreach hash<ParamInfo> param in (method_info.schema.params) {
                 if (param.depth) {
                     continue;
                 }
                 # Skip params that are already defined as path parameters; use the @SCHEMA
                 # type and description for the path param instead of the generic ones
-                if (path_param_set{param.name} && (get || param.location != "query")) {
+                if (path_param_set{param.name} && param.location != "header") {
                     # Update the path parameter entry with the type and description from @SCHEMA
                     for (int i = 0; i < params.size(); ++i) {
                         if (params[i].name == param.name && params[i]."in" == "path") {
@@ -12411,12 +12443,16 @@ public class OpenApi3SchemaGenerator {
                     }
                     continue;
                 }
-                if (!get || param.location == "path") {
+                # a parameter without a prefix is in the query for GET and otherwise in the body
+                string location = param.location == "body" && method_info.http_method == "GET"
+                    ? "query"
+                    : param.location;
+                if (location != "query" && location != "header") {
                     continue;
                 }
                 params += {
                     "name": param.name,
-                    "in": "query",
+                    "in": location,
                     "required": param.required,
                     "schema": OpenApi3TypeMapper::mapType(param.type_str),
                     "description": param.description,
