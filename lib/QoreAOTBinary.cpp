@@ -18026,8 +18026,16 @@ bool QoreAOTBinaryDeserializer::openAndDeserializeShells(QoreProgram* in_pgm,
     return deserializeShellsFromOpenReader(error);
 }
 
+static ExceptionSink* qore_aot_load_parse_sink(QoreProgram* pgm);
+
 bool QoreAOTBinaryDeserializer::deserializeShellsFromOpenReader(std::string& error) {
     type_stack_refusals = qore_get_type_stack_refusals();
+    // the state of the parse sink before anything of the binary is resolved: each resolving step of the load can make
+    // a parameterized form of a declaration, which initializes the declaration and raises its error in the sink
+    {
+        ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
+        load_sink_clean = !sink || !*sink;
+    }
     // Native images have canonical semantics, including AST metadata reconstructed during a legacy parse.
     LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
     if (!checkAOTFeatureCompatibility(reader, error)) {
@@ -18619,7 +18627,8 @@ static ExceptionSink* qore_aot_load_parse_sink(QoreProgram* pgm) {
 }
 
 //! appends to \a error the reason that the loader's resolution raised in the Program's parse sink and takes it from
-//! there; a sink that held an exception before the resolution is left as it is (qore#7553)
+//! there; a sink that held an exception before the resolution is left as it is (qore#7553); the first exception raised
+//! in the sink is taken: with two faults in one load, the reason can belong to the other declaration
 static void qore_aot_add_load_parse_error(QoreProgram* pgm, bool sink_clean, std::string& error) {
     // the sink is read again: an error makes a new pending parse sink in a Program that had none
     ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
@@ -18643,11 +18652,9 @@ static void qore_aot_function_signature_error(QoreProgram* pgm, QoreFunction* fu
 
 bool QoreAOTBinaryDeserializer::resolveLoadedFunctionTypes(std::string& error) {
     [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
-    ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
-    bool sink_clean = !sink || !*sink;
     for (auto& i : loaded_functions) {
         if (i.first->resolveLoadedTypes(i.second)) {
-            qore_aot_function_signature_error(pgm, i.first, i.second, sink_clean, error);
+            qore_aot_function_signature_error(pgm, i.first, i.second, load_sink_clean, error);
             return false;
         }
     }
@@ -18658,11 +18665,9 @@ bool QoreAOTBinaryDeserializer::resolveLoadedFunctionSignatures(std::string& err
     [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     std::vector<std::pair<QoreFunction*, qore_ns_private*>> functions;
     functions.swap(loaded_functions);
-    ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
-    bool sink_clean = !sink || !*sink;
     for (auto& i : functions) {
         if (i.first->resolveLoadedSignatures(i.second)) {
-            qore_aot_function_signature_error(pgm, i.first, i.second, sink_clean, error);
+            qore_aot_function_signature_error(pgm, i.first, i.second, load_sink_clean, error);
             return false;
         }
     }
@@ -18673,14 +18678,12 @@ bool QoreAOTBinaryDeserializer::initializeLoadedHashDecls(std::string& error) {
     [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     std::vector<TypedHashDecl*> hashdecls;
     hashdecls.swap(loaded_hashdecls);
-    ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
-    bool sink_clean = !sink || !*sink;
     for (TypedHashDecl* hd : hashdecls) {
         // a hashdecl that a parameterized form made from it initialized earlier in the load keeps its result
         typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
         if (hdp->parseInit() || hdp->parseInitFailed()) {
             error = "hashdecl '" + std::string(hd->getName()) + "' cannot be initialized";
-            qore_aot_add_load_parse_error(pgm, sink_clean, error);
+            qore_aot_add_load_parse_error(pgm, load_sink_clean, error);
             return false;
         }
     }
