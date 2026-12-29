@@ -28,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires astparser
+%requires FsUtil
 %requires Qdx
 %requires QoreApiMetadata
 
@@ -45,6 +46,12 @@ class MemberDocumentationTest inherits QUnit::Test {
         addTestCase("declarations on one line", \sameLineTest());
         addTestCase("comments about something else", \otherSubjectTest());
         addTestCase("declarations outside types", \topLevelTest());
+        addTestCase("comments above namespaces", \namespaceCommentTest());
+        addTestCase("comments above namespaces: no other declaration", \namespaceDeclarationTest());
+        addTestCase("comments above namespaces: other subjects", \namespaceOtherSubjectTest());
+        addTestCase("namespaces declared more than once", \namespaceJoinTest());
+        addTestCase("namespace tree", \namespaceTreeTest());
+        addTestCase("namespace descriptions in merged and serialized metadata", \namespaceMergeTest());
         addTestCase("same type names in different namespaces", \sameNameTest());
         addTestCase("generic and derived types in namespaces", \genericTest());
         addTestCase("line ends and non-ASCII text", \encodingTest());
@@ -166,7 +173,7 @@ public enum Color {
 
         # an enum in a namespace is not a constant
         hash<NamespaceInfo> ns = getMetadata("namespace Outer {\nnamespace Inner {\n" + code + "}\n}\n")
-            .namespaces[0];
+            .namespaces[0].namespaces[0];
         assertEq((), ns.constants);
         assertEq(1, ns.enums.size());
         e = ns.enums[0];
@@ -382,16 +389,186 @@ const A = 1;
 #! A function
 
 int sub f() { return 1; }
-#! A class
-/** behind a namespace */
+#! A namespace
+/** with a class */
 namespace Space {
-class Deferred {
+class Inside {
 }
 }
 ");
         assertEq({"A": "A constant"}, descriptions(ns.constants));
         assertEq({"f": "A function"}, descriptions(ns.functions));
-        assertEq({"Deferred": "A class\n\nbehind a namespace"}, descriptions(ns.namespaces[0].classes));
+        assertEq("A namespace\n\nwith a class", ns.namespaces[0].description);
+        assertEq({"Inside": NOTHING}, descriptions(ns.namespaces[0].classes));
+    }
+
+    #! A comment above namespace openings describes the outermost namespace
+    namespaceCommentTest() {
+        hash<string, hash<string, string>> openings = {
+            "one line": {"code": "namespace N {\n", "ns": "N"},
+            "same line": {"code": "namespace N { ", "ns": "N"},
+            "public": {"code": "public namespace N {\n", "ns": "N"},
+            "scoped name": {"code": "namespace P::Q {\n", "ns": "P::Q"},
+            "public scoped name": {"code": "public namespace P::Q { ", "ns": "P::Q"},
+            "nested": {"code": "namespace P {\nnamespace Q {\n", "ns": "P"},
+            "nested with indentation": {
+                "code": "public namespace P {\n    public namespace Q {\n        ",
+                "ns": "P",
+            },
+            "nested on one line": {"code": "namespace P { namespace Q {\n", "ns": "P"},
+            "nested on the declaration's line": {"code": "namespace P { namespace Q { ", "ns": "P"},
+            "brace on the next line": {"code": "namespace N\n{\n", "ns": "N"},
+            "brace on the declaration's line": {"code": "namespace N\n{ ", "ns": "N"},
+            "name on the next line": {"code": "namespace\n    N {\n", "ns": "N"},
+            "blank lines": {"code": "\nnamespace P {\n\nnamespace Q {\n\n", "ns": "P"},
+            "comment after the opening": {"code": "namespace N {\n# remark\n", "ns": "N"},
+            "comment before the opening": {"code": "# remark\nnamespace N {\n", "ns": "N"},
+            "directive": {"code": "%new-style\nnamespace N {\n", "ns": "N"},
+            "conditional section": {"code": "#! @cond nodoc\nnamespace N {\n#! @endcond\n", "ns": "N"},
+        };
+        foreach hash<auto> i in (openings.pairIterator()) {
+            string end = strmul("}\n", (i.value.code =~ x/({)/g).size());
+            foreach hash<auto> d in (getDeclarations().pairIterator()) {
+                assertEq({"namespace " + i.value.ns: "Only N", "A": NOTHING, "B": NOTHING},
+                    allDescriptions("#! Only N\n" + i.value.code + d.value.a + "\n" + d.value.b + "\n" + end),
+                    d.key + ": " + i.key);
+            }
+        }
+    }
+
+    #! ... and no declaration in the namespace or after it
+    namespaceDeclarationTest() {
+        hash<string, hash<string, string>> declarations = getDeclarations();
+        hash<string, auto> expected = {"namespace N": "Only N", "A": NOTHING, "B": NOTHING};
+        foreach hash<auto> a in (declarations.pairIterator()) {
+            foreach hash<auto> b in (declarations.pairIterator()) {
+                string desc = a.key + " and " + b.key;
+                string first = a.value.a;
+                string second = b.value.b;
+                assertEq(expected, allDescriptions("#! Only N\nnamespace N {\n" + first + " " + second + "\n}\n"),
+                    desc + " on one line");
+                assertEq(expected, allDescriptions("#! Only N\nnamespace N { " + first + " " + second + " }\n"),
+                    desc + " on the line of the namespace");
+                assertEq(expected, allDescriptions("#! Only N\nnamespace N { " + first + "\n" + second + "\n}\n"),
+                    desc + " after a declaration on the line of the namespace");
+                assertEq(expected, allDescriptions("#! Only N\nnamespace N {\n" + a.value.long + "\n" + second
+                    + "\n}\n"), desc + " after a declaration on several lines");
+                assertEq(expected, allDescriptions("#! Only N\nnamespace N {\n" + first + "\nnamespace M {\n"
+                    + second + "\n}\n}\n"), desc + " in an inner namespace");
+                assertEq(expected, allDescriptions("#! Only N\nnamespace N {\n" + first + "\n}\n" + second + "\n"),
+                    desc + " after the namespace");
+                assertEq(expected, allDescriptions("#! Only N\nnamespace N { " + first + " } " + second + "\n"),
+                    desc + " after the namespace on its line");
+                # comments in the namespace reach their own declarations
+                assertEq({"namespace N": "Only N", "namespace N::M": "Only M", "A": "Only A", "B": "Only B"},
+                    allDescriptions("#! Only N\nnamespace N {\n#! Only A\n" + first
+                    + "\n#! Only M\nnamespace M {\n/** Only B */\n" + second + "\n}\n}\n"),
+                    desc + " with their own comments");
+                assertEq({"namespace N": "Only N", "A": "Only A", "B": NOTHING},
+                    allDescriptions("#! Only N\nnamespace N { /** Only A */ " + first + " " + second + " }\n"),
+                    desc + " with a comment on the line of the namespace");
+            }
+        }
+        # namespaces without other declarations, and declarations that are not in the metadata
+        foreach string code in ("{}", "{\n}", "{ typedef int T; }", "{\nour int i;\n}", ";") {
+            foreach hash<auto> b in (declarations.pairIterator()) {
+                assertEq({"namespace N": "Only N", "B": NOTHING},
+                    allDescriptions("#! Only N\nnamespace N " + code + "\n" + b.value.b + "\n"),
+                    code + " and " + b.key);
+            }
+        }
+    }
+
+    #! Comments about something else do not describe the namespace
+    namespaceOtherSubjectTest() {
+        foreach string doc in ("#! @file Test.qm a file", "/** @file Test.qm a file */",
+                "/** @mainpage Test\n\n    text\n*/", "/** @page test Test\n\n    text\n*/", "#! @name Group",
+                "#!@{", "#!< about the declaration before", "/**< about the declaration before */", "# remark",
+                "/* remark */", "int i; #! about i", "/** about i */ int i;", "#! about i\nint i;",
+                "#! not N\n/* remark */") {
+            assertEq({"A": NOTHING}, allDescriptions(doc + "\nnamespace N {\nclass A {}\n}\n"), doc);
+        }
+        # only the text after the main page
+        assertEq({"namespace N": "Only N", "A": NOTHING},
+            allDescriptions("/** @mainpage Test\n*/\n\n#! Only N\nnamespace N {\nclass A {}\n}\n"));
+        # all comments before the namespace
+        assertEq({"namespace N": "Brief\n\nDetails", "A": NOTHING},
+            allDescriptions("#! Brief\n/** Details\n*/\nnamespace N {\nclass A {}\n}\n"));
+    }
+
+    #! The texts of all declarations of a namespace are joined, each text once
+    namespaceJoinTest() {
+        assertEq({"namespace N": "one\n\ntwo", "A": NOTHING, "B": NOTHING, "C": NOTHING}, allDescriptions("#! one
+namespace N {
+class A {}
+}
+#! two
+namespace N {
+class B {}
+}
+#! one
+namespace N {
+class C {}
+}
+namespace N {
+const D = 1;
+}
+") - "D");
+        # a text that is only a part of another one is a text of its own
+        assertEq({"namespace N": "one two\n\none"},
+            allDescriptions("#! one two\nnamespace N;\n#! one\nnamespace N;\n"));
+        # different forms of one name
+        assertEq({"namespace P::Q": "one\n\ntwo"},
+            allDescriptions("#! one\nnamespace P::Q {}\nnamespace P {\n#! two\nnamespace Q {}\n}\n"));
+        # namespaces with the same unqualified name
+        assertEq({"namespace P::N": "one", "namespace Q::N": "two"},
+            allDescriptions("#! one\nnamespace P::N {}\n#! two\nnamespace Q::N {}\n"));
+    }
+
+    #! The place of a namespace in the tree does not depend on the comments
+    namespaceTreeTest() {
+        foreach string doc in ("", "#! text\n") {
+            hash<NamespaceInfo> root = getMetadata(doc + "namespace P {\nnamespace Q::R {\nclass A {}\n}\n}\n");
+            assertEq(("P",), (map $1.full_name, root.namespaces), doc);
+            assertEq(("P::Q",), (map $1.full_name, root.namespaces[0].namespaces), doc);
+            hash<NamespaceInfo> r = root.namespaces[0].namespaces[0].namespaces[0];
+            assertEq("P::Q::R", r.full_name, doc);
+            assertEq(("P::Q::R::A",), (map $1.full_name, r.classes), doc);
+        }
+    }
+
+    namespaceMergeTest() {
+        TmpDir tmp();
+        list<string> files = map tmp.path + "/" + $1, ("1.qc", "2.qc", "3.qc");
+        File f();
+        list<string> sources = (
+            "#! one\nnamespace QoreApiMetadata {\nclass X {}\n}\n",
+            "#! two\nnamespace QoreApiMetadata {\nclass Y {}\n}\n",
+            "#! one\nnamespace QoreApiMetadata {\nclass Z {}\n}\n",
+        );
+        foreach string source in (sources) {
+            f.open2(files[$#], O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(source);
+            f.close();
+        }
+        hash<NamespaceInfo> merged = QoreApiMetadata::QoreApiMetadata::fromRuntimeWithDocs("QoreApiMetadata", files);
+        assertEq("QoreApiMetadata", merged.name);
+        assertEq("one\n\ntwo", merged.description);
+        # without sources
+        assertNothing(QoreApiMetadata::QoreApiMetadata::fromRuntime("QoreApiMetadata").description);
+
+        # each namespace has its own description, or none
+        string code = "namespace P {\n%snamespace N {\nclass A {}\n}\n%snamespace M {\nclass B {}\n}\n}\n";
+        assertEq({"namespace P::N": "about N", "A": NOTHING, "B": NOTHING}, allDescriptions(
+            SymbolMerger::merge(getMetadata(sprintf(code, "", "")), getMetadata(sprintf(code, "#! about N\n", "")))));
+
+        hash<NamespaceInfo> parsed = getMetadata(sources[0]);
+        foreach hash<auto> ns in (
+            QoreApiMetadata::QoreApiMetadata::fromJson(QoreApiMetadata::QoreApiMetadata::toJson(parsed)).namespaces[0],
+            QoreApiMetadata::QoreApiMetadata::fromYaml(QoreApiMetadata::QoreApiMetadata::toYaml(parsed)).namespaces[0],
+        ) {
+            assertEq("one", ns.description);
+        }
     }
 
     sameNameTest() {
@@ -522,21 +699,59 @@ namespace Three {
     int f8;
 }
 ";
+        hash<string, auto> qdx_docs = qdxDescriptions(code);
+        assertEq(8, qdx_docs.size());
+        assertEq("text one", qdx_docs.f1);
+        assertEq(qdx_docs, descriptions(getMetadata(code).hashdecls[0].members));
+
+        code = "#! text one
+public namespace One {
+public namespace Two {
+class A {}
+}
+}
+#! text two
+/** text three */
+namespace P::Q {
+#! text four
+class B {}
+class C {}
+}
+namespace Three {
+class D {}
+}
+";
+        qdx_docs = qdxDescriptions(code);
+        assertEq({
+            "One": "text one", "Two": NOTHING, "A": NOTHING, "P::Q": "text two text three", "B": "text four",
+            "C": NOTHING, "Three": NOTHING, "D": NOTHING,
+        }, qdx_docs);
+        hash<string, auto> docs = {};
+        foreach hash<auto> i in (allDescriptions(code).pairIterator()) {
+            docs{regex_subst(i.key, "^namespace ", "")} = i.value ? regex_subst(i.value, "\\n+", " ", RE_Global)
+                : NOTHING;
+        }
+        # namespaces without a comment are not in the result
+        docs += {"Two": NOTHING, "Three": NOTHING};
+        assertEq(qdx_docs, docs{keys qdx_docs});
+        assertEq(qdx_docs.size(), docs.size());
+    }
+
+    #! Returns the documentation comments of the fields, classes and namespaces in the output of \c qdx
+    private static hash<string, auto> qdxDescriptions(string code) {
         AstParser parser();
         string output = new AstProcessor(parser.parseString(code).getNodesInfo(), {"source": code}).process();
-        hash<string, auto> qdx_docs = {};
+        hash<string, auto> rv = {};
         *string doc;
         foreach string line in (output.split("\n")) {
             if (*string text = (line =~ x/^\s*(?:\/\/!|\/\*\*)\s*(.*?)\s*(?:\*\/)?$/)[0]) {
                 doc = doc ? doc + " " + text : text;
-            } else if (*string name = (line =~ x/int (f\d);/)[0]) {
-                qdx_docs{name} = doc;
+            } else if (*string name = (line =~ x/(?:int (?=f\d;)|class |namespace )([\w:]+)/)[0]) {
+                rv{name} = doc;
                 delete doc;
             }
         }
-        assertEq(8, qdx_docs.size());
-        assertEq("text one", qdx_docs.f1);
-        assertEq(qdx_docs, descriptions(getMetadata(code).hashdecls[0].members));
+        return rv;
     }
 
     mergeTest() {
@@ -605,6 +820,53 @@ class Item {
         ) {
             assertEq({"a": "The field"}, descriptions(copy.hashdecls[0].members));
             assertEq(6, copy.classes[0].instance_methods[0].source_line);
+        }
+    }
+
+    #! Returns declarations of all kinds with the names \c A and \c B, and declarations of \c A on several lines
+    private static hash<string, hash<string, string>> getDeclarations() {
+        return {
+            "class": {"a": "class A {}", "b": "class B {}", "long": "class A {\n    get() {}\n}"},
+            "public class": {
+                "a": "public class A {}",
+                "b": "public class B {}",
+                "long": "public class A\n    inherits X {\n}",
+            },
+            "hashdecl": {
+                "a": "hashdecl A { int x; }",
+                "b": "hashdecl B { int x; }",
+                "long": "hashdecl A {\n    int x;\n}",
+            },
+            "enum": {"a": "enum A { X }", "b": "enum B { X }", "long": "enum A {\n    X\n}"},
+            "constant": {"a": "const A = 1;", "b": "const B = 1;", "long": "const A = {\n    \"x\": 1,\n};"},
+            "function": {
+                "a": "int sub A() { return 1; }",
+                "b": "int sub B() { return 1; }",
+                "long": "int sub A(\n    int x) {\n    return x;\n}",
+            },
+        };
+    }
+
+    #! Returns the descriptions of all declarations outside types and of the namespaces that have one
+    private static hash<string, auto> allDescriptions(string source) {
+        return allDescriptions(getMetadata(source));
+    }
+
+    private static hash<string, auto> allDescriptions(hash<NamespaceInfo> ns) {
+        hash<string, auto> rv = {};
+        MemberDocumentationTest::addDescriptions(\rv, ns);
+        return rv;
+    }
+
+    private static addDescriptions(reference<hash<string, auto>> rv, hash<NamespaceInfo> ns) {
+        if (ns.description) {
+            rv{"namespace " + ns.full_name} = ns.description;
+        }
+        foreach hash<auto> i in (ns.classes + ns.hashdecls + ns.enums + ns.functions + ns.constants) {
+            rv{i.name} = i.description ? i.description : NOTHING;
+        }
+        foreach hash<NamespaceInfo> child in (ns.namespaces) {
+            MemberDocumentationTest::addDescriptions(\rv, child);
         }
     }
 

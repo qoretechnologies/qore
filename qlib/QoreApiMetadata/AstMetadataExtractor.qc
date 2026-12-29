@@ -53,13 +53,29 @@ hashdecl AstSourceInfo {
     hash<string, hash<auto>> comments = {};
 }
 
+#! Returns the description of a namespace that is declared more than once
+/** As in the generated documentation, the texts are joined, and the same text is used only once.
+*/
+string sub join_descriptions(*string first, string second) {
+    if (!first) {
+        return second;
+    }
+    return ("\n\n" + first + "\n\n").find("\n\n" + second + "\n\n") >= 0
+        ? first
+        : first + "\n\n" + second;
+}
+
 #! Extracts structured metadata from Qore source files using the astparser module
 /** The description of a declaration comes from the documentation comments before it (<tt>#!</tt> lines and
     <tt>/&#42;&#42;</tt> blocks), for all kinds of declarations: classes, methods, members, class constants, hashdecls
-    and their fields, enums and their values, constants, and functions.  As in the generated documentation, blank
-    lines, other <tt>#</tt> comments and parse directives between the comment and the declaration do not matter; any
-    code between them does, so that one comment describes one declaration.  A comment at the end of a line of code,
-    such as <tt>#!&lt;</tt>, is not used, and in particular does not describe the next declaration.
+    and their fields, enums and their values, constants, functions, and namespaces.  As in the generated
+    documentation, blank lines, other <tt>#</tt> comments and parse directives between the comment and the declaration
+    do not matter; any code between them does, so that one comment describes one declaration.  A comment at the end of
+    a line of code, such as <tt>#!&lt;</tt>, is not used, and in particular does not describe the next declaration.
+
+    A comment above a namespace describes the namespace, and not the first declaration in it; a comment above several
+    namespace openings describes the outermost one, and the comment of \c "namespace P::Q" describes \c Q.  The texts of
+    a namespace that is declared more than once are joined.
 */
 public class AstMetadataExtractor {
     #! Extract metadata from a source file
@@ -125,6 +141,7 @@ public class AstMetadataExtractor {
         hash<string, list<hash<ConstantInfo>>> ns_constants;
         hash<string, list<hash<HashdeclInfo>>> ns_hashdecls;
         hash<string, list<hash<EnumInfo>>> ns_enums;
+        hash<string, string> ns_descriptions = {};
 
         *string src_file;
         if (exists options.source_file) {
@@ -155,12 +172,7 @@ public class AstMetadataExtractor {
             hash<auto> range = sym.location.range;
             int line = int(range.start.line);
 
-            # A declaration wrapped in namespace blocks does not receive the doc
-            # comment written above it -- the parser gives it to the outermost
-            # NAMESPACE -- so recover it from the source.  See
-            # findDeferredDocComment().
-            *string doc = AstMetadataExtractor::findDocComment(src, range.start)
-                ?? AstMetadataExtractor::findDeferredDocComment(src.lines, line);
+            *string doc = AstMetadataExtractor::findDocComment(src, range.start);
 
             *hash<auto> parsed_doc;
             if (exists doc && doc.length()) {
@@ -177,6 +189,13 @@ public class AstMetadataExtractor {
             }
 
             switch (kind) {
+                case ASYK_Namespace: {
+                    # a namespace can be declared more than once
+                    if (*string desc = parsed_doc.description) {
+                        ns_descriptions{name} = join_descriptions(ns_descriptions{name}, desc);
+                    }
+                    break;
+                }
                 case ASYK_Class: {
                     hash<ClassInfo> ci = AstMetadataExtractor::extractClassInfo(
                         name, parsed_doc, src_file, type_node, members, src);
@@ -246,7 +265,7 @@ public class AstMetadataExtractor {
 
         # build namespace tree from flat buckets
         return AstMetadataExtractor::buildNamespaceTree(
-            ns_classes, ns_functions, ns_constants, ns_hashdecls, ns_enums);
+            ns_classes, ns_functions, ns_constants, ns_hashdecls, ns_enums, ns_descriptions);
     }
 
     #! Build namespace tree from flat namespace-keyed collections
@@ -255,7 +274,8 @@ public class AstMetadataExtractor {
             *hash<string, list<hash<FunctionInfo>>> ns_functions,
             *hash<string, list<hash<ConstantInfo>>> ns_constants,
             *hash<string, list<hash<HashdeclInfo>>> ns_hashdecls,
-            *hash<string, list<hash<EnumInfo>>> ns_enums) {
+            *hash<string, list<hash<EnumInfo>>> ns_enums,
+            hash<string, string> ns_descriptions) {
         # collect all namespace paths
         hash<string, bool> all_paths;
         foreach string k in (keys ns_classes) {
@@ -272,6 +292,18 @@ public class AstMetadataExtractor {
         }
         foreach string k in (keys ns_enums) {
             all_paths{k} = True;
+        }
+        foreach string k in (keys ns_descriptions) {
+            all_paths{k} = True;
+        }
+        # with the enclosing namespaces, so that the place of a namespace in the tree does not depend on whether the
+        # enclosing ones have declarations or descriptions of their own
+        foreach string k in (keys all_paths) {
+            *string parent = AstMetadataExtractor::namespacePath(k);
+            while (exists parent) {
+                all_paths{parent} = True;
+                parent = AstMetadataExtractor::namespacePath(parent);
+            }
         }
 
         # build NamespaceInfo for each path, sorted longest-first so children
@@ -293,6 +325,7 @@ public class AstMetadataExtractor {
             hash<NamespaceInfo> ns({
                 "name": base,
                 "full_name": path,
+                "description": ns_descriptions{path},
             });
             if (exists ns_classes{path}) {
                 ns.classes = ns_classes{path};
@@ -857,7 +890,6 @@ public class AstMetadataExtractor {
     #! Returns the documentation comment of a declaration
     /** This finds the comments of all kinds of declarations; see
         @ref QoreApiMetadata::AstMetadataExtractor "AstMetadataExtractor" for the rules, which are those of \c qdx.
-        A comment above the namespace blocks around a declaration is found by findDeferredDocComment().
 
         @param src the source of the declaration
         @param start the zero-based start position of the declaration
@@ -976,99 +1008,6 @@ public class AstMetadataExtractor {
             }
         }
         return searcher.findTypeMembers(tree, uri, base, False);
-    }
-
-    #! A doc comment separated from its declaration only by namespace declarations
-    /** Qore's own convention wraps a documented declaration in one or more namespace
-        blocks, with the comment written above the whole group:
-
-        @code
-        #! The base class for Qorus services
-        /** ... *<!-- -->/
-        public namespace OMQ {
-        public namespace UserApi {
-        public namespace Service {
-        public class QorusService inherits ServiceApi {
-        @endcode
-
-        The parser attaches that comment to the OUTERMOST namespace, so the class
-        reports no \c docComment of its own and reached the metadata with no
-        description at all.  That is why hovering a Qorus base class -- \c QorusService,
-        \c QorusWorkflow, \c QorusJob, every step base class, and the \c ServiceApi /
-        \c JobApi / \c WorkflowApi trio -- showed nothing but the name the reader
-        already had under the cursor.
-
-        Qorus's doxygen filter defers doc comments past namespace declarations for
-        exactly this reason, so the generated API documentation has always shown these
-        descriptions; only the metadata was missing them.  This applies the same rule,
-        which is what makes the two agree.
-
-        The comment is claimed only when the chain is unbroken -- the comment, then
-        nothing but namespace openings (blank lines aside), then the declaration -- so a
-        namespace carrying its own documentation ahead of other content is unaffected,
-        and only the FIRST declaration inside a namespace group can claim one.
-
-        @param source_lines the declaration's source file, split into lines
-        @param line the 0-based line the declaration starts on
-
-        @return the raw comment text, in the same form the parser supplies, or
-            @ref nothing if there is no such comment
-    */
-    private static *string findDeferredDocComment(*list<string> source_lines, int line) {
-        if (!exists source_lines || line <= 0 || line >= source_lines.size()) {
-            return NOTHING;
-        }
-
-        # walk back over the namespace openings; at least one must be present, or the
-        # declaration simply has no comment and there is nothing to recover
-        int i = line - 1;
-        bool saw_namespace = False;
-        while (i >= 0) {
-            string txt = trim(source_lines[i]);
-            if (!txt.val()) {
-                --i;
-                continue;
-            }
-            if (txt.regex("^(public[[:space:]]+)?namespace[[:space:]]+[A-Za-z_]")) {
-                saw_namespace = True;
-                --i;
-                continue;
-            }
-            break;
-        }
-        if (!saw_namespace || i < 0) {
-            return NOTHING;
-        }
-
-        # `i` must now be the last line of a comment block
-        int end = i;
-        int start = i;
-        if (source_lines[start].find("*/") >= 0) {
-            while (start >= 0 && source_lines[start].find("/**") < 0) {
-                --start;
-            }
-            if (start < 0) {
-                return NOTHING;
-            }
-        }
-        # take any contiguous "#" comment lines above the block as part of it
-        int c = start - 1;
-        while (c >= 0 && trim(source_lines[c]).regex("^#")) {
-            --c;
-        }
-        start = c + 1;
-
-        # only a DOC comment counts; a plain remark above a namespace is not one
-        string first = trim(source_lines[start]);
-        if (!first.regex("^(#!|/\\*\\*)")) {
-            return NOTHING;
-        }
-
-        string rv = source_lines[start];
-        for (int k = start + 1; k <= end; ++k) {
-            rv += "\n" + source_lines[k];
-        }
-        return rv;
     }
 
     #! Extract exact source text for a CST node location

@@ -243,6 +243,10 @@ public class QoreApiMetadata {
     private static mergeNamespaceInto(
             reference<hash<NamespaceInfo>> target,
             hash<NamespaceInfo> source) {
+        if (source.description) {
+            target.description = join_descriptions(target.description, source.description);
+        }
+
         # build sets of existing full_names for O(n) dedup
         hash<string, bool> existing_classes();
         foreach hash<ClassInfo> c in (target.classes) {

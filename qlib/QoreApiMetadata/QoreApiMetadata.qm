@@ -94,6 +94,8 @@ module QoreApiMetadata {
     - enums, generic types, and types with the same name in different namespaces are extracted with their own values,
       type parameters, and members, and enums in namespaces are no longer returned as constants
       (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
+    - a comment above a namespace is the description of the namespace and no longer of the first declaration in it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
 
     @subsection qoreapimetadata_v1_0_1 v1.0.1
     - \c * and \c ? in the pattern of
