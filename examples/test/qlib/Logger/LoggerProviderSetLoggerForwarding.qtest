@@ -420,6 +420,76 @@ class TestCustomerIoProvider inherits CustomerIoDataProvider::CustomerIoDataProv
     }
 }
 
+class FreshLoggerFallbackClient {
+    public {
+        int gets = 0;
+        *LoggerInterface last;
+    }
+
+    *LoggerInterface getLogger() {
+        ++gets;
+        last = new Logger("fresh-" + gets, LoggerLevel::getLevelInfo());
+        return last;
+    }
+}
+
+class GetHookCustomerIoClient inherits CustomerIoRestClient::CustomerIoRestClientIo {
+    public {
+        *code hook;
+    }
+
+    constructor(hash<auto> opts) : CustomerIoRestClient::CustomerIoRestClientIo(opts) {
+    }
+
+    *LoggerInterface getLogger() {
+        *LoggerInterface l = CustomerIoRestClient::CustomerIoRestClientIo::getLogger();
+        if (hook) {
+            code h = remove hook;
+            Counter c(1);
+            background sub () {
+                on_exit c.dec();
+                h();
+            }();
+            c.waitForZero();
+        }
+        return l;
+    }
+}
+
+class HookTargetClient inherits Logger::LoggerWrapper {
+    public {
+        *code hook;
+        int sets = 0;
+    }
+
+    *LoggerInterface getLogger() {
+        return logger;
+    }
+
+    setLogger(*LoggerInterface l) {
+        LoggerWrapper::setLogger(l);
+        ++sets;
+        if (hook) {
+            code h = remove hook;
+            h();
+        }
+    }
+}
+
+class SyncLazyTestProvider inherits DataProvider::AbstractDataProvider {
+    string getName() {
+        return "sync-lazy-test";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "SyncLazyTestProvider"};
+    }
+
+    runSync(*object client, *object fallback_client, bool skip_disallowed = False) {
+        syncLazyClientLogger(client, fallback_client, skip_disallowed);
+    }
+}
+
 public class LoggerProviderSetLoggerForwardingTest inherits QUnit::Test {
     private {
         Logger logger("host", LoggerLevel::getLevelInfo());
@@ -445,6 +515,8 @@ public class LoggerProviderSetLoggerForwardingTest inherits QUnit::Test {
             \lazyClientCreatedDuringSetLoggerTest());
         addTestCase("lent provider lazy client first call from sandbox (Salesforce, CustomerIo, Unstructured, PdfCo)",
             \lentLazyClientFirstCallTest());
+        addTestCase("fallback client returning fresh logger object on every getLogger() terminates",
+            \freshWrapperFallbackTest());
         addTestCase("atomic rollback on failure (Mews, Salesforce, RestSchemaActionDataProvider)",
             \atomicRollbackTest());
         set_return_value(main());
@@ -1256,6 +1328,89 @@ sub run_post_step_refusal(code make_prov, object host_api) {
                 ("run_post_step_refusal", make_prov, host_api));
             assertTrue(host_api.getLogger() === api_log,
                 "post-step refusal: host-owned api_client keeps api_log when setLogger() post-step refuses");
+        }
+    }
+
+    freshWrapperFallbackTest() {
+        # 1. Provider without its own logger + fallback client whose getLogger() creates a fresh object each call:
+        #    must terminate immediately after reading fallback.getLogger() once (no wrapper comparison loop)
+        {
+            SyncLazyTestProvider prov();
+            FreshLoggerFallbackClient fb();
+            HookTargetClient target();
+            prov.runSync(target, fb, True);
+            assertEq(1, fb.gets, "fresh-wrapper fallback: fallback.getLogger() called once");
+            assertEq(1, target.sets, "fresh-wrapper fallback: target.setLogger() called once");
+            assertTrue(target.getLogger() === fb.last, "fresh-wrapper fallback: target received fallback logger");
+        }
+
+        # 2. Provider logger changes from NOTHING to log_b while target.setLogger() runs:
+        #    loop repeats once for the provider's own logger change without re-reading fallback.getLogger()
+        {
+            Logger log_b("race-b", LoggerLevel::getLevelInfo());
+            SyncLazyTestProvider prov();
+            FreshLoggerFallbackClient fb();
+            HookTargetClient target();
+            target.hook = sub () { prov.setLogger(log_b); };
+            prov.runSync(target, fb, True);
+            assertEq(1, fb.gets, "fresh-wrapper race set: fallback.getLogger() still called only once");
+            assertEq(2, target.sets, "fresh-wrapper race set: target updated for new provider logger");
+            assertTrue(target.getLogger() === log_b, "fresh-wrapper race set: target has log_b");
+        }
+
+        # 3. Provider logger clears from log_a to NOTHING while target.setLogger() runs:
+        #    loop reads fallback.getLogger() once for the clear and terminates
+        {
+            Logger log_a("race-a", LoggerLevel::getLevelInfo());
+            SyncLazyTestProvider prov();
+            prov.setLogger(log_a);
+            FreshLoggerFallbackClient fb();
+            HookTargetClient target();
+            target.hook = sub () { prov.setLogger(); };
+            prov.runSync(target, fb, True);
+            assertEq(1, fb.gets, "fresh-wrapper race clear: fallback.getLogger() read once after clear");
+            assertEq(2, target.sets, "fresh-wrapper race clear: target updated after clear");
+            assertTrue(target.getLogger() === fb.last, "fresh-wrapper race clear: target received fallback logger");
+        }
+
+        # 4. Client that already has the same logger skips setLoggerOf() on the first step (0 calls)
+        {
+            Logger same_log("same", LoggerLevel::getLevelInfo());
+            SyncLazyTestProvider prov();
+            prov.setLogger(same_log);
+            HookTargetClient target();
+            target.setLogger(same_log);
+            target.sets = 0;
+            prov.runSync(target, NOTHING, False);
+            assertEq(0, target.sets, "unchanged logger: target.setLogger() not called");
+            assertTrue(target.getLogger() === same_log, "unchanged logger: target keeps same_log");
+        }
+
+        # 5. Another thread changes or clears the fallback client's logger right after getLogger() reads it
+        #    while the provider's own logger stays NOTHING (or returns to NOTHING):
+        #    - provider.setLogger() clears
+        #    - provider.setLogger(log_b) then provider.setLogger() clears
+        #    - main client's own setLogger(log_b)
+        {
+            Logger log_a("fb-a", LoggerLevel::getLevelInfo());
+            Logger log_b("fb-b", LoggerLevel::getLevelInfo());
+            list<hash<auto>> cases = (
+                {"name": "provider.setLogger() clears", "fn": sub (TestCustomerIoProvider dp, object r) { dp.setLogger(); }, "expect": NOTHING},
+                {"name": "provider.setLogger(b), then setLogger()", "fn": sub (TestCustomerIoProvider dp, object r) { dp.setLogger(log_b); dp.setLogger(); }, "expect": NOTHING},
+                {"name": "main client setLogger(b)", "fn": sub (TestCustomerIoProvider dp, object r) { r.setLogger(log_b); }, "expect": log_b},
+            );
+            foreach hash<auto> tc in (cases) {
+                GetHookCustomerIoClient cio_rest({"url": "http://127.0.0.1:1"});
+                TestCustomerIoProvider cio_dp(cio_rest);
+                cio_dp.setTrackApiCredentials("site", "key", "us");
+                cio_rest.setLogger(log_a);
+                cio_rest.hook = sub () { tc.fn(cio_dp, cio_rest); };
+                object track = cio_dp.getTrackRestClient();
+                assertFalse(exists cio_rest.hook, tc.name + ": concurrent hook ran");
+                assertTrue(cio_rest.getLogger() === tc.expect, tc.name + ": main client has expected logger");
+                assertTrue(cast<RestClientIo::RestClientIo>(track).getLogger() === tc.expect,
+                    tc.name + ": lazy track client matches main client");
+            }
         }
     }
 
