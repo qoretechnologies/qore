@@ -4480,7 +4480,10 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
 
                     // Stream FD is readable — do non-blocking read
                     SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
-                    chunk->preallocate(chunk_size);
+                    if (chunk->preallocate(chunk_size, xsink)) {
+                        cancel_stream();
+                        return nullptr;
+                    }
                     int64 count = input_stream->checkCount(input_stream->readNonBlock(
                         const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                     if (*xsink) {

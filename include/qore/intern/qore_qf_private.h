@@ -41,6 +41,7 @@
 #include "qore/intern/QoreMarkerBoundary.h"
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/qore_string_private.h"
+#include "qore/intern/ql_debug.h"
 #include "qore/AbstractPollState.h"
 #include "qore/intern/QorePollCompat.h"
 #include <qore/QoreSandboxManager.h>
@@ -2141,7 +2142,7 @@ struct qore_qf_private {
         char* buf = static_cast<char*>(malloc(sizeof(char) * bs));
         char* bbuf = nullptr;
         if (!buf) {
-            xsink->outOfMemory();
+            qore_raise_allocation_failure(xsink, "the buffer for reading a file");
             return nullptr;
         }
 
@@ -2155,9 +2156,21 @@ struct qore_qf_private {
                 break;
 
             // enlarge bbuf (ensure buffer is 1 byte bigger than needed)
-            char* new_bbuf = static_cast<char*>(realloc(bbuf, br + rc + 1));
+            char* new_bbuf;
+#ifdef DEBUG
+            // test hook: the memory cannot be allocated (dbg_fail_binary_reserve_over())
+            if (qore_dbg_binary_reserve_must_fail(br + rc + 1)) {
+                new_bbuf = nullptr;
+            } else {
+                new_bbuf = static_cast<char*>(realloc(bbuf, br + rc + 1));
+            }
+#else
+            new_bbuf = static_cast<char*>(realloc(bbuf, br + rc + 1));
+#endif
             if (!new_bbuf) {
-                xsink->outOfMemory();
+                char context[64];
+                snprintf(context, sizeof(context), "the data of a file after %zu bytes", br);
+                qore_raise_allocation_failure(xsink, context);
                 break;
             }
             bbuf = new_bbuf;

@@ -63,7 +63,9 @@ public:
         assert(count >= 0);
 
         SimpleRefHolder<BinaryNode> buf(new BinaryNode);
-        buf->preallocate(count);
+        if (buf->preallocate(count, xsink)) {
+            return;
+        }
         memcpy(const_cast<void *>(buf->getPtr()), ptr, count);
 
         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);

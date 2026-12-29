@@ -316,7 +316,10 @@ public:
             // get the tag and write it to the MAC reference
             if (ce.aead && do_crypt) {
                 SimpleRefHolder<BinaryNode> mac(new BinaryNode);
-                mac->preallocate(tag_length);
+                if (mac->preallocate(tag_length, xsink)) {
+                    state = STATE_ERROR;
+                    return std::make_pair(0, 0);
+                }
                 if (!EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_AEAD_GET_TAG, static_cast<int>(tag_length),
                     const_cast<void*>(mac->getPtr()))) {
                     xsink->raiseException(err, "error getting %s tag (MAC) length: %zu", cipher.c_str(), tag_length);

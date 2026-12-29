@@ -1342,6 +1342,12 @@
       every execution mode and in compiled code, with a catchable \c MEMORY-ALLOCATION-ERROR exception, where the
       process ended with a segmentation fault or \c std::terminate() (@ref exception_memory "allocation failures";
       <a href="https://github.com/qoretechnologies/qore/issues/7466">issue 7466</a>)
+    - reads of binary data from input streams, files and sockets, sends of chunked data from a stream, crypto and
+      compression functions and other calls that need the memory for a binary value also raise
+      \c MEMORY-ALLOCATION-ERROR if it cannot be allocated, and take nothing from a stream then; binary modules must be
+      built again to get this for the streams that they read
+    - @ref Qore::get_random_bytes() "get_random_bytes()" supports results of 2 GiB and more, and ends when its thread is
+      cancelled
     - an object or a closure of a recursive graph read through a weak reference while another thread decides to collect
       the graph keeps the whole graph, instead of the graph being collected while the value is held (see
       @ref closure_var_collection "collection of the variables of closures"; <a

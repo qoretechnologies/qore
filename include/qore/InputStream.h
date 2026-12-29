@@ -39,6 +39,9 @@
 
 DLLEXPORT extern QoreClass* QC_INPUTSTREAM;
 
+//! defined when InputStream::checkCount() is available
+#define _QORE_HAS_INPUT_STREAM_CHECK_COUNT 1
+
 /**
  * @brief Interface for private data of input streams.
  *
@@ -63,13 +66,15 @@ public:
             return nullptr;
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
-        result->preallocate(limit);
+        if (result->preallocate(limit, xsink)) {
+            return nullptr;
+        }
         int64 count = checkCount(read(const_cast<void *>(result->getPtr()), limit, xsink), limit, xsink);
-        if (count < 0) {
+        if (count <= 0) {
             return nullptr;
         }
         result->setSize(count);
-        return count ? result.release() : nullptr;
+        return result.release();
     }
 
    /**
@@ -224,14 +229,16 @@ public:
             return nullptr;
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
-        result->preallocate(limit);
+        if (result->preallocate(limit, xsink)) {
+            return nullptr;
+        }
         int64 count = checkCount(readWithTimeout(const_cast<void*>(result->getPtr()), limit, timeout_ms, xsink),
             limit, xsink);
-        if (count < 0) {
+        if (count <= 0) {
             return nullptr;
         }
         result->setSize(count);
-        return count ? result.release() : nullptr;
+        return result.release();
     }
 
     /**
@@ -252,14 +259,16 @@ public:
             return nullptr;
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
-        result->preallocate(limit);
+        if (result->preallocate(limit, xsink)) {
+            return nullptr;
+        }
         int64 count = checkCount(readNonBlock(const_cast<void*>(result->getPtr()), limit, xsink),
             limit, xsink);
-        if (count < 0) {
+        if (count <= 0) {
             return nullptr;
         }
         result->setSize(count);
-        return count ? result.release() : nullptr;
+        return result.release();
     }
 
 protected:

@@ -351,10 +351,15 @@ static int check_mac(const ReferenceNode* mac, int64 mac_size, ExceptionSink* xs
     return 0;
 }
 
+// the number of random bytes requested in one call of the library; a cancelled thread ends between two of them
+static constexpr int QORE_RANDOM_PART_SIZE = 16 * 1024 * 1024;
+
 static QoreValue apply_transformation(SimpleRefHolder<Transform>& t, SimpleRefHolder<BinaryNode>& rv, const char* datastr,
         size_t data_len, ExceptionSink* xsink) {
     // preallocate space for the decrypted data
-    rv->preallocate(data_len + (EVP_MAX_BLOCK_LENGTH * 2));
+    if (rv->preallocate(data_len + (EVP_MAX_BLOCK_LENGTH * 2), xsink)) {
+        return QoreValue();
+    }
     size_t rv_maxsize = rv->size();
     size_t rvsize = 0;
     size_t offset = 0;
@@ -375,7 +380,9 @@ static QoreValue apply_transformation(SimpleRefHolder<Transform>& t, SimpleRefHo
             // reallocate target buffer if necessary
             if (new_max > rv_maxsize) {
                 rv_maxsize = new_max;
-                rv->preallocate(rv_maxsize);
+                if (rv->preallocate(rv_maxsize, xsink)) {
+                    return QoreValue();
+                }
             }
         }
 
@@ -400,7 +407,9 @@ static QoreValue apply_transformation(SimpleRefHolder<Transform>& t, SimpleRefHo
             // reallocate target buffer if necessary
             if (new_max > rv_maxsize) {
                 rv_maxsize = new_max;
-                rv->preallocate(rv_maxsize);
+                if (rv->preallocate(rv_maxsize, xsink)) {
+                    return QoreValue();
+                }
             }
         }
 
@@ -3878,7 +3887,9 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
 
     // allocate output buffer
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
-    rv->preallocate(key_length);
+    if (rv->preallocate(key_length, xsink)) {
+        return QoreValue();
+    }
 
     QoreOpenSSLErrorClearer err_clearer;
     EVP_KDF* kdf = EVP_KDF_fetch(nullptr, "PBKDF2", nullptr);
@@ -4014,22 +4025,35 @@ binary b = get_random_bytes(16);
 
     @throw GET-RANDOM-BYTES-ERROR thrown if there is an error generating or acquiring random data (ex: not enough
     entropy; random function not supported by the current random method)
+    @throw MEMORY-ALLOCATION-ERROR the memory for the result could not be allocated
 
     @since %Qore 0.8.13
 */
 binary get_random_bytes(int size) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     if (size > 0) {
-        rv->preallocate(size);
-        QoreOpenSSLErrorClearer err_clearer;
-        int rc = RAND_bytes((unsigned char*)rv->getPtr(), size);
-        if (rc <= 0) {
-            unsigned long err = ERR_get_error();
-            char buf[256];
-            ERR_error_string_n(err, buf, sizeof(buf));
-            xsink->raiseException("GET-RANDOM-BYTES-ERROR", "the RAND_bytes() returned error code %d with a request "
-                "of length %d: %s", rc, (int)size, buf);
+        if (rv->preallocate(size, xsink)) {
             return QoreValue();
+        }
+        unsigned char* ptr = static_cast<unsigned char*>(const_cast<void*>(rv->getPtr()));
+        QoreOpenSSLErrorClearer err_clearer;
+        // RAND_bytes() takes an int, so a larger size is requested in parts
+        int64 done = 0;
+        while (done < size) {
+            if (done && qore_check_cancel(xsink, "generating random data")) {
+                return QoreValue();
+            }
+            int part = static_cast<int>(QORE_MIN(size - done, static_cast<int64>(QORE_RANDOM_PART_SIZE)));
+            int rc = RAND_bytes(ptr + done, part);
+            if (rc <= 0) {
+                unsigned long err = ERR_get_error();
+                char buf[256];
+                ERR_error_string_n(err, buf, sizeof(buf));
+                xsink->raiseException("GET-RANDOM-BYTES-ERROR", "the RAND_bytes() returned error code %d with a "
+                    "request of length %d: %s", rc, part, buf);
+                return QoreValue();
+            }
+            done += part;
         }
     }
     return rv.release();

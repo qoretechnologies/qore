@@ -3032,7 +3032,10 @@ private:
                         }
 
                         SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
-                        chunk->preallocate(chunk_size);
+                        if (chunk->preallocate(chunk_size, xsink)) {
+                            phase = Phase::Error;
+                            return nullptr;
+                        }
                         int64 count = input_stream->checkCount(input_stream->readNonBlock(
                             const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                         if (*xsink) {
@@ -7343,8 +7346,7 @@ BinaryNode* qore_tls_export_keying_material(SSL* ssl, const QoreTlsExporterArgs&
     }
 
     SimpleRefHolder<BinaryNode> b(new BinaryNode);
-    if (b->preallocate(args.length)) {
-        xsink->outOfMemory();
+    if (b->preallocate(args.length, xsink)) {
         return nullptr;
     }
     QoreOpenSSLErrorClearer clear_errors;
@@ -12321,8 +12323,9 @@ SocketRecvPollState::SocketRecvPollState(ExceptionSink* xsink, qore_socket_priva
     if (sock->buflen > allocated) {
         allocated = QORE_MIN(size, sock->buflen);
     }
-    if (bin->preallocate(allocated)) {
-        xsink->outOfMemory();
+    if (bin->preallocate(allocated, xsink)) {
+        // there is no buffer: an operation that is continued after the exception must not read to it
+        failed = true;
         return;
     }
     // first take any data in the socket buffer
@@ -12867,8 +12870,7 @@ SocketRecvFromPollState::SocketRecvFromPollState(ExceptionSink* xsink, qore_sock
         return;
     }
     bin = new BinaryNode();
-    if (bin->preallocate(max_size)) {
-        xsink->outOfMemory();
+    if (bin->preallocate(max_size, xsink)) {
         return;
     }
     memset(&src_addr, 0, sizeof(src_addr));
@@ -21650,7 +21652,10 @@ QoreHashNode* SocketSendInputStreamPollOperation::continuePollIntern(ExceptionSi
                     }
 
                     SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
-                    chunk->preallocate(chunk_size);
+                    if (chunk->preallocate(chunk_size, xsink)) {
+                        phase = Phase::Error;
+                        return nullptr;
+                    }
                     int64 count = input_stream->checkCount(input_stream->readNonBlock(
                         const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                     if (*xsink) {
@@ -21934,7 +21939,10 @@ QoreHashNode* SocketSendHttpChunkedInputStreamPollOperation::continuePollIntern(
                     }
 
                     chunk = new BinaryNode;
-                    chunk->preallocate(max_chunk_size);
+                    if (chunk->preallocate(max_chunk_size, xsink)) {
+                        phase = Phase::Error;
+                        return nullptr;
+                    }
                     int64 count = input_stream->checkCount(input_stream->readNonBlock(
                         const_cast<void*>(chunk->getPtr()), max_chunk_size, xsink), max_chunk_size, xsink);
                     if (*xsink) {
@@ -24979,7 +24987,11 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
 
                     // Stream FD is readable — do non-blocking read
                     SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
-                    chunk->preallocate(chunk_size);
+                    if (chunk->preallocate(chunk_size, xsink)) {
+                        finish_active_scope();
+                        phase = Phase::Error;
+                        return nullptr;
+                    }
                     int64 count = input_stream->checkCount(input_stream->readNonBlock(
                         const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                     if (*xsink) {
@@ -26207,7 +26219,13 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
 
                     // Stream FD is readable — do non-blocking read
                     SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
-                    chunk->preallocate(chunk_size);
+                    if (chunk->preallocate(chunk_size, xsink)) {
+                        // Send RST_STREAM to notify client of the error
+                        ExceptionSink rst_xsink;
+                        qore_socket_object_private(sock).resetHttp2StreamAsync(stream_id, NGHTTP2_INTERNAL_ERROR, &rst_xsink);
+                        rst_xsink.clear();
+                        return nullptr;
+                    }
                     int64 count = input_stream->checkCount(input_stream->readNonBlock(
                         const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                     if (*xsink) {

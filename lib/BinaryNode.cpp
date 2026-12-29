@@ -393,6 +393,11 @@ const char *BinaryNode::getTypeName() const {
 
 int BinaryNode::preallocate(size_t size) {
     //printd(5, "BinaryNode::preallocate(%zu) this: %p ptr: %p len: %zu\n", size, this, ptr, len);
+    if (!size) {
+        // a reallocation to 0 bytes frees the buffer, and looks like one that failed
+        clear();
+        return 0;
+    }
     size_t old_cap = capacity();
     // the buffer is allocated with the size given
     cap_code = 0;
@@ -415,6 +420,16 @@ int BinaryNode::preallocate(size_t size) {
     }
     qore_sb_binary_free_check(this, old_cap);
     len = 0;
+    return -1;
+}
+
+int BinaryNode::preallocate(size_t size, ExceptionSink* xsink) {
+    if (!preallocate(size)) {
+        return 0;
+    }
+    char context[64];
+    snprintf(context, sizeof(context), "a binary value of %zu bytes", size);
+    qore_raise_allocation_failure(xsink, context);
     return -1;
 }
 

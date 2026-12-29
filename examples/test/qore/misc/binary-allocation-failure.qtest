@@ -1,0 +1,406 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires Util
+%requires QUnit
+%exec-class BinaryAllocationFailureTest
+
+#! An input stream that is implemented in Qore, and counts its calls
+class CountingInputStream inherits InputStream {
+    public {
+        int calls = 0;
+    }
+
+    *binary read(int limit) {
+        ++calls;
+        return binary("abc");
+    }
+
+    int peek() {
+        return 97;
+    }
+}
+
+#! An output stream that is implemented in Qore
+class CollectingOutputStream inherits OutputStream {
+    public {
+        binary data = binary();
+        int calls = 0;
+    }
+
+    close() {
+    }
+
+    write(binary part) {
+        ++calls;
+        data += part;
+    }
+}
+
+#! Calls whose memory for a binary value cannot be allocated raise an exception
+class BinaryAllocationFailureTest inherits QUnit::Test {
+    private {
+        #! a larger binary value cannot be allocated in limited()
+        const Limit = 100000;
+        const Large = 200000;
+    }
+
+    constructor() : Test("BinaryAllocationFailureTest", "1.0", \ARGV) {
+        addTestCase("random data", \randomTest());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("input streams", \inputStreamTest());
+            addTestCase("output streams", \outputStreamTest());
+            addTestCase("pipes", \pipeTest());
+            addTestCase("functions", \functionTest());
+            addTestCase("files", \fileTest());
+            addTestCase("sockets", \socketTest());
+            addTestCase("HTTP clients", \httpTest());
+        }
+        addTestCase("errors of streams", \streamErrorTest());
+        set_return_value(main());
+    }
+
+    #! Makes a call while no binary value larger than the limit can be allocated, and expects the exception for it
+    private limited(string label, code call, int limit = Limit) {
+        try {
+            call_function("dbg_fail_binary_reserve_over", limit);
+            on_exit call_function("dbg_fail_binary_reserve_over", 0);
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("MEMORY-ALLOCATION-ERROR", ex.err, label + ": " + ex.desc);
+            return;
+        }
+        fail(label + ": no exception");
+    }
+
+    randomTest() {
+        assertEq(binary(), get_random_bytes(0));
+        assertEq(binary(), get_random_bytes(-1));
+        assertEq(1, get_random_bytes(1).size());
+        # more than one call of the library; each part has data to its end
+        int part = 16 * 1024 * 1024;
+        binary data = get_random_bytes(2 * part + 100);
+        assertEq(2 * part + 100, data.size());
+        foreach int pos in ((0, part - 100, part, 2 * part - 100, 2 * part)) {
+            assertNeq(binary(strmul("\0", 100)), data.substr(pos, 100), pos.toString());
+        }
+        # the parts are not the same
+        assertNeq(data.substr(0, 100), data.substr(part, 100));
+        assertNeq(data.substr(part, 100), data.substr(2 * part, 100));
+
+        # it ends when its thread is cancelled
+        Counter started(1);
+        Counter done(1);
+        string err;
+        int tid = background sub () {
+            on_exit done.dec();
+            started.dec();
+            try {
+                while (True) {
+                    auto x = get_random_bytes(3 * part);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }();
+        started.waitForZero();
+        cancel_thread(tid);
+        done.waitForZero();
+        assertEq("THREAD-CANCELLED", err);
+    }
+
+    inputStreamTest() {
+        string text = strmul("x", 1000);
+        string path = tmp_location() + "/" + get_random_string(20);
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write(text);
+        }
+        on_exit unlink(path);
+
+        hash<string, InputStream> streams = {
+            "binary": new BinaryInputStream(binary(text)),
+            "string": new StringInputStream(text),
+            "file": new FileInputStream(path),
+            "transform": new TransformInputStream(new BinaryInputStream(compress(text)),
+                get_decompressor(COMPRESSION_ALG_ZLIB)),
+            "encoding": new EncodingConversionInputStream(new StringInputStream(text), "UTF-8", "ISO-8859-1"),
+        };
+        foreach hash<auto> i in (streams.pairIterator()) {
+            limited(i.key + " read()", sub () { i.value.read(Large); });
+            limited(i.key + " readWithTimeout()", sub () { i.value.readWithTimeout(Large, 1000); });
+            limited(i.key + " readNonBlock()", sub () { i.value.readNonBlock(Large); });
+            # nothing was taken from the stream
+            assertEq(binary(text), i.value.read(Large), i.key);
+            assertNothing(i.value.read(Large), i.key);
+        }
+
+        CountingInputStream s();
+        limited("Qore readWithTimeout()", sub () { s.readWithTimeout(Large, 1000); });
+        limited("Qore readNonBlock()", sub () { s.readNonBlock(Large); });
+        assertEq(0, s.calls);
+        assertEq(binary("abc"), s.readNonBlock(Large));
+        assertEq(1, s.calls);
+    }
+
+    outputStreamTest() {
+        CollectingOutputStream os();
+        StreamWriter w(os);
+        # the stream gets a copy of the data
+        string text = strmul("y", Large);
+        limited("write()", sub () { w.write(text); });
+        assertEq(0, os.calls);
+        w.write(text);
+        assertEq(1, os.calls);
+        assertEq(binary(text), os.data);
+        # an empty value is no error
+        w.write("");
+        assertEq(Large, os.data.size());
+    }
+
+    pipeTest() {
+        StreamPipe pipe(False);
+        Counter written(1);
+        OutputStream os = pipe.getOutputStream();
+        os.unassignThread();
+        background sub () {
+            on_exit written.dec();
+            os.reassignThread();
+            os.write(binary("abc"));
+            os.close();
+        }();
+        written.waitForZero();
+        InputStream is = pipe.getInputStream();
+        limited("pipe", sub () { is.read(Large); });
+        assertEq(binary("abc"), is.read(Large));
+        assertNothing(is.read(Large));
+    }
+
+    functionTest() {
+        binary large = binary(strmul("abcd", Large / 4));
+        binary key = get_random_bytes(32);
+        binary iv = get_random_bytes(16);
+        hash<string, code> calls = {
+            "get_random_bytes": sub () { auto x = get_random_bytes(Large); },
+            "pbkdf2": sub () { auto x = pbkdf2("SHA256", "secret", "salt1234", 1, Large); },
+            "encrypt": sub () {
+                binary tag = binary();
+                auto x = encrypt(CRYPTO_ALG_AES_256, large, key, iv, \tag, 16);
+            },
+            "ws_unmask_data": sub () { auto x = ws_unmask_data(large, <01020304>); },
+            "range": sub () { auto x = large[Large - 1 .. 0]; },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            limited(i.key, i.value);
+        }
+        binary mac = binary();
+        binary encrypted = encrypt(CRYPTO_ALG_AES_256, large, key, iv, \mac, 16);
+        limited("decrypt", sub () { auto x = decrypt_to_binary(CRYPTO_ALG_AES_256, encrypted, key, iv, mac); });
+
+        # the same calls with enough memory
+        assertEq(Large, get_random_bytes(Large).size());
+        assertEq(Large, pbkdf2("SHA256", "secret", "salt1234", 1, Large).size());
+        assertEq(large, decrypt_to_binary(CRYPTO_ALG_AES_256, encrypted, key, iv, mac));
+        assertEq(large, ws_unmask_data(ws_unmask_data(large, <01020304>), <01020304>));
+        assertEq(large, large[Large - 1 .. 0][Large - 1 .. 0]);
+
+        # compressed data that cannot get smaller
+        binary random = get_random_bytes(8 * Large);
+        limited("bzip2", sub () { bzip2(random); });
+        if (Option::HAVE_BROTLI) {
+            limited("brotli", sub () { brotli(random); });
+        }
+        if (Option::HAVE_ZSTD) {
+            limited("zstd", sub () { zstd(random); });
+        }
+        if (Option::HAVE_LZ4) {
+            limited("lz4", sub () { lz4(random); });
+        }
+
+        # the size of decompressed data comes from the data
+        binary data = binary(get_random_bytes(Large).toHex());
+        hash<string, hash<auto>> decompress = {
+            "zlib": {"data": compress(data), "binary": \uncompress_to_binary(), "string": \uncompress_to_string()},
+            "deflate": {"data": deflate_raw(data), "binary": \inflate_raw_to_binary(),
+                "string": \inflate_raw_to_string()},
+            "gzip": {"data": gzip(data), "binary": \gunzip_to_binary(), "string": \gunzip_to_string()},
+            "bzip2": {"data": bzip2(data), "binary": \bunzip2_to_binary(), "string": \bunzip2_to_string()},
+        };
+        if (Option::HAVE_BROTLI) {
+            decompress.brotli = {"data": brotli(data), "binary": \unbrotli_to_binary(),
+                "string": \unbrotli_to_string()};
+        }
+        if (Option::HAVE_ZSTD) {
+            decompress.zstd = {"data": zstd(data), "binary": \unzstd_to_binary(), "string": \unzstd_to_string()};
+        }
+        if (Option::HAVE_LZ4) {
+            decompress.lz4 = {"data": lz4(data), "binary": \unlz4_to_binary(), "string": \unlz4_to_string()};
+        }
+        foreach hash<auto> i in (decompress.pairIterator()) {
+            binary compressed = i.value.data;
+            limited(i.key + " to binary", sub () { call_function(i.value."binary", compressed); });
+            limited(i.key + " to string", sub () { call_function(i.value."string", compressed); });
+            assertEq(data, call_function(i.value."binary", compressed), i.key);
+            assertEq(data.toString(), call_function(i.value."string", compressed), i.key);
+        }
+    }
+
+    fileTest() {
+        string path = tmp_location() + "/" + get_random_string(20);
+        on_exit unlink(path);
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write("abc");
+        }
+        File f();
+        limited("startPollRead()", sub () { f.startPollRead(path, False, Large); });
+        AbstractPollOperation op = f.startPollRead(path, False, 3);
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 20s);
+        }
+        assertEq(binary("abc"), op.getOutput());
+
+        # without a size, the buffer grows with the data
+        op = f.startPollRead(path);
+        limited("startPollRead() to the end", sub () { finish(op); }, 1000);
+        op = f.startPollRead(path);
+        finish(op);
+        assertEq("abc", op.getOutput());
+
+        # reads of data; the first one takes nothing from the file
+        binary data = binary(strmul("x", 20000));
+        f.open2(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
+        f.write(data);
+        f.setPos(0);
+        limited("readShortBinary()", sub () { f.readShortBinary(20000); }, 1000);
+        assertEq(data, f.readShortBinary(20000));
+        assertNothing(f.readShortBinary(20000));
+        # the first part of the data has 16 KiB
+        foreach int limit in (1000, 17000) {
+            foreach int size in (20000, -1) {
+                f.setPos(0);
+                limited("readBinary()", sub () { f.readBinary(size); }, limit);
+                f.setPos(0);
+                assertEq(data, f.readBinary(size));
+            }
+        }
+        limited("readBinaryFile()", sub () { ReadOnlyFile::readBinaryFile(path); }, 1000);
+    }
+
+    #! Continues an operation until its goal is reached
+    private finish(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 20s);
+        }
+        assertTrue(op.goalReached());
+    }
+
+    socketTest() {
+        Socket udp();
+        udp.bindINET("127.0.0.1", 0, True, AF_INET, SOCK_DGRAM);
+        limited("startPollRecvFrom()", sub () { udp.startPollRecvFrom(2000); }, 1000);
+
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        Socket client();
+        client.connectINET("127.0.0.1", listener.getSocketInfo().port, 20s);
+        Socket s = listener.accept(20s);
+        limited("startPollRecvBinary()", sub () { s.startPollRecvBinary(2000); }, 1000);
+
+        # the size of a chunk comes from the peer; an operation that is continued after the exception reads nothing
+        string chunked = "7d0\r\n" + strmul("x", 2000) + "\r\n0\r\n\r\n";
+        client.send(chunked);
+        limited("readHTTPChunkedBodyBinary()", sub () { s.readHTTPChunkedBodyBinary(20s); }, 1000);
+        client = new Socket();
+        client.connectINET("127.0.0.1", listener.getSocketInfo().port, 20s);
+        s = listener.accept(20s);
+        client.send(chunked);
+        AbstractPollOperation body_op = s.startPollReadHttpBody(-1, True, False);
+        limited("startPollReadHttpBody()", sub () { finish(body_op); }, 1000);
+        assertNothing(body_op.continuePoll());
+        assertFalse(body_op.goalReached());
+        client = new Socket();
+        client.connectINET("127.0.0.1", listener.getSocketInfo().port, 20s);
+        s = listener.accept(20s);
+
+        # the operations that send a stream read it in parts
+        InputStream is;
+        binary body = binary(strmul("x", 2000));
+        hash<string, code> sends = {
+            "sendFromInputStream()": sub () {
+                client.sendFromInputStream(is, 2000, 20s);
+            },
+            "sendHTTPChunkedBodyFromInputStream()": sub () {
+                client.sendHTTPChunkedBodyFromInputStream(is, 2000, 20s);
+            },
+            "startPollSendHttpResponseWithStream()": sub () {
+                finish(client.startPollSendHttpResponseWithStream(200, "OK", "1.1", NOTHING, is,
+                    2000));
+            },
+            "startPollSendHttpChunkedResponseWithStream()": sub () {
+                finish(client.startPollSendHttpChunkedResponseWithStream(200, "OK", "1.1", NOTHING, is));
+            },
+            "startPollSendHttpResponseWithStreamAndReadHeader()": sub () {
+                finish(client.startPollSendHttpResponseWithStreamAndReadHeader(200, "OK", "1.1", NOTHING, is,
+                    2000, 20s));
+            },
+        };
+        string path = tmp_location() + "/" + get_random_string(20);
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write(body);
+        }
+        on_exit unlink(path);
+        # a stream without a descriptor is read in another way than one that has it
+        foreach bool file in ((False, True)) {
+            foreach hash<auto> i in (sends.pairIterator()) {
+                is = file ? new FileInputStream(path) : new BinaryInputStream(body);
+                limited(i.key, i.value, 1000);
+                # the operation has given the stream back
+                is.reassignThread();
+                assertEq(body, is.read(3000), i.key);
+            }
+        }
+    }
+
+    httpTest() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        Counter done(1);
+        on_exit done.waitForZero();
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket s = listener.accept(20s);
+                s.readHTTPHeader(20s);
+                # the client closes the connection
+                s.readHTTPChunkedBodyBinary(20s);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        HTTPClient client({"url": sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port)});
+        BinaryInputStream is(binary("abc"));
+        BinaryOutputStream os();
+        limited("sendChunked()", sub () {
+            client.sendChunked(os, is, "POST", Large, "/", {}, 20s);
+        });
+        assertFalse(client.isConnected());
+    }
+
+    #! A stream that raises an exception returns nothing
+    streamErrorTest() {
+        binary damaged = compress(strmul("abc", 1000)).substr(0, 10) + binary("xxxxxxxx");
+        TransformInputStream s(new BinaryInputStream(damaged), get_decompressor(COMPRESSION_ALG_ZLIB));
+        assertThrows("ZLIB-ERROR", sub () { s.read(Large); });
+        assertThrows("INPUT-STREAM-ERROR", "non-positive", sub () { s.read(0); });
+        assertThrows("INPUT-STREAM-ERROR", "non-positive", sub () { s.read(-1); });
+    }
+}
