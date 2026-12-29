@@ -2080,6 +2080,13 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
     whose own manager the host removed counts as sandboxed with this question, until it gets another manager of its
     own.
 
+    Each Program has its own answer.  A Program that is created by code of a Program from which the host has removed the
+    sandbox never had a sandbox itself, so it did not lose one.
+
+    A host that gives a Program another manager replaces it with one call of QoreProgram::setSandboxManager().  If it
+    removes the manager first and sets the new one later, a module that asks in between can read no manager and then get
+    false here, as the new manager has been set by then.
+
     @param pgm the Program, whose memory the caller keeps with a reference (a strong or a dependency reference);
     nullptr, an unknown Program, returns true
 
