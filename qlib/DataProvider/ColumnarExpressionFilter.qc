@@ -120,7 +120,7 @@ class ColumnarMissingValues {
     #! Finds out if the column has a row without a value
     private:internal bool ask(string field) {
         if (!AbstractDataProcessor::isColumnarResult(block)) {
-            return block.column(field).compare("==", NOTHING).count() > 0;
+            return block.hasMissingValue(field);
         }
         auto column = block.getColumn(field);
         if (column.typeCode() == NT_BUFFER && !column.fullType().equalPartial("buffer<*")) {
@@ -275,9 +275,8 @@ public class ColumnarExpressionFilter {
             return filtered;
         }
         # the evaluation by rows is much slower than looking at the columns again, if an earlier condition removed rows
-        bool fewer = columns.update(df);
-        if (fewer && !hasMissingValue(columns, expr)) {
-            return filterDataFrameExpression(df, expr);
+        if (columns.update(df)) {
+            return filterDataFrameCondition(df, expr, columns);
         }
         return filterDataFrameViaRows(df, expr);
     }
