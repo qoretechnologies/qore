@@ -10206,7 +10206,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
-    /** the schema is given as the name of the table gives it, or quoted if it needs quotes
+    /** the schema is given as the name of the table gives it, or quoted if it needs quotes; returns the name that
+        is currently known without querying the catalog
     */
     final string getSqlName() {
         # issue #3544: the common table expression of a recursive query has no schema

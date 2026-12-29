@@ -992,7 +992,10 @@ public class PgsqlTableCaseResolutionTest inherits QUnit::Test {
             'drop table if exists "Ledger" cascade',
             'drop table if exists ledger cascade',
             'drop table if exists other cascade',
+            'drop function if exists pg_case_tr_fn() cascade',
         ));
+        d.execRaw('create or replace function pg_case_tr_fn() returns trigger language plpgsql as $$begin return new; end$$');
+        d.commit();
 
         list<hash<auto>> cases = (
             {"name": "selectRows", "fn": auto sub (Table b) { return b.selectRows(); }},
@@ -1021,6 +1024,11 @@ public class PgsqlTableCaseResolutionTest inherits QUnit::Test {
             {"name": "dropColumn", "fn": auto sub (Table b) { b.dropColumn("note"); return d.selectRows("select column_name from information_schema.columns where table_schema = %v and table_name = 'ledger'", run_schema); }},
             {"name": "getAlignSql", "fn": auto sub (Table b) { Table n(d, {"columns": {"id": {"native_type": "integer", "notnull": True}, "note": {"native_type": "text"}, "c3": {"qore_type": Type::Int}}}, "Ledger"); return b.getAlignSql(n); }},
             {"name": "getRowIterator", "fn": auto sub (Table b) { return map $1, b.getRowIterator(); }},
+            {"name": "getTriggers", "fn": auto sub (Table b) { return b.getTriggers().keys(); }},
+            {"name": "getDropTriggerSql", "fn": auto sub (Table b) { return b.getDropTriggerSql("tr_case"); }},
+            {"name": "getAddTriggerSql", "fn": auto sub (Table b) { return b.getAddTriggerSql("tr_new", "before insert on ledger for each row execute function pg_case_tr_fn()"); }},
+            {"name": "addTrigger", "fn": auto sub (Table b) { b.addTrigger("tr_new", "before insert on ledger for each row execute function pg_case_tr_fn()"); return b.getTriggers().keys(); }},
+            {"name": "getCreateTriggersSql", "fn": auto sub (Table b) { return b.getCreateTriggersSql(); }},
         );
 
         foreach hash<auto> tc in (cases) {
@@ -1029,6 +1037,7 @@ public class PgsqlTableCaseResolutionTest inherits QUnit::Test {
             d.execRaw('create table ledger (id int primary key, note text)');
             d.execRaw('create table other (id int primary key, note text)');
             d.execRaw("insert into ledger values (1, 'small')");
+            d.execRaw('create trigger tr_case before insert on ledger for each row execute function pg_case_tr_fn()');
             d.commit();
             d.execRaw('create table "Ledger" (id int primary key, note text)');
             Table b(d, "Ledger");

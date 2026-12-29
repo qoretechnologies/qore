@@ -18654,12 +18654,15 @@ on_exit printf("SQL> %s\n", sql);
     }
 
     private getTriggersUnlocked() {
-        if (triggers)
+        if (triggers) {
+            prepareCatalogName();
             return;
+        }
         if (manual) {
             triggers @= new Triggers();
             return;
         }
+        prepareCatalogName();
         triggers @= getTriggersImpl();
         inDb = True;
     }
