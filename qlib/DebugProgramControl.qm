@@ -34,7 +34,7 @@
 %no-child-restrictions
 
 module DebugProgramControl {
-    version = "0.3.1";
+    version = "0.3.2";
     desc = "user module providing common debug server stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -90,6 +90,10 @@ module DebugProgramControl {
     \c hits, each with its \c id, \c description, and \c old and \c new values, each with its \c type, its \c text
     and, for a small value, its serialized \c value (see
     @ref DebugProgramControl::DebugProgramControl::describeDataBreakpointValue() "describeDataBreakpointValue()").
+
+    @subsection dc_v0_3_2 v0.3.2
+    - a command of a stopped thread whose result cannot be sent, as it holds an object, is answered with an error; the
+      thread stays stopped
 
     @subsection dc_v0_3_1 v0.3.1
     - the internal cleanup that takes a lock also completes in a thread that is canceled
@@ -4108,7 +4112,17 @@ public namespace DebugProgramControl {
                         try {
                             sendDataImpl(cx, sd);
                         } catch (hash<ExceptionInfo> ex) {
-                            break;
+                            # the result can hold a value that the protocol cannot represent, such as an object: the
+                            # thread stays stopped, and the client gets the error
+                            try {
+                                sendDataImpl(cx, {} + sd{"tid", "stamp", "cmd", "uid"} + {
+                                    "type": DebugResponseType::Error,
+                                    "result": {"err": ex.err, "desc": ex.desc},
+                                });
+                            } catch () {
+                                # the client cannot be reached
+                                break;
+                            }
                         }
                     }
                 }

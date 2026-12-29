@@ -233,9 +233,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # The I/O thread may dispatch onPollComplete before setConnection
         # is called; those dispatches return immediately (!wsc check).
         # Drain the queue here to handle any frames that were dropped.
-        # drainInlineLocked() also wakes the controller for any echoes
+        # drainInlineOrFailLocked() also wakes the controller for any echoes
         # processServerFrame() pushed to send_queue.
-        drainInlineLocked();
+        drainInlineOrFailLocked();
     }
 
     #! Sets the completion context, after which the frames run user code only on handler-pool drainers (qore#8484)
@@ -591,15 +591,53 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
     private:internal bool drainInline() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
-        AutoLock al(dispatch_mutex);
+        # a cancelled thread gets no lock without the deferral, and nothing else would process the frames; the code of
+        # the messages runs outside of it
+        defer_thread_cancel(sub () { dm_pin.lock(); });
+        on_exit dm_pin.unlock();
         if (completed || !wsc || dispatching) {
             return True;
         }
         if (completionContextLostLocked() || (completion_controller && completion_target)) {
             return False;
         }
-        drainInlineLocked();
+        drainInlineOrFailLocked();
         return True;
+    }
+
+    #! Processes the frames received in this thread and wakes the connection; the caller holds @ref dispatch_mutex
+    /** Fails the connection if the thread is cancelled and frames are left
+    */
+    private:internal drainInlineOrFailLocked() {
+        try {
+            drainInlineLocked();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OBJECT-ALREADY-DELETED" && !wsc) {
+                rethrow;
+            }
+            # the thread was cancelled after a frame: no other thread processes the remaining ones, so the connection
+            # fails and they are dropped, as by abortDrain(); its close frame also answers one of the peer that is
+            # dropped.  Nothing is lost if there is no other frame, and the connection goes on
+            auto failed;
+            defer_thread_cancel(sub () {
+                if (!hasReceivedFrames()) {
+                    return;
+                }
+                failMessageLocked(\failed);
+                dropReceivedFramesLocked();
+                if (exists failed) {
+                    wakeConnection(\failed);
+                }
+            });
+            if (exists failed) {
+                remove failed;
+                logMessageException(handler, ex);
+            }
+        }
+        if (wsc) {
+            # also if the thread was cancelled: the data waits for the next frame otherwise
+            defer_thread_cancel(sub () { wsc.notifyIo(); });
+        }
     }
 
     #! Submits a handler-pool drainer that holds this operation until it has returned
@@ -1123,9 +1161,6 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 logMessageException(handler, ex);
             }
         }
-        if (wsc) {
-            wsc.notifyIo();
-        }
     }
 
     #! Called when the poll operation completes (goal reached, error, or timeout)
@@ -1241,9 +1276,12 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                     }
                     try {
                         processServerFrame(frame);
-                    } catch () {
+                    } catch (hash<ExceptionInfo> ex) {
                         # the messages that follow are not processed
                         connection_failed = True;
+                        if (ex.err != "OBJECT-ALREADY-DELETED" || wsc) {
+                            logMessageException(handler, ex);
+                        }
                     }
                 }
             }
