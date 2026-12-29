@@ -1065,9 +1065,9 @@ const DataMap = (
 Mapper mapv(DataMap);
         @endcode
 
-        @param mapv a hash providing field mappings; each hash key is the name of the output field; each value is
-        either @ref True "True" (meaning no translations are done; the data is copied 1:1) or a hash describing the
-        mapping; see @ref mapperkeys for detailed documentation for this option
+        @param mapv a hash of field mappings keyed by output field name. Each value is either @ref True "True"
+        (meaning the input field with the same name, subject to the checks and conversions of the output field)
+        or a hash describing the mapping. See @ref mapperkeys for detailed documentation.
         @param opts an optional hash of options for the mapper; see @ref mapperoptions for a description of valid mapper options
 
         @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)
@@ -3919,7 +3919,9 @@ public class MapperIterator inherits Mapper::AbstractMapperIterator<hash<auto>> 
 
     #! creates the iterator from the arguments passed
     /** @param i input iterator; @ref Qore::AbstractIterator::getValue() "AbstractIterator::getValue()" must return a hash
-        @param mapv a hash providing field mappings; each hash key is the name of the output field; each value is either @ref True "True" (meaning no translations are done; the data is copied 1:1) or a hash describing the mapping; see @ref mapperkeys for detailed documnentation for this option
+        @param mapv a hash of field mappings keyed by output field name. Each value is either @ref True "True"
+        (meaning the input field with the same name, subject to the checks and conversions of the output field)
+        or a hash describing the mapping. See @ref mapperkeys for detailed documentation.
         @param opts an optional hash of options for the mapper; see @ref mapperoptions for a description of valid mapper options
 
         @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)
