@@ -47,12 +47,12 @@ public class ClickFunnelsWatchDataProviderBase inherits ClickFunnelsDataProvider
         };
 
         #! The number of records that a poll reads at most
-        /** @since ClickFunnelsDataProvider 1.4
+        /** @since ClickFunnelsDataProvider 1.5
         */
         const MaxRecordsPerPoll = 1000;
 
         #! The number of records that ClickFunnels returns at most in one answer
-        /** @since ClickFunnelsDataProvider 1.4
+        /** @since ClickFunnelsDataProvider 1.5
         */
         const MaxPageSize = 100;
     }
