@@ -976,7 +976,7 @@ test-macos:
 .macos-trial:
   extends: .qmod-cache
   rules:
-    - if: '$CI_COMMIT_BRANCH !~ /^batch\/pr-ie-[0-9]+$/'
+    - if: '$CI_COMMIT_BRANCH !~ /^batch\/pr-i[efg]-[0-9]+$/'
       when: never
     - !reference [test-macos, rules]
   tags:
