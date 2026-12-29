@@ -34,6 +34,58 @@
 %exec-class ColumnarExpressionFilterTest
 
 class ColumnarExpressionFilterTest inherits QUnit::Test {
+    private {
+        #! The errors in KindResults
+        const KindErrors = (
+            "RUNTIME-TYPE-ERROR: <lvalue> expects type 'softstring', but got type 'list<int>' instead",
+            "BUFFER-OPERATION-ERROR: cannot apply '+' to buffer<string> and integer; buffer arithmetic "
+                "supports int/float buffers with int/float operands",
+            "BUFFER-OPERATION-ERROR: cannot apply '+' to buffer<bool> and integer; buffer arithmetic "
+                "supports int/float buffers with int/float operands",
+            "RUNTIME-OVERLOAD-ERROR: no variant matching 'abs(list<int>)' can be found; the following "
+                "variants were tested:",
+            "BUFFER-OPERATION-ERROR: cannot apply '<' to buffer<int64> and buffer<string>; buffer "
+                "comparisons support numeric buffers with int/float operands, bool buffers with bool "
+                "operands, or string buffers with string operands",
+            "BUFFER-OPERATION-ERROR: cannot apply '<' to buffer<int64> and buffer<bool>; buffer "
+                "comparisons support numeric buffers with int/float operands, bool buffers with bool "
+                "operands, or string buffers with string operands",
+        );
+
+        #! What each kind of condition finds for a column of each type; a DataFrame can have a result of its own
+        const KindResults = {
+            "between": {"n": (1, 2, 4), "x": (2, 3, 4), "s": (2, 3, 4), "b": (2, 4), "d": (2, 3, 4),
+                "l": (1, 2, 3, 4)},
+            "inRange": {"n": (1, 2), "x": (2, 3), "s": (2, 3), "b": (), "d": (2, 3), "l": ()},
+            "in": {"n": (2, 4), "x": (2, 4), "s": (2, 4), "b": (2, 4), "d": (2, 4), "l": (2, 4)},
+            "not in": {"n": (1, 3), "x": (1, 3), "s": (1, 3), "b": (1, 3), "d": (1, 3), "l": (1, 3)},
+            "like": {"n": (4,), "x": (1, 3, 4), "s": (3,), "b": (), "d": (1, 4), "d, DataFrame": (),
+                "l": KindErrors[0]},
+            "contains": {"n": (), "x": (), "s": (1, 4), "b": (), "d": (), "l": ()},
+            "contains any": {"n": (4,), "x": (1, 3, 4), "s": (1, 3, 4), "b": (), "d": (1, 4),
+                "d, DataFrame": (), "l": KindErrors[0]},
+            "starts-with": {"n": (), "x": (), "s": (1,), "b": (), "d": (), "l": ()},
+            "ends-with": {"n": (), "x": (), "s": (1,), "b": (), "d": (), "l": ()},
+            "regex": {"n": (4,), "x": (1, 3, 4), "s": (3,), "b": (), "d": (1, 4), "d, DataFrame": (),
+                "l": KindErrors[0]},
+            "not regex": {"n": (1, 2, 3), "x": (2,), "s": (1, 2, 4), "b": (1, 2, 3, 4), "d": (2, 3),
+                "d, DataFrame": (1, 2, 3, 4), "l": KindErrors[0]},
+            "calculation": {"n": (1, 4), "x": (3, 4), "s": KindErrors[1], "b": KindErrors[2], "d": (1, 2, 3, 4),
+                "l": ()},
+            "function": {"n": (1, 4), "x": (3, 4), "s": (3,), "b": (), "d": (1, 2, 3, 4), "l": KindErrors[3]},
+            "two columns": {"n": (), "x": (3,), "s": KindErrors[4], "b": KindErrors[5], "d": (1, 2, 3, 4),
+                "l": ()},
+            "isNotNull": {"n": (1, 2, 3, 4), "x": (1, 2, 3, 4), "s": (1, 2, 3, 4), "b": (1, 2, 3, 4),
+                "d": (1, 2, 3, 4), "l": (1, 2, 3, 4)},
+            "isNull": {"n": (), "x": (), "s": (), "b": (), "d": (), "l": ()},
+            "===": {"n": (2,), "x": (2,), "s": (2,), "b": (2, 4), "d": (2,), "l": (2,)},
+            "value": {"n": (1, 2, 4), "x": (1, 2, 3, 4), "s": (1, 3, 4), "b": (1, 3), "d": (1, 2, 3, 4),
+                "l": (1, 2, 4)},
+            "not between": {"n": (3,), "x": (1,), "s": (1,), "b": (1, 3), "d": (1,), "l": ()},
+            "and between": {"n": (1, 2, 4), "x": (2, 4), "s": (2, 4), "b": (2, 4), "d": (2, 4), "l": (1, 2, 4)},
+        };
+    }
+
     constructor() : Test("ColumnarExpressionFilter", "1.0") {
         addTestCase("computed numeric DataFrame filter", \computedNumericDataFrame());
         addTestCase("computed numeric ColumnarResult filter", \computedNumericBufferColumns());
@@ -63,6 +115,9 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("one condition for several blocks", \severalBlocksFilters());
         addTestCase("one condition in two threads", \threadFilters());
         addTestCase("comparisons with constants of each type", \constantTypeFilters());
+        addTestCase("conditions of each kind on columns of each type", \kindFilters());
+        addTestCase("an error in one part of a condition", \errorOrderFilters());
+        addTestCase("a cancelled thread", \cancelledFilters());
 
         set_return_value(main());
     }
@@ -689,12 +744,214 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         }
     }
 
-    #! Returns the IDs of the records found, or the code and the text of the error
+    #! Returns the IDs of the records found, or the code of the error and the first line of its text
     private auto idsOrError(code filter) {
         try {
             return filter();
         } catch (hash<ExceptionInfo> ex) {
-            return ex.err + ": " + ex.desc;
+            return ex.err + ": " + ex.desc.split("\n")[0];
+        }
+    }
+
+    private hash<DataProviderExpression> e(string exp, auto args) {
+        return <DataProviderExpression>{"exp": exp, "args": args};
+    }
+
+    private hash<DataProviderFieldReference> f(string field) {
+        return <DataProviderFieldReference>{"field": field};
+    }
+
+    private hash<DataProviderExpression> p(string dpql) {
+        return DataProvider::parseDpqlExpression(dpql);
+    }
+
+    #! Returns columns of each type without a missing value
+    private hash<auto> getTypeColumns() {
+        return {
+            "id": new buffer<int64>((1, 2, 3, 4)),
+            "n": new buffer<int64>((2, 1, 0, 5)),
+            "x": new buffer<float64>((0.5, 1.0, 2.5, 5.0)),
+            "s": ("abc", "", "5", "Abd"),
+            "b": (True, False, True, False),
+            "d": (2026-01-01Z, 2026-02-01Z, 2026-03-01Z, 2026-04-01Z),
+            "l": ((1, 2), (5,), (), (1,)),
+        };
+    }
+
+    #! Returns a condition of each kind on a column; the constants are the second and the last value of the column
+    private hash<string, hash<DataProviderExpression>> getKinds(string c, auto one, auto two) {
+        return {
+            "between": e("between", (f(c), one, two)),
+            "inRange": e(DP_OP_RANGE, (f(c), one, two)),
+            "in": e("in", (f(c), one, two)),
+            "not in": e(DP_OP_NOT_IN, (f(c), one, two)),
+            "like": e("like", (f(c), "%5%")),
+            "contains": e(DP_OP_CONTAINS, (f(c), "b")),
+            "contains any": e(DP_OP_CONTAINS_ANY, (f(c), "b", "5")),
+            "starts-with": e(DP_OP_STARTS_WITH, (f(c), "a")),
+            "ends-with": e(DP_OP_ENDS_WITH, (f(c), "c")),
+            "regex": e(DP_OP_REGEX_MATCH, (f(c), "5")),
+            "not regex": e(DP_OP_REGEX_NMATCH, (f(c), "5")),
+            "calculation": e(">", (e("+", (f(c), 1)), 2)),
+            "function": e(">", (e(DP_FUNC_ABS, (f(c),)), 1)),
+            "two columns": e("<", (f("n"), f(c))),
+            "isNotNull": e(DP_OP_IS_NOT_NULL, (f(c),)),
+            "isNull": e(DP_OP_IS_NULL, (f(c),)),
+            "===": e("===", (f(c), one)),
+            "value": e(DP_EXPR_VALUE, (f(c),)),
+            "not between": e("!", (e("between", (f(c), one, two)),)),
+            "and between": e("&&", (e(">", (f("n"), 0)), e("between", (f(c), one, two)))),
+        };
+    }
+
+    #! Filters a DataFrame and a ColumnarResult and returns the IDs found, or the first line of the error, of each
+    private hash<auto> filterBoth(hash<auto> columns, hash<DataProviderExpression> expr) {
+        DataFrame df(columns);
+        ColumnarResult records = df.toColumnarResult();
+        return {
+            "DataFrame": idsOrError(auto sub () {
+                return dataframeIds(ColumnarExpressionFilter::filterDataFrame(df, expr));
+            }),
+            "ColumnarResult": idsOrError(auto sub () {
+                return columnarIds(ColumnarExpressionFilter::filterBufferColumns(records, expr));
+            }),
+        };
+    }
+
+    #! Each kind of condition finds what it found before the kinds were told apart by their operator
+    /** Where no value is missing, neither the records found nor the errors may change: the values were taken from the
+        filter before that change, also where the evaluation of a single record gives another result
+    */
+    kindFilters() {
+        hash<auto> columns = getTypeColumns();
+        foreach string c in ("n", "x", "s", "b", "d", "l") {
+            foreach hash<auto> i in (getKinds(c, columns{c}[1], columns{c}[3]).pairIterator()) {
+                hash<auto> expected = KindResults{i.key};
+                hash<auto> found = filterBoth(columns, i.value);
+                assertEq(expected{c + ", DataFrame"} ?? expected{c}, found.DataFrame, c + " " + i.key
+                    + ": DataFrame");
+                assertEq(expected{c}, found.ColumnarResult, c + " " + i.key + ": ColumnarResult");
+            }
+        }
+        # what the check of its own operator does not support
+        hash<string, list<auto>> forms = {
+            "in, a column in the list": (e("in", (f("n"), (1, f("id")))),
+                "EXPRESSION-FILTER-ERROR: operator \"in\" cannot be used for a scalar comparison"),
+            "not in, a column in the list": (e(DP_OP_NOT_IN, (f("n"), (1, f("id")))),
+                "EXPRESSION-FILTER-ERROR: operator \"notIn\" cannot be used for a scalar comparison"),
+            "between, two arguments": (e("between", (f("n"), 1)),
+                "EXPRESSION-FILTER-ERROR: operator \"between\" cannot be used for a scalar comparison"),
+            "inRange, two arguments": (e(DP_OP_RANGE, (f("n"), 1)),
+                "EXPRESSION-FILTER-ERROR: operator \"inRange\" cannot be used for a scalar comparison"),
+            "isNull, two arguments": (e(DP_OP_IS_NULL, (f("n"), 1)),
+                "EXPRESSION-FILTER-ERROR: operator \"isNull\" cannot be used for a scalar comparison"),
+            "unknown operator": (e("no-such-operator", (f("n"), 1)),
+                "EXPRESSION-FILTER-ERROR: operator \"no-such-operator\" cannot be used for a scalar "
+                "comparison"),
+            "round as a condition": (e(DP_FUNC_ROUND, (f("n"), 1)),
+                (1, 2, 4)),
+            "round of a text as a condition": (e(DP_FUNC_ROUND, (f("s"), 1)),
+                (3,)),
+            "trim of a number as a condition": (e(DP_FUNC_TRIM, (f("n"), "5")),
+                "RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead"),
+            "number constant": (e("==", (f("n"), 1n)),
+                (2,)),
+            "number constant, float column": (e(">", (f("x"), 1n)),
+                (3, 4)),
+            "== NULL": (e("==", (f("n"), NULL)), ()),
+            "!= NULL": (e("!=", (f("n"), NULL)), (1, 2, 3, 4)),
+            "> NULL": (e(">", (f("n"), NULL)), ()),
+            # an argument that is evaluated for each item of the list is not a missing value of the block
+            "an item's condition without a value": (e(DP_OP_ANY, (NOTHING, f("l"))), (1, 2, 4)),
+            "an item's condition NULL": (e(DP_OP_ANY, (NULL, f("l"))), ()),
+            # the list itself is one: the condition is unknown
+            "a list without a value": (e(DP_OP_ANY, (f("l"), NOTHING)), ()),
+            "like, a number as the pattern": (e("like", (f("s"), 5)),
+                "RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead"),
+            "a row removed by the first condition": (p("@n != 0 && 10 / @n > 2"),
+                "DIVISION-BY-ZERO: division by zero found in buffer integer expression"),
+            "a row accepted by the first condition": (p("@n == 0 || 10 / @n > 2"),
+                "DIVISION-BY-ZERO: division by zero found in buffer integer expression"),
+        };
+        foreach hash<auto> i in (forms.pairIterator()) {
+            foreach hash<auto> found in (filterBoth(columns, i.value[0]).pairIterator()) {
+                assertEq(i.value[1], found.value, i.key + ": " + found.key);
+            }
+        }
+    }
+
+    #! If a part of a condition can have no value, each record decides, as a single record does
+    /** With no missing value, the error of a part is raised whatever the other parts give for the record.  This
+        difference is on purpose: a record without a value has a result of its own, which only its evaluation gives.
+    */
+    errorOrderFilters() {
+        # A is true for the third record, for which B raises an error; C has a missing value or none
+        hash<string, hash<DataProviderExpression>> parts = {
+            "A": p("@n == 0"),
+            "B": p("10 / @n > 6"),
+            "C": p("@m == 7"),
+        };
+        # what is found with a missing value: the parts of a record are evaluated in their order
+        hash<string, auto> orders = {
+            "ABC": (1, 2, 3),
+            "ACB": (1, 2, 3),
+            "CAB": (1, 2, 3),
+            "BAC": NOTHING,
+            "BCA": NOTHING,
+            "CBA": NOTHING,
+        };
+        foreach hash<auto> i in (orders.pairIterator()) {
+            hash<DataProviderExpression> expr = e("||", map parts{i.key[$1]}, xrange(0, 3));
+            assertEq(3, expr.args.size(), i.key + ": parts");
+            hash<auto> columns = getTypeColumns() + {"m": new buffer<*int64>((7, NOTHING, 1, 1))};
+            auto expected = i.value ?? "DIVISION-BY-ZERO: division by zero found in integer expression";
+            foreach hash<auto> found in (filterBoth(columns, expr).pairIterator()) {
+                assertEq(expected, found.value, i.key + ", a missing value: " + found.key);
+            }
+            assertEq(expected, idsOrError(auto sub () {
+                list<int> ids = ();
+                foreach hash<auto> rec in (new DataFrame(columns).toRecords()) {
+                    if (AbstractDataProviderRecordIterator::matchGeneric(rec, expr)) {
+                        push ids, rec.id;
+                    }
+                }
+                return ids;
+            }), i.key + ", a missing value: records");
+            columns.m = new buffer<int64>((7, 1, 1, 1));
+            foreach hash<auto> found in (filterBoth(columns, expr).pairIterator()) {
+                assertEq("DIVISION-BY-ZERO: division by zero found in buffer integer expression", found.value,
+                    i.key + ", no missing value: " + found.key);
+            }
+        }
+    }
+
+    #! A cancelled thread gets its error, and no records, also if a part of the condition can have no value
+    cancelledFilters() {
+        hash<DataProviderExpression> expr = p("@n == 0 || 10 / @n > 6 || @m == 7");
+        DataFrame df(getTypeColumns() + {"m": new buffer<*int64>((7, NOTHING, 1, 1))});
+        ColumnarResult records = df.toColumnarResult();
+        hash<string, code> filters = {
+            "DataFrame": auto sub () { return ColumnarExpressionFilter::filterDataFrame(df, expr); },
+            "ColumnarResult": auto sub () { return ColumnarExpressionFilter::filterBufferColumns(records, expr); },
+        };
+        foreach hash<auto> i in (filters.pairIterator()) {
+            Counter cancelled(1);
+            Queue results();
+            code filter = i.value;
+            int tid = background sub () {
+                string result = "no error";
+                try {
+                    # the thread is cancelled before the filter starts
+                    defer_thread_cancel(sub () { cancelled.waitForZero(); });
+                    filter();
+                } catch (hash<ExceptionInfo> ex) {
+                    result = ex.err;
+                }
+                defer_thread_cancel(sub () { results.push(result); });
+            }();
+            cancel_thread(tid);
+            cancelled.dec();
+            assertEq("THREAD-CANCELLED", results.get(60s), i.key);
         }
     }
 

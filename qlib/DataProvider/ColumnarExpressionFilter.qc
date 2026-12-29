@@ -208,7 +208,14 @@ public class ColumnarExpressionFilter {
     static auto filterBufferColumns(auto records, hash<DataProviderExpression> expr) {
         DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", expr);
         ColumnarMissingValues columns(records);
-        *auto mask = buildPlainMask(records, expr, columns, True);
+        *auto mask;
+        try {
+            mask = buildValueMask(records, expr, columns, True);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!isDecidedByRecord(columns, expr, ex.err)) {
+                rethrow;
+            }
+        }
         if (exists mask) {
             return records.filter(mask);
         }
@@ -230,7 +237,14 @@ public class ColumnarExpressionFilter {
     #! Filters a DataFrame block by one condition of a filter
     private static auto filterDataFrameCondition(auto df, hash<DataProviderExpression> expr,
             ColumnarMissingValues columns) {
-        *auto mask = buildPlainMask(df, expr, columns, False);
+        *auto mask;
+        try {
+            mask = buildValueMask(df, expr, columns, False);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!isDecidedByRecord(columns, expr, ex.err)) {
+                rethrow;
+            }
+        }
         if (exists mask) {
             return df.filter(mask);
         }
@@ -239,18 +253,18 @@ public class ColumnarExpressionFilter {
             : filterDataFrameExpression(df, expr);
     }
 
-    #! Builds the mask of an expression made only of comparisons of a column without missing values with a constant
-    /** Most filters are of this kind.  A comparison knows its column and its constant, so they are looked at here, and
-        no other question has to be asked for the parts of the expression.
+    #! Builds the mask of an expression if no part of it can have no value for a row of the block
+    /** Most conditions compare a column with a constant.  Such a comparison knows both, so they are looked at here;
+        any other condition is asked on its own just before its mask is made.
 
         @param block the DataFrame or ColumnarResult block
         @param expr the expression
         @param columns the columns with missing values
         @param columnar @ref True if the block is a ColumnarResult
 
-        @return the mask, or @ref nothing if the expression has any other part; this does not mean that it has no mask
+        @return the mask, or @ref nothing if a part can have no value or has no mask
     */
-    private static *auto buildPlainMask(auto block, hash<DataProviderExpression> expr,
+    private static *auto buildValueMask(auto block, hash<DataProviderExpression> expr,
             ColumnarMissingValues columns, bool columnar) {
         string op = OperatorAliasMap{expr.exp} ?? expr.exp;
         switch (op) {
@@ -261,7 +275,7 @@ public class ColumnarExpressionFilter {
                     if (!(arg instanceof hash<DataProviderExpression>)) {
                         return;
                     }
-                    *auto mask = buildPlainMask(block, arg, columns, columnar);
+                    *auto mask = buildValueMask(block, arg, columns, columnar);
                     if (!exists mask) {
                         return;
                     }
@@ -280,7 +294,7 @@ public class ColumnarExpressionFilter {
                 if (expr.args.size() != 1 || !(expr.args[0] instanceof hash<DataProviderExpression>)) {
                     return;
                 }
-                *auto mask = buildPlainMask(block, expr.args[0], columns, columnar);
+                *auto mask = buildValueMask(block, expr.args[0], columns, columnar);
                 if (!exists mask) {
                     return;
                 }
@@ -296,11 +310,11 @@ public class ColumnarExpressionFilter {
                 break;
 
             default:
-                return;
+                return buildCompleteMask(block, expr, columns, columnar);
         }
 
         if (expr.args.size() != 2) {
-            return;
+            return buildCompleteMask(block, expr, columns, columnar);
         }
         auto ref = expr.args[0];
         auto value = expr.args[1];
@@ -314,14 +328,44 @@ public class ColumnarExpressionFilter {
             case NT_NULL:
             case NT_LIST:
             case NT_HASH:
-                return;
+                return buildCompleteMask(block, expr, columns, columnar);
         }
-        if (!isTopLevelFieldReference(ref) || columns.has(ref.field)) {
+        if (!isTopLevelFieldReference(ref)) {
+            return buildCompleteMask(block, expr, columns, columnar);
+        }
+        if (columns.has(ref.field)) {
             return;
         }
         return columnar
             ? buildBufferComparisonMask(block, ref.field, op, value)
             : buildDataFrameComparisonMask(block, ref.field, op, value);
+    }
+
+    #! Returns @ref True if an error raised while a mask was made does not count, as each record is asked instead
+    /** If a part of the expression can have no value, the evaluation of each record decides: it takes the parts in
+        their order, and does not reach one that raises an error if an earlier one already gives the result.  An error
+        that ended the work of the thread, or a lack of memory, always counts.
+
+        @param columns the columns with missing values
+        @param expr the expression
+        @param err the code of the error; code of an application can throw one that is not a string
+    */
+    private static bool isDecidedByRecord(ColumnarMissingValues columns, hash<DataProviderExpression> expr,
+            auto err) {
+        if (err.typeCode() == NT_STRING && (AbstractDataProviderType::isCheckEnded(err) || err == "OUT-OF-MEMORY"
+            || err == "MEMORY-ALLOCATION-ERROR")) {
+            return False;
+        }
+        return hasMissingValue(columns, expr);
+    }
+
+    #! Builds the mask of one condition if no part of it can have no value for a row of the block
+    private static *auto buildCompleteMask(auto block, hash<DataProviderExpression> expr,
+            ColumnarMissingValues columns, bool columnar) {
+        if (hasMissingValue(columns, expr)) {
+            return;
+        }
+        return columnar ? buildBufferMask(block, expr) : buildDataFrameMask(block, expr);
     }
 
     #! Returns @ref True if a part of the expression can have no value for a row of the block
@@ -334,9 +378,15 @@ public class ColumnarExpressionFilter {
                 return True;
             }
             foreach auto sub_arg in (arg.args) {
-                # the fields of an argument that is evaluated for each item of a list are not columns
-                if (!DpqlParser::isItemScopedArg(arg, $#) && hasMissingValue(columns, sub_arg)) {
-                    return True;
+                switch (sub_arg.typeCode()) {
+                    # the fields of an argument that is evaluated for each item of a list are not columns
+                    case NT_NOTHING:
+                    case NT_NULL:
+                    case NT_LIST:
+                    case NT_HASH:
+                        if (!DpqlParser::isItemScopedArg(arg, $#) && hasMissingValue(columns, sub_arg)) {
+                            return True;
+                        }
                 }
             }
             return False;
@@ -547,43 +597,84 @@ public class ColumnarExpressionFilter {
             return;
         }
 
+        # each check is only for operators of its own; what it does not support is a comparison or has no mask
         ColumnarArgument leaf(expr);
-        *auto truthy_mask = buildDataFrameTruthyMask(df, leaf, op);
-        if (exists truthy_mask) {
-            return truthy_mask;
-        }
+        switch (op) {
+            case DP_SEARCH_OP_EQ:
+            case DP_SEARCH_OP_NE:
+            case DP_OP_ABSOLUTE_EQ:
+            case DP_OP_ABSOLUTE_NE:
+            case DP_SEARCH_OP_GT:
+            case DP_SEARCH_OP_GE:
+            case DP_SEARCH_OP_LT:
+            case DP_SEARCH_OP_LE:
+                break;
 
-        *string null_field = getNullCheckField(leaf, op);
-        if (null_field) {
-            return df.column(null_field).compare(op == DP_OP_IS_NULL ? "==" : "!=", NOTHING);
-        }
+            case DP_OP_IS_NULL:
+            case DP_OP_IS_NOT_NULL: {
+                *string null_field = getNullCheckField(leaf, op);
+                if (null_field) {
+                    return df.column(null_field).compare(op == DP_OP_IS_NULL ? "==" : "!=", NOTHING);
+                }
+                break;
+            }
 
-        *hash<auto> range = getRangeComparison(leaf, op);
-        if (range) {
-            return buildDataFrameRangeMask(df, range{"expr"}, range{"low"}, range{"high"});
-        }
+            case DP_OP_RANGE: {
+                *hash<auto> range = getRangeComparison(leaf, op);
+                if (range) {
+                    return buildDataFrameRangeMask(df, range{"expr"}, range{"low"}, range{"high"});
+                }
+                break;
+            }
 
-        *hash<auto> between = getBetweenComparison(leaf, op);
-        if (between) {
-            return buildDataFrameBetweenMask(df, between{"expr"}, between{"low"}, between{"high"});
-        }
+            case DP_SEARCH_OP_BETWEEN: {
+                *hash<auto> between = getBetweenComparison(leaf, op);
+                if (between) {
+                    return buildDataFrameBetweenMask(df, between{"expr"}, between{"low"}, between{"high"});
+                }
+                break;
+            }
 
-        *hash<auto> in_comparison = getInComparison(leaf, op);
-        if (in_comparison) {
-            return buildDataFrameInMask(df, in_comparison{"expr"}, in_comparison{"values"},
-                in_comparison{"negated"});
-        }
+            case DP_SEARCH_OP_IN:
+            case DP_OP_NOT_IN: {
+                *hash<auto> in_comparison = getInComparison(leaf, op);
+                if (in_comparison) {
+                    return buildDataFrameInMask(df, in_comparison{"expr"}, in_comparison{"values"},
+                        in_comparison{"negated"});
+                }
+                break;
+            }
 
-        *hash<auto> string_predicate = getStringPredicate(leaf, op);
-        if (string_predicate) {
-            return buildDataFrameStringMask(df, string_predicate.expr, string_predicate.op,
-                string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
-        }
+            case DP_OP_CONTAINS:
+            case DP_OP_CONTAINS_ANY:
+            case DP_OP_STARTS_WITH:
+            case DP_OP_ENDS_WITH: {
+                *hash<auto> string_predicate = getStringPredicate(leaf, op);
+                if (string_predicate) {
+                    return buildDataFrameStringMask(df, string_predicate.expr, string_predicate.op,
+                        string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
+                }
+                break;
+            }
 
-        *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
-        if (pattern_predicate) {
-            return buildDataFramePatternMask(df, pattern_predicate.expr, pattern_predicate.pattern,
-                pattern_predicate.options, pattern_predicate.negated);
+            case DP_OP_LIKE:
+            case DP_OP_REGEX_MATCH:
+            case DP_OP_REGEX_NMATCH: {
+                *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
+                if (pattern_predicate) {
+                    return buildDataFramePatternMask(df, pattern_predicate.expr, pattern_predicate.pattern,
+                        pattern_predicate.options, pattern_predicate.negated);
+                }
+                break;
+            }
+
+            default: {
+                *auto truthy_mask = buildDataFrameTruthyMask(df, leaf, op);
+                if (exists truthy_mask) {
+                    return truthy_mask;
+                }
+                break;
+            }
         }
 
         *hash<auto> comparison = getDataFrameComparison(leaf, op);
@@ -925,43 +1016,84 @@ public class ColumnarExpressionFilter {
             return;
         }
 
+        # each check is only for operators of its own; what it does not support is a comparison or has no mask
         ColumnarArgument leaf(expr);
-        *auto truthy_mask = buildBufferTruthyMask(records, leaf, op);
-        if (exists truthy_mask) {
-            return truthy_mask;
-        }
+        switch (op) {
+            case DP_SEARCH_OP_EQ:
+            case DP_SEARCH_OP_NE:
+            case DP_OP_ABSOLUTE_EQ:
+            case DP_OP_ABSOLUTE_NE:
+            case DP_SEARCH_OP_GT:
+            case DP_SEARCH_OP_GE:
+            case DP_SEARCH_OP_LT:
+            case DP_SEARCH_OP_LE:
+                break;
 
-        *string null_field = getNullCheckField(leaf, op);
-        if (null_field) {
-            return records.nullMask(null_field, op == DP_OP_IS_NOT_NULL);
-        }
+            case DP_OP_IS_NULL:
+            case DP_OP_IS_NOT_NULL: {
+                *string null_field = getNullCheckField(leaf, op);
+                if (null_field) {
+                    return records.nullMask(null_field, op == DP_OP_IS_NOT_NULL);
+                }
+                break;
+            }
 
-        *hash<auto> range = getRangeComparison(leaf, op);
-        if (range) {
-            return buildBufferRangeMask(records, range{"expr"}, range{"low"}, range{"high"});
-        }
+            case DP_OP_RANGE: {
+                *hash<auto> range = getRangeComparison(leaf, op);
+                if (range) {
+                    return buildBufferRangeMask(records, range{"expr"}, range{"low"}, range{"high"});
+                }
+                break;
+            }
 
-        *hash<auto> between = getBetweenComparison(leaf, op);
-        if (between) {
-            return buildBufferBetweenMask(records, between{"expr"}, between{"low"}, between{"high"});
-        }
+            case DP_SEARCH_OP_BETWEEN: {
+                *hash<auto> between = getBetweenComparison(leaf, op);
+                if (between) {
+                    return buildBufferBetweenMask(records, between{"expr"}, between{"low"}, between{"high"});
+                }
+                break;
+            }
 
-        *hash<auto> in_comparison = getInComparison(leaf, op);
-        if (in_comparison) {
-            return buildBufferInMask(records, in_comparison{"expr"}, in_comparison{"values"},
-                in_comparison{"negated"});
-        }
+            case DP_SEARCH_OP_IN:
+            case DP_OP_NOT_IN: {
+                *hash<auto> in_comparison = getInComparison(leaf, op);
+                if (in_comparison) {
+                    return buildBufferInMask(records, in_comparison{"expr"}, in_comparison{"values"},
+                        in_comparison{"negated"});
+                }
+                break;
+            }
 
-        *hash<auto> string_predicate = getStringPredicate(leaf, op);
-        if (string_predicate) {
-            return buildBufferStringMask(records, string_predicate.expr, string_predicate.op,
-                string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
-        }
+            case DP_OP_CONTAINS:
+            case DP_OP_CONTAINS_ANY:
+            case DP_OP_STARTS_WITH:
+            case DP_OP_ENDS_WITH: {
+                *hash<auto> string_predicate = getStringPredicate(leaf, op);
+                if (string_predicate) {
+                    return buildBufferStringMask(records, string_predicate.expr, string_predicate.op,
+                        string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
+                }
+                break;
+            }
 
-        *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
-        if (pattern_predicate) {
-            return buildBufferPatternMask(records, pattern_predicate.expr, pattern_predicate.pattern,
-                pattern_predicate.options, pattern_predicate.negated);
+            case DP_OP_LIKE:
+            case DP_OP_REGEX_MATCH:
+            case DP_OP_REGEX_NMATCH: {
+                *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
+                if (pattern_predicate) {
+                    return buildBufferPatternMask(records, pattern_predicate.expr, pattern_predicate.pattern,
+                        pattern_predicate.options, pattern_predicate.negated);
+                }
+                break;
+            }
+
+            default: {
+                *auto truthy_mask = buildBufferTruthyMask(records, leaf, op);
+                if (exists truthy_mask) {
+                    return truthy_mask;
+                }
+                break;
+            }
         }
 
         *hash<auto> comparison = getDataFrameComparison(leaf, op);
