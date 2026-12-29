@@ -1823,7 +1823,8 @@ struct qore_ftp_private {
         }
         const char* port_op = recv_mode ? "recv" : "send";
         if (relay
-            ? qore_ftp_wait_controller_queue_relay(*data_queue, relay_target, stream_call, "FTP PORT data transfer", xsink,
+            ? qore_ftp_wait_controller_queue_relay(*data_queue, relay_target, stream_call, "FTP PORT data transfer",
+                xsink,
                 data_op->getDataSocket(), port_op, data_stats_guard.start_us)
             : qore_ftp_wait_controller_queue(*data_queue, "FTP PORT data transfer", xsink,
                 data_op->getDataSocket(), port_op, data_stats_guard.start_us)) {
@@ -2074,7 +2075,8 @@ struct qore_ftp_private {
 
         // 5. Wait for data transfer to complete
         if (relay
-            ? qore_ftp_wait_controller_queue_relay(*data_queue_holder, relay_target, stream_call, "FTP data transfer", xsink,
+            ? qore_ftp_wait_controller_queue_relay(*data_queue_holder, relay_target, stream_call, "FTP data transfer",
+                xsink,
                 data_op->getDataSocket(), "recv", data_stats_guard.start_us)
             : qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink,
                 data_op->getDataSocket(), "recv", data_stats_guard.start_us)) {

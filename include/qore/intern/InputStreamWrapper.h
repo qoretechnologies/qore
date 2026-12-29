@@ -73,7 +73,7 @@ public:
         }
         if (count > static_cast<size_t>(limit)) {
             xsink->raiseException("INPUT-STREAM-ERROR",
-                "%s::rRead() returned %lu bytes which is more than the specified limit of %lu",
+                "%s::read() returned %lu bytes which is more than the specified limit of %lu",
                 self->getClassName(), count, static_cast<size_t>(limit));
             return 0;
         }
@@ -83,10 +83,17 @@ public:
 
     DLLLOCAL virtual int64 peek(ExceptionSink *xsink) override {
         ValueHolder resHolder(self->evalMethod("peek", nullptr, xsink), xsink);
-        if (!resHolder) {
+        if (*xsink) {
             return -2;
         }
-        return resHolder->getAsBigInt();
+        // the method can return any number, and -2 is only returned together with an exception
+        int64 rc = resHolder->getAsBigInt();
+        if (rc < -1 || rc > 255) {
+            xsink->raiseException("INPUT-STREAM-ERROR", "%s::peek() returned " QLLD "; expecting a value from 0 to "
+                "255, or -1 at the end of the stream", getName(), rc);
+            return -2;
+        }
+        return rc;
     }
 
     /**
