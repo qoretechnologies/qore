@@ -85,6 +85,9 @@
     |Reading member defaults or constructing typed hashes with <tt>doCast*</tt>|Full Program access, retaining a narrow exception for trusted user-module code that lacks the target's injection or debugger capability
     |Converting a value to a type, as with @ref Qore::Reflection::Type::acceptsValue() "Type::acceptsValue()"|Not checked: the conversion is that of an assignment in the language (see @ref sandbox_hashdecl_initializers)
 
+    Code restricted only by functional-domain parse options may read more than this table says; see the paragraph on
+    such code below.
+
     Full Program access is allowed from the target @ref Qore::Program "Program", from a Program that created it
     directly or transitively (including independent Programs), or from code at least as privileged as it. The latter
     must restrict no functional domain the target allows, allow every explicitly-allowed domain the target allows,
@@ -169,8 +172,9 @@
     Code restricted only by functional-domain parse options without a restricting @ref Qore::SandboxManager
     "SandboxManager" (for example @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM") may read members and constants and
     navigate declarations freely, while writes (\c setValue()), calls to methods or functions, member default
-    evaluation (\c getDefaultValue()), and object or typed-hash creation remain subject to the member-access, export,
-    and cross-%Program privilege rules (and functional domain checks still apply).
+    evaluation (\c getDefaultValue()), reading parameter defaults (\c getDefaultArgs()), and object or typed-hash
+    creation remain subject to the member-access, export, and cross-%Program privilege rules (and functional domain
+    checks still apply).
 
     Other trusted code may use any element of a class through reflection, whatever its access, as before: debuggers and
     serializers rely on it.  Trusted code must therefore not rely on @ref private_members "private:internal" alone to
