@@ -181,7 +181,8 @@ to their public `HTTPCLIENT-TIMEOUT` error. Explicit Future cancellation still p
   - A delivery task that wants to give way to others keeps the delivery slot of its connection or stream until the next
     task is submitted, and goes on itself if the submission fails.
   - At the end of the process, the module's `del` code ends the threads, also those of deliveries that follow each
-    other, until `MaxStopTime` has passed; it waits for a delivery that has begun without a limit.  The data of the
+    other, until `MaxStopTime` has passed; it waits for a delivery that has begun without a limit.  A cancellation of
+    the main thread that is pending then is deferred, as it would end these waits (qore#10197).  The data of the
     modules is destroyed after it, and a destructor can still connect a client: its deliveries get new threads.
   - The callback of a raw frame stays on the callback workers: it decides on the frame for the operation.
   - `SseObservable` has one delivery task at a time (`delivery_active`).  Its poll operation only asks for one
