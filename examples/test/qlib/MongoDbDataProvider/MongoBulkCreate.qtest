@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - MongoDB native driver and BSON conversion
 
 %modern
 %requires QUnit
@@ -29,6 +28,15 @@ class MongoBulkCreate inherits QUnit::Test {
             testSkip("MONGODB_URL not set");
         }
         MongoClient client(url);
+        bool reachable = False;
+        try {
+            reachable = client.ping();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("MongoDB connection error: %s", ex.err));
+        }
+        if (!reachable) {
+            testSkip("Cannot connect to MongoDB");
+        }
         MongoDatabase db = client.getDatabase(sprintf("bulk_%d_%s", getpid(), get_random_string(10)));
         on_exit db.drop();
         MongoDbCollectionDataProvider dp(client, db, "items");
