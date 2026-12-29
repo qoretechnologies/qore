@@ -1752,12 +1752,12 @@
           "message": "Data di inizio"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Rilevare solo i record creati dopo questa data"
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Rilevare solo i record creati dopo questa data e ora"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment",
@@ -1768,8 +1768,8 @@
           "message": "Si attiva alla creazione di un nuovo appuntamento"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.desc": {
-          "source": "Fires when a new appointment is created in GoHighLevel. Uses polling to detect new records.",
-          "message": "Si attiva quando viene creato un nuovo appuntamento in GoHighLevel. Utilizza il polling per rilevare nuovi record."
+          "source": "Fires when a new appointment is created in GoHighLevel that starts at most 30 days in the past or 365 days in the future; a series of recurring appointments is reported once. Uses polling to detect new records.",
+          "message": "Si attiva quando viene creato un nuovo appuntamento in GoHighLevel. Segnala gli appuntamenti che iniziano al massimo 30 giorni nel passato o 365 giorni nel futuro; una serie di appuntamenti ricorrenti viene segnalata una sola volta. Utilizza il polling per rilevare nuovi record."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1788,12 +1788,12 @@
           "message": "Data di inizio"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Rilevare solo i record creati dopo questa data"
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Rilevare solo i record creati dopo questa data e ora"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.display_name": {
           "source": "New message",
@@ -1804,8 +1804,8 @@
           "message": "Si attiva alla ricezione di un nuovo messaggio"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.desc": {
-          "source": "Fires when a new message is received in GoHighLevel. Uses polling to detect new records.",
-          "message": "Si attiva quando viene ricevuto un nuovo messaggio in GoHighLevel. Utilizza il polling per rilevare nuovi record."
+          "source": "Fires for each new message that is received in GoHighLevel; the connection needs the OAuth2 scope `conversations/message.readonly`, which is not one of its default scopes. Uses polling to detect new records.",
+          "message": "Si attiva quando viene ricevuto un nuovo messaggio in GoHighLevel. Segnala ogni nuovo messaggio; la connessione richiede lo scope OAuth2 `conversations/message.readonly`, che non è tra i suoi scope predefiniti. Utilizza il polling per rilevare nuovi record."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1824,12 +1824,12 @@
           "message": "Data di inizio"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Rilevare solo i record creati dopo questa data"
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Rilevare solo i record creati dopo questa data e ora"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         }
       }
     }

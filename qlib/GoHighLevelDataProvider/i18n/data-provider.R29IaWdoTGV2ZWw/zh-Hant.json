@@ -1752,12 +1752,12 @@
           "message": "開始日期"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "僅偵測在此日期之後建立的記錄"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "僅偵測在此日期/時間之後建立的記錄"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment",
@@ -1768,8 +1768,8 @@
           "message": "建立新預約時觸發"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.desc": {
-          "source": "Fires when a new appointment is created in GoHighLevel. Uses polling to detect new records.",
-          "message": "在 GoHighLevel 中建立新預約時觸發。使用輪詢偵測新記錄。"
+          "source": "Fires when a new appointment is created in GoHighLevel that starts at most 30 days in the past or 365 days in the future; a series of recurring appointments is reported once. Uses polling to detect new records.",
+          "message": "在 GoHighLevel 中建立新預約時觸發。僅回報開始時間在過去 30 天內或未來 365 天內的預約；一系列週期性預約只回報一次。使用輪詢偵測新記錄。"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1788,12 +1788,12 @@
           "message": "開始日期"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "僅偵測在此日期之後建立的記錄"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "僅偵測在此日期/時間之後建立的記錄"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.display_name": {
           "source": "New message",
@@ -1804,8 +1804,8 @@
           "message": "收到新訊息時觸發"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.desc": {
-          "source": "Fires when a new message is received in GoHighLevel. Uses polling to detect new records.",
-          "message": "在 GoHighLevel 中收到新訊息時觸發。使用輪詢偵測新記錄。"
+          "source": "Fires for each new message that is received in GoHighLevel; the connection needs the OAuth2 scope `conversations/message.readonly`, which is not one of its default scopes. Uses polling to detect new records.",
+          "message": "在 GoHighLevel 中收到新訊息時觸發。每則新訊息都會回報；連線需要 OAuth2 範圍 `conversations/message.readonly`，該範圍不在其預設範圍內。使用輪詢偵測新記錄。"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1824,12 +1824,12 @@
           "message": "開始日期"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "僅偵測在此日期之後建立的記錄"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "僅偵測在此日期/時間之後建立的記錄"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         }
       }
     }

@@ -1752,12 +1752,12 @@
           "message": "Дата початку"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Виявляти лише записи, створені після цієї дати"
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Виявляти лише записи, створені після цієї дати й часу"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment",
@@ -1768,8 +1768,8 @@
           "message": "Спрацьовувати при створенні нової зустрічі"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.desc": {
-          "source": "Fires when a new appointment is created in GoHighLevel. Uses polling to detect new records.",
-          "message": "Спрацьовує при створенні нової зустрічі в GoHighLevel. Використовує опитування для виявлення нових записів."
+          "source": "Fires when a new appointment is created in GoHighLevel that starts at most 30 days in the past or 365 days in the future; a series of recurring appointments is reported once. Uses polling to detect new records.",
+          "message": "Спрацьовує при створенні нової зустрічі в GoHighLevel. Повідомляє про зустрічі, що починаються щонайбільше 30 днів у минулому або 365 днів у майбутньому; про серію повторюваних зустрічей повідомляється один раз. Використовує опитування для виявлення нових записів."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1788,12 +1788,12 @@
           "message": "Дата початку"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Виявляти лише записи, створені після цієї дати"
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Виявляти лише записи, створені після цієї дати й часу"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.display_name": {
           "source": "New message",
@@ -1804,8 +1804,8 @@
           "message": "Спрацьовувати при отриманні нового повідомлення"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.desc": {
-          "source": "Fires when a new message is received in GoHighLevel. Uses polling to detect new records.",
-          "message": "Спрацьовує при отриманні нового повідомлення в GoHighLevel. Використовує опитування для виявлення нових записів."
+          "source": "Fires for each new message that is received in GoHighLevel; the connection needs the OAuth2 scope `conversations/message.readonly`, which is not one of its default scopes. Uses polling to detect new records.",
+          "message": "Спрацьовує при отриманні нового повідомлення в GoHighLevel. Повідомляє про кожне нове повідомлення; підключенню потрібна область доступу OAuth2 `conversations/message.readonly`, яка не входить до його типових областей. Використовує опитування для виявлення нових записів."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1824,12 +1824,12 @@
           "message": "Дата початку"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Виявляти лише записи, створені після цієї дати"
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Виявляти лише записи, створені після цієї дати й часу"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         }
       }
     }

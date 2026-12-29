@@ -1752,12 +1752,12 @@
           "message": "시작일"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment",
@@ -1768,8 +1768,8 @@
           "message": "새 약속이 생성될 때 트리거"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.desc": {
-          "source": "Fires when a new appointment is created in GoHighLevel. Uses polling to detect new records.",
-          "message": "GoHighLevel에서 새 약속이 생성될 때 실행됩니다. 새 레코드를 감지하기 위해 폴링을 사용합니다."
+          "source": "Fires when a new appointment is created in GoHighLevel that starts at most 30 days in the past or 365 days in the future; a series of recurring appointments is reported once. Uses polling to detect new records.",
+          "message": "GoHighLevel에서 새 약속이 생성될 때 실행됩니다. 시작 시간이 과거 30일 이내 또는 앞으로 365일 이내인 약속을 알리며, 반복 약속 시리즈는 한 번만 알립니다. 새 레코드를 감지하기 위해 폴링을 사용합니다."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1788,12 +1788,12 @@
           "message": "시작일"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.display_name": {
           "source": "New message",
@@ -1804,8 +1804,8 @@
           "message": "새 메시지가 수신될 때 트리거"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.desc": {
-          "source": "Fires when a new message is received in GoHighLevel. Uses polling to detect new records.",
-          "message": "GoHighLevel에서 새 메시지가 수신될 때 실행됩니다. 새 레코드를 감지하기 위해 폴링을 사용합니다."
+          "source": "Fires for each new message that is received in GoHighLevel; the connection needs the OAuth2 scope `conversations/message.readonly`, which is not one of its default scopes. Uses polling to detect new records.",
+          "message": "GoHighLevel에서 새 메시지가 수신될 때 실행됩니다. 새 메시지마다 알립니다. 연결에는 OAuth2 범위 `conversations/message.readonly`이(가) 필요하며, 이 범위는 기본 범위에 포함되지 않습니다. 새 레코드를 감지하기 위해 폴링을 사용합니다."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1824,12 +1824,12 @@
           "message": "시작일"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         }
       }
     }

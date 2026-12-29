@@ -122,6 +122,16 @@ public class GoHighLevelWatchNewMessageDataProvider inherits GoHighLevelWatchDat
             "supports_observable": True,
             "constructor_options": WatchConstructorOptions,
         };
+
+        #! The names of the types of messages by the values of the service
+        const MessageTypes = {
+            "TYPE_SMS": "SMS",
+            "TYPE_EMAIL": "Email",
+            "TYPE_WHATSAPP": "WhatsApp",
+            "TYPE_FACEBOOK": "FB",
+            "TYPE_INSTAGRAM": "IG",
+            "TYPE_LIVE_CHAT": "Live_Chat",
+        };
     }
 
     #! Creates the object with a REST client
@@ -139,14 +149,72 @@ public class GoHighLevelWatchNewMessageDataProvider inherits GoHighLevelWatchDat
         return "Watch for new inbound messages in GoHighLevel";
     }
 
-    #! Fetches new messages since the given date
+    #! Fetches the inbound messages that were added at or after the given date
+    /** The service lists the conversations whose last message was sent in a range of time, and the messages of one
+        conversation, so that all new messages of a conversation are returned
+    */
     private list<hash<auto>> fetchRecords(date since) {
-        hash<auto> params = {
-            "startAfterDate": formatDateTimeGHL(since),
+        list<hash<auto>> rv = ();
+        foreach string id in (fetchConversations(since)) {
+            hash<auto!> params = {"limit": DefaultPageSize};
+            hash<string, bool> seen = {};
+            int page = 0;
+            while (True) {
+                hash<auto> page_info = doGet("conversations/" + encode_url(id, True) + "/messages", params).messages
+                    ?? {};
+                *list<auto> recent = select page_info.messages, (getRecordTimestamp($1) ?? since) >= since;
+                map rv += getMessage($1), recent, $1.direction == "inbound";
+                # the next page has older messages
+                if (!page_info.nextPage || !recent) {
+                    break;
+                }
+                AbstractDataProvider::checkPaginationProgress(\seen, string(page_info.lastMessageId), ++page);
+                params.lastMessageId = page_info.lastMessageId;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the IDs of the conversations whose last message was sent at or after the given date
+    /** The next page starts at the time of the last conversation of the page before, so that no conversation is left
+        out if several have their last message at the same time
+    */
+    private list<string> fetchConversations(date since) {
+        hash<auto!> params = {
+            "lastMessageDateStart": getEpochMilliseconds(since),
+            "sortBy": "last_message_date",
+            "sort": "asc",
             "limit": DefaultPageSize,
         };
-        hash<auto> response = doGet("conversations/search", params);
-        return response.conversations ?? ();
+        hash<string, bool> rv = {};
+        hash<string, bool> seen = {};
+        int page = 0;
+        while (True) {
+            *list<auto> conversations = doGet("conversations/search", params).conversations;
+            map rv{$1.id} = True, conversations;
+            if (conversations.size() < DefaultPageSize) {
+                break;
+            }
+            hash<auto> last = conversations.last();
+            int time = last.sort ? int(last.sort[0]) : getEpochMilliseconds(date(last.lastMessageDate));
+            AbstractDataProvider::checkPaginationProgress(\seen, string(time), ++page);
+            params.lastMessageDateStart = time;
+        }
+        return keys rv;
+    }
+
+    #! Returns a message with the name of its type
+    /** The service gives the type as a number, and its name in \c messageType
+    */
+    private static hash<auto> getMessage(hash<auto> message) {
+        return message - "type" + (MessageTypes{message.messageType}
+            ? {"type": MessageTypes{message.messageType}}
+            : NOTHING);
+    }
+
+    #! All messages of the conversations are read, so the example data uses only a short time
+    private list<int> getExampleDays() {
+        return (1,);
     }
 
     #! Returns the event name

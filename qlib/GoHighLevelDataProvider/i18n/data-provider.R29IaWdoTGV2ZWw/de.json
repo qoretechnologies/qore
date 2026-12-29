@@ -1752,12 +1752,12 @@
           "message": "Startdatum"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment",
@@ -1768,8 +1768,8 @@
           "message": "Auslösen, wenn ein neuer Termin erstellt wird"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.desc": {
-          "source": "Fires when a new appointment is created in GoHighLevel. Uses polling to detect new records.",
-          "message": "Wird ausgelöst, wenn ein neuer Termin in GoHighLevel erstellt wird. Verwendet Polling, um neue Datensätze zu erkennen."
+          "source": "Fires when a new appointment is created in GoHighLevel that starts at most 30 days in the past or 365 days in the future; a series of recurring appointments is reported once. Uses polling to detect new records.",
+          "message": "Wird ausgelöst, wenn ein neuer Termin in GoHighLevel erstellt wird. Gemeldet werden Termine, die höchstens 30 Tage in der Vergangenheit oder 365 Tage in der Zukunft beginnen; eine Serie wiederkehrender Termine wird einmal gemeldet. Verwendet Polling, um neue Datensätze zu erkennen."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1788,12 +1788,12 @@
           "message": "Startdatum"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.display_name": {
           "source": "New message",
@@ -1804,8 +1804,8 @@
           "message": "Auslösen, wenn eine neue Nachricht empfangen wird"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.desc": {
-          "source": "Fires when a new message is received in GoHighLevel. Uses polling to detect new records.",
-          "message": "Wird ausgelöst, wenn eine neue Nachricht in GoHighLevel empfangen wird. Verwendet Polling, um neue Datensätze zu erkennen."
+          "source": "Fires for each new message that is received in GoHighLevel; the connection needs the OAuth2 scope `conversations/message.readonly`, which is not one of its default scopes. Uses polling to detect new records.",
+          "message": "Wird ausgelöst, wenn eine neue Nachricht in GoHighLevel empfangen wird. Jede neue Nachricht wird gemeldet; die Verbindung benötigt den OAuth2-Scope `conversations/message.readonly`, der nicht zu ihren Standard-Scopes gehört. Verwendet Polling, um neue Datensätze zu erkennen."
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1824,12 +1824,12 @@
           "message": "Startdatum"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         }
       }
     }

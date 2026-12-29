@@ -92,6 +92,12 @@ public class GoHighLevelAppointmentDataType inherits HashDataType {
                 "short_desc": "The appointment location address",
                 "desc": "The appointment location address",
             },
+            "dateAdded": {
+                "type": DateOrNothingType,
+                "display_name": "Date added",
+                "short_desc": "Timestamp when the appointment was created",
+                "desc": "Timestamp when the appointment was created",
+            },
             "locationId": {
                 "type": StringOrNothingType,
                 "display_name": "Location ID",
@@ -118,6 +124,12 @@ public class GoHighLevelWatchNewAppointmentDataProvider inherits GoHighLevelWatc
             "supports_observable": True,
             "constructor_options": WatchConstructorOptions,
         };
+
+        #! How many days the start of an appointment can be before the time when it was added
+        const DaysBack = 30;
+
+        #! How many days the start of an appointment can be after the time of the poll
+        const DaysAhead = 365;
     }
 
     #! Creates the object with a REST client
@@ -135,22 +147,57 @@ public class GoHighLevelWatchNewAppointmentDataProvider inherits GoHighLevelWatc
         return "Watch for new appointments created in GoHighLevel";
     }
 
-    #! Fetches new appointments since the given date
+    #! Fetches the appointments that were added at or after the given date
+    /** The service lists the appointments of one calendar whose start is in a range of time, so all calendars are
+        asked for the range from @ref DaysBack days before \a since to @ref DaysAhead days after now, and the time
+        when the appointments were added is compared here.
+
+        Of a series of recurring appointments only the first one in the range is returned.
+    */
     private list<hash<auto>> fetchRecords(date since) {
-        hash<auto> params = {
-            "startTime": formatDateTimeGHL(since),
-            "endTime": formatDateTimeGHL(now()),
-        };
-        hash<auto> response = doGet("calendars/events", params);
-        return response.events ?? ();
+        int start = getEpochMilliseconds(since - days(DaysBack));
+        int end = getEpochMilliseconds(now_us() + days(DaysAhead));
+        # the first appointment of each series, and all others, by their IDs
+        hash<string, hash<auto>> found = {};
+        foreach hash<auto> calendar in (doGet("calendars").calendars ?? ()) {
+            foreach hash<auto> record in (doGet("calendars/events", {
+                "calendarId": calendar.id,
+                "startTime": start,
+                "endTime": end,
+            }).events ?? ()) {
+                *date added = getRecordTimestamp(record);
+                if (record.deleted || !exists added || added < since) {
+                    continue;
+                }
+                string id = getRecordId(record);
+                if (found{id} && date(found{id}.startTime) <= date(record.startTime)) {
+                    continue;
+                }
+                if (!exists record.status && exists record.appointmentStatus) {
+                    record += {"status": record.appointmentStatus};
+                }
+                found{id} = record;
+            }
+        }
+        return map $1, found.iterator();
     }
 
-    #! Returns the timestamp from a record for deduplication
+    #! Returns the ID of the appointment, or that of the series if it is one of a series
+    private string getRecordId(hash<auto> record) {
+        return string(record.masterEventId ?? record.id);
+    }
+
+    #! Returns the time when the appointment was added
     private *date getRecordTimestamp(hash<auto> record) {
-        *string ts = record.startTime;
+        *string ts = record.dateAdded;
         if (ts) {
             return date(ts);
         }
+    }
+
+    #! The number of requests does not depend on the time, so only one is tried
+    private list<int> getExampleDays() {
+        return (30,);
     }
 
     #! Returns the event name
@@ -180,6 +227,7 @@ public class GoHighLevelWatchNewAppointmentDataProvider inherits GoHighLevelWatc
             "status": "new",
             "assignedUserId": "EXAMPLE_USER_12345",
             "address": "123 Main St, Austin, TX 73301",
+            "dateAdded": "2026-01-30T10:30:00.000Z",
             "locationId": "EXAMPLE_LOCATION_12345",
         };
     }
