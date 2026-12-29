@@ -143,8 +143,7 @@ public class DataProviderWebhook {
           60 seconds; see @ref WebhookReadLimit.  No other delivery of the webhook is read until this one is
           read or has failed for good, so a part that can need more time can keep what it has for the next try; it ends
           with a final error if it gets no further.  The code \c WEBHOOK-READ-RETRY asks for another
-          try; every other
-          exception is final, and so is a call that returns @ref nothing; see
+          try; every other exception is final, and so is a call that returns @ref nothing; see
           @ref WebhookDelivery::throwReadError() "WebhookDelivery::throwReadError()"
         - \c process (code): called later with the argument of the callback and, if there is \c read, with what it
           returned as the second argument; raises the events.  The deliveries of a webhook are processed one after the

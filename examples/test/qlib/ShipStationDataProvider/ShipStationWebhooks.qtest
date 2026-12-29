@@ -158,6 +158,8 @@ class LimitedTrigger inherits ShipStationOrderNotifyEventDataProvider {
         int requests = 1;
         #! the time of a try in milliseconds, in place of the number of requests
         *int milliseconds;
+        #! the time in microseconds for which the pages are kept, if it is not the usual one
+        *int keep_time;
     }
 
     constructor(ShipStationRestClientIo rest) : ShipStationOrderNotifyEventDataProvider(rest) {
@@ -165,6 +167,10 @@ class LimitedTrigger inherits ShipStationOrderNotifyEventDataProvider {
 
     private WebhookReadLimit getReadLimit() {
         return milliseconds ? new WebhookReadLimit(milliseconds) : new RequestLimit(requests);
+    }
+
+    private int getKeepTime() {
+        return keep_time ?? ShipStationOrderNotifyEventDataProvider::getKeepTime();
     }
 }
 
@@ -1238,6 +1244,23 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             assertEq((3, 1, 2), pages);
         }
 
+        # an error while the list is read once more
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            push pages, page;
+            if (page == 2 && pages.size() > 2) {
+                return {"reply": <HttpResponseInfo>{"code": 404, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"}};
+            }
+            return getAnswer((page,), page, 3, 3);
+        };
+        remove pages;
+        trigger.requests = 2;
+        assertThrows("WEBHOOK-READ-RETRY", read, delivery);
+        trigger.requests = 9;
+        assertThrows("WEBHOOK-READ-ERROR", "^page 2 of the orders of a delivery could not be read from the ShipStation "
+            "API when the list was read once more to find changes: ", read, delivery);
+        assertEq((1, 2, 3, 1, 2), pages);
+
         # a page that ShipStation cannot give now is asked for again with the next try, and nothing else is read before
         ids = (1, 2, 3, 4, 5, 6);
         foreach int status in (429, 503) {
@@ -1419,6 +1442,16 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             assertEq(ids, read_ids());
             assertEq((1, 2, 3, 4), pages, sprintf("case %d", $#));
         }
+
+        # the pages are kept for a limited time
+        trigger.requests = 2;
+        assertThrows("WEBHOOK-READ-RETRY", queue.read, delivery);
+        trigger.keep_time = 0;
+        remove pages;
+        trigger.requests = 100;
+        assertEq(ids, read_ids());
+        assertEq((1, 2, 3, 4), pages);
+        remove trigger.keep_time;
 
         # no page arrives in the time: five times in a row are the end; a page that arrives starts the count again, and
         # another error does not count

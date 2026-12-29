@@ -73,8 +73,10 @@ class ShipStationKeptPages {
     Reading a page can wait up to 75 seconds if ShipStation's limit for requests is reached.
     An infrastructure with a queue for deliveries answers ShipStation at once and reads the pages later.  A try to read
     them has 60 seconds; the next one goes on with the page that is missing, and then reads the list once more, as it
-    can have changed meanwhile.  A delivery that fails in the end can be
-    processed again there.
+    can have changed meanwhile.  What was read is kept for one hour in the trigger: after a longer wait, or after a new
+    start, the list is read from its first page.  An order or shipment without an ID that came to an earlier page in
+    the meantime is not read, as nothing tells it from those that are there already.  A delivery that fails in the end
+    can be processed again there.
     ShipStation gets an error only if no event of the delivery could be processed; an event that fails among others is
     logged and not sent again, as ShipStation could only repeat the whole delivery with the events that were processed.
 */
@@ -501,7 +503,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         string resource = getResourceName();
         string id_key = getIdKey();
         # what an earlier try read
-        *hash<auto> kept = limit ? kept_pages.take(path, KeepTime) : NOTHING;
+        *hash<auto> kept = limit ? kept_pages.take(path, getKeepTime()) : NOTHING;
         # with the entries that are ignored
         int count = kept.count ?? 0;
         # the number that ShipStation has for the list
@@ -546,7 +548,9 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                     }
                     try {
                         DataProvider::WebhookDelivery::throwReadError(ex, sprintf("page %d of the %s of a delivery "
-                            "could not be read from the ShipStation API: %s", page, resource, getFetchError(ex)),
+                            "could not be read from the ShipStation API%s: %s", page, resource,
+                            # only the check for changes is missing then
+                            again ? " when the list was read once more to find changes" : "", getFetchError(ex)),
                             getRetryHeaders(ex.arg));
                     } catch (hash<ExceptionInfo> error) {
                         if (error.err == "WEBHOOK-READ-RETRY") {
@@ -679,6 +683,11 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             splice records, MaxRecords;
         }
         return records;
+    }
+
+    #! Returns the time in microseconds for which the next try can use the pages of a delivery
+    private int getKeepTime() {
+        return KeepTime;
     }
 
     #! Returns the header of an answer that says when a request can be made again
