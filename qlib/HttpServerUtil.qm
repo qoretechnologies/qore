@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.29";
+    version = "1.30";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,10 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_30 HttpServerUtil 1.30
+    - @ref HttpServer::AbstractHttpRequestHandler::servesSession() "AbstractHttpRequestHandler::servesSession()" says
+      whether a request is served by the code of the owners of a persistent session
 
     @section httputil1_29 HttpServerUtil 1.29
     - the arguments of a request that is filtered (see @ref httpserverutil_request_credentials) take values of any
@@ -9724,6 +9728,8 @@ public class AbstractHttpRequestHandler {
         bool filter_requests = False;
         #! set by setHostsCode(): the handler runs the code of objects of other code (see hostedObjects(); qore#7305)
         bool host_code = False;
+        #! the checks given to setHostsCode(), which are only added to; a copy of the handler has them, too
+        list<code> session_checks = ();
         #! set by setHandlerSocketView(): the handler's code gets the socket of its HTTP/1.x request (qore#7305)
         bool handler_socket_view = False;
         #! whether the class of the handler overrides authenticateRequest() or preprocessRequest(); -1 until it is
@@ -9909,10 +9915,26 @@ public class AbstractHttpRequestHandler {
         sandboxed Program, and if so, the handler's code gets the socket of its HTTP/1.x request (see
         @ref httpserver_handler_socket).  It cannot be undone
 
-        @since HttpServerUtil 1.6
+        A handler whose requests can be served by the code of different owners also gives a check for its persistent
+        sessions, which servesSession() asks in addition to the handler's isSessionCode() method.  The check belongs to
+        the handler object: its result does not depend on the order in which a subclass inherits this handler and other
+        handlers, nor on the methods of the subclass.  If this method is called with several checks, all of them must
+        return @ref True, and none can be removed: a check can only keep requests out of a session.
+
+        @param session_check called with the handler, the context of the request and the key of the owners of the
+        session (see isSessionCode()); returns @ref True if the owners of the code that serves the request are exactly
+        those of the key.  It gets the handler as an argument, as a copy of the handler has the same checks: it must
+        not be bound to one handler
+
+        @since
+        - HttpServerUtil 1.6
+        - HttpServerUtil 1.30 added the \a session_check argument
     */
-    final private setHostsCode() {
+    final private setHostsCode(*code session_check) {
         host_code = True;
+        if (session_check) {
+            session_checks += session_check;
+        }
     }
 
     #! Returns the objects whose code the handler runs, for a handler that called setHostsCode() (qore#7305)
@@ -10198,15 +10220,20 @@ public class AbstractHttpRequestHandler {
         The owners are the restricted Programs (see
         @ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()") of the objects
         that serve the request, other than that of the handler itself.  A session that a stream of another owner opened
-        also has a path: only the requests for this path are in the session.  This method returns @ref True: the handler
-        serves every request with its own code.  @ref RestHandler::RestHandler "RestHandler" decides it from the REST
-        classes registered on the path of the request, without running any code of these classes.
+        also has a path: only the requests for this path are in the session.  This method returns @ref True for a
+        handler that serves every request with its own code.  For a @ref RestHandler::RestHandler "RestHandler", also
+        one that inherits other handlers, it decides from the REST classes registered on the path of the request,
+        without running any code of these classes.
+
+        A subclass can override this method to keep more requests out of a session.  The server asks with
+        servesSession(): a @ref RestHandler::RestHandler "RestHandler" whose override returns @ref True still serves
+        only the requests of the owners of the session on its thread.
 
         A handler that hands its requests to another handler object, such as a
         @ref RestHandler::RestHandler "RestHandler" of its own, must override this method, as the default return value
         @ref True is right only for a handler that serves every request with its own code.  If all requests go to one
-        such object, the override returns the result of the isSessionCode() method of that object with the same
-        arguments: a request with a REST class of another owner on its path is then not in a persistent session.
+        such object, the override returns the result of servesSession() for that object with the same context and key:
+        a request with a REST class of another owner on its path is then not in a persistent session.
 
         The path is that of the request as the client sent it: a request that a preprocessRequest() method sends to the
         code of another owner by changing the path in the context is refused on the thread of a session, and its
@@ -10224,6 +10251,36 @@ public class AbstractHttpRequestHandler {
         @since HttpServerUtil 1.27
     */
     bool isSessionCode(hash<auto> cx, string key) {
+        return AbstractHttpRequestHandler::passesSessionChecks(self, cx, key);
+    }
+
+    #! Returns @ref True if a request to a handler is served by the code of the owners of a persistent session
+    /** The server asks this before it serves a request on the thread of a session, and before it grants persistence.
+        The request is in the session only if the handler's isSessionCode() method returns @ref True and, for a
+        @ref RestHandler::RestHandler "RestHandler", the REST classes on the path of the request are of the owners of
+        the session, whatever the handler's class or its other parent classes make of isSessionCode().
+
+        @param handler the handler of the request
+        @param cx the context of the request (see isSessionCode())
+        @param key the key of the owners of the session
+
+        @return @ref True if the owners of the code that serves the request are exactly those of the key
+
+        @throw any exception means that it cannot be decided whose code serves the request (see isSessionCode())
+
+        @since HttpServerUtil 1.30
+    */
+    static bool servesSession(AbstractHttpRequestHandler handler, hash<auto> cx, string key) {
+        return AbstractHttpRequestHandler::passesSessionChecks(handler, cx, key) && handler.isSessionCode(cx, key);
+    }
+
+    #! Returns @ref True if all checks of the handler (see setHostsCode()) return @ref True, or if it has none
+    private:internal static bool passesSessionChecks(AbstractHttpRequestHandler handler, hash<auto> cx, string key) {
+        foreach code check in (handler.session_checks) {
+            if (check(handler, cx, key) !== True) {
+                return False;
+            }
+        }
         return True;
     }
 
