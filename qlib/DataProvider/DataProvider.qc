@@ -2602,7 +2602,7 @@ string dpql = DataProvider::serializeDpqlExpression(exp);
         @throw EXPRESSION-DESERIALIZE-ERROR if \c exp is missing or not a string
         @throw EXPRESSION-ARG-ERROR if an argument hash has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.70)
+        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.71)
 
         @par Example:
         @code{.py}
@@ -2615,7 +2615,7 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         @endcode
 
         @since DataProvider 3.3
-        @since %DataProvider 3.70 \a max_places
+        @since %DataProvider 3.71 \a max_places
     */
     static hash<DataProviderExpression> deserializeExpressionFromJson(hash<auto> h, *int max_places) {
         DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", h, max_places);
@@ -2655,10 +2655,10 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
 
         @throw EXPRESSION-ARG-ERROR if a hash argument has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the argument has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.70)
+        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.71)
 
         @since DataProvider 3.3
-        @since %DataProvider 3.70 \a max_places
+        @since %DataProvider 3.71 \a max_places
     */
     static auto deserializeExpressionArgFromJson(auto arg, *int max_places) {
         DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", arg, max_places);

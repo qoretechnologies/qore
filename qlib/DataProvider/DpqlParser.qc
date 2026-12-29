@@ -60,7 +60,7 @@ public const DpqlMaxExpressionLevels = 128;
     A hash that is no expression has a level as well, and so has each list in it.
 
     @since %DataProvider 3.69
-    @since %DataProvider 3.70 hashes that are no expressions are counted
+    @since %DataProvider 3.71 hashes that are no expressions are counted
 */
 public const DpqlMaxValueLevels = 224;
 
@@ -74,7 +74,7 @@ public const DpqlMaxValueLevels = 224;
 
     @see @ref dpql_places
 
-    @since %DataProvider 3.70
+    @since %DataProvider 3.71
 */
 public const DpqlMaxPlaces = 1000000;
 
@@ -1389,7 +1389,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         than @ref DpqlMaxPlaces places or than \a max_places
 
         @since %DataProvider 3.69
-        @since %DataProvider 3.70 \a max_places
+        @since %DataProvider 3.71 \a max_places
     */
     static *string getLevelProblem(auto exp, *int max_places) {
         int places = 0;
@@ -1407,7 +1407,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         @return a text that names the limit, or @ref nothing (see @ref getLevelProblem())
 
-        @since %DataProvider 3.70
+        @since %DataProvider 3.71
     */
     static *string addPlaces(auto exp, reference<int> places, *int max_places) {
         int max = exists max_places && max_places < DpqlMaxPlaces ? max_places : DpqlMaxPlaces;
@@ -1531,7 +1531,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @ref dpql_places_lower)
 
         @since %DataProvider 3.51
-        @since %DataProvider 3.70 \a max_places
+        @since %DataProvider 3.71 \a max_places
     */
     static checkLevels(string err, auto exp, *int max_places) {
         if (*string problem = DpqlParser::getLevelProblem(exp, max_places)) {

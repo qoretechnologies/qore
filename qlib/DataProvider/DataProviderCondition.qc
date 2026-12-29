@@ -198,7 +198,7 @@ public final class DataProviderCondition {
           cannot be used
         - a template reference without a value, or whose value contains a template reference
         - more levels or places than an expression can have (@ref dpql_levels, @ref dpql_places); the values of template
-          references are counted (since %DataProvider 3.70)
+          references are counted (since %DataProvider 3.71)
         @throw TEMPLATE-RESOLUTION-ERROR a template reference cannot be resolved; the description names the field, but
         not the reason, which could contain a value
     */

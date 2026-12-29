@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.70";
+    version = "3.71";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2602,7 +2602,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_70 DataProvider v3.70
+    @section dataprovider_v3_71 DataProvider v3.71
     - an expression or a condition of a search, an update or a delete can have at most
       @ref DataProvider::DpqlMaxPlaces "DpqlMaxPlaces" (1,000,000) values, lists, hashes and expressions; what stands in
       several places counts once for each of them (see @ref dpql_places)

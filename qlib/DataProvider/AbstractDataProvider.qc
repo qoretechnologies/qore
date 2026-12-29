@@ -6171,7 +6171,7 @@ if (provider.supportsRequestObservation()) {
         @return a search expression corresponding to \a where_cond
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
-        (@ref dpql_levels, @ref dpql_places); a hash condition is checked as well since %DataProvider 3.70
+        (@ref dpql_levels, @ref dpql_places); a hash condition is checked as well since %DataProvider 3.71
 
         @note a data provider that overrides this method and does not call it for the whole condition must call
         @ref DataProvider::DpqlParser::checkLevels() "DpqlParser::checkLevels()" first, as the size of the condition
@@ -6197,7 +6197,7 @@ if (provider.supportsRequestObservation()) {
 
         @return a search expression corresponding to \a where_cond
 
-        @since %DataProvider 3.70
+        @since %DataProvider 3.71
     */
     private *hash<auto> getSearchExpressionIntern(*hash<auto> where_cond, *hash<auto> search_options) {
         if (where_cond instanceof hash<DataProviderExpression>) {
@@ -9335,7 +9335,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more levels or places than allowed (@ref dpql_levels,
-        @ref dpql_places) (since %DataProvider 3.70)
+        @ref dpql_places) (since %DataProvider 3.71)
 
         @since DataProvider 3.46
     */
@@ -9503,7 +9503,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
         @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
-        (@ref dpql_levels, @ref dpql_places) (since %DataProvider 3.70)
+        (@ref dpql_levels, @ref dpql_places) (since %DataProvider 3.71)
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
         # the methods below call themselves for each level
