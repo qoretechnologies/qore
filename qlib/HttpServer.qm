@@ -583,6 +583,8 @@ log("started listener on %s", lh.desc);
 
     @section http1_39 HttpServer 1.39
     - a connection is closed when a request's body was not read
+    - the response to a request that ends a persistent session follows the request's method and announces the close of
+      the connection
 
     @section http1_38 HttpServer 1.38
     - the messages of WebSocket connections over HTTP/2 and HTTP/3 are processed on the threads of the handler pool
@@ -17110,19 +17112,19 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (end_request) {
             logIntern("cid %d: received end-persistent signal, terminating "
                 "persistent session", cx.id);
-            hash<auto> end_cx = cx_listener;
+            # with the header of the request: the response follows the request's method
+            hash<auto> end_cx = cx_listener + {"hdr": req_hdr};
             end_cx."header-info" = HttpListener::getHandlerHeaderInfo(conn_info.header_info,
                 (quic || conn_info.header_info.http2)
                     ? http_handler_socket(s, conn_info.header_info) : NOTHING);
             end_cx.close = conn_info.header_info.close;
             # a body of the request is not read: the connection is closed after the response then
-            bool body_unread = http_request_body_unread(s, end_cx, req_hdr);
-            if (body_unread) {
+            if (http_request_body_unread(s, end_cx, req_hdr)) {
                 end_cx.close = True;
             }
             hash<HttpAsyncResponseInfo> end_response = <HttpAsyncResponseInfo>{
                 "code": 200,
-                "hdr": {"content-type": "text/plain"} + (body_unread ? {"Connection": "close"} : {}),
+                "hdr": {"content-type": "text/plain"} + (end_cx.close ? {"Connection": "close"} : {}),
                 "body": "OK",
                 "cx": end_cx,
             };
