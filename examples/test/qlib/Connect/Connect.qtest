@@ -565,18 +565,11 @@ class ConnectTest inherits QUnit::Test {
 
     testWrongHttpMethod() {
         # GET request (Connect requires POST)
-        HTTPClient client({"url": "http://localhost:" + port});
-        int status_code = 0;
-        try {
-            hash<auto> resp = client.send(NOTHING, "GET", "/TestService/Echo", NOTHING, False);
-            status_code = resp.status_code;
-        } catch (hash<ExceptionInfo> ex) {
-            # Extract status code from exception - HTTPClient throws on 4xx/5xx
-            if (ex.arg.typeCode() == NT_HASH) {
-                status_code = ex.arg.status_code ?? 0;
-            }
-        }
-        assertEq(405, status_code, "GET should return 405");
+        HTTPClient client({"url": "http://localhost:" + port, "error_passthru": True});
+        hash<auto> info;
+        client.send(NOTHING, "GET", "/TestService/Echo", NOTHING, False, \info);
+        assertEq(405, info."response-headers".status_code);
+        assertEq("POST", info."response-headers".allow);
     }
 
     testWrongContentType() {

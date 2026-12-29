@@ -1228,26 +1228,12 @@ class A2aServerHandlerTest inherits QUnit::Test {
     }
 
     httpMethodHandlingTest() {
-        HTTPClient client({"url": base_url});
+        HTTPClient client({"url": base_url, "error_passthru": True});
         hash<auto> info;
-
-        # PUT should return 405
-        try {
-            client.send("", "PUT", "/.well-known/agent-card.json", NOTHING, NOTHING, \info);
-            hash<auto> ri = info."response-headers";
-            assertEq(405, ri.status_code, "PUT should return 405");
-        } catch (hash<ExceptionInfo> ex) {
-            # HTTP client may throw for non-2xx responses
-            assertTrue(ex.desc =~ /405/, "PUT exception should indicate 405");
-        }
-
-        # DELETE should return 405
-        try {
-            client.send("", "DELETE", "/", NOTHING, NOTHING, \info);
-            hash<auto> ri = info."response-headers";
-            assertEq(405, ri.status_code, "DELETE should return 405");
-        } catch (hash<ExceptionInfo> ex) {
-            assertTrue(ex.desc =~ /405/, "DELETE exception should indicate 405");
+        foreach list row in (("PUT", "/.well-known/agent-card.json"), ("DELETE", "/")) {
+            client.send("", row[0], row[1], NOTHING, False, \info);
+            assertEq(405, info."response-headers".status_code, row[0]);
+            assertEq("GET, POST", info."response-headers".allow, row[0]);
         }
 
         # GET agent card should work
