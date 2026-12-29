@@ -24,6 +24,27 @@
 
 # private namespace
 namespace Priv {
+# private class; the changes that data providers made in the transaction of an open search
+class DbSearchWrites {
+    public {
+        # the entry is found with the object itself: what a class of the caller returns cannot name another datasource
+        AbstractDatasource ds;
+
+        # the changes made
+        int count = 0;
+
+        # did one of them fail?
+        bool failed = False;
+
+        # did the transaction end with the failure?
+        bool lost = False;
+    }
+
+    constructor(AbstractDatasource ds) {
+        self.ds = ds;
+    }
+}
+
 # private class; the transaction of a search: who began it, and how it ends
 /*  A search with an implicit transaction ends it with a rollback, unless a write of a data provider was made in it: the
     write found a transaction in progress and did not commit, so the search commits in its place (qore#10446).
@@ -34,8 +55,12 @@ namespace Priv {
 */
 class DbSearchTransaction {
     private:internal {
-        # the writes made in the transactions of open searches; the key is that of the datasource and the transaction
-        static hash<string, hash<auto>> writes;
+        # the changes made in the transactions of open searches; the key is the number of the transaction, which more
+        # than one datasource can have
+        static hash<string, list<DbSearchWrites>> writes;
+
+        # protects "writes" for the whole process: no method of a datasource is called with this lock, as it can be one
+        # of a class of the caller that waits, or that changes something itself
         static Mutex lock();
 
         # the datasource of the statement, if known
@@ -109,11 +134,15 @@ class DbSearchTransaction {
         begun = True;
         tid = gettid();
         if (release && ds && (id = ds.currentThreadTransactionId())) {
+            DbSearchWrites entry(ds);
+            string key = id.toString();
             AutoLock al(lock);
-            string key = getKey(ds, id);
             # the entry exists already if another object of the same search gave the statement to this one
-            if (!writes{key}) {
-                writes{key} = {"count": 0, "failed": False, "lost": False};
+            if (!getEntry(ds, id)) {
+                if (!writes{key}) {
+                    writes{key} = new list<DbSearchWrites>();
+                }
+                push writes{key}, entry;
             }
         }
     }
@@ -136,11 +165,11 @@ class DbSearchTransaction {
         }
         # the database can have ended the transaction with the error, or refuse to commit it
         if (id) {
+            bool lost = ds.currentThreadTransactionId() != id;
             AutoLock al(lock);
-            string key = getKey(ds, id);
-            if (writes{key}) {
-                writes{key}.failed = True;
-                writes{key}.lost = ds.currentThreadTransactionId() != id;
+            if (*DbSearchWrites entry = getEntry(ds, id)) {
+                entry.failed = True;
+                entry.lost = lost;
             }
         }
         return True;
@@ -153,7 +182,7 @@ class DbSearchTransaction {
         }
         # not a second time, also not after an error: the next transaction would be the caller's
         release = False;
-        *hash<auto> made;
+        *DbSearchWrites made;
         {
             # code whose time limit is over gets no lock: the transaction is ended all the same
             on_error if (begun && tid == gettid() && isCurrent()) {
@@ -201,18 +230,19 @@ class DbSearchTransaction {
         if (!id) {
             return;
         }
+        bool lost = failed && ds.currentThreadTransactionId() != id;
         AutoLock al(lock);
-        string key = getKey(ds, id);
-        if (!writes{key}) {
+        *DbSearchWrites entry = getEntry(ds, id);
+        if (!entry) {
             return;
         }
         if (!failed) {
-            ++writes{key}.count;
+            ++entry.count;
             return;
         }
-        writes{key}.failed = True;
-        if (ds.currentThreadTransactionId() != id) {
-            writes{key}.lost = True;
+        entry.failed = True;
+        if (lost) {
+            entry.lost = True;
         }
     }
 
@@ -224,24 +254,38 @@ class DbSearchTransaction {
         return executed ? stmt.active() : stmt.currentThreadInTransaction();
     }
 
-    private:internal *hash<auto> removeEntry() {
+    private:internal *DbSearchWrites removeEntry() {
         if (id) {
-            string key = getKey(ds, id);
+            AbstractDatasource source = ds;
+            int num = id;
             # also in a cancelled thread, which gets no lock: the transaction must be ended
-            return defer_thread_cancel(*hash<auto> sub () {
+            return defer_thread_cancel(*DbSearchWrites sub () {
                 AutoLock al(lock);
-                return remove writes{key};
+                *DbSearchWrites entry = getEntry(source, num);
+                if (entry) {
+                    string key = num.toString();
+                    writes{key} = select writes{key}, $1 != entry;
+                    if (!writes{key}) {
+                        remove writes{key};
+                    }
+                }
+                return entry;
             });
         }
     }
 
-    private:internal static string getKey(AbstractDatasource ds, int id) {
-        return sprintf("%s:%d", ds.uniqueHash(), id);
+    # must be called with the lock
+    private:internal static *DbSearchWrites getEntry(AbstractDatasource ds, int id) {
+        foreach DbSearchWrites entry in (writes{id.toString()}) {
+            if (entry.ds == ds) {
+                return entry;
+            }
+        }
     }
 
     private:internal static throwLost(int count) {
-        throw "SEARCH-CHANGES-LOST", sprintf("The changes of %d operation%s made while this search was open were not "
-            "stored: they were part of the transaction of the search, which was rolled back as a later operation in it "
+        throw "SEARCH-CHANGES-LOST", sprintf("The changes of up to %d operation%s made while this search was open were "
+            "not stored: they were part of the transaction of the search, which was rolled back as a later operation in it "
             "failed", count, count == 1 ? "" : "s");
     }
 }

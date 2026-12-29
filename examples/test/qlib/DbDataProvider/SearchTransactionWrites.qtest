@@ -73,6 +73,51 @@ class LosingDatasource inherits Datasource {
     }
 }
 
+#! A datasource of a class of the caller, whose methods wait or give what another datasource gives
+class ForeignDatasource inherits Datasource {
+    public {
+        #! reached when a call waits
+        Counter waiting(1);
+        #! ends the wait
+        Counter go(1);
+        #! the number of the call that waits for each method, if any
+        hash<string, int> hold = {};
+        #! has a call waited?
+        bool held = False;
+        #! the datasource whose identity and number are given, if any
+        *AbstractDatasource other;
+        #! reached when the object is destroyed
+        *Counter destroyed;
+    }
+
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    destructor() {
+        if (destroyed) {
+            destroyed.dec();
+        }
+    }
+
+    int currentThreadTransactionId() {
+        wait("currentThreadTransactionId");
+        return other ? other.currentThreadTransactionId() : Datasource::currentThreadTransactionId();
+    }
+
+    string uniqueHash() {
+        wait("uniqueHash");
+        return other ? other.uniqueHash() : "foreign";
+    }
+
+    private wait(string method) {
+        if (hold{method} && !--hold{method}) {
+            held = True;
+            waiting.dec();
+            go.waitForZero();
+        }
+    }
+}
+
 #! A statement of a @ref LosingDatasource
 class LosingStatement inherits SQLStatement {
     private {
@@ -174,6 +219,10 @@ class SearchTransactionWritesTest inherits QUnit::Test {
                 addTestCase(label + ": " + i.key, \forEach(), (label, i.value));
             }
         }
+        addTestCase("a datasource whose methods wait holds up no other", \waitingDatasourceTest());
+        addTestCase("a datasource that names another one changes nothing for it", \namingDatasourceTest());
+        addTestCase("searches whose transactions have the same number", \sameNumberTest());
+        addTestCase("a search keeps its datasource only while it is open", \datasourceReleasedTest());
         set_return_value(main());
     }
 
@@ -994,6 +1043,166 @@ class SearchTransactionWritesTest inherits QUnit::Test {
         assertFalse(ds.currentThreadInTransaction(), dsname);
         assertEq(errors.size() == 1 ? "LIMIT" : "NEW", stored(label, 1), dsname + sprintf(": %y", errors));
         checkAfter(label, ds, dsname);
+    }
+
+    #! Returns the connection string of a database of its own with the table of the test
+    private string makeDatabase(string name) {
+        try {
+            load_module("sqlite3");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("the sqlite3 driver is not available");
+        }
+        string connstr = "sqlite3:@" + join_paths(tmp.path, name);
+        Datasource ds(connstr);
+        ds.exec("create table " + TableName + " (id integer not null primary key, st varchar(20))");
+        map ds.exec("insert into " + TableName + " values (%v, 'NEW')", $1), xrange(1, 4);
+        ds.commit();
+        return connstr;
+    }
+
+    #! The methods of a datasource class of the caller are not called with the lock that all programs share
+    private waitingDatasourceTest() {
+        string mine = makeDatabase("waiting.db");
+        Datasource ds(makeDatabase("other.db"));
+        DbTableDataProvider prov = getProvider(ds);
+        # a search, a change that fails and the end of the search: each call of the methods in turn
+        foreach string method in ("currentThreadTransactionId", "uniqueHash") {
+            for (int call = 1; call < 20; ++call) {
+                string name = sprintf("%s: call %d", method, call);
+                ForeignDatasource fds(mine);
+                DbTableDataProvider fprov = getProvider(fds);
+                Counter done(1);
+                background sub () {
+                    on_exit {
+                        fds.rollback();
+                        done.dec();
+                    }
+                    fds.hold{method} = call;
+                    AbstractDataProviderRecordIterator search = fprov.searchRecords();
+                    search.next();
+                    getErrors(sub () { fprov.createRecord({"id": 1, "st": "DUPLICATE"}); });
+                    getErrors(sub () { delete search; });
+                    # the method is not called as often as this
+                    if (!fds.held) {
+                        remove fds.hold;
+                        fds.waiting.dec();
+                    }
+                }();
+                fds.waiting.waitForZero();
+                bool held = fds.held;
+                Counter other(1);
+                background sub () {
+                    on_exit other.dec();
+                    AbstractDataProviderRecordIterator search = prov.searchRecords();
+                    search.next();
+                    prov.updateRecords({"st": name}, {"id": 1});
+                }();
+                # the time limit is only for the error
+                int rc = other.waitForZero(20s);
+                fds.go.dec();
+                done.waitForZero();
+                other.waitForZero();
+                assertEq(0, rc, name);
+                if (!held) {
+                    # the identity is not asked for at all, and the number several times
+                    if (method == "uniqueHash") {
+                        assertEq(1, call, method);
+                    } else {
+                        assertGt(3, call, method);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    #! The changes of a search are found with the datasource object, not with what its methods return
+    private namingDatasourceTest() {
+        Datasource ds(makeDatabase("named.db"));
+        DbTableDataProvider prov = getProvider(ds);
+        ForeignDatasource fds(makeDatabase("naming.db"));
+        DbTableDataProvider fprov = getProvider(fds);
+        fds.beginTransaction();
+        on_exit fds.rollback();
+
+        AbstractDataProviderRecordIterator search = prov.searchRecords();
+        search.next();
+        prov.updateRecords({"st": "STORED"}, {"id": 1});
+        fds.other = ds;
+        assertGe(1, getErrors(sub () { fprov.createRecord({"id": 1, "st": "DUPLICATE"}); }).size());
+        remove fds.other;
+        assertEq((), getErrors(sub () { delete search; }), "the failure belongs to the other datasource");
+        assertEq("STORED", ds.selectRow("select st from " + TableName + " where id = 1").st);
+        ds.rollback();
+    }
+
+    #! The number of a transaction is one of its datasource: two open searches can have the same one
+    private sameNumberTest() {
+        list<Datasource> l = map new Datasource(makeDatabase("same-" + $1 + ".db")), xrange(0, 2);
+        list<auto> searches = ();
+        foreach Datasource ds in (l) {
+            AbstractDataProviderRecordIterator search = getProvider(ds).searchRecords();
+            search.next();
+            getProvider(ds).updateRecords({"st": "STORED"}, {"id": 1});
+            push searches, search;
+        }
+        assertEq(l[0].currentThreadTransactionId(), l[1].currentThreadTransactionId());
+        foreach Datasource ds in (l) {
+            AbstractDataProviderRecordIterator search = shift searches;
+            assertEq((), getErrors(sub () { delete search; }));
+            assertFalse(ds.currentThreadInTransaction());
+            assertEq("STORED", ds.selectRow("select st from " + TableName + " where id = 1").st);
+            ds.rollback();
+        }
+    }
+
+    #! Nothing of a search that has ended is left: its datasource is destroyed with the last reference of the caller
+    private datasourceReleasedTest() {
+        string connstr = makeDatabase("released.db");
+        hash<string, code> ends = {
+            "all records": sub (auto search) { while (readNext(search)) {} },
+            "given up": sub (auto search) { readNext(search); },
+            "not read": sub (auto search) {},
+            "kept transaction": sub (auto search) {
+                readNext(search);
+                # not for filtered rows
+                if (has_callable_method(search, "keepTransactionLock")) {
+                    search.keepTransactionLock();
+                }
+            },
+            "handed over": sub (auto search) {
+                readNext(search);
+                if (search instanceof AbstractDataProviderRecordIterator) {
+                    AbstractDataProviderBulkRecordInterface bulk = search.getBulkApi(2);
+                    remove search;
+                    readNext(bulk);
+                }
+            },
+            "handed over before the first read": sub (auto search) {
+                search.getRecordType();
+                if (search instanceof AbstractDataProviderRecordIterator) {
+                    AbstractDataProviderBulkRecordInterface bulk = search.getBulkApi(2);
+                    remove search;
+                    readNext(bulk);
+                }
+            },
+        };
+        Datasource keys_ds(connstr);
+        foreach string kind in (keys getSearches(keys_ds)) {
+            foreach hash<auto> i in (ends.pairIterator()) {
+                Counter destroyed(1);
+                {
+                    ForeignDatasource fds(connstr);
+                    fds.destroyed = destroyed;
+                    {
+                        auto search = getSearches(fds){kind}();
+                        i.value(search);
+                    }
+                    fds.rollback();
+                }
+                assertEq(0, destroyed.getCount(), kind + ": " + i.key);
+            }
+        }
     }
 
     #! The end of a thread with an open search raises the error of its transaction; nothing ends a later one
