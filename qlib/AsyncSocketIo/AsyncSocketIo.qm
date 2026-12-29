@@ -94,6 +94,9 @@ module AsyncSocketIo {
     - added @ref AsyncSocketIo::AsyncSocketIoController::flushHostCallbacks()
       "AsyncSocketIoController::flushHostCallbacks()": waits for the callbacks of the host and for those of given
       owners, but not for other callbacks of sandboxed code
+    - added @ref AsyncSocketIo::ApplicationDelivery::submitDetached() "ApplicationDelivery::submitDetached()", which
+      runs a task without the limits of the call that submits it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @subsection asyncsocketio_3_10 AsyncSocketIo 3.10
     - added @ref AsyncSocketIo::ApplicationDelivery "ApplicationDelivery", which delivers the events of an event source
