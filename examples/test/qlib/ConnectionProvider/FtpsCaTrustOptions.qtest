@@ -19,7 +19,7 @@
 %requires FtpClientDataProvider >= 2.4
 %requires FtpClientIo
 %requires FtpPoller
-%requires UrlDownloader >= 1.7
+%requires UrlDownloader >= 1.8
 %requires ../../TestConnectionCount.qm
 %requires ../../CaTrustOptionsFixture.qm
 %requires ../../ServiceTlsTestPki.qm
