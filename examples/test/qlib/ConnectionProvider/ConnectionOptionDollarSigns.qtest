@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires Util
+%exec-class ConnectionOptionDollarSignsTest
+
+#! An application stores the options of a connection and makes the connection again from them (issue 9667)
+class ConnectionOptionDollarSignsTest inherits QUnit::Test {
+    public {
+        #! Options whose values can have references to environment variables
+        const PathOptions = ("ssl_ca_file", "ssl_ca_path", "ssl_cert_path", "ssl_key_path", "negotiate_keytab",
+            "negotiate_credential_cache");
+        const Unset = "Q9667_UNSET_65D4B";
+    }
+
+    constructor() : Test("ConnectionOptionDollarSignsTest", "1.0", \ARGV) {
+        addTestCase("the paths of a connection stay as they are from one copy to the next", \pathsTest());
+        addTestCase("a password with dollar signs is never changed", \passwordTest());
+        addTestCase("the path of a directory's URL", \filesystemTest());
+        set_return_value(main());
+    }
+
+    private static HttpConnection make(string url, *hash<auto> opts) {
+        return new HttpConnection({"name": "test", "desc": "test", "url": url, "opts": opts ?? {}});
+    }
+
+    pathsTest() {
+        assertFalse(ENV.hasKey(Unset));
+        hash<string, string> values = {
+            "/a/x$$!.pem": "/a/x$$!.pem",
+            "/a/x$$.pem": "/a/x$$.pem",
+            "/a/x$$1.pem": "/a/x$$1.pem",
+            "/a/$$$$.pem": "/a/$$$$.pem",
+            "/a/x$": "/a/x$",
+            "/a/x$" + Unset + ".pem": "/a/x.pem",
+            "/a/x$$" + Unset + ".pem": "/a/x$.pem",
+        };
+        foreach string option in (PathOptions) {
+            if (!ConnectionSchemeCache::getSchemeEx("http").options{option}) {
+                fail(option);
+            }
+            foreach hash<auto> i in (values.pairIterator()) {
+                string value = i.key;
+                for (int round = 1; round <= 3; ++round) {
+                    HttpConnection c = make("http://localhost", {option: value});
+                    value = c.getRealOptions(){option};
+                    assertEq(i.value, value, sprintf("%s: %s: round %d", option, i.key, round));
+                }
+            }
+        }
+    }
+
+    passwordTest() {
+        foreach string password in (("pa$$!", "$$", "a$$b", "$HOME", "$$HOME", "${HOME}")) {
+            string url = sprintf("http://user:%s@localhost", encode_url(password, True));
+            HttpConnection c = make(url);
+            assertEq(password, decode_url(parse_url(c.url).password), password);
+            c = make("http://localhost", {"username": "user", "password": password});
+            assertEq(password, c.getRealOptions().password, password);
+        }
+    }
+
+    filesystemTest() {
+        FilesystemConnection c({"name": "test", "desc": "test", "url": "file:///tmp/a$$!/b$$.d", "opts": {}});
+        assertEq("/tmp/a$$!/b$$.d", c.urlh.path);
+        assertEq("file:///tmp/a$$!/b$$.d", c.url);
+    }
+}
