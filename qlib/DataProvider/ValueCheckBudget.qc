@@ -193,7 +193,10 @@ public final class ValueCheckAccess {
     }
 
     #! Returns @ref True if an error of an alternative means that the check was ended, and must be raised again
-    /** @param err the code of the error
+    /** Other errors mean that the check of an alternative itself failed, and must be raised again as well; see
+        @ref AbstractDataProviderType::isAlternativeCheckFailure()
+
+        @param err the code of the error
     */
     bool isEnded(string err) {
         return Priv::check_budget.isEnded(err);

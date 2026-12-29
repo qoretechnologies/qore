@@ -1,0 +1,294 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires OpenApi3
+%requires AsyncApi
+%requires json
+
+%include NotSchemaRows.qc
+
+%exec-class NotUnknownValuesTest
+
+#! Values for a "not" whose text in the request or response is not known: raw bytes, and dates in an alternative
+class NotUnknownValuesTest inherits QUnit::Test {
+    private {
+        const Valid = NotSchemaRows::Valid;
+        const Invalid = NotSchemaRows::Invalid;
+        const Undecided = NotSchemaRows::Undecided;
+
+        const Apis = ("OpenApi3", "AsyncApi");
+
+        const Day = 2026-01-02Z;
+        const Time = 2026-01-02T03:04:05Z;
+        const Bytes = <616263>;
+
+        const Base64 = {"enum": ("YWJj",)};
+        const Content = {"enum": ("abc",)};
+        const DayText = {"enum": ("2026-01-02",)};
+        const Midnight = {"enum": ("2026-01-02T00:00:00Z",)};
+        const Never = {"enum": ("never",)};
+
+        #! Rows with the name, the value, the schema, and the results for {"not": schema} and {"not": {"not": schema}}
+        /** A value is accepted on both sides if the result depends on the text
+        */
+        const PropertyRows = (
+            # values whose text is known
+            ("number, same type", 5, {"type": "integer"}, Invalid, Valid),
+            ("number, other type", 5, {"type": "string"}, Valid, Invalid),
+
+            ("bytes, any text", Bytes, {"type": "string"}, Invalid, Valid),
+            ("bytes, base64 text", Bytes, Base64, Valid, Valid),
+            ("bytes, content", Bytes, Content, Valid, Valid),
+            ("bytes, another text", Bytes, Never, Valid, Invalid),
+            ("bytes, length", Bytes, {"maxLength": 3}, Valid, Valid),
+            ("bytes, pattern", Bytes, {"pattern": "^YW"}, Valid, Valid),
+            ("bytes, format", Bytes, {"format": "date"}, Valid, Valid),
+
+            ("date, any text", Day, {"type": "string"}, Invalid, Valid),
+            ("date, number", Day, {"type": "number"}, Valid, Invalid),
+            ("date, its day", Day, DayText, Valid, Valid),
+            ("date, its time", Day, Midnight, Valid, Valid),
+            ("date, another day", Day, {"enum": ("2026-01-03",)}, Valid, Invalid),
+            ("date, another text", Day, Never, Valid, Invalid),
+            ("date, length", Day, {"maxLength": 10}, Valid, Valid),
+            ("date, pattern", Day, {"pattern": "^2026-01-02$"}, Valid, Valid),
+
+            # two places in one "not" that depend on the text, where the two results are not the same
+            ("bytes, one text and not the other", Bytes, {"allOf": (Base64, {"not": Content})}, Valid, Valid),
+            ("bytes, exactly one of two texts", Bytes, {"oneOf": (Base64, Content)}, Valid, Valid),
+            ("bytes, one of two texts", Bytes, {"anyOf": (Base64, Content)}, Valid, Valid),
+            ("date, one text and not the other", Day, {"allOf": (DayText, {"not": Midnight})}, Valid, Valid),
+            ("date, exactly one of two texts", Day, {"oneOf": (DayText, Midnight)}, Valid, Valid),
+
+            # the other place decides the result
+            ("bytes, a text and another one", Bytes, {"allOf": (Base64, Never)}, Valid, Invalid),
+            ("bytes, a text or any text", Bytes, {"anyOf": (Base64, {"type": "string"})}, Invalid, Valid),
+            ("date, a text and another one", Day, {"allOf": (DayText, Never)}, Valid, Invalid),
+            ("date, a text or any text", Day, {"anyOf": (DayText, {"type": "string"})}, Invalid, Valid),
+        );
+
+        #! Rows with the name, the list, and the results for "uniqueItems" in a "not" and in a "not" in a "not"
+        const UniqueRows = (
+            ("numbers", (5, 6), Invalid, Valid),
+            ("equal numbers", (5, 5), Valid, Invalid),
+            ("bytes twice", (Bytes, Bytes), Valid, Valid),
+            ("bytes and their base64 text", (Bytes, "YWJj"), Valid, Valid),
+            ("bytes beside equal numbers", (Bytes, 5, 5), Valid, Invalid),
+            ("bytes between equal numbers", (5, Bytes, 5), Valid, Invalid),
+            ("bytes alone", (Bytes,), Invalid, Valid),
+            ("date twice", (Day, Day), Valid, Valid),
+            ("dates", (Day, Time), Valid, Valid),
+            ("date beside equal numbers", (Day, 5, 5), Valid, Invalid),
+            ("date between equal numbers", (5, Day, 5), Valid, Invalid),
+            ("date alone", (Day,), Invalid, Valid),
+        );
+
+        #! Rows for the "not" of an object, with the schema of its property
+        /** The results are for a date that is sent, bytes that are sent, and bytes that are received, each for a "not"
+            and a "not" in a "not".  OpenApi3 has the schema of the "not" check the object if the result depends on the
+            text, and refuses the value if this check accepts it; AsyncApi accepts the value.
+        */
+        const ObjectRows = (
+            ("any text", {"type": "string"}, (Invalid, Valid, Invalid, Valid, Invalid, Valid),
+                (Invalid, Valid, Invalid, Valid, Invalid, Valid)),
+            ("number", {"type": "integer"}, (Valid, Invalid, Valid, Invalid, Valid, Invalid),
+                (Valid, Invalid, Valid, Invalid, Valid, Invalid)),
+            ("another text", Never, (Valid, Invalid, Valid, Invalid, Valid, Invalid),
+                (Valid, Invalid, Valid, Invalid, Valid, Invalid)),
+            ("text of the day", DayText, (Valid, Undecided, Valid, Invalid, Valid, Invalid),
+                (Valid, Valid, Valid, Invalid, Valid, Invalid)),
+            ("base64 text", Base64, (Valid, Invalid, Valid, Undecided, Undecided, Undecided),
+                (Valid, Invalid, Valid, Valid, Valid, Valid)),
+            ("length", {"maxLength": 3}, (Valid, Undecided, Valid, Undecided, Undecided, Undecided),
+                (Valid, Valid, Valid, Valid, Valid, Valid)),
+            ("format", {"format": "date"}, (Undecided, Undecided, Valid, Undecided, Undecided, Undecided),
+                (Valid, Valid, Valid, Valid, Valid, Valid)),
+        );
+    }
+
+    constructor() : Test("not with unknown texts", "1.0", \ARGV) {
+        addTestCase("properties", \propertyTest());
+        addTestCase("unique elements", \uniqueTest());
+        addTestCase("objects", \objectTest());
+        addTestCase("dynamic reference", \dynamicReferenceTest());
+        addTestCase("properties of the other direction", \directionTest());
+        addTestCase("data types", \dataTypeTest());
+        set_return_value(main());
+    }
+
+    private static object loadDocument(string api, hash<auto> schemas) {
+        hash<auto> doc = {
+            "info": {"title": "test", "version": "1"},
+            "components": {"schemas": schemas},
+        };
+        return api == "OpenApi3"
+            ? OpenApi3Loader::fromString(make_json(doc + {"openapi": "3.1.0", "paths": {}}), True)
+            : AsyncApi3Loader::fromString(make_json(doc
+                + {"asyncapi": "3.0.0", "channels": {}, "operations": {}}), True);
+    }
+
+    private static hash<auto> load(string api, hash<auto> schemas) {
+        return loadDocument(api, schemas).components.schemas;
+    }
+
+    private static string check(object schema, bool send, bool request, auto value) {
+        try {
+            schema.check(send, request, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return NotSchemaRows::getResult(ex);
+        }
+        return Valid;
+    }
+
+    #! Returns the schema below one "not" or two
+    private static hash<auto> exclude(hash<auto> schema, int levels) {
+        return {"not": levels == 1 ? schema : {"not": schema}};
+    }
+
+    #! Returns a schema for an object with the property "p"
+    /** A date that is sent is in an alternative: its converted value is not used, so that its text is not known
+    */
+    private static hash<auto> makeObject(hash<auto> property, bool send, *hash<auto> not_schema) {
+        hash<auto> rv = {"type": "object", "properties": {"p": property}, "required": ("p",)};
+        rv += not_schema;
+        return send ? {"oneOf": (rv, {"type": "integer"})} : rv;
+    }
+
+    private propertyTest() {
+        foreach string api in (Apis) {
+            foreach list<auto> row in (PropertyRows) {
+                bool send = row[1].typeCode() == NT_DATE;
+                hash<auto> own = send ? {"type": "string", "format": "date"} : {};
+                hash<auto> schemas = load(api, {
+                    "l1": makeObject(own + exclude(row[2], 1), send),
+                    "l2": makeObject(own + exclude(row[2], 2), send),
+                });
+                assertEq(row[3], check(schemas.l1, send, True, {"p": row[1]}), sprintf("%s: %s", api, row[0]));
+                assertEq(row[4], check(schemas.l2, send, True, {"p": row[1]}),
+                    sprintf("%s: %s, not in not", api, row[0]));
+            }
+        }
+    }
+
+    private uniqueTest() {
+        foreach string api in (Apis) {
+            foreach list<auto> row in (UniqueRows) {
+                bool send = row[0] =~ /^date/;
+                hash<auto> items = !send ? {} : api == "AsyncApi" ? {"format": "date"}
+                    : {"anyOf": ({"type": "string", "format": "date"}, {"type": "integer"})};
+                hash<auto> own = {"type": "array", "items": items};
+                hash<auto> schemas = load(api, {
+                    "l1": makeObject(own + exclude({"uniqueItems": True}, 1), send),
+                    "l2": makeObject(own + exclude({"uniqueItems": True}, 2), send),
+                });
+                assertEq(row[2], check(schemas.l1, send, True, {"p": row[1]}), sprintf("%s: %s", api, row[0]));
+                assertEq(row[3], check(schemas.l2, send, True, {"p": row[1]}),
+                    sprintf("%s: %s, not in not", api, row[0]));
+            }
+        }
+    }
+
+    private objectTest() {
+        hash<auto> date = {"type": "string", "format": "date"};
+        hash<auto> bytes = {"type": "string", "format": "binary"};
+        foreach string api in (Apis) {
+            foreach list<auto> row in (ObjectRows) {
+                list<auto> expected = api == "OpenApi3" ? row[2] : row[3];
+                foreach int levels in (1, 2) {
+                    hash<auto> not_schema = exclude({"type": "object", "properties": {"p": row[1]}}, levels);
+                    hash<auto> schemas = load(api, {
+                        "date": makeObject(date, True, not_schema),
+                        "bytes": makeObject(bytes, False, not_schema),
+                    });
+                    string label = sprintf("%s: %s, levels: %d", api, row[0], levels);
+                    assertEq(expected[levels - 1], check(schemas.date, True, True, {"p": Day}), label + ", date");
+                    assertEq(expected[levels + 1], check(schemas.bytes, True, True, {"p": Bytes}), label + ", bytes");
+                    assertEq(expected[levels + 3], check(schemas.bytes, False, True, {"p": Bytes}),
+                        label + ", received bytes");
+                }
+            }
+        }
+    }
+
+    #! "$dynamicRef" is not evaluated in OpenAPI 3.1; AsyncAPI does not have it, so that every value matches it
+    private dynamicReferenceTest() {
+        hash<auto> dynamic = {"$dynamicRef": "#a"};
+        # the name, the schema, the results of OpenApi3, and the results of AsyncApi
+        list<auto> rows = (
+            ("alone", dynamic, (Undecided, Undecided), (Invalid, Valid)),
+            ("beside a schema that matches", {"allOf": ({"type": "string"}, dynamic)}, (Undecided, Undecided),
+                (Invalid, Valid)),
+            ("beside a schema that does not match", {"allOf": (dynamic, {"type": "integer"})}, (Valid, Invalid),
+                (Valid, Invalid)),
+            ("or a schema that matches", {"anyOf": (dynamic, {"type": "string"})}, (Invalid, Valid),
+                (Invalid, Valid)),
+        );
+        foreach string api in (Apis) {
+            foreach list<auto> row in (rows) {
+                list<auto> expected = api == "OpenApi3" ? row[2] : row[3];
+                hash<auto> schemas = load(api, {"l1": exclude(row[1], 1), "l2": exclude(row[1], 2)});
+                foreach bool send in (True, False) {
+                    assertEq(expected[0], check(schemas.l1, send, True, "a"), sprintf("%s: %s", api, row[0]));
+                    assertEq(expected[1], check(schemas.l2, send, True, "a"),
+                        sprintf("%s: %s, not in not", api, row[0]));
+                }
+            }
+        }
+    }
+
+    #! A received date has the format of the alternative that accepts it
+    /** The first alternative has a day and needs a property that the value does not have; without it, only the second one
+        with a time accepts the value.  The property is not needed in a request if it is \c readOnly, and not in a
+        response if it is \c writeOnly.
+
+        Both schemas of an "allOf" accept the date.  It has the format of the first one there: this is the rule of the
+        module, as JSON Schema does not say what two different formats mean for a date value.
+    */
+    private directionTest() {
+        hash<auto> time = {"type": "object", "properties": {"q": {"type": "string", "format": "date-time"}}};
+        foreach string flag in ("none", "readOnly", "writeOnly", "optional") {
+            hash<auto> day = {"type": "object", "properties": {
+                "q": {"type": "string", "format": "date"},
+                "k": {"type": "string"} + (flag =~ /Only$/ ? {(flag): True} : {}),
+            }} + (flag == "optional" ? {} : {"required": ("k",)});
+            foreach string keyword in ("anyOf", "oneOf", "allOf") {
+                hash<auto> own = {"type": "object", (keyword): (day, time)};
+                hash<auto> schemas = load("OpenApi3", {
+                    "no not": own,
+                    "day": own + {"not": {"type": "object", "properties": {"q": {"const": "2026-01-02"}}}},
+                    "time": own + {"not": {"type": "object", "properties": {"q": {"const": "2026-01-02T00:00:00Z"}}}},
+                });
+                foreach bool request in (True, False) {
+                    bool complete = flag == "optional" || flag == (request ? "readOnly" : "writeOnly");
+                    foreach string name in (keys schemas) {
+                        # both alternatives accept a complete value, and one of them any other value
+                        bool accepted = keyword == "anyOf" || complete == (keyword == "allOf");
+                        assertEq(accepted && name != (complete ? "day" : "time") ? Valid : Invalid,
+                            check(schemas{name}, False, request, {"q": Day}),
+                            sprintf("%s, %s, not: %s, %s", flag, keyword, name, request ? "request" : "response"));
+                    }
+                }
+            }
+        }
+    }
+
+    #! A schema object of OpenApi3 with such a "not" has a data type; those of AsyncApi do not make data types
+    private dataTypeTest() {
+        foreach list<auto> row in (PropertyRows + ObjectRows) {
+            hash<auto> not_schema = row[1].typeCode() == NT_HASH ? row[1] : row[2];
+            # a schema makes its data types while its document is in use
+            object doc = loadDocument("OpenApi3", {
+                "l1": makeObject({}, False, exclude(not_schema, 1)),
+                "l2": makeObject({}, True, exclude(not_schema, 2)),
+            });
+            foreach hash<auto> i in (doc.components.schemas.pairIterator()) {
+                assertTrue(i.value.getDataType(True) instanceof AbstractDataProviderType,
+                    sprintf("%s, %s", row[0], i.key));
+            }
+        }
+    }
+}
