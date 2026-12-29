@@ -7534,6 +7534,11 @@ if (provider.supportsRequestObservation()) {
 
     #! Returns @ref True if the expression is a condition whose result can be unknown
     static bool isGenericCondition(hash<DataProviderExpression> exp) {
+        # a comparison is one, without any other step unless the application replaces it (see evalConditionPart())
+        if (exp.exp.typeCode() == NT_STRING && exp.exp.isEncodingValid() && PlainComparisonOps{exp.exp}
+            && !get_app_registry("dp-custom-expressions"){exp.exp}) {
+            return True;
+        }
         hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(exp);
         # "value" and "template" stand for their argument: they are a condition only if that is an expression
         return exists expinfo.condition
