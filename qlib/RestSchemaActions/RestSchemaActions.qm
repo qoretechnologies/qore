@@ -506,9 +506,9 @@ module RestSchemaActions {
 /** @page restschemaactionsrelnotes Release Notes
 
     @section restschemaactionsv1_15 RestSchemaActions v1.15
-    - behaviour change: a search, an update and a delete in a record table find the same records for a condition on a
-      missing value: it is unknown, as in SQL, so that such a record fits neither the condition nor its negation, and
-      a field that a record does not have is no error (see @ref restschemarecordfilter_types and
+    - behaviour change: a comparison with a missing value is unknown in a search of a record table, as in SQL and as in
+      its updates and deletes, so that such a record fits neither the comparison nor its negation; a field that a
+      record does not have is a missing value and no error (see @ref restschemarecordfilter_types and
       @ref dpql_missing_values)
 
     @section restschemaactionsv1_14 RestSchemaActions v1.14
