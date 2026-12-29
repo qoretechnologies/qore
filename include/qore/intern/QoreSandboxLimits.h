@@ -210,6 +210,12 @@ public:
         return is_cleanup;
     }
 
+    //! returns true if this budget is a Rule 3 cleanup budget or its companion memory-only budget (not an entry of
+    //! its own for findInnermostEntry(); qore#9788)
+    DLLLOCAL bool isCleanupFrame() const {
+        return is_cleanup || is_cleanup_aux;
+    }
+
     //! Returns the one-time cleanup budget for this budget if already created, or nullptr (qore#9788)
     DLLLOCAL QoreSandboxCallBudget* getCleanupBudget() const {
         return cleanup_budget.load(std::memory_order_acquire);
@@ -284,6 +290,8 @@ private:
     mutable std::atomic<bool> cleanup_alloc_failed{false};
     //! true if this budget is itself a one-time cleanup budget (qore#9788)
     bool is_cleanup = false;
+    //! true on the companion memory-only budget installed alongside a Rule 3 cleanup budget (qore#9788)
+    bool is_cleanup_aux = false;
     //! true for the budget that carries the charge of an entry into a sandbox in a trusted build (see
     //! QoreSandboxBudgetStack::enterInBuild()); set before the budget is shared
     bool carrier = false;

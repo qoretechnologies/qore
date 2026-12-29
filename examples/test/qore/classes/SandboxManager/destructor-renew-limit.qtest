@@ -229,6 +229,8 @@ class DestructorRenewLimitTest inherits QUnit::Test {
         addTestCase("on_exit block in governed destructor under B2 (host release) is bounded and refuses renewal", \exitBlockInB2Test());
         addTestCase("memory limit stays enforced under second cleanup budget in host->sandbox calls and destructors",
             \cleanupMemoryLimitTest());
+        addTestCase("destructor cleanup budget keeps stack slice at stack limit (single, host-call, two-sandbox)",
+            \cleanupStackLimitJoinTest());
         set_return_value(main());
     }
 
@@ -2080,6 +2082,520 @@ int sub alloc() {
                     errs, p.callFunction("getCnt")));
             assertLt(400000, p.callFunction("getCnt"),
                 sprintf("direct governed dtor stopped at memory limit (cnt=%d)", p.callFunction("getCnt")));
+        }
+    }
+
+    #! Verifies that a destructor's Rule 3 cleanup budget b2 merges with its expired b1 entry for the stack-guard
+    #! slice (single sandbox and two-sandbox own+creator composition), while a host-to-sandbox call under b2 remains
+    #! bounded by b1's stack limit (qore#9788)
+    cleanupStackLimitJoinTest() {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+        if (PlatformCPU != "x86_64" && PlatformCPU != "aarch64" && PlatformCPU != "arm64") {
+            testSkip(sprintf("no slice of the stack guard for destructors on %s", PlatformCPU));
+        }
+
+        const int StackLimit = 200000;
+        const string Src = "
+%modern
+our int cleaned;
+our int reenter_depth;
+class Guard {
+    destructor() {
+        cleaned = (cleaned ?? 0) + 1;
+    }
+}
+int sub getCleaned() { return cleaned ?? 0; }
+int sub getReenterDepth() { return reenter_depth ?? 0; }
+nothing sub resetCounters() { cleaned = 0; reenter_depth = 0; }
+int sub probe(int n) {
+    Guard g();
+    if (n <= 0) {
+        return 1;
+    }
+    return probe(n - 1) + 1;
+}
+nothing sub dive(int n) {
+    Guard g();
+    if (n <= 0) {
+        while (True) {}
+    }
+    dive(n - 1);
+}
+class HostBox {
+    public {
+        *object h;
+    }
+    constructor(object h) {
+        self.h = h;
+    }
+    destructor() {
+        remove h;
+    }
+}
+int sub probeHost(int n, Queue hq) {
+    Guard g();
+    if (n <= 0) {
+        *object keep = hq.size() ? new HostBox(hq.get()) : NOTHING;
+        return 1;
+    }
+    return probeHost(n - 1, hq) + 1;
+}
+nothing sub diveWithHost(int n, Queue hq) {
+    Guard g();
+    if (n <= 0) {
+        HostBox keep(hq.get());
+        while (True) {}
+    }
+    diveWithHost(n - 1, hq);
+}
+nothing sub reenter(int n) {
+    Guard g();
+    reenter_depth = (reenter_depth ?? 0) + 1;
+    if (n <= 0) {
+        return;
+    }
+    reenter(n - 1);
+}
+";
+        # find the deepest recursion depth that fits just under StackLimit for the current execution mode
+        code findDepth = int sub (Program p) {
+            int lo = 1;
+            int hi = 1;
+            while (hi < 4096) {
+                try {
+                    p.callFunction("probe", hi);
+                    lo = hi;
+                    hi *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) / 2;
+                try {
+                    p.callFunction("probe", mid);
+                    lo = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hi = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            return lo;
+        };
+
+        code findHostDepth = int sub (Program p) {
+            Queue empty_hq();
+            int lo = 1;
+            int hi = 1;
+            while (hi < 4096) {
+                try {
+                    p.callFunction("probeHost", hi, empty_hq);
+                    lo = hi;
+                    hi *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) / 2;
+                try {
+                    p.callFunction("probeHost", mid, empty_hq);
+                    lo = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hi = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            return lo;
+        };
+
+        # 1. Single uncontrolled sandbox: time limit + stack limit; b1 expires at max depth; all Guards clean up
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(5000);
+            sm.setMaxStackSize(StackLimit);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Src, "stack-join-single");
+            int d = findDepth(p);
+            assertGt(2, d, sprintf("single sandbox reached measurable stack depth (%d)", d));
+            p.callFunction("resetCounters");
+            sm.setWallTimeLimit(80);
+            list<string> errs = ();
+            try {
+                p.callFunction("dive", d);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertEq(("SANDBOX-TIMEOUT",), errs, sprintf("single sandbox: no STACK-LIMIT-EXCEEDED (errs=%y)", errs));
+            assertEq(d + 1, p.callFunction("getCleaned"),
+                sprintf("single sandbox: all %d Guard destructors ran at stack limit", d + 1));
+        }
+
+        # 2. Counter-row: host destructor calls back into sandbox under b2 (destructor == false) near b1's stack limit;
+        #    reenter() must still be bounded by b1's stack limit (STACK-LIMIT-EXCEEDED), and Guard destructors
+        #    released at reenter()'s deepest level still run
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(5000);
+            sm.setMaxStackSize(StackLimit);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Src, "stack-join-host-counter");
+            Queue empty_hq();
+            int d = 1;
+            {
+                int lo = 1;
+                int hi = 1;
+                while (hi < 4096) {
+                    try {
+                        p.callFunction("probeHost", hi, empty_hq);
+                        lo = hi;
+                        hi *= 2;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            break;
+                        }
+                        rethrow;
+                    }
+                }
+                while (lo + 1 < hi) {
+                    int mid = (lo + hi) / 2;
+                    try {
+                        p.callFunction("probeHost", mid, empty_hq);
+                        lo = mid;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            hi = mid;
+                        } else {
+                            rethrow;
+                        }
+                    }
+                }
+                d = lo;
+            }
+            assertGt(3, d);
+            int target_d = d - 3;
+            p.callFunction("resetCounters");
+            sm.setWallTimeLimit(80);
+            Queue q();
+            Queue hq();
+            hq.push(new HostSandboxCaller(string sub (int i) {
+                p.callFunction("reenter", 200);
+                return "OK";
+            }, 0, 1, q));
+            list<string> errs = ();
+            try {
+                p.callFunction("diveWithHost", target_d, hq);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertEq(("SANDBOX-TIMEOUT",), errs,
+                sprintf("host-to-sandbox diveWithHost timed out cleanly (errs=%y)", errs));
+            string reenter_err = q.get(5s);
+            assertEq("STACK-LIMIT-EXCEEDED", reenter_err,
+                sprintf("host-to-sandbox call under b2 stayed bounded by b1 stack limit (err=%y, depth=%d)",
+                    reenter_err, p.callFunction("getReenterDepth")));
+            assertLt(200, p.callFunction("getReenterDepth"));
+            # all diveWithHost Guard destructors still ran cleanly under b2
+            assertGe(target_d + 1, p.callFunction("getCleaned"),
+                sprintf("host call under b2: all %d diveWithHost Guard destructors ran (cleaned=%d)",
+                    target_d + 1, p.callFunction("getCleaned")));
+        }
+
+        # 3. Two-sandbox composition (creator B + own A): [b1_A, b1_B, b2_A] where b1_A is NOT directly below b2_A;
+        #    A expires at max depth while B is still active; A's Guard destructors still get the stack slice
+        {
+            SandboxManager smB();
+            smB.setUncontrolledApiPolicy(True);
+            smB.setWallTimeLimit(5000);
+            smB.setMaxStackSize(StackLimit);
+            SandboxManager smA();
+            smA.setUncontrolledApiPolicy(True);
+            smA.setWallTimeLimit(5000);
+            smA.setMaxStackSize(StackLimit);
+
+            Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            creator.setSandboxManager(smB);
+            creator.parse("
+%modern
+Program sub makeChild(SandboxManager sm, string src) {
+    Program child(PO_NEW_STYLE);
+    child.setSandboxManager(sm);
+    child.parse(src, \"stack-join-child\");
+    return child;
+}
+", "stack-join-creator");
+            Program pA = creator.callFunction("makeChild", smA, Src);
+            int d = findDepth(pA);
+            assertGt(2, d, sprintf("two-sandbox reached measurable stack depth (%d)", d));
+            pA.callFunction("resetCounters");
+            smA.setWallTimeLimit(80);
+            list<string> errs = ();
+            try {
+                pA.callFunction("dive", d);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertEq(("SANDBOX-TIMEOUT",), errs, sprintf("two-sandbox: no STACK-LIMIT-EXCEEDED (errs=%y)", errs));
+            assertEq(d + 1, pA.callFunction("getCleaned"),
+                sprintf("two-sandbox: all %d Guard destructors ran at stack limit", d + 1));
+        }
+
+        # 4. Case 1 ([call b1_X] [destructor: b2_X, b1_Y]): X creates child Program P with tighter stack limit Y;
+        #    when b1_X expires and releases an object of P, b1_Y is its own entry tightened by b1_X (no extra slice
+        #    beyond X's limit)
+        {
+            SandboxManager smX();
+            smX.setUncontrolledApiPolicy(True);
+            smX.setWallTimeLimit(5000);
+            smX.setMaxStackSize(StackLimit);
+            SandboxManager smY();
+            smY.setUncontrolledApiPolicy(True);
+            smY.setWallTimeLimit(5000);
+            smY.setMaxStackSize(StackLimit - 16384);
+
+            Program pX(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            pX.setSandboxManager(smX);
+            pX.parse("
+%modern
+our int y_depth;
+our *string y_err;
+Program sub makeY(SandboxManager smY) {
+    Program pY(PO_NEW_STYLE);
+    pY.setSandboxManager(smY);
+    pY.parse(\"
+%modern
+our int d_reached;
+our *string d_err;
+int sub getDepth() { return d_reached ?? 0; }
+*string sub getErr() { return d_err; }
+nothing sub rec(int n) {
+    d_reached = (d_reached ?? 0) + 1;
+    if (n > 0) { rec(n - 1); }
+}
+class YDtor {
+    destructor() {
+        try {
+            rec(200);
+        } catch (hash<ExceptionInfo> ex) {
+            d_err = ex.err;
+        }
+    }
+}
+object sub makeObj() { return new YDtor(); }
+\", \"stack-join-y\");
+    return pY;
+}
+int sub probeX(int n) {
+    if (n <= 0) { return 1; }
+    return probeX(n - 1) + 1;
+}
+nothing sub diveX(int n, object yobj) {
+    if (n <= 0) {
+        auto keep = yobj;
+        while (True) {}
+    }
+    diveX(n - 1, yobj);
+}
+", "stack-join-x");
+            Program pY = pX.callFunction("makeY", smY);
+            object yobj = pY.callFunction("makeObj");
+            int lo = 1;
+            int hi = 1;
+            while (hi < 4096) {
+                try {
+                    pX.callFunction("probeX", hi);
+                    lo = hi;
+                    hi *= 2;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) / 2;
+                try {
+                    pX.callFunction("probeX", mid);
+                    lo = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        hi = mid;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            smX.setWallTimeLimit(80);
+            try {
+                pX.callFunction("diveX", lo > 2 ? lo - 2 : lo, yobj);
+            } catch (hash<ExceptionInfo> ex) {
+                # expected SANDBOX-TIMEOUT
+            }
+            remove yobj;
+            assertEq("STACK-LIMIT-EXCEEDED", pY.callFunction("getErr"),
+                sprintf("case 1 [b1_X][b2_X,b1_Y]: Y destructor stayed bounded by X (depth=%d)",
+                    pY.callFunction("getDepth")));
+            assertLt(200, pY.callFunction("getDepth"));
+        }
+
+        # 5. Case 2 ([call b1_A] [destructor b1_B] [destructor b2_A, b2_B]): passing over cleanup frames stops at
+        #    b1_B (tightened by b1_A) and does not merge into b1_A
+        {
+            SandboxManager smA();
+            smA.setUncontrolledApiPolicy(True);
+            smA.setWallTimeLimit(5000);
+            smA.setMaxStackSize(StackLimit);
+            SandboxManager smB();
+            smB.setUncontrolledApiPolicy(True);
+            smB.setWallTimeLimit(80);
+            smB.setMaxStackSize(StackLimit);
+
+            Program pB(PO_NEW_STYLE);
+            pB.setSandboxManager(smB);
+            pB.parse("
+%modern
+our int inner_cleaned;
+int sub getInnerCleaned() { return inner_cleaned ?? 0; }
+class InnerB {
+    destructor() { inner_cleaned = (inner_cleaned ?? 0) + 1; }
+}
+class OuterB {
+    public { auto inner; }
+    constructor() { inner = new InnerB(); }
+    destructor() {
+        try {
+            while (True) {}
+        } catch (hash<ExceptionInfo> ex) {
+            # b1_B expired; member inner's destructor now runs under b2_B on top of [b1_A][b1_B]
+        }
+    }
+}
+object sub makeOuterB() { return new OuterB(); }
+", "stack-join-b2");
+            Program pA(PO_NEW_STYLE);
+            pA.setSandboxManager(smA);
+            pA.parse(Src, "stack-join-a2");
+            int d = findHostDepth(pA);
+            assertGt(3, d);
+            Queue hq5();
+            hq5.push(pB.callFunction("makeOuterB"));
+            smA.setWallTimeLimit(80);
+            try {
+                pA.callFunction("diveWithHost", d - 3, hq5);
+            } catch (hash<ExceptionInfo> ex) {
+                # expected SANDBOX-TIMEOUT
+            }
+            assertEq(1, pB.callFunction("getInnerCleaned"),
+                "case 2 [b1_A][b1_B][b2_B]: inner destructor still ran cleanly");
+        }
+
+        # 6. Host call under b2 releasing sandboxed Guard objects at its deepest level: passing over cleanup frames
+        #    finds b1 below b2, so every released Guard destructor gets the stack slice and runs cleanly
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setWallTimeLimit(5000);
+            sm.setMaxStackSize(StackLimit);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse(Src + "\nobject sub makeGuard() { return new Guard(); }\n", "stack-join-host-release");
+            Queue empty_hq();
+            int d = 1;
+            {
+                int lo = 1;
+                int hi = 1;
+                while (hi < 4096) {
+                    try {
+                        p.callFunction("probeHost", hi, empty_hq);
+                        lo = hi;
+                        hi *= 2;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            break;
+                        }
+                        rethrow;
+                    }
+                }
+                while (lo + 1 < hi) {
+                    int mid = (lo + hi) / 2;
+                    try {
+                        p.callFunction("probeHost", mid, empty_hq);
+                        lo = mid;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            hi = mid;
+                        } else {
+                            rethrow;
+                        }
+                    }
+                }
+                d = lo;
+            }
+            assertGt(3, d);
+            int target_d = d - 3;
+            p.callFunction("resetCounters");
+            # create 3 Guard objects held only in a host Queue and released under b2 at the deepest level
+            Queue gq();
+            gq.push(p.callFunction("makeGuard"));
+            gq.push(p.callFunction("makeGuard"));
+            gq.push(p.callFunction("makeGuard"));
+            Queue q();
+            Queue hq();
+            hq.push(new HostSandboxCaller(string sub (int i) {
+                # release all 3 sandboxed Guard objects from a host call while b2 is active at max depth
+                while (gq.size()) {
+                    object g = gq.get();
+                    remove g;
+                }
+                return "RELEASED";
+            }, 0, 1, q));
+            sm.setWallTimeLimit(80);
+            list<string> errs = ();
+            try {
+                p.callFunction("diveWithHost", target_d, hq);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertEq(("SANDBOX-TIMEOUT",), errs,
+                sprintf("host release under b2: no STACK-LIMIT-EXCEEDED (errs=%y)", errs));
+            assertEq("RELEASED", q.get(5s));
+            assertEq(target_d + 1 + 3, p.callFunction("getCleaned"),
+                sprintf("host release under b2: all %d + 3 Guard destructors ran", target_d + 1));
         }
     }
 }

@@ -1777,9 +1777,13 @@ bool QoreSandboxBudgetStack::attachCleanupOrCheckRefuse(int tid, const QoreSandb
             QoreSandboxManager* b2_sm = b2->manager;
             if (b2->memory_limit > 0 && b2_sm && charge_floors.empty() && !lost_owner
                     && !hasMemoryChargeFor(b2_sm)) {
+                size_t before = frames.size();
                 startBudget(tid, b2_sm, 0, 0, 0, b2->memory_limit, owner);
                 if (lost_owner) {
                     return false;
+                }
+                if (frames.size() > before) {
+                    frames.back().budget->is_cleanup_aux = true;
                 }
             }
             continue;
@@ -1817,9 +1821,13 @@ bool QoreSandboxBudgetStack::attachCleanupOrCheckRefuse(int tid, const QoreSandb
         // has a memory limit (qore#9788).
         QoreSandboxManager* b2_sm = b2->manager;
         if (b2->memory_limit > 0 && b2_sm && charge_floors.empty() && !lost_owner && !hasMemoryChargeFor(b2_sm)) {
+            size_t before = frames.size();
             startBudget(tid, b2_sm, 0, 0, 0, b2->memory_limit, owner);
             if (lost_owner) {
                 return false;
+            }
+            if (frames.size() > before) {
+                frames.back().budget->is_cleanup_aux = true;
             }
         }
     }
@@ -2133,6 +2141,15 @@ bool QoreSandboxBudgetStack::isSameEntry(const Frame& below, const Frame& above)
 size_t QoreSandboxBudgetStack::findInnermostEntry(size_t first) const {
     assert(first < frames.size());
     size_t entry = frames.size() - 1;
+    // A Rule 3 cleanup budget (and its companion memory-only budget) is not an entry of its own: pass over cleanup
+    // frames at the top and take the entry of the first non-cleanup frame below them, or `first` if only cleanup
+    // frames lie above `first` (qore#9788).
+    while (entry > first && frames[entry].budget->isCleanupFrame()) {
+        --entry;
+    }
+    if (frames[entry].budget->isCleanupFrame()) {
+        return first;
+    }
     while (entry > first && isSameEntry(frames[entry - 1], frames[entry])) {
         --entry;
     }

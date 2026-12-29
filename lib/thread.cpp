@@ -6719,6 +6719,7 @@ void QoreProgramDeletionBudgetScope::recordForDynamic(ThreadData* td, const void
         return;
     }
     try {
+        td->sandbox_budgets.separateEntries(owner);
         td->sandbox_budgets.captureOwnerUnique(owner, d->budgets);
     } catch (std::bad_alloc&) {
         // budgets already recorded stay intact; any unrecorded sandbox falls back to per-object budgets
@@ -34003,7 +34004,7 @@ QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed, const qor
             if (const QoreSandboxCallBudget* exp = td->sandbox_budgets.findExpired()) {
                 if (!exp->isReported()) {
                     skip_dtor = qore_check_cancel(xsink, "destructor");
-                    if (*xsink) {
+                    if (*xsink && qore_value_is_string(xsink->getExceptionErr(), "SANDBOX-TIMEOUT")) {
                         exp->tryMarkReported();
                     }
                 } else {

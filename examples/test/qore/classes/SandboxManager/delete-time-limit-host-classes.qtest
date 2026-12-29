@@ -665,7 +665,10 @@ sub make_quick(Counter c) {
         # session's destructor runs or not
         sm.addNetworkAllowedHost("127.0.0.1");
         Program p = make(sm);
+        # opening an HTTP session can exceed the 300 ms CPU limit under valgrind; apply the short limit to deletion
+        sm.setCPUTimeLimit(10000);
         p.callFunction("open_session", rest);
+        sm.setCPUTimeLimit(Limit);
         assertEq(1, mgr.getStats().total_connections, "the session has the host's connection");
         list<string> errs = deleteProgram(p);
         # the session's destructor ended the session, as an error: the connection was discarded
