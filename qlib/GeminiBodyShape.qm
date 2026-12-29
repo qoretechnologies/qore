@@ -251,6 +251,8 @@ try {
 /** @page geminibodyshaperelnotes Release Notes
 
     @section geminibodyshape_1_6 GeminiBodyShape v1.6
+    - Vertex AI can share nested response definitions. Gemini reports a configuration error before sending a
+      response schema over 1 MiB when expanding repeated definitions inline.
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
       json module returns; a deeper document is handled like other invalid JSON
 
@@ -396,9 +398,12 @@ public string sub bareModelName(string model) {
         @ref shapeToolParameters() and return its \c parameters; use
         @ref shapeToolParameters() directly to also get the arguments that
         are declared as JSON strings
-    @param share_references use native \c defs / \c ref for repeated, pure references to schemas without further
-        references, when the transport supports them (Vertex AI response schemas). Other references retain their
+    @param share_references use native \c defs / \c ref for repeated, pure references to acyclic schemas,
+        when the transport supports them (Vertex AI response schemas). Other references retain their
         existing expansion, including recursive references and references refined by sibling keywords.
+
+    @throw GEMINI-GENERATION-CONFIG-ERROR if the compact response schema exceeds 1 MiB after repeated
+        definitions are expanded inline
 
     @return the sanitized schema (or @ref nothing if input was empty)
 */
@@ -590,20 +595,26 @@ class GeminiSchemaShaper {
         list<list<*string>> stringified = ();
         #! the references being expanded on the current path, to detect recursion
         hash<string, bool> expanding = {};
-        #! Counts pure reference candidates; only transports supporting native response references populate it
+        #! Count candidates in the input, without following references
         hash<string, int> reference_counts = {};
-        #! Leaf-reference qualification is cached independently of the number of occurrences
+        #! True for response transports supporting native defs and ref
+        bool native_refs;
+        #! Acyclic, context-independent targets, with False also marking a DFS in progress
         hash<string, bool> shareable = {};
         #! Native names assigned to reusable references
         hash<string, string> reference_names = {};
-        #! Sanitized leaf schemas shared by native references
+        #! Inline targets use copy-on-write. Only their JSON representation needs repeated copies.
+        hash<string, hash<auto>> inline_shapes = {};
+        *string reused_ref;
+        #! Sanitized schemas shared by native references
         hash<string, hash<auto>> native_definitions = {};
     }
 
     constructor(hash<auto> root, bool tool, bool share_references = False) {
         self.root = root;
         self.tool = tool;
-        if (!tool && share_references) {
+        native_refs = share_references;
+        if (!tool) {
             countReferences(root);
         }
     }
@@ -615,6 +626,8 @@ class GeminiSchemaShaper {
         @assert(rv.typeCode() == NT_HASH);
         if (native_definitions) {
             rv.defs = native_definitions;
+        } else if (reused_ref) {
+            checkInlineSize(rv);
         }
         return cast<hash>(rv);
     }
@@ -631,19 +644,55 @@ class GeminiSchemaShaper {
         }
     }
 
-    #! A leaf definition has no context-dependent reference expansion
-    private static bool containsReference(auto value) {
+    #! Response shaping ignores depth, member position and path. Only recursion depends on the active path.
+    # Reject cycles, missing targets and sibling refinements from the shared graph.
+    private bool canShare(string ref) {
+        if (!shareable.hasKey(ref)) {
+            shareable{ref} = False;
+            *hash<auto> target = resolveRef(ref);
+            shareable{ref} = exists target && canShareValue(target);
+        }
+        return shareable{ref};
+    }
+
+    private bool canShareValue(auto value) {
         if (value.typeCode() == NT_HASH) {
-            if (value."$ref".typeCode() == NT_STRING) { return True; }
+            if (value."$ref".typeCode() == NT_STRING) {
+                return value.size() == 1 && canShare(value."$ref");
+            }
             foreach auto child in (hash_values(value)) {
-                if (GeminiSchemaShaper::containsReference(child)) { return True; }
+                if (!canShareValue(child)) { return False; }
             }
         } else if (value.typeCode() == NT_LIST) {
             foreach auto child in (value) {
-                if (GeminiSchemaShaper::containsReference(child)) { return True; }
+                if (!canShareValue(child)) { return False; }
             }
         }
-        return False;
+        return True;
+    }
+
+    #! Bound the compact JSON size before building the request body. Count each occurrence on the wire,
+    # stopping at the budget. Only keys and individual scalars need JSON escaping, never whole subtrees.
+    private int checkInlineSize(auto value, int remaining = 1048576) {
+        if (value.typeCode() == NT_HASH) {
+            remaining -= 2;
+            foreach hash<auto> entry in (value.pairIterator()) {
+                remaining -= make_json(entry.key).size() + 1 + ($# ? 1 : 0);
+                remaining = checkInlineSize(entry.value, remaining);
+            }
+        } else if (value.typeCode() == NT_LIST) {
+            remaining -= 2;
+            foreach auto child in (value) {
+                remaining = checkInlineSize(child, remaining - ($# ? 1 : 0));
+            }
+        } else {
+            remaining -= make_json(value).size();
+        }
+        if (remaining < 0) {
+            throw "GEMINI-GENERATION-CONFIG-ERROR", sprintf("responseSchema exceeds 1 MiB after inlining "
+                "repeated definitions including '%s'; simplify the response schema", reused_ref);
+        }
+        return remaining;
     }
 
     #! Returns the paths of the values declared as JSON strings
@@ -676,16 +725,22 @@ class GeminiSchemaShaper {
                 # Gemini has no references: an unresolvable one is dropped
                 remove node."$ref";
             } else {
-                if (node.size() == 1 && reference_counts{ref} > 1) {
-                    if (!shareable.hasKey(ref)) {
-                        shareable{ref} = !GeminiSchemaShaper::containsReference(target);
-                    }
-                    if (shareable{ref}) {
-                        string name = sprintf("schema_%d", native_definitions.size() + 1);
-                        native_definitions{name} = shape(target, depth, path, member);
+                if (node.size() == 1 && reference_counts{ref} > 1 && canShare(ref)) {
+                    if (native_refs) {
+                        # Reserve the name before descending into other shared definitions.
+                        string name = sprintf("schema_%d", reference_names.size() + 1);
                         reference_names{ref} = name;
+                        hash<auto> shaped = shape(target, depth, path, member);
+                        native_definitions{name} = shaped;
                         return {"ref": "#/defs/" + name};
                     }
+                    if (!inline_shapes.hasKey(ref)) {
+                        hash<auto> shaped = shape(target, depth, path, member);
+                        inline_shapes{ref} = shaped;
+                    } else {
+                        reused_ref = ref;
+                    }
+                    return inline_shapes{ref};
                 }
                 expanding{ref} = True;
                 on_exit remove expanding{ref};
@@ -2039,7 +2094,7 @@ public hash<auto> sub shapeChatBody(list<hash<QoreLlmUtils::ChatMessage>> messag
           \c systemInstruction, \c tools and \c toolConfig, which must be part of
           the cached content instead (see @ref applyCachedContent()); system
           messages are therefore not sent
-        - \c response_schema_references (\c *bool): share repeated leaf schema definitions using the native
+        - \c response_schema_references (\c *bool): share repeated acyclic schema definitions using the native
           response-schema \c defs / \c ref contract when supported by the transport
 
     Tool parameter schemas are shaped with @ref shapeToolParameters(); the arguments of the assistant tool calls
