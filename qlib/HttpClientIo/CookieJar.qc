@@ -58,6 +58,10 @@ public class CookieJar {
         @param request_path the request path (used as default path)
         @param is_secure True if the request was over HTTPS
         @param headers the response headers hash (keys normalized to lowercase)
+
+        @note an answer that did not come over HTTPS cannot set a \c Secure cookie, and it cannot replace, delete or
+        overlay one: its cookie is ignored if a \c Secure cookie of the same name is stored whose domain matches in
+        either direction and whose path covers the path of the new cookie (RFC 6265bis section 5.7)
     */
     processResponseHeaders(string host, string request_path, bool is_secure,
             *hash<auto> headers) {
@@ -87,6 +91,10 @@ public class CookieJar {
             if (entry) {
                 # Reject Secure cookies from non-secure origins
                 if (entry.secure && !is_secure) {
+                    continue;
+                }
+                # Leave Secure cookies alone (RFC 6265bis section 5.7 step 16)
+                if (!is_secure && overlaysSecureCookieLocked(entry)) {
                     continue;
                 }
                 string key = makeKey(entry.domain, entry.name, entry.path);
@@ -153,6 +161,28 @@ public class CookieJar {
     clear() {
         AutoLock al(m);
         cookies = {};
+    }
+
+    #! Returns True if a cookie from an answer that did not come over HTTPS would overlay a stored Secure cookie
+    /** RFC 6265bis section 5.7 step 16; an expired cookie counts as removed
+
+        @param entry the new cookie
+
+        @note Called with the lock held
+    */
+    private bool overlaysSecureCookieLocked(hash<HttpUtil::CookieInfo> entry) {
+        date now = now_us();
+        foreach hash<HttpUtil::CookieInfo> old in (cookies.values()) {
+            if (!old.secure || old.name != entry.name || (old.expires.typeCode() == NT_DATE && old.expires < now)) {
+                continue;
+            }
+            if ((HttpUtil::domain_matches(old.domain ?? "", entry.domain ?? "")
+                || HttpUtil::domain_matches(entry.domain ?? "", old.domain ?? ""))
+                && HttpUtil::path_matches(entry.path, old.path)) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Creates a unique key for a cookie
