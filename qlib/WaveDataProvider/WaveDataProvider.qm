@@ -1097,7 +1097,8 @@ printf("Created invoice: %s\n", invoice.id);
     @section wavedataproviderrelnotes Release Notes
 
     @subsection wavedataproviderv1_5 WaveDataProvider v1.5
-    - the trigger for invoices reports those of the business of its form; before, it reported those of all businesses
+    - the trigger for invoices leaves out the events of other businesses than that of its form; before, the form had no
+      effect.  The webhook has to be made in Wave by hand, as before; without it, the trigger gets no events
 
     @subsection wavedataproviderv1_4 WaveDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

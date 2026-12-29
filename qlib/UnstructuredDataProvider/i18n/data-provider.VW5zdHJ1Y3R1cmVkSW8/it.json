@@ -7608,8 +7608,8 @@
           "message": "Attivarsi solo per i job creati dopo questa data"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.am9iLWZpbmlzaGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only fire for jobs created on or after this date.  Without it, the first cycle fires for every finished job in the account.",
-          "message": "Attivarsi solo per i job creati a partire da questa data.  Senza di essa, il primo ciclo si attiva per ogni job terminato dell'account."
+          "source": "Only fire for jobs created on or after this date.  Without it, the trigger starts at the current time.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Attivarsi solo per i job creati a partire da questa data.  Senza di essa, il trigger parte dall'ora corrente.\n\nDopo la prima consegna, il trigger riprende da lì: una data successiva non salta nulla; una data precedente, o indicata per la prima volta, lo riporta una volta a quella data."
         }
       }
     }

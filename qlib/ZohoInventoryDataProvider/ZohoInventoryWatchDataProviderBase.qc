@@ -74,12 +74,21 @@ public class ZohoInventoryWatchDataProviderBase inherits ZohoInventoryDataProvid
         }
     }
 
-    #! Returns the configuration that defines which records this provider follows
-    /** Another organization is another feed, so it starts a new cursor
+    #! Returns the organization to watch, if one is chosen
+    /** Another organization has other records, so the provider enters the feed anew
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        return AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl()
-            + (watch_organization_id ? {"organization_id": watch_organization_id} : {});
+    private hash<auto> getWatchChoiceImpl() {
+        return watch_organization_id ? {"organization_id": watch_organization_id} : {};
+    }
+
+    #! Returns @ref True unless the REST client has another organization than the chosen one
+    /** The triggers watched the organization of the REST client before they used the one of their form.  Without an
+        organization there, it was the only one of the user, because a request needs the ID if there are more.
+    */
+    private bool followsEarlierPosition() {
+        *string client_organization_id = rest.getOrganizationId();
+        return !client_organization_id.val() || !watch_organization_id
+            || client_organization_id == watch_organization_id;
     }
 
     #! Destructor - stops the polling thread

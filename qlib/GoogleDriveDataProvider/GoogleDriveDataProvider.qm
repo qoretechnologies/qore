@@ -691,7 +691,10 @@ module GoogleDriveDataProvider {
 
     @subsection googledrivedataprovider_v1_5 GoogleDriveDataProvider v1.5
     - the triggers use the poll interval of their form; before, they always used the default interval
-    - the triggers watch the folder and the shared drive of their form; before, they always watched My Drive
+    - the triggers watch the folder and the shared drive of their form; before, they always watched My Drive.  A folder
+      does not change where a trigger goes on.  Each shared drive has a position of its own in Google Drive, so a
+      trigger with one in its form starts at the current time once after the update, and one whose shared drive is
+      removed later goes on where it was before it had the drive
 
     @subsection googledrivedataprovider_v1_4 GoogleDriveDataProvider v1.4
     - files are downloaded and exported as the bytes that Google Drive sends, whatever their content type is; a file or

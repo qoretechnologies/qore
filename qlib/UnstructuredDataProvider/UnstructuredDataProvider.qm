@@ -284,7 +284,9 @@ module UnstructuredDataProvider {
                         "display_name": "Start date",
                         "short_desc": "Only fire for jobs created after this date",
                         "desc": "Only fire for jobs created on or after this date.  Without it, the "
-                            "first cycle fires for every finished job in the account.",
+                            "trigger starts at the current time.\n\n"
+                            "Once the trigger has delivered something, it goes on from there: a later date skips "
+                            "nothing; an earlier date, or a first one, takes it back to that date once.",
                         "type": AbstractDataProviderTypeMap."*date",
                     },
                 },
@@ -481,9 +483,10 @@ list<hash<auto>> active = map $1, workflows.searchRecords({"status": "active"});
 
     @subsection UnstructuredDataProviderv1_5 UnstructuredDataProvider v1.5
     - the trigger uses the poll interval and the start date of its form; before, it always used the default
-      interval and started at the current time.  A trigger that was saved with a start date delivers the jobs
-      since that date once
+      interval and started at the current time.  A trigger that has delivered jobs goes on where it is.  One that
+      was saved with a start date and has not delivered anything yet delivers the jobs since that date once
     - the trigger reports the jobs of the workflow of its form; before, it always reported those of all workflows
+    - the description of the start date says that a trigger without one starts at the current time
 
     @subsection UnstructuredDataProviderv1_3 UnstructuredDataProvider v1.3
     - added the \c parse action, and \c page_count in the responses of the partition actions; hosted deployments parse

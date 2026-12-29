@@ -691,7 +691,8 @@ module TableauDataProvider {
     @section tableaudataproviderrelnotes Release Notes
 
     @subsection tableaudataproviderv1_5 TableauDataProvider v1.5
-    - the triggers use the poll interval of their form; before, they always used the default interval
+    - the triggers for new data sources and new projects, which ask Tableau at intervals, use the poll interval of
+      their form; before, they always used the default interval
 
     @subsection tableaudataproviderv1_4 TableauDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

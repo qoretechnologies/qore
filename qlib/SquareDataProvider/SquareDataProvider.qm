@@ -1706,7 +1706,8 @@ module SquareDataProvider {
 
     @subsection squaredataproviderv1_5 SquareDataProvider v1.5
     - the triggers use the poll interval of their form; before, they always used the default interval
-    - the trigger for new events reports the event types of its form; before, it always reported all types
+    - the trigger for new events reports the event types of its form; before, it always reported all types.  It goes on
+      where it is, and with other event types it starts at the current time
 
     @subsection squaredataproviderv1_4 SquareDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

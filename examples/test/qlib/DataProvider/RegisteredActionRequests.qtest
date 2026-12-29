@@ -167,6 +167,7 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             "AmazonS3": {
                 "opts": {"aws_keyid": "invented", "aws_secret": "invented", "aws_region": "eu-central-1"},
             },
+            "Deel": {"path": "/rest/v2", "opts": OAuth2Options},
             "Dropbox": {"opts": OAuth2Options},
             "FreshBooks": {"opts": OAuth2Options + {"account_id": "own"}},
             "GoogleDrive": {"opts": OAuth2Options},
@@ -325,9 +326,12 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
 
         #! The triggers: application, action, options of the form, the answers, and the request with the form's values
         /** The elements \c query and \c body have the parts of the request that come from the form.  \c required is set
-            for a trigger that cannot be made without them.  The element \c identity has the values that belong to the
-            stored position of the trigger, \c events the data that the webhook of the trigger gets, and \c delivered
-            the number of events that the form lets through
+            for a trigger that cannot be made without them.  The element \c identity has the values by which the trigger
+            finds its stored position, \c choice those that are stored in the position with the first event, and
+            \c other another choice.  \c events has the data that the webhook of the trigger gets, and \c delivered the
+            number of events that the form lets through.  \c position is a stored position, and \c next the request and
+            the number of events of a trigger that goes on there.  \c example is set if the example data of the trigger
+            comes from the service
         */
         const Triggers = (
             {
@@ -352,21 +356,47 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                 "app": "FreshBooks", "action": "invoice-created",
                 "options": {"account_id": "a7", "poll_interval": 900},
                 "answers": {
-                    "accounting/account/a7/invoices/invoices": {"response": {"result": {"invoices": ()}}},
-                    "accounting/account/own/invoices/invoices": {"response": {"result": {"invoices": ()}}},
+                    "accounting/account/a7/invoices/invoices": {"response": {"result": {"invoices": (
+                        {"id": "i1", "invoiceid": "i1", "created_at": "2099-01-01 00:00:00"},
+                    )}}},
+                    "accounting/account/own/invoices/invoices": {"response": {"result": {"invoices": (
+                        {"id": "i1", "invoiceid": "i1", "created_at": "2099-01-01 00:00:00"},
+                    )}}},
                 },
                 "method": "GET", "path": "accounting/account/a7/invoices/invoices",
-                "identity": {"account_id": "a7"},
+                "choice": {"account_id": "a7"}, "other": {"account_id": "a8"}, "delivered": 1,
             },
             {
                 "app": "GoogleDrive", "action": "new-file",
                 "options": {"folder_id": "f7", "drive_id": "d7", "poll_interval": 900},
                 "answers": {
                     "drive/v3/changes/startPageToken": {"startPageToken": "1"},
-                    "drive/v3/changes": {"newStartPageToken": "1", "changes": ()},
+                    "drive/v3/changes": {
+                        "newStartPageToken": "9",
+                        "changes": (
+                            {
+                                "fileId": "n1", "file": {
+                                    "id": "n1", "name": "n1.txt", "mimeType": "text/plain", "parents": ("f7",),
+                                    "createdTime": "2026-07-01T00:00:00Z",
+                                },
+                            },
+                            {
+                                "fileId": "n2", "file": {
+                                    "id": "n2", "name": "n2.txt", "mimeType": "text/plain", "parents": ("f8",),
+                                    "createdTime": "2026-07-01T00:00:00Z",
+                                },
+                            },
+                        ),
+                    },
                 },
                 "method": "GET", "path": "drive/v3/changes/startPageToken", "query": {"driveId": "d7"},
-                "identity": {"drive": "d7", "folder_id": "f7"},
+                # the folder does not change the feed, so the trigger goes on when its folder changes
+                "identity": {"drive": "d7", "folder_id": NOTHING},
+                "position": {"version": 1, "page_token": "5", "since": 2026-06-01Z},
+                "next": {
+                    "method": "GET", "path": "drive/v3/changes", "query": {"driveId": "d7", "pageToken": "5"},
+                    "delivered": 1,
+                },
             },
             {
                 "app": "Linear", "action": "issue-created", "options": {"teamId": "t7"},
@@ -394,17 +424,22 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             {
                 "app": "Square", "action": "new-events",
                 "options": {"event_types": ("payment.created",), "poll_interval": 900},
-                "answers": {"v2/events": {"events": ()}},
+                "answers": {"v2/events": {"events": (
+                    {"event_id": "e1", "type": "payment.created", "created_at": "2099-01-01T00:00:00Z"},
+                )}},
                 "method": "POST", "path": "v2/events",
                 "body": {"query": {"filter": {"event_types": ("payment.created",)}}},
-                "identity": {"event_types": ("payment.created",)},
+                "choice": {"event_types": ("payment.created",)}, "other": {"event_types": ("order.created",)},
+                "delivered": 1,
             },
             {
                 "app": "UnstructuredIo", "action": "job-finished",
                 "options": {"workflow_id": "w7", "poll_interval": 900},
-                "answers": {"api/v1/jobs/": ()},
+                "answers": {"api/v1/jobs/": (
+                    {"id": "j1", "workflow_id": "w7", "status": "COMPLETED", "created_at": "2099-01-01T00:00:00Z"},
+                )},
                 "method": "GET", "path": "api/v1/jobs/", "query": {"workflow_id": "w7"},
-                "identity": {"workflow_id": "w7"},
+                "choice": {"workflow_id": "w7"}, "other": {"workflow_id": "w8"}, "delivered": 1,
             },
             {
                 # the webhook is registered in Wave itself, so the trigger makes no request
@@ -418,25 +453,54 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             {
                 "app": "ZohoBooks", "action": "new-invoice",
                 "options": {"organization_id": "o7", "poll_interval": 900},
-                "answers": {"books/v3/invoices": {"code": 0, "invoices": ()}},
+                "answers": {"books/v3/invoices": {"code": 0, "invoices": (
+                    {"invoice_id": "r1", "created_time": "2099-01-01T00:00:00+0000"},
+                )}},
                 "method": "GET", "path": "books/v3/invoices", "query": {"organization_id": "o7"},
-                "identity": {"organization_id": "o7"},
+                "choice": {"organization_id": "o7"}, "other": {"organization_id": "o8"}, "delivered": 1,
+                "example": True,
             },
             {
                 "app": "ZohoInventory", "action": "new-item",
                 "options": {"organization_id": "o7", "poll_interval": 900},
-                "answers": {"inventory/v1/items": {"code": 0, "items": ()}},
+                "answers": {"inventory/v1/items": {"code": 0, "items": (
+                    {"item_id": "r1", "created_time": "2099-01-01T00:00:00+0000"},
+                )}},
                 "method": "GET", "path": "inventory/v1/items", "query": {"organization_id": "o7"},
-                "identity": {"organization_id": "o7"},
+                "choice": {"organization_id": "o7"}, "other": {"organization_id": "o8"}, "delivered": 1,
+                "example": True,
             },
             {
                 "app": "ZohoInvoice", "action": "new-invoice",
                 "options": {"organization_id": "o7", "poll_interval": 900},
-                "answers": {"invoice/v3/invoices": {"code": 0, "invoices": ()}},
+                "answers": {"invoice/v3/invoices": {"code": 0, "invoices": (
+                    {"invoice_id": "r1", "created_time": "2099-01-01T00:00:00+0000"},
+                )}},
                 "method": "GET", "path": "invoice/v3/invoices", "query": {"organization_id": "o7"},
-                "identity": {"organization_id": "o7"},
+                "choice": {"organization_id": "o7"}, "other": {"organization_id": "o8"}, "delivered": 1,
+                "example": True,
             },
         );
+
+        #! The triggers that stored a position before they used the values of their form
+        /** The elements: the application, the number of its triggers, the option of the form that they use now, its
+            value, and the other values that a trigger needs.  \c foreign is a value that the stored position does not
+            cover
+        */
+        const PositionedTriggers = (
+            {"app": "AmazonS3", "triggers": 2, "option": "start_date", "value": 2026-01-01Z, "more": {"bucket": "b7"}},
+            {"app": "Deel", "triggers": 10, "option": "start_date", "value": 2026-01-01Z},
+            {"app": "FreshBooks", "triggers": 5, "option": "account_id", "value": "own", "foreign": "a7"},
+            {"app": "Square", "triggers": 1, "option": "event_types", "value": ("payment.created",)},
+            {"app": "UnstructuredIo", "triggers": 1, "option": "start_date", "value": 2026-01-01Z},
+            {"app": "UnstructuredIo", "triggers": 1, "option": "workflow_id", "value": "w7"},
+            {"app": "ZohoBooks", "triggers": 10, "option": "organization_id", "value": "o7"},
+            {"app": "ZohoInventory", "triggers": 8, "option": "organization_id", "value": "o7"},
+            {"app": "ZohoInvoice", "triggers": 6, "option": "organization_id", "value": "o7"},
+        );
+
+        #! A position as these triggers stored it
+        const EarlierPosition = {"version": 1, "last_check": 2026-07-10Z, "last_ids": ("r1",)};
     }
 
     private {
@@ -449,6 +513,12 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
 
         #! the code that gets the data of a webhook, for each webhook that a trigger has made
         list<code> webhooks = ();
+
+        #! gets each position that a trigger stores
+        Queue saved();
+
+        #! the connection of the last trigger; it has to stay as long as the trigger is used
+        *AbstractConnection connection;
     }
 
     constructor() : QUnit::Test("RegisteredActionRequests", "1.0", \ARGV) {
@@ -457,6 +527,10 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
         }
         foreach hash<auto> c in (Triggers) {
             addTestCase(sprintf("%s: %s", c.app, c.action), \triggerTest(), (c,));
+        }
+        foreach hash<auto> c in (PositionedTriggers) {
+            addTestCase(sprintf("%s: a position from before the %y of the form was used", c.app, c.option),
+                \positionTest(), (c,));
         }
         addTestCase("the comparison of the parts of a request", \differencesTest());
         set_return_value(main());
@@ -555,22 +629,36 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
         throw "TEST-ERROR", sprintf("%s/%s: an action with code %d", action.app, action.action, action.action_code);
     }
 
+    #! Makes the data provider of a trigger with the values of its form
+    private AbstractDataProvider getTrigger(string app, hash<DataProviderActionInfo> action, *hash<auto> options) {
+        connection = createConnection(app);
+        AbstractDataProvider prov = connection.getDataProvider(action.subtype);
+        # the options are the context only while the data provider is made
+        DataProviderDataContextHelper dch(options);
+        return prov.getChildProviderPath(action.path);
+    }
+
     #! Starts the trigger with the options, and returns what it did
-    /** @return a hash with the keys \c requests, \c delivered (the number of events), \c interval, and \c identity
+    /** @param c the case
+        @param options the values of the form
+        @param position the stored position
+
+        @return a hash with the keys \c requests, \c delivered (the number of events), \c interval, \c identity, and
+        \c position (the last position that the trigger stored)
     */
-    private hash<auto> runTrigger(hash<auto> c, *hash<auto> options) {
+    private hash<auto> runTrigger(hash<auto> c, *hash<auto> options, *hash<auto> position) {
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(c.app, c.action);
         handler.requests = ();
         handler.arrived.clear();
         handler.answers = c.answers ?? {};
         webhooks = ();
-        AbstractConnection conn = createConnection(c.app);
-        AbstractDataProvider prov = conn.getDataProvider(action.subtype);
-        {
-            # the options are the context only while the data provider is made
-            DataProviderDataContextHelper dch(options);
-            prov = prov.getChildProviderPath(action.path);
+        saved.clear();
+        AbstractDataProvider prov = getTrigger(c.app, action, options);
+        if (prov instanceof AbstractWatchDataProviderBase) {
+            cast<AbstractWatchDataProviderBase>(prov).setCheckpointPersistence(position,
+                sub (hash<auto> replacement) { saved.push(replacement); });
         }
+        *hash<auto> stored;
 
         EventCollector collector();
         Observable trigger = cast<Observable>(prov);
@@ -584,6 +672,10 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             foreach hash<auto> data_sent in (c.events) {
                 map call_function($1, data_sent), webhooks;
             }
+            # a trigger that asks the service stores its position after the event
+            if (!c.events && c.delivered) {
+                stored = saved.get(20s);
+            }
         }
         return {
             "requests": handler.requests,
@@ -592,6 +684,7 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                 ? cast<AbstractWatchDataProviderBase>(prov).getPollIntervalSeconds() : NOTHING,
             "identity": prov instanceof AbstractWatchDataProviderBase
                 ? cast<AbstractWatchDataProviderBase>(prov).getWatchStreamIdentity() : NOTHING,
+            "position": stored,
         };
     }
 
@@ -625,6 +718,38 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
         return rv;
     }
 
+    #! Returns @ref True if the trigger goes on at the stored position
+    private bool goesOn(hash<auto> c, hash<DataProviderActionInfo> action, *hash<auto> options, hash<auto> position) {
+        AbstractTimestampWatchDataProvider trigger = cast<AbstractTimestampWatchDataProvider>(getTrigger(c.app, action,
+            options));
+        trigger.setCheckpointPersistence(position, sub (hash<auto> replacement) {});
+        return trigger.getLastCheck() == position.last_check;
+    }
+
+    private positionTest(hash<auto> c) {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+        load_module(ModuleMap{c.app} ?? c.app + "DataProvider");
+        list<hash<DataProviderActionInfo>> actions = select DataProviderActionCatalog::getActions(c.app),
+            $1.action_code == DPAT_EVENT && $1.options{c.option};
+        assertEq(c.triggers, actions.size(), "number of triggers");
+        hash<auto> values = {};
+        values{c.option} = c.value;
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            # the position is found with the values of the form as without them
+            list<auto> identities = map cast<AbstractWatchDataProviderBase>(getTrigger(c.app, action,
+                c.more + $1)).getWatchStreamIdentity(), ({}, values);
+            assertEq(identities[0], identities[1], action.action + ": identity");
+            assertEq(True, goesOn(c, action, c.more + values, EarlierPosition), action.action + ": goes on");
+            if (c.foreign) {
+                hash<auto> foreign = {};
+                foreign{c.option} = c.foreign;
+                assertEq(False, goesOn(c, action, c.more + foreign, EarlierPosition), action.action + ": enters anew");
+            }
+        }
+    }
+
     differencesTest() {
         assertEq((), getDifferences({"a": 1}, {"a": 1, "b": 2}, "x"));
         assertEq((), getDifferences({"a": {"b": ("c",)}}, {"a": {"b": ("c",), "d": 1}}, "x"));
@@ -654,18 +779,48 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
         if (c.identity) {
             assertEq((), getDifferences(c.identity, result.identity, "identity"), "identity");
         }
+        if (c.choice) {
+            # the values are stored in the position, so the trigger finds the one from before it used them
+            assertEq({"start_date": NOTHING}, result.identity, "identity");
+            assertEq(c.choice, result.position.choice, "choice");
+            assertEq(True, goesOn(c, action, c.options, result.position), "the same choice");
+            assertEq(False, goesOn(c, action, c.options + c.other, result.position), "another choice");
+            assertEq(False, goesOn(c, action, NOTHING, result.position), "no choice");
+        }
+        if (c.next) {
+            hash<auto> later = runTrigger(c + c.next, c.options, c.position);
+            assertEq((), getRequestDifferences(c.next, later.requests[0]), "request of a trigger that goes on");
+            assertEq(c.next.delivered, later.delivered, "events of a trigger that goes on");
+        }
+        if (c.example) {
+            handler.requests = ();
+            getTrigger(c.app, action, c.options).getExampleEventData(action.action_val);
+            assertEq((), getRequestDifferences(c, handler.requests[0]), "request for the example data");
+        }
+        # a shorter interval than the shortest one is raised, but not to the default one
+        if (exists c.options.poll_interval) {
+            int shortest = cast<AbstractWatchDataProviderBase>(getTrigger(c.app, action,
+                c.options + {"poll_interval": 1})).getPollIntervalSeconds();
+            assertGt(1, shortest, "shortest poll interval");
+            assertGt(shortest, action.options.poll_interval.default_value, "default poll interval");
+        }
 
         # without them, or with empty fields, the trigger is another one
         if (c.required) {
             return;
         }
-        foreach *hash<auto> options in ((NOTHING, map {$1: NOTHING}, keys c.options)) {
+        foreach *hash<auto> options in ((
+            NOTHING,
+            (map {$1: NOTHING}, keys c.options),
+            (map {$1: NULL}, keys c.options),
+            (map {$1: ""}, keys c.options),
+        )) {
             hash<auto> other = runTrigger(c, options);
             if (c.path) {
                 assertNeq((), getRequestDifferences(c, other.requests[0]), "request without values");
             }
-            assertEq(c.events.size(), other.delivered, "events without values");
-            assertNeq(c.options.poll_interval ?? 0, other.interval, "poll interval without a value");
+            assertEq(c.events ? c.events.size() : c.delivered ?? 0, other.delivered, "events without values");
+            assertEq(action.options.poll_interval.default_value, other.interval, "poll interval without a value");
             if (c.identity) {
                 # what a trigger without values has stored stays valid
                 *hash<auto> identity = map {$1: other.identity{$1}}, keys c.identity, other.identity{$1}.val();

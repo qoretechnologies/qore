@@ -56,7 +56,9 @@ public class AwsS3WatchDataProviderBase inherits AwsS3DataProviderBase,
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Do not report anything older than this date.\n\n"
                     "If not set, the watch reports only what appears after it starts, so an existing bucket "
-                    "does not produce a flood of events the first time it runs",
+                    "does not produce a flood of events the first time it runs.\n\n"
+                    "Once the trigger has delivered something, it goes on from there: a later date skips nothing; "
+                    "an earlier date, or a first one, takes it back to that date once.",
             },
         };
     }

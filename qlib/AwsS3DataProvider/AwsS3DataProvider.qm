@@ -619,8 +619,8 @@ module AwsS3DataProvider {
 
     @subsection awss3dataprovider_v1_6 AwsS3DataProvider v1.6
     - the triggers use the poll interval and the start date of their form; before, they always used the default
-      interval and started at the current time.  A trigger that was saved with a start date delivers the records
-      since that date once
+      interval and started at the current time.  A trigger that has delivered events goes on where it is.  One that
+      was saved with a start date and has not delivered anything yet delivers the events since that date once
     - the trigger for new and updated files uses the bucket, the prefix, and the limit of keys of its form
 
     @subsection awss3dataprovider_v1_5 AwsS3DataProvider v1.5

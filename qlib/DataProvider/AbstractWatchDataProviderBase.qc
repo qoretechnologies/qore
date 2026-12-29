@@ -212,6 +212,8 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         @param default_interval_secs the polling interval in seconds if neither the options nor the action have one
         @param min_interval_secs the shortest polling interval in seconds; a shorter one is raised to it
 
+        @note a text that is no number is not an interval, so the default interval is used
+
         @par Example
         @code{.py}
 constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
@@ -222,13 +224,22 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         @since DataProvider 3.63
     */
     constructor(*hash<auto> options, int default_interval_secs, int min_interval_secs) {
-        *softint interval = options.poll_interval;
-        if (!exists interval) {
-            auto value = DataProviderDataContextHelper::getHash().poll_interval;
-            # the value of a form can be empty
-            interval = value.val() ? value : default_interval_secs;
+        poll_interval_secs = max(AbstractWatchDataProviderBase::getInterval(options.poll_interval)
+            ?? AbstractWatchDataProviderBase::getInterval(DataProviderDataContextHelper::getHash().poll_interval)
+            ?? default_interval_secs, min_interval_secs);
+    }
+
+    #! Returns the seconds of a polling interval, or @ref NOTHING if the value is empty or no number
+    private:internal static *int getInterval(auto value) {
+        switch (value.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_DATE:
+                return value.toInt();
+            case NT_STRING:
+                return value =~ /^\s*[-+]?[0-9]/ ? trim(value).toInt() : NOTHING;
         }
-        poll_interval_secs = max(interval, min_interval_secs);
     }
 
     #! Returns the polling interval in seconds

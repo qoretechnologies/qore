@@ -1577,7 +1577,8 @@ module ConstantContactDataProvider {
     @section constantcontactdataproviderrelnotes Release Notes
 
     @subsection constantcontactdataproviderv1_6 ConstantContactDataProvider v1.6
-    - the triggers use the poll interval of their form; before, they always used the default interval
+    - the triggers use the poll interval of their form; before, they always used the default interval.  A trigger with
+      a shorter interval sends more requests, and these count against the daily limit of the account
 
     @subsection constantcontactdataproviderv1_5 ConstantContactDataProvider v1.5
     - the actions \c import-contacts and \c export-contacts have the paths of their data providers, so that they can be

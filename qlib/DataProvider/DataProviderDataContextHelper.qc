@@ -62,11 +62,11 @@ public class DataProviderDataContextHelper {
         the options that it declares from the context, so it works as the form of the action says.
 
         @param declared the options that the provider declares; only these are taken from the context
-        @param options the options that the provider was created with; they go before the values of the context.  An
-        option without a value is not given
+        @param options the options that the provider was created with; they go before the values of the context.  A
+        declared option without a value or with an empty one is not given
 
-        @return the options, or @ref NOTHING if there are none.  A value of the context that is empty (@ref NULL or an
-        empty string) is left out
+        @return the options, or @ref NOTHING if there are none.  A declared option that is empty (@ref NULL or an empty
+        string) is left out
 
         @par Example
         @code{.py}
@@ -82,14 +82,16 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options) {
         *hash<auto> values = DataProviderDataContextHelper::getHash();
         hash<auto> rv = {};
         foreach string key in (keys declared) {
-            auto value = options{key} ?? values{key};
-            if (exists value && value !== NULL && value !== "") {
-                rv{key} = value;
+            foreach auto value in ((options{key}, values{key})) {
+                if (exists value && value !== NULL && value !== "") {
+                    rv{key} = value;
+                    break;
+                }
             }
         }
         # the options that are not declared are for the caller to check
         foreach hash<auto> i in (options.pairIterator()) {
-            if (exists i.value && !rv.hasKey(i.key)) {
+            if (exists i.value && !declared.hasKey(i.key)) {
                 rv{i.key} = i.value;
             }
         }

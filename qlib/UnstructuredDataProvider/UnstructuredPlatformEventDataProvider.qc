@@ -159,12 +159,11 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
         return WSO_UNKNOWN;
     }
 
-    #! Returns the configuration that defines which jobs this provider follows
-    /** Another workflow is another feed, so it starts a new cursor
+    #! Returns the workflow to watch, if one is chosen
+    /** With another workflow, the provider enters the feed anew
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        return AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl()
-            + (workflow_id.val() ? {"workflow_id": workflow_id} : {});
+    private hash<auto> getWatchChoiceImpl() {
+        return workflow_id.val() ? {"workflow_id": workflow_id} : {};
     }
 
     #! Returns the event fired for a finished job

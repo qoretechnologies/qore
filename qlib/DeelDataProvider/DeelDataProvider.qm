@@ -1361,7 +1361,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1391,7 +1393,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1421,7 +1425,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1451,7 +1457,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1481,7 +1489,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1511,7 +1521,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1541,7 +1553,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1571,7 +1585,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1601,7 +1617,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1631,7 +1649,9 @@ module DeelDataProvider {
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
-                        "If not set, polling starts from the current time.",
+                        "If not set, polling starts from the current time. "
+                        "Once the trigger has delivered something, it goes on from there: a later date skips "
+                        "nothing; an earlier date, or a first one, takes it back to that date once.",
                 },
             },
         };
@@ -1662,8 +1682,8 @@ module DeelDataProvider {
 
     @subsection deeldataproviderv1_5 DeelDataProvider v1.5
     - the triggers use the poll interval and the start date of their form; before, they always used the default
-      interval and started at the current time.  A trigger that was saved with a start date delivers the records
-      since that date once
+      interval and started at the current time.  A trigger that has delivered records goes on where it is.  One that
+      was saved with a start date and has not delivered anything yet delivers the records since that date once
 
     @subsection deeldataproviderv1_4_1 DeelDataProvider v1.4.1
     - the events for time off requests are found again when the service returns more than one page of them

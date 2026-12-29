@@ -1908,8 +1908,10 @@ map printf("Invoice: %s - %s\n", $1.invoice_number, $1.total),
     @section zohoinvoicedataproviderrelnotes Release Notes
 
     @subsection zohoinvoicedataproviderv1_7 ZohoInvoiceDataProvider v1.7
-    - the triggers use the poll interval of their form; before, they always used the default interval
-    - the triggers watch the organization of their form; before, they ignored it
+    - the triggers use the poll interval of their form; before, they always used the default interval.  A trigger with
+      a shorter interval sends more requests, and these count against the daily limit of the organization
+    - the triggers watch the organization of their form; before, they ignored it.  They go on where they are, and with
+      another organization they start at the current time
 
     @subsection zohoinvoicedataproviderv1_6 ZohoInvoiceDataProvider v1.6
     - the actions that get one record require an organization, in the request or in the REST client, and URL-encode the

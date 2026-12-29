@@ -56,8 +56,12 @@ public namespace DataProvider {
     "version": 1,
     "last_check": <the timestamp of the newest record delivered>,
     "last_ids": (<the IDs delivered at that timestamp>,),
+    "choice": <the values that select the records; see getWatchChoiceImpl()>,
+    "start_date": <the start date of the action, if it has one>,
 }
     @endcode
+
+    The last two keys are there since DataProvider 3.63.  A checkpoint without them is valid.
 
     Without @ref AbstractWatchDataProviderBase::setCheckpointPersistence() "checkpoint persistence"
     the cursor lives only in memory, and a restart resumes from the provider's start date, or from
@@ -83,6 +87,14 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
             @since DataProvider 3.6
         */
         *date configured_start_date;
+
+        #! the start date of the action that the provider is made for
+        /** It is not part of the stream identity: a trigger has one checkpoint, whatever start date its form has.  The
+            date is stored in the checkpoint instead, see @ref restoreCheckpoint().
+
+            @since DataProvider 3.63
+        */
+        *date action_start_date;
     }
 
     #! Creates the object
@@ -95,7 +107,8 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         @throw WATCH-CHECKPOINT-ERROR the start date is a relative date/time value
     */
     constructor(int poll_interval_secs, *date start_date) : AbstractOrderedWatchDataProvider(poll_interval_secs) {
-        setStartDate(start_date);
+        configured_start_date = AbstractTimestampWatchDataProvider::getStartDate(start_date);
+        last_check = configured_start_date ?? now_us();
     }
 
     #! Creates the object with the polling interval and the start date of its options
@@ -103,11 +116,15 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         the action that the provider is made for (see @ref DataProviderDataContextHelper), so a trigger works as its
         form says.
 
+        The start date of an action decides where the feed is entered for the first time.  Afterwards the trigger goes
+        on at its checkpoint, unless the action gets an earlier start date, or one for the first time: then it goes
+        back to that date once.
+
         @param options the options that the provider was created with
         @param default_interval_secs the polling interval in seconds if neither the options nor the action have one
         @param min_interval_secs the shortest polling interval in seconds; a shorter one is raised to it
 
-        @throw WATCH-CHECKPOINT-ERROR the start date is a relative date/time value
+        @throw WATCH-CHECKPOINT-ERROR the start date is no absolute date/time value and no text with one
 
         @par Example
         @code{.py}
@@ -120,25 +137,41 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     */
     constructor(*hash<auto> options, int default_interval_secs, int min_interval_secs)
             : AbstractOrderedWatchDataProvider(options, default_interval_secs, min_interval_secs) {
-        *softdate start_date = options.start_date;
-        if (!exists start_date) {
-            auto value = DataProviderDataContextHelper::getHash().start_date;
-            # the value of a form can be empty
-            if (value.val()) {
-                start_date = value;
-            }
+        configured_start_date = AbstractTimestampWatchDataProvider::getStartDate(options.start_date);
+        if (!exists configured_start_date) {
+            action_start_date = AbstractTimestampWatchDataProvider::getStartDate(
+                DataProviderDataContextHelper::getHash().start_date);
         }
-        setStartDate(start_date);
+        last_check = configured_start_date ?? action_start_date ?? now_us();
     }
 
-    #! Sets the position where the feed is entered
-    private setStartDate(*date start_date) {
-        if (exists start_date && !start_date.absolute()) {
-            throw "WATCH-CHECKPOINT-ERROR", sprintf("the watch start date must be an absolute date/time value; got "
-                "%y", start_date);
+    #! Returns the date/time value of a start date
+    /** A text is converted strictly.  A soft conversion makes 1970 of a text that is no date, and the trigger would
+        deliver everything that the service has.
+
+        @param value the start date; @ref NOTHING, @ref NULL, and an empty string mean that there is none
+
+        @throw WATCH-CHECKPOINT-ERROR the value is no absolute date/time value and no text with one
+    */
+    private:internal static *date getStartDate(auto value) {
+        if (!exists value || value === NULL || value === "") {
+            return;
         }
-        configured_start_date = start_date;
-        last_check = start_date ?? now_us();
+        *date rv;
+        if (value.typeCode() == NT_DATE) {
+            rv = value;
+        } else if (value.typeCode() == NT_STRING) {
+            try {
+                rv = date(value);
+            } catch (hash<ExceptionInfo> ex) {
+                # ex: INVALID-DATE; the error below names the value
+            }
+        }
+        if (!exists rv || !rv.absolute()) {
+            throw "WATCH-CHECKPOINT-ERROR", sprintf("the watch start date must be an absolute date/time value; got "
+                "%y", value);
+        }
+        return rv;
     }
 
     #! Returns the configuration that defines which scan this provider follows
@@ -146,6 +179,10 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         feed is entered, so changing it defines a different scan and must start a new cursor.  The
         poll interval is deliberately excluded — it changes how often the same scan is polled, not
         which records it covers, so tuning it must not discard the cursor.
+
+        The values of an action are not part of the identity, neither the start date nor a choice: with them, a trigger
+        would not find the checkpoint any more that it stored before it used them, and a start date that is computed at
+        each start would never find one.  They are stored in the checkpoint; see @ref getWatchChoiceImpl().
 
         Subclasses that add options selecting <i>which</i> records the feed returns (a filter, a
         folder, an object type) must override this and include them, or a changed filter will resume
@@ -160,6 +197,35 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         return {
             "start_date": configured_start_date,
         };
+    }
+
+    #! Returns the values of the action that select the records of the feed
+    /** The choice is stored in the checkpoint.  A checkpoint with another choice belongs to other records, so it is
+        not used, and the provider enters the feed anew.
+
+        Override this method in a provider with an option in the form of its action that selects the records, such as an
+        account.  An option that has always been part of @ref getWatchStreamIdentityImpl() stays there.
+
+        @return the values that are chosen; an empty hash if there are none
+
+        @see followsEarlierPosition()
+
+        @since DataProvider 3.63
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        return {};
+    }
+
+    #! Returns @ref True if a checkpoint that was stored without a choice is a position in the feed of this provider
+    /** Such a checkpoint is from the time before the provider used the values of its action.  The default is
+        @ref True, because the position is a time, and it is right also if fewer records are selected now.  Override
+        this method in a provider whose choice can select records that the checkpoint does not cover, such as those of
+        another account.
+
+        @since DataProvider 3.63
+    */
+    private bool followsEarlierPosition() {
+        return True;
     }
 
     #! Returns the timestamp of the newest record delivered
@@ -178,6 +244,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
     #! @cond nodoc
     #! Restores a timestamp cursor
+    /** A valid checkpoint is not used if it belongs to other records or if the action has an earlier start date now;
+        see @ref continuesCheckpoint()
+    */
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.last_check.typeCode() != NT_DATE || !checkpoint.last_check.absolute()
@@ -193,8 +262,29 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             }
             restored{id} = True;
         }
+        if (!continuesCheckpoint(checkpoint)) {
+            logWatchInfo("the values of the action are other ones than those of the stored position %y; the feed is "
+                "entered at %y", checkpoint.last_check, last_check);
+            return;
+        }
         last_check = checkpoint.last_check;
         last_ids = restored;
+    }
+
+    #! Returns @ref True if the provider goes on at the checkpoint
+    /** A start date that is the same or a later one than that of the checkpoint does not count: it can be computed at
+        each start, such as "a week ago", and the records since the last delivery must not be lost.  An earlier one, or
+        the first one, takes the provider back to that date.  A date after the last delivery never skips records.
+    */
+    private:internal bool continuesCheckpoint(hash<auto> checkpoint) {
+        if (!checkpoint.hasKey("choice")) {
+            return followsEarlierPosition();
+        }
+        if (getWatchChoiceImpl() != checkpoint.choice) {
+            return False;
+        }
+        return !exists action_start_date || action_start_date >= checkpoint.last_check
+            || (checkpoint.start_date.typeCode() == NT_DATE && action_start_date >= checkpoint.start_date);
     }
 
     #! Durably advances the timestamp cursor
@@ -216,7 +306,8 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             "version": 1,
             "last_check": record_date,
             "last_ids": keys next_ids,
-        });
+            "choice": getWatchChoiceImpl(),
+        } + (exists action_start_date ? {"start_date": action_start_date} : {}));
         last_check = record_date;
         last_ids = next_ids;
     }

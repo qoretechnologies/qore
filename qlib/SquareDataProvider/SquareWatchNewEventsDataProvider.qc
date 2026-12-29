@@ -66,13 +66,11 @@ public class SquareWatchNewEventsDataProvider inherits SquareWatchDataProviderBa
         event_types = chosen_event_types ? chosen_event_types : AllSquareEventTypes;
     }
 
-    #! Returns the configuration that defines which events this provider follows
-    /** Other event types are another feed, so they start a new cursor; without a choice, the feed is the one of all
-        types, as before
+    #! Returns the event types that are chosen, if any
+    /** With other event types, the provider enters the feed anew
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        return SquareWatchDataProviderBase::getWatchStreamIdentityImpl()
-            + (chosen_event_types ? {"event_types": sort(chosen_event_types)} : {});
+    private hash<auto> getWatchChoiceImpl() {
+        return chosen_event_types ? {"event_types": sort(chosen_event_types)} : {};
     }
 
     #! Returns the provider name

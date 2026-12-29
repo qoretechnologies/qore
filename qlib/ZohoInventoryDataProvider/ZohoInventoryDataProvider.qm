@@ -1954,8 +1954,10 @@ map printf("Item: %s - %s\n", $1.name, $1.rate),
     @section zohoinventorydataproviderrelnotes Release Notes
 
     @subsection zohoinventorydataproviderv1_7 ZohoInventoryDataProvider v1.7
-    - the triggers use the poll interval of their form; before, they always used the default interval
-    - the triggers watch the organization of their form; before, they ignored it
+    - the triggers use the poll interval of their form; before, they always used the default interval.  A trigger with
+      a shorter interval sends more requests, and these count against the daily limit of the organization
+    - the triggers watch the organization of their form; before, they ignored it.  They go on where they are, and with
+      another organization they start at the current time
 
     @subsection zohoinventorydataproviderv1_6 ZohoInventoryDataProvider v1.6
     - the lists in the forms are read again when another organization is chosen

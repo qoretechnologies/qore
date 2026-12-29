@@ -2104,8 +2104,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.Y29udHJhY3QtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         },
         "app.RGVlbA.action.Y29udHJhY3Qtc3RhdHVzLXVwZGF0ZWQ.display_name": {
           "source": "Contract status updated",
@@ -2140,8 +2140,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.Y29udHJhY3Qtc3RhdHVzLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         },
         "app.RGVlbA.action.Y29udHJhY3QtdGVybWluYXRlZA.display_name": {
           "source": "Contract terminated",
@@ -2176,8 +2176,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.Y29udHJhY3QtdGVybWluYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LWNyZWF0ZWQ.display_name": {
           "source": "Invoice adjustment created",
@@ -2212,8 +2212,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LXJldmlld2Vk.display_name": {
           "source": "Invoice adjustment reviewed",
@@ -2248,8 +2248,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LXJldmlld2Vk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         },
         "app.RGVlbA.action.dGltZXNoZWV0LWNyZWF0ZWQ.display_name": {
           "source": "Timesheet submitted",
@@ -2284,8 +2284,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         },
         "app.RGVlbA.action.dGltZXNoZWV0LXJldmlld2Vk.display_name": {
           "source": "Timesheet reviewed",
@@ -2320,8 +2320,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LXJldmlld2Vk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         },
         "app.RGVlbA.action.dGltZS1vZmYtY3JlYXRlZA.display_name": {
           "source": "Time-off request created",
@@ -2356,8 +2356,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.dGltZS1vZmYtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         },
         "app.RGVlbA.action.dGltZS1vZmYtdXBkYXRlZA.display_name": {
           "source": "Time-off request updated",
@@ -2392,8 +2392,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.dGltZS1vZmYtdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         },
         "app.RGVlbA.action.dGltZS1vZmYtcmV2aWV3ZWQ.display_name": {
           "source": "Time-off request reviewed",
@@ -2428,8 +2428,8 @@
           "message": "이 날짜 이후의 이벤트만 감지"
         },
         "app.RGVlbA.action.dGltZS1vZmYtcmV2aWV3ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time.",
-          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다."
+          "source": "Only detect events created or updated after this date/time. If not set, polling starts from the current time. Once the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "이 날짜/시간 이후에 생성되거나 업데이트된 이벤트만 감지합니다. 설정하지 않으면 현재 시간부터 폴링이 시작됩니다. 트리거가 한 번이라도 전달하면 그 지점부터 계속합니다. 더 늦은 날짜로 바꿔도 건너뛰는 항목은 없으며, 더 이른 날짜나 처음 지정한 날짜는 트리거를 그 날짜로 한 번 되돌립니다."
         }
       }
     }

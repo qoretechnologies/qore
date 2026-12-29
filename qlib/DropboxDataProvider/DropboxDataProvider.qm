@@ -870,7 +870,9 @@ module DropboxDataProvider {
     @subsection dropboxdataprovider_v1_6 DropboxDataProvider v1.6
     - the triggers use the poll interval of their form; before, they always used the default interval
     - the triggers watch the folder of their form, with or without its subfolders as the form says; before, they
-      always watched the whole account
+      always watched the whole account.  Each folder has a position of its own in Dropbox, so a trigger with a folder in
+      its form starts at the current time once after the update, and one whose folder is removed later goes on where it
+      was before it had the folder
 
     @subsection dropboxdataprovider_v1_5 DropboxDataProvider v1.5
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

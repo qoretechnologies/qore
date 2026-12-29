@@ -2439,6 +2439,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" have a constructor
       that takes the options of the provider with the default and the shortest polling interval.  It uses the values of
       the action that the provider is made for if the options have no polling interval or start date
+    - a trigger keeps its stored position when it uses the values of its form.  The start date and the choice of the
+      form are stored in the checkpoint of
+      @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider": the trigger goes on
+      there unless the form has another choice or an earlier start date.  A provider names its choice in
+      @ref DataProvider::AbstractTimestampWatchDataProvider::getWatchChoiceImpl() "getWatchChoiceImpl()"
+    - a text that is no date is refused as the start date of a trigger instead of counting as 1970
     - added
       @ref DataProvider::DataProviderDataContextHelper::getOptions() "DataProviderDataContextHelper::getOptions()",
       which returns the options of a provider with the values of the action that it is made for

@@ -7608,8 +7608,8 @@
           "message": "Spúšťať len pre úlohy vytvorené po tomto dátume"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.am9iLWZpbmlzaGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only fire for jobs created on or after this date.  Without it, the first cycle fires for every finished job in the account.",
-          "message": "Spúšťať len pre úlohy vytvorené k tomuto dátumu alebo neskôr.  Bez neho sa prvý cyklus spustí pre každú dokončenú úlohu v účte."
+          "source": "Only fire for jobs created on or after this date.  Without it, the trigger starts at the current time.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Spúšťať len pre úlohy vytvorené k tomuto dátumu alebo neskôr.  Bez neho začne spúšťač aktuálnym časom.\n\nKeď spúšťač niečo doručí, pokračuje od tohto miesta: neskorší dátum nič nepreskočí; skorší alebo prvýkrát zadaný dátum ho raz vráti na tento dátum."
         }
       }
     }

@@ -68,12 +68,19 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
         }
     }
 
-    #! Returns the configuration that defines which records this provider follows
-    /** Another account is another feed, so it starts a new cursor
+    #! Returns the account to watch, if one is chosen
+    /** Another account has other records, so the provider enters the feed anew
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        return AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl()
-            + (watch_account_id ? {"account_id": watch_account_id} : {});
+    private hash<auto> getWatchChoiceImpl() {
+        return watch_account_id ? {"account_id": watch_account_id} : {};
+    }
+
+    #! Returns @ref True unless the REST client has another account than the chosen one
+    /** The triggers watched the account of the REST client before they used the one of their form
+    */
+    private bool followsEarlierPosition() {
+        *string client_account_id = rest.getAccountId();
+        return !client_account_id.val() || !watch_account_id || client_account_id == watch_account_id;
     }
 
     #! Destructor - stops the polling thread
