@@ -19380,6 +19380,16 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("setKeepOpenOnPeerEof");
     }
 
+    #! Raises an exception
+    bool getKeepOpenOnPeerEof() {
+        refuse("getKeepOpenOnPeerEof");
+    }
+
+    #! Raises an exception
+    bool wasPeerEofKeptOpen() {
+        refuse("wasPeerEofKeptOpen");
+    }
+
     #! Raises an exception: the connection's socket is the server's (see http_abort_connection())
     int close() {
         refuse("close");

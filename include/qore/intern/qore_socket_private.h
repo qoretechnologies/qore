@@ -2896,7 +2896,7 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! be written before closing (opt-in for HTTP/1.1 body reads, qore#10277)
     std::atomic<bool> keep_open_on_eof{false};
     //! True when a read kept this socket open on clean peer read-EOF; reset whenever keep_open_on_eof is changed or
-    //! the socket is closed (qore#10277)
+    //! when the socket gets a new connection (qore#10277)
     std::atomic<bool> peer_eof_kept_open{false};
     bool del = false,
         http_exp_chunked_body = false,

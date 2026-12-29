@@ -7206,7 +7206,7 @@ bool Socket::getHttpFieldsAtTopLevel() [guard=none; flags=CONSTANT] {
     socket open after a clean peer read-EOF so the local side can still write a response (for example an HTTP/1.1
     \c 400 \c Bad \c Request on a half-closed request body) before closing; transport errors and TLS cuts without
     \c close_notify (\c SSL_ERROR_SYSCALL, \c SSL_ERROR_SSL) still close the socket.  The flag is cleared when the
-    socket is closed.
+    socket gets a new connection.
 
     @param enabled @ref True to keep the socket open on a clean peer read-EOF, @ref False (default) to close it
 
@@ -7231,8 +7231,8 @@ bool Socket::getKeepOpenOnPeerEof() [guard=none; flags=CONSTANT] {
 
 //! Returns @ref True if a read kept this socket open on a clean peer read-EOF
 /** Set when a read encounters a clean peer read-EOF (TCP FIN or TLS \c close_notify) while
-    @ref setKeepOpenOnPeerEof() is @ref True; reset whenever @ref setKeepOpenOnPeerEof() is called or the socket is
-    closed.
+    @ref setKeepOpenOnPeerEof() is @ref True; reset whenever @ref setKeepOpenOnPeerEof() is called or when the socket
+    gets a new connection.
 
     @return @ref True if clean peer read-EOF was observed while keep-open-on-EOF was enabled
 
