@@ -90,6 +90,77 @@ const MININT = qore(QoreValue(-LLONG_MAX - 1));
 */
 ///@{
 
+//! Returns the decimal sum of the operands
+/** Each operand represents the shortest decimal that recovers the number at its original precision
+    (see toStringRoundTrip()). Integers convert exactly. Pass a decimal string to number() to avoid first rounding
+    a literal to a float. The result is the number parsed from the exact decimal result. This applies to
+    decimal_subtract(), decimal_multiply() and decimal_modulus() too. See decimal_divide() for recurring quotients.
+
+    For nonfinite operands or an operation exceeding the 8192-bit number precision limit during alignment or
+    reconstruction, these functions use the corresponding Qore operator. For modulus that operator converts
+    its arguments to integers. The normal Qore operators retain their existing behavior.
+
+    @code{.py}
+number total = decimal_add(0.1n, 0.2n); # equal to 0.3n
+    @endcode
+
+    @param lhs the left operand
+    @param rhs the right operand
+    @since %Qore 3.0
+*/
+number decimal_add(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_decimal_op(*lhs, *rhs, '+', xsink);
+}
+
+//! Returns the decimal difference of the operands
+/** See decimal_add() for decimal conversion and precision limits.
+
+    @param lhs the left operand
+    @param rhs the right operand
+    @since %Qore 3.0
+*/
+number decimal_subtract(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_decimal_op(*lhs, *rhs, '-', xsink);
+}
+
+//! Returns the decimal product of the operands
+/** See decimal_add() for decimal conversion and precision limits.
+
+    @param lhs the left operand
+    @param rhs the right operand
+    @since %Qore 3.0
+*/
+number decimal_multiply(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_decimal_op(*lhs, *rhs, '*', xsink);
+}
+
+//! Returns the decimal quotient of the operands
+/** A terminating decimal quotient is exact. A recurring quotient is rounded to 38 significant decimal
+    digits, with ties away from zero. Therefore decimal_multiply(decimal_divide(1, 3), 3) is less than one.
+    See decimal_add() for conversion and precision limits.
+
+    @param lhs the left operand
+    @param rhs the right operand
+    @throw DIVISION-BY-ZERO the divisor is zero
+    @since %Qore 3.0
+*/
+number decimal_divide(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_decimal_op(*lhs, *rhs, '/', xsink);
+}
+
+//! Returns the decimal remainder after division toward zero
+/** The sign of a nonzero remainder is the sign of the dividend. For example, decimal_modulus(-5.5n, 2)
+    gives -1.5n. See decimal_add() for conversion and precision limits.
+
+    @param lhs the left operand
+    @param rhs the right operand
+    @throw DIVISION-BY-ZERO the divisor is zero
+    @since %Qore 3.0
+*/
+number decimal_modulus(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_decimal_op(*lhs, *rhs, '%', xsink);
+}
+
 //! Returns the multiple of <b>-precision</b>-th power of 10 that is closest to <b>value</b> (numbers halfway between two such powers of 10 are rounded away from zero). (So, for non-negative <b>precision</b> just returns <b>value</b>).
 /** @param value an integer number to round
   * @param precision rounding precision
