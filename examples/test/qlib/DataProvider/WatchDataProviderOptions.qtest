@@ -365,21 +365,35 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
     }
 
     invalidStartDateTest() {
+        string no_date = "a text that is no such date/time value";
         # a soft conversion makes 1970 of most of them
-        foreach auto value in (("now", "01.06.2026", "2026-06", "2026-13-45", "2026-06-01 or later", "P7D", 7D, 5, True,
-                {"date": "2026-06-01"})) {
-            string text = sprintf("%y", value);
+        foreach hash<auto> i in ((
+            {"value": "now", "got": no_date},
+            {"value": "01.06.2026", "got": no_date},
+            {"value": "2026-06", "got": no_date},
+            {"value": "2026-13-45", "got": no_date},
+            {"value": "2026-06-01 or later", "got": no_date},
+            {"value": "P7D", "got": no_date},
+            {"value": 7D, "got": "a relative date/time value"},
+            {"value": 5, "got": "type \"integer\""},
+            {"value": True, "got": "type \"bool\""},
+            {"value": ("2026-06-01",), "got": "type \"list\""},
+            {"value": {"date": "2026-06-01"}, "got": "type \"hash\""},
+        )) {
+            string text = sprintf("%y", i.value);
             foreach bool from_action in ((False, True)) {
-                DataProviderDataContextHelper dch(from_action ? {"start_date": value} : NOTHING);
+                DataProviderDataContextHelper dch(from_action ? {"start_date": i.value} : NOTHING);
                 *hash<ExceptionInfo> error;
                 try {
-                    new TimestampWatch(from_action ? NOTHING : {"start_date": value});
+                    new TimestampWatch(from_action ? NOTHING : {"start_date": i.value});
                 } catch (hash<ExceptionInfo> ex) {
                     error = ex;
                 }
                 assertEq("WATCH-CHECKPOINT-ERROR", error.err, text);
-                # the error names the value
-                assertEq(True, error.desc.find(text) > 0, error.desc);
+                # the error names the kind of the value and not the value, which another option may have been meant for
+                assertEq(i.got, (error.desc =~ x/got (.*)$/)[0], text);
+                assertEq(-1, error.desc.find(i.value.typeCode() == NT_STRING ? i.value : text), text);
+                assertNothing(error.arg, text);
             }
         }
         # the beginning of 1970 is a date as any other one

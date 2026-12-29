@@ -46,6 +46,39 @@
 
 %exec-class GoHighLevelDataProviderTest
 
+#! An event for appointments whose clock can be put forward
+class LaterGoHighLevelAppointments inherits
+        GoHighLevelDataProvider::GoHighLevelWatchNewAppointmentDataProvider {
+    public {
+        #! the time that passed since the records were made
+        date passed = 0s;
+    }
+
+    constructor(GoHighLevelRestClient::GoHighLevelRestClientIo rest, *hash<auto> options)
+            : GoHighLevelWatchNewAppointmentDataProvider(rest, options) {
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return GoHighLevelWatchNewAppointmentDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! An event for messages whose clock can be put forward
+class LaterGoHighLevelMessages inherits GoHighLevelDataProvider::GoHighLevelWatchNewMessageDataProvider {
+    public {
+        #! the time that passed since the records were made
+        date passed = 0s;
+    }
+
+    constructor(GoHighLevelRestClient::GoHighLevelRestClientIo rest, *hash<auto> options)
+            : GoHighLevelWatchNewMessageDataProvider(rest, options) {
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return GoHighLevelWatchNewMessageDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
 #! A local GoHighLevel API server that records requests
 #! The service with calendars, conversations and contacts, which takes the parameters as its documentation describes
 /** https://marketplace.gohighlevel.com/docs/2021-07-28/ghl/ (calendars/get-calendar-events,
@@ -66,6 +99,8 @@ class LocalGoHighLevelService inherits AbstractHttpRequestHandler {
         *string refused;
         #! the code of a refusal
         int refused_code = 400;
+        #! called with the path of each request after it was answered
+        *code answered;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -73,6 +108,9 @@ class LocalGoHighLevelService inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{"code": 404};
         }
         push requests, hdr.path;
+        on_exit if (answered) {
+            call_function(answered, hdr.path);
+        }
         if (refused && hdr.path.find(refused) >= 0) {
             return answer(refused_code, {"message": "refused by the test"});
         }
@@ -273,6 +311,8 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
         addTestCase("events of a local service", \localEventTests());
+        addTestCase("appointments that are added during a look", \appointmentArrivalTests());
+        addTestCase("messages that are received during a look", \messageArrivalTests());
         addTestCase("the saved positions of the events", \positionTests());
 
         # Integration tests (require GoHighLevel credentials)
@@ -486,6 +526,69 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
             push service.contacts, service.contacts.last() + {"id": "same time"};
             assertEq(("same time",), (map $1.id, look(event, observer)));
         }
+    }
+
+    #! Records that are made while an event reads one part of its list after the other
+    /** One comes into the part that was just read, and a newer one into a part that is read later.  If the newer one
+        was reported at once, the position would be behind the other one
+
+        @param cls the class of the event
+        @param request the pattern of the request for the first part
+        @param fill sets the lists of the service: the service, whether the late records are there, and their time
+    */
+    private arrivalTest(string cls, string request, code fill) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LocalGoHighLevelService service();
+        server.setDefaultHandler("gohighlevel", service);
+        GoHighLevelRestClient::GoHighLevelRestClientIo rest({"url": "http://127.0.0.1:" + port, "token": "x",
+            "location_id": "loc1"});
+        LocalGoHighLevelObserver observer();
+        date start = localtime(date(get_epoch_seconds(now()) - 3600));
+        fill(service, start);
+        service.answered = sub (string path) {
+            if (path.find(request) >= 0) {
+                remove service.answered;
+                fill(service, start, now_us());
+            }
+        };
+        object event = create_object(cls, rest, {"start_date": start});
+        event.registerObserver(observer);
+        list<auto> ids = map $1.id, look(event, observer);
+        # the late records are there
+        assertNothing(service.answered);
+        event.passed = 2m;
+        ids += map $1.id, look(event, observer);
+        assertEq(("a1", "b1", "a2", "b2"), ids);
+        assertEq((), look(event, observer));
+    }
+
+    appointmentArrivalTests() {
+        arrivalTest("LaterGoHighLevelAppointments", "calendarId=c1",
+            sub (LocalGoHighLevelService service, date start, *date late) {
+                code appointment = hash<auto> sub (string id, date added) {
+                    return {"id": id} + {"startTime": getTime(start + 3D), "dateAdded": getTime(added)};
+                };
+                service.calendars = {
+                    "c1": (appointment("a1", start + 1s),) + (late ? (appointment("a2", late),) : ()),
+                    "c2": (appointment("b1", start + 2s),) + (late ? (appointment("b2", late + 10ms),) : ()),
+                };
+            });
+    }
+
+    messageArrivalTests() {
+        arrivalTest("LaterGoHighLevelMessages", "conversations/v1/messages",
+            sub (LocalGoHighLevelService service, date start, *date late) {
+                code message = hash<auto> sub (string id, date added) {
+                    return {"id": id} + {"messageType": "TYPE_SMS", "direction": "inbound",
+                        "dateAdded": getTime(added)};
+                };
+                service.conversations = {
+                    "v1": (message("a1", start + 1s),) + (late ? (message("a2", late),) : ()),
+                    "v2": (message("b1", start + 2s),) + (late ? (message("b2", late + 10ms),) : ()),
+                };
+            });
     }
 
     #! The saved positions of the events: which feed they belong to, and how an event goes on from one

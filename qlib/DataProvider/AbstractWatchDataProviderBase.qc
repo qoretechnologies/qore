@@ -263,12 +263,15 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             try {
                 rv = date(value);
             } catch (hash<ExceptionInfo> ex) {
-                # ex: INVALID-DATE; the error below names the value
+                # ex: INVALID-DATE
             }
         }
         if (!exists rv || !rv.absolute()) {
-            throw "WATCH-CHECKPOINT-ERROR", sprintf("the watch start date must be an absolute date/time value; got "
-                "%y", value);
+            # the value is not in the text, as another option's value could have been given by mistake
+            throw "WATCH-CHECKPOINT-ERROR", sprintf("the watch start date must be an absolute date/time value or a "
+                "text with one; got %s", value.typeCode() == NT_DATE ? "a relative date/time value"
+                    : value.typeCode() == NT_STRING ? "a text that is no such date/time value"
+                    : sprintf("type %y", value.type()));
         }
         return rv;
     }

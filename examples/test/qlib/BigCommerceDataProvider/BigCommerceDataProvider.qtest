@@ -118,6 +118,10 @@ class LocalBigCommerceLists inherits AbstractHttpRequestHandler {
         #! the order whose shipments are refused, and the status code
         *int refused_order;
         int refused_code;
+        #! orders that got one more shipment: its time in seconds after the oldest record, by the order
+        hash<string, int> shipped;
+        #! called with the order after a request for its shipments was answered
+        *code answered;
     }
 
     constructor(date oldest, int count) {
@@ -147,8 +151,15 @@ class LocalBigCommerceLists inherits AbstractHttpRequestHandler {
             if (refused_order && order == refused_order.toString()) {
                 return <HttpResponseInfo>{"code": refused_code, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
             }
-            return LocalBigCommerceLists::answer(({"id": int(order), "date_created": getTime(int(order), True)},
-                {"id": -int(order), "date_created": getTime(-3600, True)}));
+            on_exit if (answered) {
+                call_function(answered, order);
+            }
+            list<hash<auto>> shipments = ({"id": int(order), "date_created": getTime(int(order), True)},
+                {"id": -int(order), "date_created": getTime(-3600, True)});
+            if (exists shipped{order}) {
+                push shipments, {"id": 1000 + int(order), "date_created": getTime(shipped{order}, True)};
+            }
+            return LocalBigCommerceLists::answer(shipments);
         }
         hash<auto> params = parse_uri_query(hdr.path).params;
         if (refused && params.page == refused.toString()) {
@@ -160,9 +171,11 @@ class LocalBigCommerceLists inherits AbstractHttpRequestHandler {
         date bound = date(from);
         list<hash<auto>> found = ();
         for (int i = count - 1; i >= 0; --i) {
-            if (oldest + seconds(i) >= bound) {
+            # a shipment changes its order
+            int modified = shipped{string(i)} ?? i;
+            if (oldest + seconds(modified) >= bound) {
                 push found, {"id": i, "status_id": status_id} + {"date_created": getTime(i, v2),
-                    "date_modified": getTime(i, v2)};
+                    "date_modified": getTime(modified, v2)};
             }
         }
         int limit = min(int(params.limit ?? 50), 250);
@@ -210,6 +223,26 @@ class WatchObserver inherits Observer {
 
     update(string event_id, hash<auto> data_) {
         push records, data_;
+    }
+}
+
+#! Watches new shipments one look at a time, with a clock that can be put forward
+class LookBigCommerceWatchNewShipmentDataProvider inherits
+        BigCommerceDataProvider::BigCommerceWatchNewShipmentDataProvider {
+    public {
+        #! the time that passed since the records were made
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : BigCommerceWatchNewShipmentDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return BigCommerceWatchNewShipmentDataProvider::isOlderThanLook(record, start + passed);
     }
 }
 
@@ -277,6 +310,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
         addTestCase("OAuth2 option tests", \oAuth2OptionTests());
         addTestCase("local server tests", \localServerTests());
         addTestCase("times in the requests of events", \eventRequestTests());
+        addTestCase("shipments that are made during a look", \shipmentArrivalTests());
         addTestCase("watch customer address tests", \watchCustomerAddressTests());
         addTestCase("client option tests", \clientOptionTests());
 
@@ -992,6 +1026,38 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             }
             assertEq("Fri, 02 Jan 2026 12:00:00 +0000", BigCommerceDataProviderBase::formatDateTimeV2(start_date));
         }
+    }
+
+    #! Shipments that are made while the event reads one order after the other
+    /** One is made for the order that was just read, and a newer one for an order that is read later.  If the newer one
+        was reported at once, the position would be behind the other one
+    */
+    shipmentArrivalTests() {
+        date oldest = localtime(date(get_epoch_seconds(now()) - 3600));
+        LocalBigCommerceLists lists(oldest, 3);
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("bigcommerce", lists);
+        RestClientIo::RestClientIo rest = new BigCommerceRestClient::BigCommerceRestClientIo({
+            "url": "http://127.0.0.1:" + port + "/stores/abc", "token": "x"});
+        # the newest order is read first
+        lists.answered = sub (string order) {
+            assertEq("2", order);
+            int time = get_epoch_seconds(now()) - get_epoch_seconds(oldest);
+            lists.shipped = {"2": time, "1": time + 1};
+            remove lists.answered;
+        };
+        LookBigCommerceWatchNewShipmentDataProvider event(rest, {"start_date": oldest + 1s});
+        WatchObserver observer();
+        event.registerObserver(observer);
+        event.look();
+        assertNothing(lists.answered);
+        event.passed = 2m;
+        event.look();
+        assertEq((1, 2, 1001, 1002), sort(map int($1.id), observer.records));
+        event.look();
+        assertEq(4, observer.records.size());
     }
 
     localServerTests() {
