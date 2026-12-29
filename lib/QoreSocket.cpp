@@ -955,7 +955,6 @@ static int qore_socket_bind_unix_direct(QoreSocket* s, const char* name, int soc
 static int qore_socket_bind_sockaddr_direct(QoreSocket* s, const struct sockaddr* addr, int size,
         QoreSandboxManager* sandbox_manager, ExceptionSink* xsink);
 static int qore_socket_listen_direct(QoreSocket* s, int backlog, ExceptionSink* xsink);
-static int qore_socket_shutdown_direct(QoreSocket* s);
 static int qore_socket_set_no_delay_direct(QoreSocket* s, int nodelay);
 static int qore_socket_get_no_delay_direct(QoreSocket* s);
 static int qore_socket_set_user_timeout_direct(QoreSocket* s, int ms);
@@ -1571,7 +1570,6 @@ private:
         BindSockaddr,
         BindFamilySockaddr,
         Listen,
-        Shutdown,
         SetNoDelay,
         GetNoDelay,
         SetUserTimeout,
@@ -1668,10 +1666,6 @@ public:
             : sock(sock), action(Action::Listen), backlog(backlog) {
     }
 
-    DLLLOCAL QoreSocketControllerSetupPollOperation(QoreSocket* sock)
-            : sock(sock), action(Action::Shutdown) {
-    }
-
     DLLLOCAL QoreSocketControllerSetupPollOperation(QoreSocket* sock, ConfigAction config_action, int64 value = 0)
             : sock(sock), action(getAction(config_action)), value(value) {
     }
@@ -1730,9 +1724,6 @@ private:
                 break;
             case Action::Listen:
                 rc = qore_socket_listen_direct(sock, backlog, xsink);
-                break;
-            case Action::Shutdown:
-                rc = qore_socket_shutdown_direct(sock);
                 break;
             case Action::SetNoDelay:
                 rc = qore_socket_set_no_delay_direct(sock, static_cast<int>(value));
@@ -1820,9 +1811,6 @@ public:
         }
         if (action == Action::Listen) {
             return "listening";
-        }
-        if (action == Action::Shutdown) {
-            return "shutting-down";
         }
         if (isConfigAction()) {
             return "configuring";
@@ -12289,11 +12277,11 @@ int SocketShutdownSslPollState::continuePoll(ExceptionSink* xsink) {
     return ssl->startShutdown(xsink);
 }
 
-SocketShutdownPollOperation::SocketShutdownPollOperation(QoreSocketObject* sock, bool write_only)
-        : SocketPollSocketOperationBase(sock), write_only(write_only) {
+SocketShutdownWritePollOperation::SocketShutdownWritePollOperation(QoreSocketObject* sock)
+        : SocketPollSocketOperationBase(sock) {
 }
 
-QoreHashNode* SocketShutdownPollOperation::continuePoll(ExceptionSink* xsink) {
+QoreHashNode* SocketShutdownWritePollOperation::continuePoll(ExceptionSink* xsink) {
     my_socket_priv* priv = my_socket_priv::getPriv(*sock);
     AutoLocker al(priv->m);
 
@@ -12306,12 +12294,6 @@ QoreHashNode* SocketShutdownPollOperation::continuePoll(ExceptionSink* xsink) {
     }
 
     qore_socket_private* qsp = qore_socket_private::get(*priv->socket);
-    if (!write_only) {
-        rc = qsp->shutdown_direct();
-        done = true;
-        return nullptr;
-    }
-
     done = true;
     if (!qsp->isOpen()) {
         se_not_open("Socket", "shutdownWrite", xsink);
@@ -15220,7 +15202,9 @@ int QoreSocket::close() {
 }
 
 int QoreSocket::shutdown() {
-    return qore_socket_exec_setup_no_exception(this, new QoreSocketControllerSetupPollOperation(this), "shutdown");
+    // made here, with no guard, poll operation or wait: another thread can be in a call on the socket, which the
+    // shutdown ends, and the calling thread can be cancelled or an I/O thread
+    return priv->shutdown_direct();
 }
 
 int QoreSocket::shutdownSSL(ExceptionSink* xsink) {
@@ -18480,10 +18464,6 @@ int qore_socket_bind_family_sockaddr_direct(QoreSocket* s, int family, const str
 
 static int qore_socket_listen_direct(QoreSocket* s, int backlog, ExceptionSink* xsink) {
     return qore_socket_private::get(*s)->listen(backlog, xsink);
-}
-
-static int qore_socket_shutdown_direct(QoreSocket* s) {
-    return qore_socket_private::get(*s)->shutdown_direct();
 }
 
 static int qore_socket_set_no_delay_direct(QoreSocket* s, int nodelay) {

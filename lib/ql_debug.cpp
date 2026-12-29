@@ -32303,6 +32303,47 @@ static void ut_tls_close_sends_close_notify(UnitTestCounters& c) {
     }
 }
 
+//! A cancelled thread can shut a connection down, and its cancellation stays pending (RFC 8446 section 6.1 as above)
+static void ut_socket_shutdown_cancelled(UnitTestCounters& c) {
+    for (int version : {TLS1_2_VERSION, 0}) {
+        std::string label = std::string(version ? "TLS 1.2" : "TLS 1.3") + " shutdown() in a cancelled thread: ";
+        UtTlsPeer peer;
+        if (peer.start(version, false)) {
+            UT_ASSERT(c, false, (label + "the TLS peer starts").c_str());
+            continue;
+        }
+        ExceptionSink xsink;
+        QoreSocket qs;
+        // the peer's certificate is not verified: the test is not about peer verification (qore#8721)
+        qs.setSslVerifyMode(SSL_VERIFY_NONE);
+        int rc = qs.connectINETSSL(&xsink, "127.0.0.1", peer.port, 5000);
+        UT_ASSERT(c, !rc && !xsink.isException(), (label + "the TLS connection is made").c_str());
+        if (rc || xsink.isException()) {
+            xsink.clear();
+            ut_connect_loopback_and_close(peer.port);
+            peer.finish();
+            continue;
+        }
+        UT_ASSERT_EQ(c, 0, qore_cancel_thread(q_gettid(), "shutdown test"),
+            (label + "the thread is cancelled").c_str());
+        int shutdown_rc = qs.shutdown();
+        // the peer ends only if the connection was shut down: the socket is closed after that
+        int result = shutdown_rc ? -2 : peer.finish();
+        bool pending = qore_check_cancel(&xsink, "shutdown test");
+        xsink.clear();
+        qore_clear_thread_cancel();
+        bool open = qs.isOpen();
+        qs.close();
+        if (shutdown_rc) {
+            peer.finish();
+        }
+        UT_ASSERT_EQ(c, 0, shutdown_rc, (label + "shutdown() returns 0").c_str());
+        UT_ASSERT_EQ(c, UtTlsPeer::CLOSE_NOTIFY, result, (label + "the peer receives close_notify").c_str());
+        UT_ASSERT(c, pending, (label + "the cancellation is still pending").c_str());
+        UT_ASSERT(c, open, (label + "the socket is open until it is closed").c_str());
+    }
+}
+
 //! Closing a TLS socket whose send buffer is full does not block: close_notify is attempted once, without waiting
 static void ut_tls_close_full_send_buffer(UnitTestCounters& c) {
     UtTlsPeer peer;
@@ -51243,6 +51284,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_connection_sandbox_use(c);
     ut_manager_pool_sandbox(c);
     ut_tls_close_sends_close_notify(c);
+    ut_socket_shutdown_cancelled(c);
     ut_tls_close_full_send_buffer(c);
 #ifdef DEBUG
     TlsDuplexPollTest::run(c);
