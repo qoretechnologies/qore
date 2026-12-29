@@ -1274,6 +1274,55 @@ struct DecimalBufferOperand {
 };
 }
 
+QoreValue qore_try_decimal_float_op(QoreValue left, QoreValue right, char op, ExceptionSink* xsink) {
+    if (op != '+' && op != '-' && op != '*' && op != '/' && op != '%') {
+        return QoreValue();
+    }
+    qore_buffer_runtime_operand_t l{left.getType() == NT_BUFFER ? left.get<const QoreBufferNode>() : nullptr, left};
+    qore_buffer_runtime_operand_t r{right.getType() == NT_BUFFER ? right.get<const QoreBufferNode>() : nullptr, right};
+    auto lt = qore_buffer_runtime_operand_element_type(l);
+    auto rt = qore_buffer_runtime_operand_element_type(r);
+    bool lf = qore_buffer_element_type_is_float(lt);
+    bool rf = qore_buffer_element_type_is_float(rt);
+    if ((!lf && !rf) || (!lf && !qore_buffer_element_type_is_integer(lt))
+            || (!rf && !qore_buffer_element_type_is_integer(rt))) {
+        return QoreValue();
+    }
+    if (!l.buffer && !r.buffer) {
+        return qore_decimal_float_op(left.getAsFloat(), right.getAsFloat(), op, xsink);
+    }
+    if (l.buffer && r.buffer && l.buffer->size() != r.buffer->size()) {
+        xsink->raiseException("BUFFER-SIZE-ERROR", "float buffer operands must have the same length");
+        return QoreValue();
+    }
+    if ((l.buffer && l.buffer->ensureHostStorage(xsink)) || (r.buffer && r.buffer->ensureHostStorage(xsink))) {
+        return QoreValue();
+    }
+    size_t length = l.buffer ? l.buffer->size() : r.buffer->size();
+    bool nullable = qore_buffer_runtime_operand_nullable(l) || qore_buffer_runtime_operand_nullable(r);
+    ReferenceHolder<QoreBufferNode> out(new QoreBufferNode(QoreBufferElementType::Float64, nullable, length), xsink);
+    qore_buffer_node_private dest(*out);
+    auto data = static_cast<double*>((*out)->getRawData());
+    for (size_t i = 0; i < length; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(xsink, "decimal float arithmetic")) {
+            return QoreValue();
+        }
+        // Only primitive integer and float entries reach here.
+        bool ln = false, rn = false;
+        QoreValue a = qore_buffer_runtime_operand_value(l, i, ln);
+        QoreValue b = qore_buffer_runtime_operand_value(r, i, rn);
+        if (ln || rn) {
+            dest.setValidityBit(i, false);
+            continue;
+        }
+        data[i] = qore_decimal_float_op(a.getAsFloat(), b.getAsFloat(), op, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+    }
+    return out.release();
+}
+
 QoreValue qore_decimal_buffer_op(QoreValue lhs, QoreValue rhs, char op, ExceptionSink* xsink) {
     DecimalBufferOperand a{lhs.getType() == NT_BUFFER ? lhs.get<const QoreBufferNode>() : nullptr};
     DecimalBufferOperand b{rhs.getType() == NT_BUFFER ? rhs.get<const QoreBufferNode>() : nullptr};

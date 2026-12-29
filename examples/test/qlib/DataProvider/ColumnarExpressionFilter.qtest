@@ -435,6 +435,20 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             "id": new buffer<int64>((1, 2, 3)),
             "rate": new buffer<float64>((1.19, 2.5, 0.1)),
         };
+        hash<auto> prices = {
+            "id": new buffer<int64>((1, 2, 3)),
+            "price": new buffer<float64>((0.1, 1.22222222222202, 1.222222222222202)),
+            "qty": new buffer<float64>((3.0, 3.0, 3.0)),
+            "expected": new buffer<float64>((0.3, 3.66666666666606, 1.222222222222202 * 3)),
+        };
+        foreach string text in ("@price * @qty == @expected", "@price * 3 == @expected",
+                "3.0 * @price == @expected") {
+            QoreFilterRecordsProcessor filter({"dpql_where": text});
+            DataFrame::DataFrame frame(prices);
+            ColumnarResult block = ColumnarResult::fromColumnHash(prices, NOTHING);
+            assertEq((1, 2, 3), dataframeIds(filter.processRecordsShape(frame, DataProviderShape::DataFrameBlock)));
+            assertEq((1, 2, 3), columnarIds(filter.processRecordsShape(block, DataProviderShape::BufferColumns)));
+        }
         # Both orders must preserve the decimal scalar in the dense buffer path.
         foreach string text in ("@rate + toNumber(0.2) == 0.3", "toNumber(0.2) + @rate == 0.3") {
             QoreFilterRecordsProcessor filter({"dpql_where": text});

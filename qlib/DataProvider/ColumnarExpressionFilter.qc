@@ -1053,11 +1053,11 @@ public class ColumnarExpressionFilter {
 
     #! Compares a vector against a scalar and returns a dense boolean mask
     private static *auto compareVectorToMask(auto vector, string op, auto value) {
-        # A missing decimal has DPQL null semantics even for !=. A native comparison would leave
+        # A missing decimal or float has DPQL null semantics even for !=. A native comparison would leave
         # a missing bit in the result and could not supply a boolean DataFrame row mask.
         if (vector.typeCode() == NT_BUFFER && isNativeBufferComparisonOperator(op)
                 && exists value && value.typeCode() != NT_NULL && value.typeCode() != NT_NUMBER
-                && vector.fullType() != "buffer<*decimal128>"
+                && !inlist(vector.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
                 && !(value.typeCode() == NT_FLOAT && isDecimalOperand(vector))) {
             switch (op) {
                 case DP_SEARCH_OP_EQ:
@@ -1089,7 +1089,8 @@ public class ColumnarExpressionFilter {
     private static *auto compareVectorsToMask(auto lhs, string op, auto rhs) {
         if (lhs.typeCode() == NT_BUFFER && rhs.typeCode() == NT_BUFFER
                 && isNativeBufferComparisonOperator(op)
-                && lhs.fullType() != "buffer<*decimal128>" && rhs.fullType() != "buffer<*decimal128>"
+                && !inlist(lhs.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
+                && !inlist(rhs.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
                 && !(isDecimalOperand(lhs) && isFloatBuffer(rhs))
                 && !(isDecimalOperand(rhs) && isFloatBuffer(lhs))) {
             switch (op) {

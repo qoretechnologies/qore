@@ -179,6 +179,22 @@ auto try_decimal_buffer_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,
     return qore_decimal_buffer_op(lhs, rhs, op->size() == 1 ? op->c_str()[0] : 0, xsink);
 }
 
+//! Computes a decimal operation on float operands for data provider expressions
+/** Accepts a float and another float or integer, as scalars or numeric buffers of equal length.
+    Scalars broadcast across a buffer. Missing elements remain missing. The result is a float
+    or a float64 buffer. Returns NOTHING for other types or an unsupported operator.
+
+    For +, -, *, / and % the shortest round-trip decimal inputs are evaluated exactly and rounded once
+    to a float. If either input needs more than 15 significant digits, the operation uses binary
+    arithmetic. Zero, infinities and NaNs also use binary arithmetic.
+
+    @throw DIVISION-BY-ZERO for a zero divisor
+    @throw BUFFER-SIZE-ERROR for unequal buffer sizes
+*/
+auto try_decimal_float_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_try_decimal_float_op(lhs, rhs, op->size() == 1 ? op->c_str()[0] : 0, xsink);
+}
+
 //! Returns the multiple of <b>-precision</b>-th power of 10 that is closest to <b>value</b> (numbers halfway between two such powers of 10 are rounded away from zero). (So, for non-negative <b>precision</b> just returns <b>value</b>).
 /** @param value an integer number to round
   * @param precision rounding precision

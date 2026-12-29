@@ -240,7 +240,10 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
             decimal_state = True;
         }
         if (op == "sum" || op == "avg") {
-            acc.sum = dp_add(acc.sum, v);
+            # Match the native block accumulator for floats. Rounding each partial sum as a DPQL
+            # expression would make the result depend on the block boundaries.
+            acc.sum = acc.sum.typeCode() == NT_NUMBER || v.typeCode() == NT_NUMBER
+                ? dp_add(acc.sum, v) : acc.sum + v;
             acc.count = acc.count.toInt() + 1;
         } else if (!acc.initialized || (op == "min" ? dp_lt(v, acc.val) : dp_gt(v, acc.val))) {
             acc.val = v;
@@ -443,8 +446,9 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                     result{agg_key} = agg{agg_key}.sum;
                 } else if (spec.op == "avg") {
                     int cnt = agg{agg_key}.count.toInt();
+                    auto total = agg{agg_key}.sum;
                     result{agg_key} = cnt > 0
-                        ? dp_div(agg{agg_key}.sum, cnt)
+                        ? (total.typeCode() == NT_NUMBER ? dp_div(total, cnt) : total / cnt)
                         : 0.0;
                 } else if (spec.op == "min" || spec.op == "max") {
                     result{agg_key} = agg{agg_key}.initialized
