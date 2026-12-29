@@ -109,7 +109,11 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
     }
 
     #! Fetches every record changed at or after the given timestamp
+    /** The list can take several requests, so a record that is created in the meantime is left to the next look
+    */
     private list<hash<auto>> fetchRecords(date since) {
+        # the dates of the records are on FreshBooks' clock, too
+        date look = getFreshBooksTime(now_us());
         hash<auto> params = getQueryParams();
         list<hash<auto>> rv = ();
         int page = 1;
@@ -126,7 +130,7 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
             }
             ++page;
         }
-        return rv;
+        return select rv, isOlderThanLook($1, look);
     }
 
     #! A record without a <tt>created_at</tt> date is reported by its ID

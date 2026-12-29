@@ -174,11 +174,20 @@ class LookFreshBooksNewExpenseWatchDataProvider inherits FreshBooksDataProvider:
 
 #! Watches new invoices one look at a time
 class LookFreshBooksNewInvoiceWatchDataProvider inherits FreshBooksDataProvider::FreshBooksNewInvoiceWatchDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
     constructor(object rest, *hash<auto> options) : FreshBooksNewInvoiceWatchDataProvider(rest, options) {
     }
 
     look() {
         pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return FreshBooksNewInvoiceWatchDataProvider::isOlderThanLook(record, start + passed);
     }
 }
 
@@ -2203,7 +2212,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
     watchStartDateTests() {
         RestActionServer server();
         FreshBooksRestClient::FreshBooksRestClientIo rest({"url": server.url, "token": "test-token"});
-        code look = list<auto> sub (*date start_date, list<string> dates, *hash<auto> checkpoint) {
+        code look = list<auto> sub (*date start_date, list<string> dates, *hash<auto> checkpoint, date passed = 0s) {
             list<hash<auto>> list_answer = ();
             foreach string created_at in (dates) {
                 push list_answer, {"id": $# + 1, "created_at": created_at};
@@ -2213,6 +2222,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }}});
             LookFreshBooksNewInvoiceWatchDataProvider invoices(rest, {"account_id": "a1", "start_date": start_date});
             WatchObserver obs();
+            invoices.passed = passed;
             invoices.registerObserver(obs);
             invoices.setCheckpointPersistence(checkpoint, sub (hash<auto> cp) {});
             server.handler.takeRequests();
@@ -2230,11 +2240,32 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
         TimeZone new_york("America/New_York");
         string fmt = "YYYY-MM-DD HH:mm:SS";
         date now = now_us();
-        assertEq((2,), look(NOTHING, (new_york.date(now - 1m).format(fmt), new_york.date(now + 1m).format(fmt)))[0]);
+        list<string> dates = map new_york.date(now + $1).format(fmt), (-1m, 1m);
+        assertEq((2,), look(NOTHING, dates, NOTHING, 3m)[0]);
 
         # a stored position comes from an invoice, so it is not converted
         hash<auto> checkpoint = {"version": 1, "last_check": date("2026-07-15 08:01:00"), "last_ids": ("2",)};
         assertEq(((3,), "2026-07-15"), look(2026-07-15T12:00:00Z,
             ("2026-07-15 07:59:00", "2026-07-15 08:01:00", "2026-07-15 08:02:00"), checkpoint));
+
+        # an invoice comes after its page was read, and a moment later one that is on a later page
+        code invoice = hash<auto> sub (int id, date created) {
+            return {"id": id, "created_at": new_york.date(created).format(fmt)};
+        };
+        code answer = sub (list<auto> listed) {
+            server.handler.setAnswer("GET /accounting/account/a1/invoices/invoices", {"response": {"result": {
+                "invoices": listed,
+            }}});
+        };
+        LookFreshBooksNewInvoiceWatchDataProvider invoices(rest, {"account_id": "a1", "start_date": now - 1h});
+        WatchObserver obs();
+        invoices.registerObserver(obs);
+        answer((invoice(1, now - 2m), invoice(3, now)));
+        invoices.look();
+        assertEq((1,), (map $1.id, obs.records), "the newer one waits for the next look");
+        answer((invoice(1, now - 2m), invoice(2, now - 1s), invoice(3, now)));
+        invoices.passed = 2m;
+        invoices.look();
+        assertEq((1, 2, 3), (map $1.id, obs.records), "none is lost");
     }
 }

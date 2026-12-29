@@ -1710,7 +1710,9 @@ module SquareDataProvider {
       where it is, and with other event types it starts at the current time
     - the trigger for new appointments finds appointments that start in the next 366 days; before, only those of 31 days
       were found, and none any more after 31 days without a new one.  An appointment is reported a minute after it was
-      made at the earliest
+      made at the earliest.
+      A trigger that has reported before now finds appointments up to 366 days ahead, so its first look after the update
+      can report many at once: all that were made since its last report
 
     @subsection squaredataproviderv1_4 SquareDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

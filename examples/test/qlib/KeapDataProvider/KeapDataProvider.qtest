@@ -125,21 +125,39 @@ class WatchObserver inherits Observer {
 
 #! Watches new orders one look at a time
 class LookKeapWatchOrdersDataProvider inherits KeapDataProvider::KeapWatchOrdersDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
     constructor(object rest, *hash<auto> options) : KeapWatchOrdersDataProvider(rest, options) {
     }
 
     look() {
         pollOnce();
     }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KeapWatchOrdersDataProvider::isOlderThanLook(record, start + passed);
+    }
 }
 
 #! Watches new tasks one look at a time
 class LookKeapWatchTasksDataProvider inherits KeapDataProvider::KeapWatchTasksDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
     constructor(object rest, *hash<auto> options) : KeapWatchTasksDataProvider(rest, options) {
     }
 
     look() {
         pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KeapWatchTasksDataProvider::isOlderThanLook(record, start + passed);
     }
 }
 
@@ -719,6 +737,19 @@ public class KeapDataProviderTest inherits QUnit::Test {
             ));
             restarted.look();
             assertEq((2, 3), (map $1.id, obs.records));
+
+            # a record comes after its page was read, and a moment later one that is on a later page
+            code record = hash<auto> sub (int id, date created) {
+                return {"id": id, field: gmtime(created).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
+            };
+            date moment = now_us();
+            answer((record(4, moment - 2m), record(6, moment)));
+            restarted.look();
+            assertEq((2, 3, 4), (map $1.id, obs.records), "the newer one waits for the next look");
+            answer((record(4, moment - 2m), record(5, moment - 1s), record(6, moment)));
+            restarted.passed = 2m;
+            restarted.look();
+            assertEq((2, 3, 4, 5, 6), (map $1.id, obs.records), "none is lost");
 
             # without a date
             answer(({"id": 1}, {"id": 2}));

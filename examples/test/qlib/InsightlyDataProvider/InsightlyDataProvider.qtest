@@ -55,6 +55,25 @@ class WatchObserver inherits Observer {
     }
 }
 
+#! Returns a full page for each request
+class EndlessInsightlyDataProvider inherits InsightlyDataProvider::InsightlyWatchNewContactsDataProvider {
+    public {
+        int requests = 0;
+        list<auto> page = ();
+    }
+
+    constructor(object rest) : InsightlyWatchNewContactsDataProvider(rest) {
+        foreach int id in (xrange(1, 101)) {
+            push page, {"CONTACT_ID": id};
+        }
+    }
+
+    list<auto> doGetList(string path, *hash<auto> params) {
+        ++requests;
+        return page;
+    }
+}
+
 #! Watches new contacts one look at a time
 class LookInsightlyWatchNewContactsDataProvider inherits InsightlyDataProvider::InsightlyWatchNewContactsDataProvider {
     public {
@@ -872,5 +891,34 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         restarted.passed = 2m;
         restarted.look();
         assertEq((2, 3, 4, 5, 6, 7, 8), (map $1.CONTACT_ID, obs.records), "none is lost");
+
+        # an error ends the look, and the list without a date is not read
+        const string Search = "GET /v3.1/Contacts/Search";
+        const string Plain = "GET /v3.1/Contacts";
+        hash<auto> error = {"Message": "test"};
+        server.handler.setAnswer(Plain, (contact(9, moment),));
+        server.handler.setAnswer(Search + "?skip=0", error, 500);
+        server.handler.takeRequests();
+        assertThrows("REST-RESPONSE-ERROR", \restarted.look());
+        assertEq(("/v3.1/Contacts/Search",), (map $1.path, server.handler.takeRequests()));
+        # the same on a later page, also if the service refuses it
+        server.handler.setAnswer(Search + "?skip=0", (map contact(100 + $1, moment), xrange(1, 101)));
+        server.handler.setAnswer(Search + "?skip=100", error, 400);
+        assertThrows("REST-RESPONSE-ERROR", \restarted.look());
+        assertEq(2, server.handler.takeRequests().size());
+        assertEq(7, obs.records.size());
+        # the service refuses the search itself
+        foreach int code in ((400, 404)) {
+            server.handler.setAnswer(Plain, (contact(code, moment + 1s),));
+            server.handler.setAnswer(Search + "?skip=0", error, code);
+            restarted.look();
+            assertEq(("/v3.1/Contacts/Search", "/v3.1/Contacts"), (map $1.path, server.handler.takeRequests()));
+            assertEq(code, obs.records.last().CONTACT_ID);
+        }
+
+        # a list that does not end
+        EndlessInsightlyDataProvider endless(rest);
+        assertThrows("PAGINATION-LIMIT-ERROR", sub () { endless.fetchAllPages("Contacts"); });
+        assertEq(10000, endless.requests);
     }
 }

@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.63
 %requires(reexport) KitRestClient
 %requires Logger >= 1.12
 
@@ -923,8 +923,7 @@ module KitDataProvider {
     @subsection kitdataproviderv1_5 KitDataProvider v1.5
     - the trigger for unsubscribes reads the date from \c canceled_at, and the ones for bounces and complaints report
       subscribers by their ID, as the API gives no date for them; before, they reported nothing.
-      A trigger goes on from its stored position, so its first look after the update can report many older records at
-      once
+      A trigger that has reported nothing so far starts at the time of the update; older records are not reported
     - the triggers for new subscribers, forms, courses, and unsubscribes report a subscriber six minutes after the event
       at the earliest, because Kit can list it up to five minutes late; before, it was not reported if a later one was
       listed first

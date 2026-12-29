@@ -289,11 +289,13 @@ public class KeapWatchOrdersDataProvider inherits KeapWatchDataProviderBase {
 
     #! Fetches new orders since the given date
     private list<hash<auto>> fetchRecords(date since) {
+        date look = now_us();
         string since_str = formatDateTime(since);
         hash<auto> params = {
             "since": since_str,
         };
-        return fetchAllPages("orders", "orders", params, isExampleRequest() ? DefaultPageSize : NOTHING);
+        return select fetchAllPages("orders", "orders", params, isExampleRequest() ? DefaultPageSize : NOTHING),
+            isOlderThanLook($1, look);
     }
 
     #! An order without a creation date is reported by its ID
@@ -346,11 +348,13 @@ public class KeapWatchTasksDataProvider inherits KeapWatchDataProviderBase {
 
     #! Fetches new tasks since the given date
     private list<hash<auto>> fetchRecords(date since) {
+        date look = now_us();
         string since_str = formatDateTime(since);
         hash<auto> params = {
             "since": since_str,
         };
-        return fetchAllPages("tasks", "tasks", params, isExampleRequest() ? DefaultPageSize : NOTHING);
+        return select fetchAllPages("tasks", "tasks", params, isExampleRequest() ? DefaultPageSize : NOTHING),
+            isOlderThanLook($1, look);
     }
 
     #! A task without a creation date is reported by its ID

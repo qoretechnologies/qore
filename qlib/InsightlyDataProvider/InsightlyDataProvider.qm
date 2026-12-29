@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.63
 %requires(reexport) InsightlyRestClient
 %requires RestClientIo
 %requires Logger >= 1.12
@@ -1070,8 +1070,10 @@ module InsightlyDataProvider {
     @subsection insightlydataproviderv1_2 InsightlyDataProvider v1.2
     - the triggers for new records read the date from \c DATE_CREATED_UTC; before, they reported nothing.  All pages of
       the list are read, and a record is reported a minute after it was created at the earliest.
-      A trigger goes on from its stored position, so its first look after the update can report many older records at
-      once
+      A trigger that has reported nothing so far starts at the time of the update; older records are not reported
+    - if the search for changed records fails, the error is logged and the next look repeats it.  The list without a
+      date is read only if Insightly refuses the search (HTTP 400 or 404); before, it was read after every error.  A
+      list that does not end is given up after 10,000 pages
     - dates are sent to Insightly in UTC; before, a date of another time zone was sent without a conversion.  A date
       without a time zone is a date of the server's time zone
 

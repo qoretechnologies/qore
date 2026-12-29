@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.63
 %requires(reexport) KeapRestClient
 %requires Logger >= 1.12
 %try-module uuid
@@ -1879,10 +1879,10 @@ module KeapDataProvider {
     @subsection keapdataproviderv1_5 KeapDataProvider v1.5
     - the triggers, except the one for applied tags, read the dates by the names that version 1 and version 2 of the
       API give them; before, records were not reported if their date had another name.
-      A trigger goes on from its stored position, so its first look after the update can report many older records at
-      once
-    - the triggers for new orders and new tasks report records without a date by their ID.  All pages of their lists are
-      read
+      A trigger that has reported nothing so far starts at the time of the update; older records are not reported
+    - the triggers for new orders and new tasks report records without a date by their ID; those that are there at the
+      update are not reported.  All pages of their lists are read, and a record with a date is reported a minute after
+      it was created at the earliest
     - an answer without the number of records and without a token for the next page is the last page of a list; before,
       it could be requested again up to 10,000 times
 

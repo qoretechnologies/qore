@@ -35,7 +35,8 @@ public enum WatchUndatedRecords : string {
     WUR_IGNORE = "ignore",
 
     #! the record is reported once by its ID; every look lists all records of the feed
-    /** An ID that is not in the list any more is forgotten
+    /** An ID that is not in the list any more is forgotten.  An empty list forgets none, because the service can return
+        it by mistake, and all records would be new afterwards
     */
     WUR_FULL_LIST = "full-list",
 
@@ -425,6 +426,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
     #! Removes IDs that are not needed any more, or are too many
     private:internal forgetUndatedIds(string undated) {
+        if (undated == WUR_FULL_LIST && !look_ids) {
+            return;
+        }
         int max_ids = undated == WUR_FULL_LIST ? 0 : MaxUndatedIds;
         int count = undated_ids.size() - max_ids;
         if (count <= 0) {

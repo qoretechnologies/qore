@@ -1305,6 +1305,23 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             assertEq(count + 3, obs.records.size());
             assertEq(104, obs.records.last().id);
 
+            # the service returns an empty list by mistake
+            list<auto> forty = map address + {"id": $1}, xrange(1, 41);
+            watch = create();
+            WatchObserver empty_obs();
+            watch.registerObserver(empty_obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            foreach list<auto> addresses in ((forty, (), forty)) {
+                answer((addresses,));
+                watch.look();
+            }
+            assertEq((), empty_obs.records, "no address is new after an empty list");
+            assertEq(40, saved.last().undated_ids.size());
+            answer((forty + (address + {"id": 41},),));
+            watch.look();
+            watch.look();
+            assertEq((41,), (map $1.id, empty_obs.records));
+
             # more addresses than can be remembered
             answer(((address,),), 10001);
             assertThrows("WATCH-LIST-ERROR", "10001", \restarted.look());

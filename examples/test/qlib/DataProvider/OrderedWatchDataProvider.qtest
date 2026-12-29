@@ -837,6 +837,17 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         restarted.look();
         assertEq(("5", "2"), obs2.getIds());
 
+        # an empty list can be a mistake of the service, so it forgets no ID
+        list<hash<auto>> complete = restarted.records;
+        int count = saved.size();
+        restarted.records = ();
+        restarted.look();
+        assertEq(count, saved.size());
+        restarted.records = complete;
+        restarted.look();
+        assertEq(("5", "2"), obs2.getIds(), "the records are not new after an empty list");
+        assertEq(("1", "2"), saved.last().undated_ids);
+
         # a list that was empty at the first look: all records are new later
         MockTimestampWatchProvider empty(base, WUR_FULL_LIST);
         RecordingObserver obs3();
