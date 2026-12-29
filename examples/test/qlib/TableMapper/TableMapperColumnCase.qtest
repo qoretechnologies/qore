@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../SqlUtil"
+
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires PgsqlSqlUtil
+%requires TableMapper
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+%requires ../SqlUtil/TestRunIsolation.qm
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class TableMapperColumnCaseTest
+
+public class TableMapperColumnCaseTest inherits QUnit::Test {
+    private {
+        *Datasource ds;
+        bool m_live = False;
+    }
+
+    constructor() : Test("TableMapperColumnCaseTest", "1.0") {
+        addTestCase("InboundTableMapper with mixed-case Fee and fee columns", \inboundMixedCaseTest());
+        addTestCase("InboundIdentityTableMapper with mixed-case createdAt column", \inboundIdentityMixedCaseTest());
+        addTestCase("SqlStatementOutboundMapper with mixed-case Fee and fee columns", \sqlStmtOutboundMixedCaseTest());
+        addTestCase("Lowercase table mapping remains unchanged", \lowercaseUnchangedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoPgsql
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL ?? ENV.QORE_DB_CONNSTR;
+        if (!connstr || connstr !~ /^pgsql:/) {
+            return;
+        }
+        PgsqlRunSchema::setup(connstr, "TableMapperColumnCase");
+        m_live = True;
+        ds = new Datasource(connstr);
+        ds.open();
+        ds.execRaw("set search_path to " + PgsqlRunSchema::getName());
+        ds.commit();
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            try { ds.rollback(); } catch () {}
+            ds.close();
+        }
+        if (m_live) {
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    private requirePg() {
+        if (!ds) {
+            testSkip("no PostgreSQL datasource configured (QORE_DB_CONNSTR_PGSQL)");
+        }
+    }
+
+    private execDdl(string sql) {
+        on_success ds.commit();
+        on_error ds.rollback();
+        ds.execRaw(sql);
+    }
+
+    inboundMixedCaseTest() {
+        requirePg();
+        execDdl("create table tm_mixed (id int primary key, \"Fee\" numeric(8,2), fee numeric(8,2))");
+        on_exit execDdl("drop table if exists tm_mixed");
+
+        Database db(ds);
+        AbstractTable t = db.getTable("tm_mixed");
+        {
+            on_exit ds.rollback();
+            InboundTableMapper mapper(t, {
+                "id": "src_id",
+                "Fee": "src_upper_fee",
+                "fee": "src_lower_fee",
+            });
+            mapper.insertRow({"src_id": 1, "src_upper_fee": 12.50n, "src_lower_fee": 3.25n});
+            mapper.flush();
+            hash<auto> row = t.selectRow({"where": {"id": 1}});
+            assertEq(12.50n, row."Fee");
+            assertEq(3.25n, row.fee);
+        }
+    }
+
+    inboundIdentityMixedCaseTest() {
+        requirePg();
+        execDdl("create table tm_camel (id int primary key, \"createdAt\" text)");
+        on_exit execDdl("drop table if exists tm_camel");
+
+        Database db(ds);
+        AbstractTable t = db.getTable("tm_camel");
+        {
+            on_exit ds.rollback();
+            InboundIdentityTableMapper mapper(t);
+            mapper.insertRow({"id": 5, "createdAt": "2026-12-29"});
+            mapper.flush();
+            hash<auto> row = t.selectRow({"where": {"id": 5}});
+            assertEq("2026-12-29", row."createdAt");
+        }
+    }
+
+    sqlStmtOutboundMixedCaseTest() {
+        requirePg();
+        execDdl("create table tm_out (id int primary key, \"Fee\" numeric(8,2), fee numeric(8,2))");
+        on_exit execDdl("drop table if exists tm_out");
+
+        Database db(ds);
+        AbstractTable t = db.getTable("tm_out");
+        {
+            on_exit ds.rollback();
+            t.insert({"id": 1, "Fee": 4.50n, "fee": 1.75n});
+            SqlStatementOutboundMapper mapper(t, {"orderby": ("id",)}, {
+                "out_id": "id",
+                "out_upper": "Fee",
+                "out_lower": "fee",
+            });
+            list<hash<auto>> rows = mapper.getDataRows();
+            assertEq(1, rows.size());
+            assertEq(1, rows[0].out_id);
+            assertEq(4.50n, rows[0].out_upper);
+            assertEq(1.75n, rows[0].out_lower);
+        }
+    }
+
+    lowercaseUnchangedTest() {
+        requirePg();
+        execDdl("create table tm_lower (id int primary key, fee numeric(8,2))");
+        on_exit execDdl("drop table if exists tm_lower");
+
+        Database db(ds);
+        AbstractTable t = db.getTable("tm_lower");
+        {
+            on_exit ds.rollback();
+            InboundTableMapper mapper(t, {"id": "id", "fee": "FEE"});
+            mapper.insertRow({"id": 1, "FEE": 6.25n});
+            mapper.flush();
+            hash<auto> row = t.selectRow({"where": {"id": 1}});
+            assertEq(6.25n, row.fee);
+        }
+    }
+}
