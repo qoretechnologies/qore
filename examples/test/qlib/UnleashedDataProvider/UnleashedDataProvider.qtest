@@ -1239,6 +1239,15 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
             watches.firstValue().watch().setCheckpointPersistence(saved.last(), saver);
         }
 
+        # an earlier version stored an empty ID for records without an ID; it is left out
+        object old_watch = watches.firstValue().watch();
+        old_watch.setCheckpointPersistence(old_checkpoint + {"seen_ids": ("", "g1")}, saver);
+        handler.answer = {watches.firstValue().list: (record("g1", 1),)};
+        old_watch.look();
+        assertEq(("g1",), saved.last().seen_ids);
+        assertThrows("WATCH-CHECKPOINT-ERROR", \old_watch.setCheckpointPersistence(),
+            (old_checkpoint + {"seen_ids": ("", "g1"), "seen_changes": ("", "")}, saver));
+
         # an invalid checkpoint is refused
         object watch = watches.firstValue().watch();
         foreach auto changes in ("x", (), (1,), ("a", "b")) {

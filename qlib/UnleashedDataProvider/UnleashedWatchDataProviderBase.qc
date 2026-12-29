@@ -49,7 +49,7 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         #! The number of delivered record IDs retained before the set is pruned
         const MaxDeliveredIds = 10000;
 
-        #! The number of least recently added IDs dropped when the set is pruned
+        #! The number of IDs dropped when the set is pruned: the ones that were not found for the longest time
         const DeliveredIdPruneCount = 5000;
 
         #! Constructor options for watch providers
@@ -164,6 +164,10 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         }
         hash<string, string> restored = {};
         foreach auto id in (checkpoint.seen_ids) {
+            # an earlier version stored an empty ID for records without an ID
+            if (id === "" && !exists changes) {
+                continue;
+            }
             if (id.typeCode() != NT_STRING || !id.val()) {
                 throw "WATCH-CHECKPOINT-ERROR", "invalid watch checkpoint; record IDs must be non-empty strings";
             }

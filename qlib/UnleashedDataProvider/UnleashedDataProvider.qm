@@ -577,8 +577,10 @@ printf("Created customer: %s\n", new_customer.CustomerCode);
     - the triggers for new customers and new sales orders, which also report modified ones, report each change of a
       record; before, only the first one was reported.  An automation that changes the record that started it is
       therefore started again by its own change
-    - a new trigger without a start date starts from now, as its description says; before, its first look reported all
-      records that were changed on the same day
+    - a trigger that is running when it is updated to this version learns the state of the records that it has already
+      reported with its first poll that succeeds: a change that such a record had before this poll is not reported
+    - a new trigger without a start date starts from now, as its description says: from its first poll that succeeds;
+      before, its first look reported all records that were changed on the same day
     - a trigger that is stopped while it reports records does not report the same records again when it is started
     - the triggers ask for the changes of the day in UTC; before, a change made between midnight on a server with a time
       zone ahead of UTC and midnight in UTC could be missed

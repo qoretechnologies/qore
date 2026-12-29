@@ -839,6 +839,8 @@ printf("Created customer: %s\n", new_customer.ID);
     - the triggers for updated customers and updated suppliers report each change of a record; before, only the first
       change of each record was reported.  An automation that changes the record that started it is therefore started
       again by its own change
+    - a trigger that is running when it is updated to this version learns the state of the records that it has already
+      reported with its first poll that succeeds: a change that such a record had before this poll is not reported
     - a trigger that is stopped while it reports records does not report the same records again when it is started
     - dates in searches and triggers are sent in UTC; before, a trigger on a server with a time zone ahead of UTC asked
       for the changes of a time in the future and did not report any
