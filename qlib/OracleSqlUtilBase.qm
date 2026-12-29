@@ -421,6 +421,9 @@ hash schema = (
     - opening a table name that matches a quoted mixed-case or lowercase table in Oracle's data dictionary now raises
       \c TABLE-ERROR instead of silently opening the upper-case table of the same folded name
       (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - describing an Oracle table containing a quoted mixed-case or lowercase column now raises \c COLUMN-ERROR instead
+      of silently folding the column name to upper case
+      (<a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
 
     @section oracle116 OracleSqlUtilBase v1.16
     - startsWith, endsWith and contains now match literal text in values and columns
@@ -5979,6 +5982,12 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             *hash<auto> identity = identities{row.column_name};
             if (identity) {
                 remove row.data_default;
+            }
+            # refuse quoted mixed-case or lowercase catalog columns instead of silently folding them (qore#10444)
+            if (row.column_name != row.column_name.upr()) {
+                throw "COLUMN-ERROR", sprintf("Oracle: table %s column %y is a quoted mixed-case or lowercase column, "
+                    "which OracleSqlUtilBase does not support (%s)", getSchemaMessageName(schema, name),
+                    row.column_name, getDBString()), "QUOTED-MIXED-CASE";
             }
             bool nullable = row.nullable == "Y" && !cnh{row.column_name};
             if (!native_case) {

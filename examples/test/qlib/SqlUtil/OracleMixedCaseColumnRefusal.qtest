@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires SqlUtil
+%requires OracleSqlUtilBase
+%requires QUnit
+
+%exec-class OracleMixedCaseColumnRefusalTest
+
+#! Minimal mock AbstractDatasource returning canned Oracle catalog rows for columns
+class MockOracleColDatasource inherits AbstractDatasource {
+    private {
+        hash<auto> tab_row;
+        hash<string, list<auto>> cols_data;
+        string user;
+    }
+
+    constructor(string tname, list<string> col_names, string user = "SCOTT") {
+        self.user = user;
+        tab_row = {"owner": user, "table_name": tname, "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"};
+        int n = col_names.size();
+        cols_data = {
+            "column_name": col_names,
+            "data_type": (map "NUMBER", xrange(n)),
+            "data_length": (map 22, xrange(n)),
+            "data_precision": (map 8, xrange(n)),
+            "data_scale": (map 2, xrange(n)),
+            "nullable": (map "Y", xrange(n)),
+            "data_default": (map NOTHING, xrange(n)),
+            "char_length": (map 0, xrange(n)),
+            "char_used": (map "B", xrange(n)),
+            "comments": (map NOTHING, xrange(n)),
+        };
+    }
+
+    auto select(string sql, ...) { return vselect(sql, argv); }
+    auto selectRows(string sql, ...) { return vselectRows(sql, argv); }
+    *hash<auto> selectRow(string sql, ...) { return vselectRow(sql, argv); }
+    auto selectTyped(string sql, ...) { return vselect(sql, argv); }
+    auto selectRowsTyped(string sql, ...) { return vselectRows(sql, argv); }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return vselect(sql, vargs); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return vselectRows(sql, vargs); }
+
+    auto vselect(string sql, *softlist<auto> vargs) {
+        if (sql =~ /dba_tab_columns|all_tab_columns/i) {
+            return cols_data;
+        }
+        return {};
+    }
+
+    auto vselectRows(string sql, *softlist<auto> vargs) {
+        if (sql =~ /from user_tables/i) {
+            return (tab_row,);
+        }
+        return ();
+    }
+
+    *hash<auto> vselectRow(string sql, *softlist<auto> vargs) {
+        if (sql =~ /from user_tables/i) {
+            return tab_row;
+        }
+        return NOTHING;
+    }
+
+    auto exec(string sql, ...) { return NOTHING; }
+    auto vexec(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto execRaw(string sql) { return NOTHING; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    string getDriverName() { return "oracle"; }
+    *string getUserName() { return user; }
+    *string getPassword() { return NOTHING; }
+    *string getDBName() { return "ORCL"; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF8"; }
+    *string getHostName() { return "localhost"; }
+    *int getPort() { return 1521; }
+    auto getServerVersion() { return "19.0.0.0.0"; }
+    auto getClientVersion() { return "19.0.0.0.0"; }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    hash<auto> getConfigHash() { return {"type": "oracle", "user": user, "db": "ORCL"}; }
+    string getConfigString() { return "oracle:SCOTT@ORCL"; }
+    AbstractSQLStatement getSQLStatement() { throw "UNSUPPORTED", "mock"; }
+    auto getOption(string opt) { return NOTHING; }
+    hash<auto> getOptionHash() { return {}; }
+}
+
+public class OracleMixedCaseColumnRefusalTest inherits QUnit::Test {
+    constructor() : QUnit::Test("OracleMixedCaseColumnRefusalTest", "1.0", \ARGV) {
+        addTestCase("Oracle refuses quoted mixed-case and lowercase columns", \refusalTest());
+        set_return_value(main());
+    }
+
+    refusalTest() {
+        # Ordinary uppercase columns succeed cleanly
+        {
+            MockOracleColDatasource ds("LEDGER", ("ID", "FEE"));
+            OracleTable t(ds, "ledger");
+            Columns cols = t.describe();
+            assertEq(("id", "fee"), cols.keys());
+        }
+        {
+            MockOracleColDatasource ds("LEDGER", ("ID", "FEE"));
+            OracleTable t(ds, "LEDGER", {"native_case": True});
+            Columns cols = t.describe();
+            assertEq(("ID", "FEE"), cols.keys());
+        }
+
+        # Quoted mixed-case column "Fee" raises COLUMN-ERROR (both default and native_case)
+        {
+            MockOracleColDatasource ds("LEDGER", ("ID", "Fee"));
+            OracleTable t(ds, "ledger");
+            assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+                t.describe();
+            });
+        }
+        {
+            MockOracleColDatasource ds("LEDGER", ("ID", "Fee"));
+            OracleTable t(ds, "LEDGER", {"native_case": True});
+            assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+                t.describe();
+            });
+        }
+
+        # Quoted lowercase column "fee" raises COLUMN-ERROR
+        {
+            MockOracleColDatasource ds("LEDGER", ("ID", "fee"));
+            OracleTable t(ds, "ledger");
+            assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
+                t.describe();
+            });
+        }
+    }
+}
