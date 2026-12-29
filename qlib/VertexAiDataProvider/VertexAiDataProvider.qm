@@ -30,11 +30,12 @@
 %requires(reexport) GcpAuth >= 1.7
 %requires(reexport) GeminiBodyShape
 %requires RestClientIo >= 1.37
+%requires Logger >= 1.12
 
 module VertexAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Google Vertex AI — "
         "Gemini :generateContent + Gecko :predict embeddings via regional "
         "endpoints with Application Default Credentials / service-account "
@@ -173,6 +174,13 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section vertexaidataproviderrelnotes Release Notes
+
+    @subsection vertexaidataprovider_v1_6 VertexAiDataProvider v1.6
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @subsection vertexaidataprovider_v1_5 VertexAiDataProvider v1.5
     - the token request for a service account key or a credential file goes through the proxy of the REST client

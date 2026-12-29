@@ -479,6 +479,11 @@ Delighted to be working with @[Qore Technologies](urn:li:organization:2414183) o
 
     @subsection linkedindataproviderv1_5 LinkedInDataProvider v1.5
     - the upload addresses are masked in the log messages and errors of the uploads
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @subsection linkedindataproviderv1_3 LinkedInDataProvider v1.3
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

@@ -40,7 +40,7 @@ module DropboxDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Dropbox";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -866,6 +866,13 @@ module DropboxDataProvider {
     @ref dropboxrestclient_two_hosts for the details.
 
     @section dropboxdataprovider_relnotes Release Notes
+
+    @subsection dropboxdataprovider_v1_8 DropboxDataProvider v1.8
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @subsection dropboxdataprovider_v1_7 DropboxDataProvider v1.7
     - the triggers use the poll interval of their form; before, they always used the default interval

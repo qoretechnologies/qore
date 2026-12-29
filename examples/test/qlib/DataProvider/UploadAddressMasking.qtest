@@ -359,10 +359,10 @@ public class UploadAddressMaskingTest inherits QUnit::Test {
         if (by_provider) {
             # the provider's own message on the content
             assertRegex(kind == "gcs" || kind == "drive" ? "PUT|session" : "LinkedIn upload PUT", log);
-        } else {
-            assertRegex("requestIntern PUT ", log, "the manager's message on the content");
-            assertRegex("127.0.0.1", log, "the server is named");
         }
+        # the provider gives its logger to its client (qore#10242)
+        assertRegex("requestIntern PUT ", log, "the manager's message on the content");
+        assertRegex("127.0.0.1", log, "the server is named");
     }
 
     #! the server refuses the content, and gives the address in its answer

@@ -698,6 +698,11 @@ module GoogleDriveDataProvider {
 
     @subsection googledrivedataprovider_v1_10 GoogleDriveDataProvider v1.10
     - the errors of a resumable upload do not give the ID of the upload (\c upload_id)
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @subsection googledrivedataprovider_v1_9 GoogleDriveDataProvider v1.9
     - an upload that is stopped by a cancelled thread, or by a limit of a sandbox, raises that error as it is

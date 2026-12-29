@@ -35,7 +35,7 @@
 module AftershipDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Aftership tracking and returns services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -640,6 +640,13 @@ module AftershipDataProvider {
       the data provider factory for Aftership services
 
     @section aftershipdataproviderrelnotes Release Notes
+
+    @subsection aftershipdataprovider_v1_6 AftershipDataProvider v1.6
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @subsection aftershipdataprovider_v1_5 AftershipDataProvider v1.5
     - the event for the status of trackings reads all pages of the service, keeps the known states with its
