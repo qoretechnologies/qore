@@ -68,14 +68,17 @@ class CborWriteDepthTest inherits QUnit::Test {
             \make_cbor(), (hash257,));
 
         # Tag 4 (decimal fraction for ordinary number) wraps a 2-element CBOR array, consuming 1 level:
+        # applies to fractional numbers, whole numbers, and >64-bit numbers alike (all use tag 4).
         # 255 outer containers + number = 256 CBOR levels -> passes and round-trips through default parse_cbor()
-        auto num255 = makeNestedList(255, 1.5n);
-        assertEq(num255, parse_cbor(make_cbor(num255)));
         # 256 outer containers + number = 257 CBOR levels -> refused by default make_cbor()
-        auto num256 = makeNestedList(256, 1.5n);
-        assertThrows("CBOR-SERIALIZATION-ERROR",
-            "maximum nesting depth \\(256\\) exceeded during serialization; it can be raised with the \"max_depth\" option",
-            \make_cbor(), (num256,));
+        foreach number nval in ((1.5n, 42n, 123456789012345678901234567890n)) {
+            auto num255 = makeNestedList(255, nval);
+            assertEq(num255, parse_cbor(make_cbor(num255)));
+            auto num256 = makeNestedList(256, nval);
+            assertThrows("CBOR-SERIALIZATION-ERROR",
+                "maximum nesting depth \\(256\\) exceeded during serialization; it can be raised with the \"max_depth\" option",
+                \make_cbor(), (num256,));
+        }
         # Non-ordinary numbers (NaN/Inf) serialize as CBOR null (0 extra levels)
         auto nan256 = makeNestedListWithLeaf(256, @nan@n);
         binary bnan = make_cbor(nan256);
@@ -175,16 +178,18 @@ binary sub write_opts(auto d, hash<auto> opts) {
     }
 
     smallStackTest() {
-        # With max_depth raised, the thread stack limit still protects against C stack overflow
+        # With max_depth raised, the thread stack limit still protects against C stack overflow.
+        # 2000 nested lists exceed a 96 KiB thread stack (~64 KiB usable after the stack guard)
+        # even in an optimized Release build where each recursive C++ frame is compact.
         int old_size = get_default_thread_stack_size();
         set_default_thread_stack_size(96 * 1024);
         on_exit set_default_thread_stack_size(old_size);
 
-        auto deep = makeNestedList(500);
+        auto deep = makeNestedList(2000);
         Queue q();
         background sub () {
             try {
-                binary b = make_cbor(deep, {"max_depth": 1000});
+                binary b = make_cbor(deep, {"max_depth": 4000});
                 q.push({"ok": True, "size": b.size()});
             } catch (hash<ExceptionInfo> ex) {
                 q.push({"err": ex.err, "desc": ex.desc});
