@@ -40,7 +40,7 @@
 module MailgunDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Mailgun email services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -634,7 +634,7 @@ printf("Sent: %s\n", result.id);
 
     @section mailgundataproviderrelnotes Release Notes
 
-    @subsection mailgundataproviderv1_7 MailgunDataProvider v1.7
+    @subsection mailgundataproviderv1_8 MailgunDataProvider v1.8
     - the triggers for permanent and temporary delivery failures can be used, and report the events that Mailgun sends
       as \c failed with a \c severity; events with this name were ignored
     - the signatures of events are verified with the webhook signing key of the connection, if it has one (the

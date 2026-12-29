@@ -39,7 +39,7 @@
 module WaveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Wave accounting and invoicing services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1103,7 +1103,7 @@ printf("Created invoice: %s\n", invoice.id);
 
     @section wavedataproviderrelnotes Release Notes
 
-    @subsection wavedataproviderv1_5 WaveDataProvider v1.5
+    @subsection wavedataproviderv1_6 WaveDataProvider v1.6
     - the actions \c create-transaction and \c create-income-expense have the options \c anchor, which their requests
       require, and \c lineItems, and their \c date is a date, which is sent as a day without a time
     - the \c type of \c create-income-expense is not sent any more, as the requests of Wave do not have it; the
