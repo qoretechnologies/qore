@@ -1478,7 +1478,11 @@ auto sub request_in_thread(object rc, string method, string path) {
         list<object> clients = map sandbox.callFunction("get_client", "OwnClient", opts + {
             "token_name": sprintf("many-%d-%d", token_number, $1),
         }), xrange(0, MaxSessions + 1);
-        map sandboxRequest(sandbox, $1, "sync", "one"), clients;
+        foreach object client in (clients) {
+            sandboxRequest(sandbox, client, "sync", "one");
+            # the session stays, but not the connection: a process often may open only 1024 files
+            client.disconnect();
+        }
         peer.clear();
         request(kept, "sync", "GET", "two");
         assertEq(("GET sites/site-1/two 1",), peer.getLines(), "the session of the other code is kept");
