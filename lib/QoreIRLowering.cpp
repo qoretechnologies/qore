@@ -1363,16 +1363,20 @@ static bool qoreIrIsChangedByNameOnly(const LocalVar* local) {
     return !local->closureUse() && !local->isTopLevel() && !local->isWeakSource() && !local->isWeakAssigned();
 }
 
-static bool qoreIrIsAssignedPlainListLocal(LocalVar* local) {
-    if (!local || !qoreIrIsChangedByNameOnly(local) || !local->isAssigned()) {
+static bool qoreIrIsAssignedPlainListLocal(const VarRefNode* var) {
+    const LocalVar* local = var ? var->ref.id : nullptr;
+    if (!local || !qoreIrIsChangedByNameOnly(local) || local->everDeleted()
+            || var->getReadState() != qore_local_read_state_e::Assigned) {
         return false;
     }
     const QoreTypeInfo* type_info = local->parseGetTypeInfo();
     return type_info && QoreTypeInfo::isType(type_info, NT_LIST);
 }
 
-static bool qoreIrIsAssignedPlainStringLocal(LocalVar* local) {
-    if (!local || !qoreIrIsChangedByNameOnly(local) || !local->isAssigned()) {
+static bool qoreIrIsAssignedPlainStringLocal(const VarRefNode* var) {
+    const LocalVar* local = var ? var->ref.id : nullptr;
+    if (!local || !qoreIrIsChangedByNameOnly(local) || local->everDeleted()
+            || var->getReadState() != qore_local_read_state_e::Assigned) {
         return false;
     }
     const QoreTypeInfo* type_info = local->parseGetTypeInfo();
@@ -1403,8 +1407,7 @@ static LocalVar* qoreIrGetHoistableListSizeLocal(const QoreValue& expr) {
     if (!base_var) {
         return nullptr;
     }
-    LocalVar* local = base_var->ref.id;
-    return qoreIrIsAssignedPlainListLocal(local) ? local : nullptr;
+    return qoreIrIsAssignedPlainListLocal(base_var) ? base_var->ref.id : nullptr;
 }
 
 static bool qoreIrIsHoistableStringNoArgMethodName(const char* name) {
@@ -1439,8 +1442,7 @@ static LocalVar* qoreIrGetHoistableStringNoArgLocal(const QoreValue& expr) {
         if (!base_var) {
             return nullptr;
         }
-        LocalVar* local = base_var->ref.id;
-        return qoreIrIsAssignedPlainStringLocal(local) ? local : nullptr;
+        return qoreIrIsAssignedPlainStringLocal(base_var) ? base_var->ref.id : nullptr;
     }
     return nullptr;
 }
@@ -1463,8 +1465,7 @@ static LocalVar* qoreIrGetHoistableGlobalStringLengthLocal(const QoreValue& expr
     if (!arg_var) {
         return nullptr;
     }
-    LocalVar* local = arg_var->ref.id;
-    return qoreIrIsAssignedPlainStringLocal(local) ? local : nullptr;
+    return qoreIrIsAssignedPlainStringLocal(arg_var) ? arg_var->ref.id : nullptr;
 }
 
 static bool qoreIrListSizeHoistAnalysisCancelled(size_t count) {
