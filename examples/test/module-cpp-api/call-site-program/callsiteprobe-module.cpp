@@ -341,11 +341,13 @@ constexpr auto CancelWait = std::chrono::seconds(60);
     change meanwhile.  Returns false if that Program has none, or if nothing cancels the wait
 */
 QoreValue f_wait_for_cancel(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
-    QoreProgram* pgm;
+    QoreProgram* pgm = nullptr;
+#ifdef _QORE_HAS_PROGRAM_LOST_SANDBOX
     {
         std::lock_guard<std::mutex> guard(kept_lock);
         pgm = kept_pgm;
     }
+#endif
     if (!pgm) {
         return false;
     }

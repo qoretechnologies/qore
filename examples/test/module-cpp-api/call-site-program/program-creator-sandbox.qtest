@@ -256,10 +256,11 @@ object sub make_works() {
             p.importClass("SlowWork");
             p.parse(MakerCode, "maker");
             SandboxManager sm();
-            sm.setWallTimeLimit(200);
             p.setSandboxManager(sm);
             # nothing else holds the object
             p.define("Holder", p.callFunction("make_works"));
+            # the limit is for the destructors only: a stall in the call above would raise the error there
+            sm.setWallTimeLimit(200);
             assertThrows("SANDBOX-TIMEOUT", sub () { delete p; });
         }
         {
