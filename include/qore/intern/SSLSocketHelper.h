@@ -214,7 +214,7 @@ public:
     */
     DLLLOCAL int doNonBlockingIo(ExceptionSink* xsink, const char* mname, void* buf, size_t size, SslAction action,
             size_t& real_io, size_t* awaiting_drain = nullptr,
-            SslReadFailure read_failure = SslReadFailure::AsClose);
+            SslReadFailure read_failure = SslReadFailure::AsClose, bool keep_open_on_eof = false);
 
     //! A write is acknowledged to its owner only after the record reaches the transport.
     DLLLOCAL int sendNonBlocking(ExceptionSink* xsink, const char* mname, void* buf, size_t size,

@@ -7449,6 +7449,14 @@ bool my_socket_priv::getHttpFieldsAtTopLevel() const {
     return socket->priv->http_fields_at_top_level.load(std::memory_order_relaxed);
 }
 
+void my_socket_priv::setKeepOpenOnPeerEof(bool enabled) const {
+    socket->priv->setKeepOpenOnPeerEof(enabled);
+}
+
+bool my_socket_priv::getKeepOpenOnPeerEof() const {
+    return socket->priv->getKeepOpenOnPeerEof();
+}
+
 const QoreEncoding* qore_socket_resolve_text_encoding(const QoreEncoding* target_enc, bool& started,
         const QoreEncoding*& resolved_enc, const char* data, size_t len) {
     if (!target_enc) {
@@ -12186,13 +12194,14 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
         }
 
         retrying = false;
+        const bool keep_open = sock->getKeepOpenOnPeerEof();
         ssize_t rc;
         if (SSLSocketHelper* ssl = io_use.getSsl()) {
             size_t real_io = 0;
             rc = ssl->doNonBlockingIo(xsink, "read",
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + realsize)),
                 read_size, SslAction::READ, real_io, nullptr,
-                realsize > start_size ? SslReadFailure::RaiseKeepOpen : SslReadFailure::Raise);
+                realsize > start_size ? SslReadFailure::RaiseKeepOpen : SslReadFailure::Raise, keep_open);
             if (*xsink) {
                 assert(!real_io);
                 bin->setSize(realsize);
@@ -12238,7 +12247,7 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 return rc;
             }
             bin->setSize(realsize);
-            if (realsize > start_size) {
+            if (realsize > start_size || (!rc && keep_open)) {
                 io = true;
                 return 0;
             }
@@ -12262,7 +12271,9 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 bin->setSize(realsize);
                 // done if we have received no data ((rc == 0) => EOF)
                 if (!rc) {
-                    qore_socket_close_private_from_controller(sock);
+                    if (!keep_open) {
+                        qore_socket_close_private_from_controller(sock);
+                    }
                     io = true;
                     return 0;
                 }
@@ -12421,7 +12432,8 @@ int SocketRecvPollState::continuePollIntern(ExceptionSink* xsink) {
             size_t real_io = 0;
             rc = ssl->doNonBlockingIo(xsink, "read",
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + received)),
-                allocated - received, SslAction::READ, real_io);
+                allocated - received, SslAction::READ, real_io, nullptr, SslReadFailure::AsClose,
+                sock->getKeepOpenOnPeerEof());
             if (rc > 0) {
                 retry_tls_read = ssl->mustRetryRead();
             }
@@ -12584,12 +12596,13 @@ int SocketRecvSomePollState::continuePollIntern(ExceptionSink* xsink) {
     }
     char* buf = rbuf.get();
 
+    const bool keep_open = sock->getKeepOpenOnPeerEof();
     ssize_t rc;
     if (SSLSocketHelper* ssl = io_use.getSsl()) {
         size_t real_io = 0;
         // the HTTP/2 layer handles the end of its connections itself
         rc = ssl->doNonBlockingIo(xsink, "read", buf, read_size, SslAction::READ, real_io, nullptr,
-            sock->h2_session ? SslReadFailure::AsClose : SslReadFailure::Raise);
+            sock->h2_session ? SslReadFailure::AsClose : SslReadFailure::Raise, keep_open);
         retry_tls_read = rc > 0 && ssl->mustRetryRead();
         if (*xsink) {
             assert(!real_io);
@@ -12600,7 +12613,7 @@ int SocketRecvSomePollState::continuePollIntern(ExceptionSink* xsink) {
             io = true;
             return 0;
         }
-        if (!rc && !sock->isOpen()) {
+        if (!rc && (!sock->isOpen() || keep_open)) {
             io = true;
             return 0;
         }
@@ -12615,7 +12628,9 @@ int SocketRecvSomePollState::continuePollIntern(ExceptionSink* xsink) {
             return 0;
         }
         if (rc == 0) {
-            qore_socket_close_private_from_controller(sock);
+            if (!keep_open) {
+                qore_socket_close_private_from_controller(sock);
+            }
             io = true;
             return 0;
         }
@@ -12786,7 +12801,7 @@ int SocketRecvUntilBytesPollState::doRecv(ExceptionSink* xsink) {
         if (SSLSocketHelper* ssl = io_use.getSsl()) {
             size_t real_io = 0;
             rc = ssl->doNonBlockingIo(xsink, "read", sock->rbuf, DEFAULT_SOCKET_BUFSIZE, SslAction::READ,
-                real_io);
+                real_io, nullptr, SslReadFailure::AsClose, sock->getKeepOpenOnPeerEof());
             if (rc > 0) {
                 retry_tls_read = ssl->mustRetryRead();
             }
@@ -14446,7 +14461,8 @@ __attribute__((noinline)) int SSLSocketHelper::resumePendingIo(ExceptionSink* xs
 }
 
 int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, void* buf, size_t size,
-        SslAction action, size_t& real_io, size_t* awaiting_drain, SslReadFailure read_failure) {
+        SslAction action, size_t& real_io, size_t* awaiting_drain, SslReadFailure read_failure,
+        bool keep_open_on_eof) {
     assert(xsink);
     assert(size);
     assert(!real_io);
@@ -14491,7 +14507,7 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
     while (true) {
         ERR_clear_error();
         switch (action) {
-            case READ:
+            case READ: {
 #ifdef DEBUG
                 // test hook: the read fails as OpenSSL 4.0 refuses an operation on a connection that an earlier fatal
                 // error ended: SSL_ERROR_SSL without a queued reason (dbg_force_ssl_read_refused(); qore#8477)
@@ -14503,8 +14519,24 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #endif
                 // an errno after a failed read is the error of this read then, not one of an earlier call
                 errno = 0;
+#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
+                // When the caller opted into keeping the socket open on clean peer read-EOF (qore#10277), temporarily
+                // clear SSL_OP_IGNORE_UNEXPECTED_EOF so an abrupt TCP FIN without TLS close_notify surfaces as
+                // SSL_ERROR_SSL (closing the socket) rather than SSL_ERROR_ZERO_RETURN
+                bool cleared_ignore_eof = false;
+                if (keep_open_on_eof && (SSL_get_options(ssl) & SSL_OP_IGNORE_UNEXPECTED_EOF)) {
+                    SSL_clear_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
+                    cleared_ignore_eof = true;
+                }
+#endif
                 rc = SSL_read_ex(ssl, buf, size, &real_io);
+#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
+                if (cleared_ignore_eof) {
+                    SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
+                }
+#endif
                 break;
+            }
             case WRITE:
 #ifdef DEBUG
                 // test hook: the write fails with a TLS protocol error while errno holds a stale peer-close error
@@ -14640,9 +14672,12 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
                         "remote host while calling SSL_write()", mname);
                 rc = QSE_SSL_ERR;
             }
-            // close the local socket unconditionally
-            // For HTTP/2, let the HTTP/2 layer handle connection lifecycle
-            if (!qs.h2_session) {
+            // close the local socket unless HTTP/2 manages lifecycle or the caller opted into keeping the socket open
+            // on a genuine peer TLS close_notify (SSL_RECEIVED_SHUTDOWN); a bare TCP FIN without close_notify
+            // (which SSL_OP_IGNORE_UNEXPECTED_EOF also maps to SSL_ERROR_ZERO_RETURN) has SSL_RECEIVED_SHUTDOWN == 0
+            // and closes as a lost connection (qore#10277)
+            bool got_close_notify = (SSL_get_shutdown(ssl) & SSL_RECEIVED_SHUTDOWN) != 0;
+            if (!qs.h2_session && !(action == READ && keep_open_on_eof && got_close_notify)) {
                 qore_socket_close_private_from_controller(&qs);
             }
             break;

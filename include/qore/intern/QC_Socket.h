@@ -708,6 +708,12 @@ public:
     //! Returns true if the fields of the HTTP messages read are also given at the top level of their hashes
     DLLLOCAL bool getHttpFieldsAtTopLevel() const;
 
+    //! Sets whether clean peer read-EOF (plain FIN or TLS close_notify) keeps the socket open (qore#10277)
+    DLLLOCAL void setKeepOpenOnPeerEof(bool enabled) const;
+
+    //! Returns true if clean peer read-EOF keeps the socket open (qore#10277)
+    DLLLOCAL bool getKeepOpenOnPeerEof() const;
+
     //! Returns the configured maximum chunked body size, or 0 if unlimited
     DLLLOCAL int64 getMaxChunkedBodySize() const;
 
