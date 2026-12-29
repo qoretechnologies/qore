@@ -310,6 +310,26 @@ OwnClient sub create(hash<auto> opts, code cb, Queue closings) {
     own = new OwnClient(opts, cb, closings);
     return own;
 }
+# uses up the time of the call after the close handshake
+class LateClient inherits OwnClient {
+    public { bool late = False; }
+    constructor(hash<auto> opts, code cb, Queue closings) : OwnClient(opts, cb, closings) {}
+    private releaseClaimedConnection(hash<WscAsyncIoResources> res) {
+        OwnClient::releaseClaimedConnection(res);
+        while (late) {
+            usleep(1ms);
+        }
+    }
+}
+object sub make_late(hash<auto> opts, code cb, Queue closings) {
+    own = new LateClient(opts, cb, closings);
+    own.connect();
+    return own;
+}
+bool sub reconnect_own(bool late) {
+    cast<LateClient>(own).late = late;
+    return own.reconnect();
+}
 # connects again whenever a connection has ended
 class ChainClient inherits OwnClient {
     public { int tries = 0; }
@@ -491,6 +511,8 @@ nothing sub set_fast() { cast<SlowClient>(own).setFast(); }
                 \stopTest(), proto);
             addPartCase(2, proto + ": the end is reported if the limit ends while the code's own disconnect() waits",
                 \ownDisconnectTest(), proto);
+            addPartCase(2, proto + ": a reconnect() whose time ends does not stop the next one",
+                \lateReconnectTest(), proto);
             addPartCase(2, proto + ": the end is reported within the time of the call only", \slowTest(), proto);
             addPartCase(2, proto + ": no delivery is started again after the time of the call", \floodTest(), proto);
             addPartCase(3, proto + ": the host does not wait for a closing callback that takes too long", \stuckTest(),
@@ -838,6 +860,27 @@ nothing sub set_fast() { cast<SlowClient>(own).setFast(); }
         sm.setWallTimeLimit(limit);
         assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), "spin");
         assertEq(0, closings.size(), "the connection ends once");
+    }
+
+    #! The time of reconnect() ends after the close handshake, before the reconnect is started
+    /** It can't end while reconnect() waits for the server's close frame: that wait ends before the time of the call
+    */
+    lateReconnectTest(string name) {
+        SandboxManager sm = getSandbox(limit);
+        Program p = getProgram(sm, "WebSocketClient", OwnCode);
+        WebSocketClient client = callInTime(p, "make_late", getOptions(name), sub (*data msg) {}, new Queue());
+        # waits for the end of the connection before the Program of its class goes
+        on_exit delete client;
+        echo.opened.get(30s);
+        sm.setWallTimeLimit(limit / 3);
+        hash<ExceptionInfo> ex = getError(\p.callFunction(), ("reconnect_own", True));
+        assertEq("SANDBOX-TIMEOUT", ex.err, ex.desc);
+        assertFalse(client.isOpen());
+        assertFalse(client.isReconnecting());
+        assertEq(0, echo.opened.size());
+        sm.setWallTimeLimit(limit);
+        assertTrue(callInTime(p, "reconnect_own", False));
+        assertTrue(exists echo.opened.get(30s), "the next call connects");
     }
 
     slowTest(string name) {

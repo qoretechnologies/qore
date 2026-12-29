@@ -4053,12 +4053,19 @@ ws.connect();
         # set while the in-flight latch is this call's: no thread makes the reconnect if this call fails before it has
         # started it, and the next call can start one
         bool latched = False;
+        # the value of reconnect_token of this call's reconnect
+        int token;
         on_error if (latched && self) {
-            # also in a cancelled thread, which gets no lock
-            defer_thread_cancel(sub () {
-                AutoLock al(m);
-                do_reconnect = False;
-            });
+            if (WebSocketClient::isTimeOver()) {
+                # no lock can be taken when the time of the call is over: as in doReconnect() (qore#10065)
+                reconnectTimeOver(token);
+            } else {
+                # also in a cancelled thread, which gets no lock
+                defer_thread_cancel(sub () {
+                    AutoLock al(m);
+                    do_reconnect = False;
+                });
+            }
         }
         on_exit if (reconnect_hold) {
             reconnect_hold.releaseHold();
@@ -4113,12 +4120,14 @@ ws.connect();
                 limit_ended = False;
                 need_start = True;
                 # the reconnect is made unless a connection is published before it runs
-                reconnect_token = conn_seq;
+                reconnect_token = token = conn_seq;
             } else {
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
                 reconnect_hold = takeConnectRunUnlocked().run;
                 latched = True;
                 do_reconnect = True;
+                # the value that clearTid() sets when the connection is taken: none is published in this action
+                reconnect_token = token = conn_seq;
                 # Close and take the connection and run its close handshake (RFC 6455 section 5.5.1); the lock is
                 # released while waiting.
                 res = closeAndWaitUnlocked(WSCC_NormalClosure);
