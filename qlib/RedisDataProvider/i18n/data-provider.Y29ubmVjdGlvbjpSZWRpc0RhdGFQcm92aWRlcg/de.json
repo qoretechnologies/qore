@@ -35,6 +35,42 @@
           "source": "The Redis database number to select",
           "message": "Die Redis-Datenbanknummer zur Auswahl"
         },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2RlcHRo.desc": {
+          "source": "Maximum nesting depth for RESP arrays in server responses; 0 disables the limit",
+          "message": "Maximale Verschachtelungstiefe von RESP-Arrays in Antworten des Servers; 0 hebt die Begrenzung auf"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2RlcHRo.display_name": {
+          "source": "Maximum array depth",
+          "message": "Maximale Array-Tiefe"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2RlcHRo.short_desc": {
+          "source": "Maximum nesting depth for RESP arrays (0 = no limit)",
+          "message": "Maximale Verschachtelungstiefe von RESP-Arrays (0 = keine Begrenzung)"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2VsZW1lbnRz.desc": {
+          "source": "Maximum total elements decoded in a RESP array response (with pipeline(), counts all answers of the pipeline together); 0 disables the limit",
+          "message": "Maximale Gesamtzahl der Elemente, die in einer RESP-Array-Antwort dekodiert werden (bei pipeline() zählen alle Antworten zusammen); 0 hebt die Begrenzung auf"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2VsZW1lbnRz.display_name": {
+          "source": "Maximum array elements",
+          "message": "Maximale Anzahl der Array-Elemente"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2VsZW1lbnRz.short_desc": {
+          "source": "Maximum total elements in a RESP array response (0 = no limit)",
+          "message": "Maximale Gesamtzahl der Elemente in einer RESP-Array-Antwort (0 = keine Begrenzung)"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of a Redis response (checked before reading stated bulk lengths and while reading lines; with pipeline(), counts all answers of the pipeline together); 0 disables the limit",
+          "message": "Maximale Größe einer Redis-Antwort in Bytes (geprüft vor dem Lesen von Daten mit angegebener Länge und beim Lesen von Zeilen; bei pipeline() zählen alle Antworten zusammen); 0 hebt die Begrenzung auf"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "Maximale Antwortgröße"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum response size in bytes (0 = no limit)",
+          "message": "Maximale Antwortgröße in Bytes (0 = keine Begrenzung)"
+        },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.cGFzc3dvcmQ.desc": {
           "source": "The password for authentication; only used if no password is set in the URL",
           "message": "Das Passwort für die Authentifizierung; nur verwendet, wenn kein Passwort in der URL gesetzt ist"
