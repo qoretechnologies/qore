@@ -40,7 +40,7 @@
 %requires SqlUtil >= 3.38
 
 module TableMapper {
-    version = "1.12";
+    version = "1.13";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
@@ -263,6 +263,10 @@ on_error table1.rollback();
 */
 /** @page tablemapperrelnotes Release Notes
 
+
+    @section tablemapperv1_13 TableMapper v1.13
+    - a column whose name in the database has capital letters is found by its exact name, and then by its name in
+      lower case (<a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
 
     @section tablemapperv1_12 TableMapper v1.12
     - a column whose default value is an expression (ex: \c now()) is left out of the statement if the input does not
