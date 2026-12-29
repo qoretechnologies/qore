@@ -57,7 +57,7 @@ public const DpqlMaxExpressionLevels = 128;
     takes less of the stack: with one expression around it, a list argument can have 224 lists inside each other.  An
     expression inside such lists is still refused if there are more than @ref DpqlMaxExpressionLevels levels around it.
 
-    @since %DataProvider 3.66
+    @since %DataProvider 3.69
 */
 public const DpqlMaxValueLevels = 224;
 
@@ -1312,7 +1312,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @return a text that names the limit if there are more than @ref DpqlMaxExpressionLevels expressions inside each
         other, or more than @ref DpqlMaxValueLevels with the lists inside each other in an argument
 
-        @since %DataProvider 3.66
+        @since %DataProvider 3.69
     */
     static *string getLevelProblem(auto exp) {
         # the values that are still to be read, and the level of each. The last one is read first, so that the lists

@@ -2567,6 +2567,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - a list argument of an expression that holds only values can have up to 224 lists inside each other
       (@ref DataProvider::DpqlMaxValueLevels "DpqlMaxValueLevels") instead of 128; the limit for expressions is still
       128 (see @ref dpql_levels)
+    - a type that refers to itself can be registered with
+      @ref DataProvider::DataProvider::registerType() "DataProvider::registerType()"; the fields of each type
+      that it refers to have entries at one place, and at any other place their entries are made when they are asked
+      for, and have no \c epheremal_type_id
+      (<a href="https://github.com/qoretechnologies/qore/issues/10289">issue 10289</a>)
+    - a type with more than one field that refers to itself can be frozen for the process-wide type cache
+    - the types of the members of a registered hashdecl type are shared objects, as the hashdecl type is
+    - added @ref DataProvider::DataTypeIdentities "DataTypeIdentities", which identifies types for code that follows the
+      types that a type refers to
 
     @section dataprovider_v3_68 DataProvider v3.68
     - malformed condition operators are now refused with \c WHERE-ERROR (before records are read or changed on
