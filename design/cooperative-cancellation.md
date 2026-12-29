@@ -733,13 +733,21 @@ each call that the thread is in (`visit_thread_call_sandboxes()`).
   that the caller gave it) is part of the caller's call: when code runs in the build that a sandbox governs that
   governed the caller of the build, the walk goes on below the barrier, by the rule that charges its memory to the
   caller's call (`QoreSandboxBudgetStack::enterInBuild()`).  With a build in a build, it can be code
-  of the caller of either one (`qore_sandbox_is_build_caller()`).  A call that only masks a policy
+  of the caller of either one, unless it is the inner build's own code (`find_build_caller()`).  A call that only masks a policy
   (`SandboxManager::createSystemPolicyCall()`) runs for its caller and is ended with it.
+- **An operation that began elsewhere** and is continued on this thread is part of the call that started it only, so the
+  walk ends there.  Two contexts are applied to code that still runs in the call around it, and are marked with a
+  `QoreCallBoundary`, below which the walk goes on:
+  - a governed call (`SandboxManager::callGoverned()`, `callGovernedComposed()`) is part of the call that makes it, and
+    so is what it starts;
+  - work in a call context (`with_call_context()`, `QoreCallContextHelper`) is ended by the sandboxes of the context and
+    by those of the code that runs it.  What the work starts takes those of the context only (see "Interrupts" in
+    design/call-context.md).
 - **Cancel callbacks**: a driver registers its callback with the governing manager.
   `QoreSandboxManager::registerCancelCallback()` registers it also with each enclosing manager of the calling thread
   that it does not know yet, and `unregisterCancelCallback()` removes it from all of them, so no module has to know
   about enclosing sandboxes.  The callback runs at most once for a registration, however many of the managers are
-  interrupted.  The entries are kept in one registry of the process, as the layout of `QoreSandboxManager` is part of
+  interrupted, and however often; with one manager, each request calls it.  The entries are kept in one registry of the process, as the layout of `QoreSandboxManager` is part of
   the C++ API.
 
 `SandboxManager::isInterruptRequested()` answers for its own manager only.

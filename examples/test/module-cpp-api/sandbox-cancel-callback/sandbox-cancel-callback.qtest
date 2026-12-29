@@ -36,6 +36,7 @@ auto sub call_code(code c) { return c(); }
         addTestCase("interrupts of both sandboxes call the callback once", \bothTest());
         addTestCase("nothing is called after the operation", \afterTest());
         addTestCase("a thread that the inner code starts", \threadTest());
+        addTestCase("work in the context of another call", \contextTest());
         set_return_value(main());
     }
 
@@ -55,6 +56,8 @@ auto sub call_code(code c) { return c(); }
         (Program inner, SandboxManager inner_sm) = make("
 auto sub call_code(code c) { return c(); }
 sub call_in_thread(code c) { background c(); }
+hash<auto> sub get_work(code c) { return {'ctx': get_call_context(), 'code': c}; }
+auto sub run_work(hash<auto> h) { return with_call_context(h.ctx, h.code); }
 ");
         (Program outer, SandboxManager outer_sm) = make(Outer);
         outer.callFunction("set_inner", inner);
@@ -157,5 +160,21 @@ sub call_in_thread(code c) { background c(); }
         h.outer.callFunction("call", "call_in_thread", op);
         assertEq({"ended": True, "calls": 1}, result.get(60s));
         h.outer_sm.clearInterrupt();
+    }
+
+    contextTest() {
+        # the operation runs in the call of the code that runs the work, and in the context of the submitting call
+        hash<auto> h = makeTwo();
+        (Program other, SandboxManager other_sm) = make(Outer);
+        other.callFunction("set_inner", h.inner);
+        foreach SandboxManager sm in ((h.outer_sm, other_sm, h.inner_sm)) {
+            Queue result();
+            code op = operation(nothing sub () { sm.requestInterrupt(); }, result);
+            hash<auto> work = other.callFunction("call", "get_work", op);
+            Queue end = go(sub () { h.outer.callFunction("call", "run_work", work); });
+            assertEq({"ended": True, "calls": 1}, result.get(60s));
+            end.get(60s);
+            sm.clearInterrupt();
+        }
     }
 }

@@ -61,7 +61,8 @@ Checked in this order; every refusal raises an exception and runs nothing:
    domain in the options, the caller restrictions, the lent-to restrictions, the override's caller restrictions or
    domain values, or the override's `sandboxed` flag), a sandbox (`QoreSandboxCapture::isSandboxed()`), or runs for an
    application, the context must have:
-   - the same sandbox (`QoreSandboxCapture::sameSandbox()`), else `PERMISSION-DENIED`;
+   - the same governing sandbox (`qore_sandbox_context_same_governing()`), else `PERMISSION-DENIED`; the sandboxes of
+     the calls that enclose either one can be different (see "Interrupts" below);
    - the same application, else `PERMISSION-DENIED`;
    - all of its restrictions and no positive option that it lacks, and the same override, lent call and code Program
      (`qore_call_context_private::coversRestrictionsOf()`), else `PERMISSION-DENIED`.
@@ -104,8 +105,23 @@ and restores it when it returns.
 A thread that code started in a context inherits the context's restrictions and sandbox (`captureForThread()`), but
 not its application, as for any thread that code starts.
 
+## Interrupts
+
+The code that captured a context and the code that applies it have the same governing sandbox, but can be called from
+different ones: a worker thread of an inner Program that was started in a call from one outer sandbox gets work from a
+call from another.  Both sets count while the context is applied: the work belongs to the call that submitted it, and it
+runs in the call of the code that applied it.  An interrupt of any of these sandboxes ends the work
+(`SandboxManager::requestInterrupt()`; "Enclosing sandboxes" in design/cooperative-cancellation.md).
+
+`QoreCallContextScope` marks the place with a `QoreCallBoundary`: the walk over the sandboxes of a thread's calls goes
+on below it for a check and for a cancel callback, and ends there for a capture.  So what the work starts (a thread, a
+task, a timer, an asynchronous operation) takes the sandboxes of the context only: it must not end later because of the
+code that ran the work.  No code escapes an interrupt this way that it could not escape before: a context is applied
+under the same governing sandbox only, whose code can as well give the work to a worker thread of its own.
+
 ## Tests
 
+`examples/test/qore/security/interrupt-enclosing.qtest` has the interrupts of the work and of what it starts.
 `examples/test/qore/threads/call-context/call-context.qtest`, with the module `CallCtxLib.qm` whose worker thread the
 host starts:
 - timer attribution, and the timers of the worker's own work;

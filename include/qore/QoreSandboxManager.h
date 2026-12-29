@@ -1011,8 +1011,8 @@ public:
         The callback will be invoked when requestInterrupt() is called.
 
         The callback is registered also with each other sandbox that the calling thread runs in, so call this in the
-        thread that makes the call that the operation belongs to; it is invoked at most once for a registration if more
-        than one of them is interrupted.
+        thread that makes the call that the operation belongs to.  With more than one sandbox, it is invoked at most
+        once for a registration: not again if another one of them is interrupted, or the same one once more.
 
         @param context Unique context pointer (used to unregister)
         @param callback The callback function to invoke on interrupt
@@ -1025,6 +1025,9 @@ public:
 
     //! Unregisters a cancel callback
     /** Call this after the blocking operation completes; it can be called from any thread.
+
+        A requestInterrupt() in another thread can have begun before this call: it can still invoke the callback after
+        this method has returned, so what the callback uses must remain valid (ex: held by the callback itself).
 
         @param context The context pointer used during registration
     */
@@ -2580,7 +2583,8 @@ public:
     //! Returns true if both objects captured the same sandbox (or both captured none) for code with the same
     //! functional-domain restrictions
     /** Work captured under the same sandbox can be combined, for example into one batch, and run under either
-        capture: the work of either then runs with the same restrictions (see QoreSandboxCaptureHelper).
+        capture: the work of either then runs with the same restrictions (see QoreSandboxCaptureHelper), and the same
+        interrupts end it: the sandboxes of the calls that enclose the capturing code must be the same as well.
     */
     DLLEXPORT bool sameSandbox(const QoreSandboxCapture& other) const;
 
@@ -2629,6 +2633,7 @@ private:
     QoreSandboxContext* ctx;
 
     friend class QoreSandboxCaptureHelper;
+    friend class QoreCallContextScope;
 
     // not assignable
     QoreSandboxCapture& operator=(const QoreSandboxCapture&) = delete;

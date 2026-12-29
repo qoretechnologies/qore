@@ -3959,7 +3959,7 @@ static QoreNeverDestroyed<QoreForkStdMutex> enclosing_cancel_callbacks_fork_hand
 void QoreSandboxManager::registerCancelCallback(void* context, cancel_callback_t callback) {
     // an interrupt of a sandbox that encloses the governing one ends the operation as well
     QoreEnclosingSandboxes enclosing;
-    qore_get_enclosing_sandboxes(enclosing, this);
+    qore_get_enclosing_sandboxes(enclosing, this, nullptr, false);
     if (enclosing.empty()) {
         QoreSandboxComposition::addCancelCallback(*this, context, std::move(callback));
         return;
