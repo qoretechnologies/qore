@@ -35,6 +35,9 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
 
         #! release the transaction with a rollback in the destructor?
         bool release_transaction;
+
+        #! the description of the columns, saved when the transaction was released
+        *hash<auto> record_desc;
     }
 
     #! creates the iterator
@@ -101,6 +104,9 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     }
 
     #! Ensures that no rollback is performed when the object is destroyed
+    /** Call this method before the last record is read: the search then keeps its transaction, which is otherwise
+        released with the last record that it returns
+    */
     keepTransactionLock() {
         release_transaction = False;
     }
@@ -135,15 +141,18 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     /** @return the record type of the query results
     */
     *hash<string, AbstractDataField> getRecordType() {
-        return DbDataProvider::getRecordTypeFromDescribeHash(describeRecordColumns(stmt));
+        return DbDataProvider::getRecordTypeFromDescribeHash(record_desc ?? describeRecordColumns(stmt));
     }
 
     #! Releases an implicit transaction as soon as iteration reaches the end
     private markInvalid() {
         AbstractDataProviderBulkRecordInterface::markInvalid();
         if (release_transaction) {
-            stmt.rollback();
+            # a description after the rollback would prepare the statement again, which starts a new transaction
+            record_desc = DbTableReadHelper::getDescription(stmt);
+            # not rolled back a second time, also not after an error: the next transaction would be the caller's
             release_transaction = False;
+            stmt.rollback();
         }
     }
 }
