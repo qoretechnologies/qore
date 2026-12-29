@@ -370,6 +370,7 @@ unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataPr
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::beginDiscovery discovery  # sessions and tokens go only to the code that makes them
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::callOwnerHook
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkActionDestination
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkActionSandboxAccess
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkAppActionOptions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleContext
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleSandboxAccess
@@ -506,6 +507,7 @@ gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::isOtherSubmitter
 gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::submit
 entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil::setTransportRetryDelayUnit
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
+entry never-handed-out+code qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::dbgSetReadHook sandbox-check-read-hook
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::callerHasTenant
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkDeferredInitOf

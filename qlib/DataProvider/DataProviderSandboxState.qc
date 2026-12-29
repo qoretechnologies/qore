@@ -51,6 +51,17 @@ class DataProviderSandboxState {
         #! DataProviderSandboxCheck objects can cache their decision
         static int generation = 0;
 
+%ifdef QoreDebug
+        #! The test hook called after a check read a state (see DataProviderSandboxCheck::dbgSetReadHook())
+        static *code<nothing(string, string)> dbg_read_hook;
+%endif
+
+        #! The most times that a check reads a state that changes meanwhile; a sandboxed caller is refused after them
+        /** A limit for the work of one check: a round takes no lock and reads a few values, while each change takes the
+            lock of the catalog, so more than a few rounds are not expected
+        */
+        const MaxCheckRounds = 100;
+
         #! The classes whose objects the publication of a type freezes (see publish(); qore#8245)
         /** With the schema objects that a type holds (DataProvider::PublishedSchemaObject, such as the schema object of a
             REST schema type), which are published with it (see DataProvider::PublishedObjectClasses; qore#6947)
@@ -1049,17 +1060,18 @@ class DataProviderSandboxState {
     static clearAppPending(string app) {
         AutoLock al(lck);
         bool changed;
+        # also if the thread is stopped in the loop: no decision made before a change counts after it
+        on_exit if (changed) {
+            ++generation;
+        }
         foreach string module_name in (keys pending_modules) {
             if (exists pending_modules{module_name}{app}) {
+                changed = True;
                 remove pending_modules{module_name}{app};
                 if (!pending_modules{module_name}) {
                     remove pending_modules{module_name};
                 }
-                changed = True;
             }
-        }
-        if (changed) {
-            ++generation;
         }
     }
 

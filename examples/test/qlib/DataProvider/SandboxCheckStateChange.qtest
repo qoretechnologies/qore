@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Mime
+%requires DataProvider
+%requires LazyAppActionsHooks
+
+%exec-class SandboxCheckStateChangeTest
+
+#! A sandbox check whose modules change while it reads their state decides again
+/** The test hook of the check changes the state between two reads, on the thread of the check
+*/
+class SandboxCheckStateChangeTest inherits QUnit::Test {
+    private {
+        int seq = 0;
+    }
+
+    const Denied = "APP-SANDBOX-ACCESS-DENIED";
+    #! The most times that a check reads a state that changes
+    const MaxRounds = 100;
+    #! A hang guard only
+    const Limit = 60s;
+
+    constructor() : QUnit::Test("SandboxCheckStateChange", "1.0", \ARGV) {
+        addTestCase("a pending app is registered between the reads", \registeredTest());
+        addTestCase("an app is removed after another one became pending", \replacedTest());
+        addTestCase("a change of another module", \otherModuleTest());
+        addTestCase("a state that changes each time", \alwaysChangedTest());
+        addTestCase("the app of an action is registered again", \actionTest(), "uncontrolled");
+        addTestCase("the app of an action is registered again without its class", \actionTest(), "no class");
+        addTestCase("the app of an action is registered again each time", \actionTest(), "each time");
+        set_return_value(main());
+    }
+
+    private string newApp() {
+        return sprintf("StateChange_%d_%d", getpid(), ++seq);
+    }
+
+    #! Registers a pending app of a module, with uncontrolled I/O unless \a external_io is @ref False
+    private static pending(string app, string module, bool external_io = True) {
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app,
+                "display_name": app,
+                "short_desc": "Test app " + app,
+                "desc": "Test app " + app,
+                "groups": (DataProvider::AppGroup::DataTransformation,),
+                "logo": "<svg/>",
+                "logo_file_name": "generic.svg",
+                "logo_mime_type": MimeTypeSvg,
+                "dynamic": True,
+                "external_io": external_io,
+            });
+        }, get_module_hash(){module}.filename);
+    }
+
+    #! Checks an object of the \c LazyAppActionsHooks module for a sandboxed caller; returns the error
+    private static *hash<ExceptionInfo> access(DataProviderSandboxCheck check, *Class first, bool sandboxed = True) {
+        try {
+            check.check("object", "test", (first ? (first,) : ()) + (Class::forName("Hooks"),), sandboxed);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! The state goes from "pending" to "uncontrolled" after the check read that the module is not uncontrolled
+    registeredTest() {
+%ifndef QoreDebug
+        testSkip("needs a debug build (dbgSetReadHook())");
+%else
+        string app = newApp();
+        pending(app, "LazyAppActionsHooks");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        int changes = 0;
+        list<string> reads = ();
+        DataProviderSandboxCheck::dbgSetReadHook(sub (string module, string state) {
+            reads += module + " " + state;
+            if (state == "uncontrolled" && !changes) {
+                ++changes;
+                # registers the app
+                DataProviderActionCatalog::getAppEx(app);
+            }
+        });
+        on_exit DataProviderSandboxCheck::dbgSetReadHook();
+        DataProviderSandboxCheck check();
+        *hash<ExceptionInfo> ex = access(check);
+        assertEq(Denied, ex.err, "the module has an uncontrolled application at each time");
+        assertRegex("belongs to module .*LazyAppActionsHooks.*" + app, ex.desc);
+        assertEq(1, changes, "the state changed between the reads");
+        # the second decision ends with its first read
+        assertEq(("LazyAppActionsHooks uncontrolled", "LazyAppActionsHooks pending"), reads, "decided again");
+        assertTrue(check.needsCheck(True), "the decision that is kept refuses");
+        assertEq(Denied, access(check).err, "the next check");
+%endif
+    }
+
+    #! The other direction: a module gets a pending app after it was read, then the other one loses its uncontrolled app
+    /** With one module, the order of the reads finds one of the two; with two modules, no order does
+    */
+    replacedTest() {
+%ifndef QoreDebug
+        testSkip("needs a debug build (dbgSetReadHook())");
+%else
+        string old_app = newApp();
+        pending(old_app, "LazyAppActionsHooks");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(old_app);
+        DataProviderActionCatalog::getAppEx(old_app);
+        string new_app = newApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(new_app);
+        int changes = 0;
+        DataProviderSandboxCheck::dbgSetReadHook(sub (string module, string state) {
+            if (module == "QUnit" && state == "pending" && !changes) {
+                ++changes;
+                SandboxCheckStateChangeTest::pending(new_app, "QUnit");
+                DataProviderActionCatalog::deregisterDynamicApp(old_app);
+            }
+        });
+        on_exit DataProviderSandboxCheck::dbgSetReadHook();
+        DataProviderSandboxCheck check();
+        *hash<ExceptionInfo> ex = access(check, Class::forName("QUnit::Test"));
+        assertEq(1, changes, "the state changed between the reads");
+        assertEq(Denied, ex.err, "one of the modules has such an application at each time");
+        assertRegex("belongs to module .*QUnit.*" + new_app, ex.desc, "the new application decides");
+%endif
+    }
+
+    #! A change that does not concern the object: decided again, and given
+    otherModuleTest() {
+%ifndef QoreDebug
+        testSkip("needs a debug build (dbgSetReadHook())");
+%else
+        string app = newApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        int decisions = 0;
+        DataProviderSandboxCheck::dbgSetReadHook(sub (string module, string state) {
+            if (state == "uncontrolled" && ++decisions == 1) {
+                SandboxCheckStateChangeTest::pending(app, "QUnit");
+            }
+        });
+        on_exit DataProviderSandboxCheck::dbgSetReadHook();
+        DataProviderSandboxCheck check();
+        assertNothing(access(check), "the object is given");
+        assertEq(2, decisions, "decided again once");
+        assertFalse(check.needsCheck(True), "the decision is kept for the state after the change");
+        assertNothing(access(check), "the next check");
+        assertEq(2, decisions, "no further decision");
+%endif
+    }
+
+    #! The check ends, and refuses a sandboxed caller only
+    alwaysChangedTest() {
+%ifndef QoreDebug
+        testSkip("needs a debug build (dbgSetReadHook())");
+%else
+        string app = newApp();
+        int decisions = 0;
+        DataProviderSandboxCheck::dbgSetReadHook(sub (string module, string state) {
+            if (state == "uncontrolled") {
+                ++decisions;
+                SandboxCheckStateChangeTest::pending(app, "QUnit", False);
+                DataProviderActionCatalog::deregisterDynamicApp(app);
+            }
+        });
+        on_exit DataProviderSandboxCheck::dbgSetReadHook();
+        DataProviderSandboxCheck check();
+        *hash<ExceptionInfo> ex = access(check);
+        assertEq(Denied, ex.err, "not decided");
+        assertRegex("change each time", ex.desc);
+        assertEq(MaxRounds, decisions, "the limit");
+        assertNothing(access(check, NOTHING, False), "a trusted caller is not refused");
+        DataProviderSandboxCheck::dbgSetReadHook();
+        assertNothing(access(check), "the refusal is not kept");
+%endif
+    }
+
+    #! Registers an app with an action whose class a module provides
+    private static registerWithAction(string app, string path, bool external_io, bool with_class = True) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app " + app,
+            "desc": "Test app " + app,
+            "groups": (DataProvider::AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_file_name": "generic.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+            "external_io": external_io,
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": "run",
+            "path": "/run",
+            "display_name": "run",
+            "short_desc": "test",
+            "desc": "test",
+            "action_code": DPAT_API,
+            "cls": with_class ? "SandboxAwareFixtureProvider" : NOTHING,
+            "cls_mod": with_class ? path : NOTHING,
+        });
+    }
+
+    #! The app is registered again after the check of an action read what it declares
+    /** @param kind "uncontrolled": once, with uncontrolled I/O; "no class": once, with an action that names no class;
+        "each time": with the same declarations each time
+    */
+    actionTest(string kind) {
+%ifndef QoreDebug
+        testSkip("needs a debug build (dbgSetReadHook())");
+%else
+        string path = normalize_dir(get_script_dir()) + "/SandboxAwareFactoryFixture.qm";
+        load_module(path);
+        string app = newApp();
+        bool once = kind != "each time";
+        registerWithAction(app, path, False);
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "run");
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("auto sub through(code c) { return c(); }\n", "sandbox-check-state-change");
+        code use = string sub () {
+            try {
+                return p.callFunction("through", string sub () {
+                    return DataProviderActionCatalog::getDataProviderForAction(action).getName();
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err + ": " + ex.desc;
+            }
+        };
+        assertEq("SandboxAwareFixtureProvider", use(), "premise: the sandboxed code may use the application");
+
+        # a thread that no sandbox governs registers the app; the hook runs on the thread of the sandboxed code
+        Queue go();
+        Queue done();
+        background sub () {
+            while (go.get(Limit)) {
+                try {
+                    DataProviderActionCatalog::deregisterDynamicApp(app);
+                    SandboxCheckStateChangeTest::registerWithAction(app, path, kind == "uncontrolled",
+                        kind != "no class");
+                    done.push("registered");
+                } catch (hash<ExceptionInfo> ex) {
+                    done.push(ex.err);
+                }
+            }
+            done.push("end");
+        }();
+        int changes = 0;
+        list<string> results = ();
+        DataProviderSandboxCheck::dbgSetReadHook(sub (string name, string state) {
+            if (name == app && state == "app" && (!once || !changes)) {
+                ++changes;
+                go.push(True);
+                results += done.get(Limit);
+            }
+        });
+        string result;
+        {
+            on_exit {
+                DataProviderSandboxCheck::dbgSetReadHook();
+                go.push(False);
+            }
+            result = use();
+        }
+        assertEq("end", done.get(Limit), "the other thread ends");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        assertEq((), (select results, $1 != "registered"), "the application was registered again each time");
+        assertRegex("^" + Denied, result);
+        if (once) {
+            assertRegex(kind == "uncontrolled" ? "does network or filesystem I/O" : "did not register for that application",
+                result, "the new registration decides");
+            assertEq(1, changes);
+            assertRegex("^" + Denied, use(), "the next use");
+        } else {
+            assertRegex("changes each time", result);
+            assertEq(MaxRounds, changes, "the limit");
+            assertEq("SandboxAwareFixtureProvider", use(), "the refusal is not kept");
+        }
+%endif
+    }
+}

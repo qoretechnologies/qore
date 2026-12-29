@@ -7343,19 +7343,53 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw APP-SANDBOX-ACCESS-DENIED the app or the class reaches I/O that the sandbox does not control
     */
     private:internal static checkActionSandboxAccess(hash<DataProviderActionInfo> action) {
-        if (!app_sandbox_state{action.app}) {
-            DataProviderActionCatalog::checkSandboxAccess(action.app, True);
+        # what the app declares and the class of its action must be read from one registration of the app: no lock is
+        # taken, and the app can be removed and registered again between the two reads.  Each registration has a serial
+        # number of its own, which is stored after what the app declares and before the app has an action
+        *hash<DataProviderActionInfo> registered;
+        bool known_class;
+        int rounds = 0;
+        while (True) {
+            *int serial = app_serials{action.app};
+            if (!app_sandbox_state{action.app}) {
+                DataProviderActionCatalog::checkSandboxAccess(action.app, True);
+            }
+%ifdef QoreDebug
+            if (DataProviderSandboxState::dbg_read_hook) {
+                DataProviderSandboxState::dbg_read_hook(action.app, "app");
+            }
+%endif
+            registered = app_actionmap{action.app}{action.action};
+            # getDataProviderForAction() asked this before, possibly of another registration of the app
+            known_class = !action.cls || !SandboxManager::isSandboxed()
+                || DataProviderActionCatalog::isClassRegisteredForApp(action);
+            if (app_serials{action.app} === serial) {
+                break;
+            }
+            if (++rounds == DataProviderSandboxState::MaxCheckRounds) {
+                throw "APP-SANDBOX-ACCESS-DENIED", sprintf("application %y changes each time that it is checked, so "
+                    "whether sandboxed code may use it cannot be decided", action.app);
+            }
+        }
+        if (!known_class) {
+            DataProviderActionCatalog::refuseActionClass(action);
         }
         if (!exists action.cls) {
             return;
         }
-        *hash<DataProviderActionInfo> registered = app_actionmap{action.app}{action.action};
         if (registered && registered.cls == action.cls && registered.cls_mod == action.cls_mod) {
             return;
         }
         # a class that the catalog did not register for the action
         DataProviderSandboxCheck check();
         check.check("data provider class", action.cls, (Class::forName(action.cls),), True);
+    }
+
+    #! Refuses sandboxed code the class that an action names, which the catalog did not register for the app
+    private:internal static refuseActionClass(hash<DataProviderActionInfo> action) {
+        throw "APP-SANDBOX-ACCESS-DENIED", sprintf("data provider action %y of application %y names class %y of "
+            "module %y, which the catalog did not register for that application, so sandboxed code cannot "
+            "construct it", action.action, action.app, action.cls, action.cls_mod);
     }
 
     #! Returns True if the catalog registered the action's class (and module) for any action of the action's app
@@ -8054,9 +8088,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # caller's options, whether or not the caller can see it; refused before the class is looked up, so the refusal
         # does not tell which classes exist (qore#9526)
         if (action.cls && SandboxManager::isSandboxed() && !DataProviderActionCatalog::isClassRegisteredForApp(action)) {
-            throw "APP-SANDBOX-ACCESS-DENIED", sprintf("data provider action %y of application %y names class %y of "
-                "module %y, which the catalog did not register for that application, so sandboxed code cannot "
-                "construct it", action.action, action.app, action.cls, action.cls_mod);
+            DataProviderActionCatalog::refuseActionClass(action);
         }
         # the provider reaches the app's I/O: a sandboxed caller is refused an app whose external I/O its sandbox does
         # not control (see @ref dataprovider_external_io); checked after the module is loaded, which can register the
