@@ -43,7 +43,7 @@ class RecordingBlockingHandler inherits AbstractHttpRequestHandler {
         #! Requests received: method, path, headers, and body
         Queue requests();
         #! Signaled when a request is blocked in the handler
-        Queue entered();
+        bool entered = False;
     }
 
     private {
@@ -61,9 +61,9 @@ class RecordingBlockingHandler inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{"code": 404};
         }
         if (cx.raw_path == "/block") {
-            entered.push(True);
+            entered = True;
             # bounded so that a failing test cannot leave the server thread blocked forever
-            gate.get(60s);
+            gate.get(120s);
         }
         requests.push({
             "method": hdr.method,
@@ -123,7 +123,7 @@ public class SseAsyncConnectTest inherits QUnit::Test {
         m_error_server = new HttpServer(http_opts);
         m_error_server.setHandler("/wrong-ct", "/wrong-ct", MimeTypeJson,
             new WrongContentTypeHandler());
-        m_error_server.setHandler("recording", "/(rec|block)", NOTHING, recording_handler);
+        m_error_server.setHandler("recording", "/rec", NOTHING, recording_handler);
         m_error_server.setDefaultHandler("not-found", new NotFoundHandler());
         error_port = m_error_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         string cert_dir = get_script_dir() + "/../ConnectionProvider/";
@@ -264,13 +264,43 @@ public class SseAsyncConnectTest inherits QUnit::Test {
     }
 
     sseConnectTimeoutTest() {
-        SseConnectPollOperation poller = SseConnectPollOperation::create("http://127.0.0.1:" + error_port + "/block",
-            {"timeout": 250ms});
-        on_exit recording_handler.release();
-        # the handler never answers until released, so the operation must time out by itself
-        assertThrows("SOCKET-TIMEOUT", \drivePoll(), poller);
-        assertTrue(recording_handler.entered.get(10s));
-        assertEq("aborted", poller.getState());
+        checkBlockedTimeout(False);
+    }
+
+    private checkBlockedTimeout(bool ping) {
+        for (int ms = 250; ; ms = min(ms * 2, 60000)) {
+            if (blockedTimeoutAttempt(ping, ms)) {
+                return;
+            }
+            if (ms == 60000) {
+                fail("the SSE request never reached the blocking handler before timeout");
+                return;
+            }
+        }
+    }
+
+    private bool blockedTimeoutAttempt(bool ping, int ms) {
+        # Isolate late requests from both the next attempt and the recorded headers of other cases.
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        RecordingBlockingHandler handler();
+        on_exit {
+            handler.release();
+            server.stop();
+        }
+        server.setDefaultHandler("blocked", handler);
+        int p = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string target = "127.0.0.1:" + p + "/block";
+        if (ping) {
+            ServerSentEventConnection conn("test-sse-ping-timeout", "test", "sse://" + target, {}, {"timeout": ms});
+            hash<PingInfo> info = conn.ping();
+            assertFalse(info.ok);
+            assertEq("SOCKET-TIMEOUT", info.ex.err);
+        } else {
+            SseConnectPollOperation poller = SseConnectPollOperation::create("http://" + target, {"timeout": ms});
+            assertThrows("SOCKET-TIMEOUT", \drivePoll(), (poller, 120s));
+            assertEq("aborted", poller.getState());
+        }
+        return handler.entered;
     }
 
     sseConnectHttp2Test() {
@@ -308,12 +338,6 @@ public class SseAsyncConnectTest inherits QUnit::Test {
         assertFalse(info.ok);
         assertEq("SOCKET-CONNECT-ERROR", info.ex.err);
 
-        conn = new ServerSentEventConnection("test-sse-ping-timeout", "test",
-            "sse://127.0.0.1:" + error_port + "/block", {}, {"timeout": 250ms});
-        on_exit recording_handler.release();
-        info = conn.ping();
-        assertFalse(info.ok);
-        assertEq("SOCKET-TIMEOUT", info.ex.err);
-        assertTrue(recording_handler.entered.get(10s));
+        checkBlockedTimeout(True);
     }
 }
