@@ -2564,6 +2564,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_70 DataProvider v3.70
+    - @ref DataProvider::AbstractDataProviderType::isMultipleOf() checks numeric multiples beyond 64 bits
+      and optionally allows bounded rounding error for calculated floats
     - @ref DataProvider::HashDataType::getInfo() "HashDataType::getInfo()" and
       @ref DataProvider::HashDataType::getConfigInfo() "HashDataType::getConfigInfo()" now stop recursion cleanly when
       a hash type without declared fields refers back to itself through \c default_other_field_type
