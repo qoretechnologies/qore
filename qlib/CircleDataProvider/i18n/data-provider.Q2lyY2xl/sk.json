@@ -1627,6 +1627,30 @@
           "source": "Fires when new comments are posted in the Circle community",
           "message": "Spustí sa, keď sú v komunite Circle zverejnené nové komentáre"
         },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dopytovania v sekundách (minimálne 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásiť iba udalosti po tomto dátume"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.display_name": {
           "source": "New community",
           "message": "Nová komunita"
@@ -1638,6 +1662,30 @@
         "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.desc": {
           "source": "Fires when new communities are created in Circle",
           "message": "Spustí sa, keď sú v službe Circle vytvorené nové komunity"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dopytovania v sekundách (minimálne 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásiť iba udalosti po tomto dátume"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.display_name": {
           "source": "Member accepted an invitation",
@@ -1651,6 +1699,30 @@
           "source": "Fires when a member accepts an invitation to the Circle community",
           "message": "Spustí sa, keď člen prijme pozvánku do komunity Circle"
         },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dopytovania v sekundách (minimálne 60)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásiť iba udalosti po tomto dátume"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.Q2lyY2xl.action.bmV3LXBvc3Q.display_name": {
           "source": "New post",
           "message": "Nový príspevok"
@@ -1662,6 +1734,30 @@
         "app.Q2lyY2xl.action.bmV3LXBvc3Q.desc": {
           "source": "Fires when new posts are created in the Circle community",
           "message": "Spustí sa, keď sú v komunite Circle vytvorené nové príspevky"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dopytovania v sekundách (minimálne 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásiť iba udalosti po tomto dátume"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2lyY2xl.action.bmV3LXNwYWNl.display_name": {
           "source": "New space",
@@ -1675,6 +1771,30 @@
           "source": "Fires when new spaces are created in the Circle community",
           "message": "Spustí sa, keď sú v komunite Circle vytvorené nové priestory"
         },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dopytovania v sekundách (minimálne 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásiť iba udalosti po tomto dátume"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+        },
         "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.display_name": {
           "source": "Member tagged",
           "message": "Člen bol označený"
@@ -1686,6 +1806,30 @@
         "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.desc": {
           "source": "Fires when a member is tagged in the Circle community",
           "message": "Spustí sa, keď je člen označený v komunite Circle"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Ako často zisťovať nové záznamy (v sekundách)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dopytovania v sekundách (minimálne 60)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Dátum začiatku"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásiť iba udalosti po tomto dátume"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
         }
       }
     }

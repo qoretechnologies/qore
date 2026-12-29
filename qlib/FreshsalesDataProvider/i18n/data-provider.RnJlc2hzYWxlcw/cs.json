@@ -2879,6 +2879,30 @@
           "source": "Poll for new contacts created in Freshsales",
           "message": "Kontrolovat nové kontakty vytvořené ve Freshsales"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dotazování v sekundách (minimálně 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásit pouze události po tomto datu"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásit pouze události po tomto datu/čase. Není-li zadáno, začíná se od aktuálního okamžiku."
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.display_name": {
           "source": "New deal event",
           "message": "Událost nového obchodu"
@@ -2890,6 +2914,30 @@
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.desc": {
           "source": "Poll for new deals created in Freshsales",
           "message": "Dotazovat se na nové obchody vytvořené ve Freshsales"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dotazování v sekundách (minimálně 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásit pouze události po tomto datu"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásit pouze události po tomto datu/čase. Není-li zadáno, začíná se od aktuálního okamžiku."
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.display_name": {
           "source": "New account event",
@@ -2903,6 +2951,30 @@
           "source": "Poll for new accounts created in Freshsales",
           "message": "Kontrolovat nové účty vytvořené ve Freshsales"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dotazování v sekundách (minimálně 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásit pouze události po tomto datu"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásit pouze události po tomto datu/čase. Není-li zadáno, začíná se od aktuálního okamžiku."
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.display_name": {
           "source": "New task event",
           "message": "Událost nového úkolu"
@@ -2915,6 +2987,30 @@
           "source": "Poll for new tasks created in Freshsales",
           "message": "Dotazovat se na nové úkoly vytvořené ve Freshsales"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dotazování v sekundách (minimálně 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásit pouze události po tomto datu"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásit pouze události po tomto datu/čase. Není-li zadáno, začíná se od aktuálního okamžiku."
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment event",
           "message": "Událost nové schůzky"
@@ -2926,6 +3022,30 @@
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.desc": {
           "source": "Poll for new appointments created in Freshsales",
           "message": "Kontrolovat nové schůzky vytvořené ve Freshsales"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Interval dotazování v sekundách (minimálně 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Hlásit pouze události po tomto datu"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Hlásit pouze události po tomto datu/čase. Není-li zadáno, začíná se od aktuálního okamžiku."
         }
       }
     }

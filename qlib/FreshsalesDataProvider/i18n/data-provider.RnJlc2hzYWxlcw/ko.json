@@ -2879,6 +2879,30 @@
           "source": "Poll for new contacts created in Freshsales",
           "message": "Freshsales에서 생성된 새 연락처 폴링"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.display_name": {
           "source": "New deal event",
           "message": "새 거래 이벤트"
@@ -2890,6 +2914,30 @@
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.desc": {
           "source": "Poll for new deals created in Freshsales",
           "message": "Freshsales에서 생성된 새 거래 폴링"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.display_name": {
           "source": "New account event",
@@ -2903,6 +2951,30 @@
           "source": "Poll for new accounts created in Freshsales",
           "message": "Freshsales에서 생성된 새 계정 폴링"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.display_name": {
           "source": "New task event",
           "message": "새 작업 이벤트"
@@ -2915,6 +2987,30 @@
           "source": "Poll for new tasks created in Freshsales",
           "message": "Freshsales에서 생성된 새 작업 폴링"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment event",
           "message": "새 약속 이벤트"
@@ -2926,6 +3022,30 @@
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.desc": {
           "source": "Poll for new appointments created in Freshsales",
           "message": "Freshsales에서 생성된 새 약속 폴링"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         }
       }
     }

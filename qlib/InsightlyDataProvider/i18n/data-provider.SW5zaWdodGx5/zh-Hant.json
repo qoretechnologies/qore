@@ -8467,6 +8467,30 @@
           "source": "Fires when a new contact is created in Insightly",
           "message": "在 Insightly 中建立新聯絡人時觸發"
         },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+        },
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.display_name": {
           "source": "New organisation",
           "message": "新組織"
@@ -8478,6 +8502,30 @@
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.desc": {
           "source": "Fires when a new organisation is created in Insightly",
           "message": "在 Insightly 中建立新組織時觸發"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
         },
         "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.display_name": {
           "source": "New lead",
@@ -8491,6 +8539,30 @@
           "source": "Fires when a new lead is created in Insightly",
           "message": "在 Insightly 中建立新潛在客戶時觸發"
         },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+        },
         "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.display_name": {
           "source": "New opportunity",
           "message": "新商機"
@@ -8503,6 +8575,30 @@
           "source": "Fires when a new opportunity is created in Insightly",
           "message": "在 Insightly 中建立新商機時觸發"
         },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+        },
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.display_name": {
           "source": "New task",
           "message": "新任務"
@@ -8514,6 +8610,30 @@
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.desc": {
           "source": "Fires when a new task is created in Insightly",
           "message": "在 Insightly 中建立新任務時觸發"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
         }
       }
     }

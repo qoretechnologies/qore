@@ -67,6 +67,12 @@ public class KitSubscriberDataType inherits HashDataType {
                 "short_desc": "When the subscriber was created",
                 "desc": "The timestamp when the subscriber was created",
             },
+            "canceled_at": {
+                "type": DateOrNothingType,
+                "display_name": "Canceled at",
+                "short_desc": "When the subscriber unsubscribed",
+                "desc": "The timestamp when the subscriber unsubscribed; only in the event for unsubscribes",
+            },
             "tagged_at": {
                 "type": DateOrNothingType,
                 "display_name": "Tagged at",

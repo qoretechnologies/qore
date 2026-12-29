@@ -2931,6 +2931,30 @@
           "source": "Fires when a new ticket is created in Gorgias",
           "message": "Se déclenche lorsqu'un nouveau ticket est créé dans Gorgias"
         },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Fréquence de recherche de nouveaux enregistrements (secondes)"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervalle d'interrogation en secondes (minimum 30)"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Date de début"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Signaler uniquement les événements après cette date"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Signaler uniquement les événements après cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.display_name": {
           "source": "Ticket updated",
           "message": "Ticket mis à jour"
@@ -2942,6 +2966,30 @@
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.desc": {
           "source": "Fires when a ticket is modified in Gorgias",
           "message": "Se déclenche lorsqu'un ticket est modifié dans Gorgias"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Fréquence de recherche de nouveaux enregistrements (secondes)"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervalle d'interrogation en secondes (minimum 30)"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Date de début"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Signaler uniquement les événements après cette date"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Signaler uniquement les événements après cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         }
       }
     }

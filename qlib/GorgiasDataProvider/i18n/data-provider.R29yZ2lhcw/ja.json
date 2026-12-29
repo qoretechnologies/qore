@@ -2931,6 +2931,30 @@
           "source": "Fires when a new ticket is created in Gorgias",
           "message": "Gorgiasで新しいチケットが作成されたときにトリガー"
         },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "この日付より後のイベントのみを通知します"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "この日時より後のイベントのみを通知します。指定しない場合は現在から開始します。"
+        },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.display_name": {
           "source": "Ticket updated",
           "message": "チケットが更新されました"
@@ -2942,6 +2966,30 @@
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.desc": {
           "source": "Fires when a ticket is modified in Gorgias",
           "message": "Gorgiasでチケットが変更されたときにトリガー"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "この日付より後のイベントのみを通知します"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "この日時より後のイベントのみを通知します。指定しない場合は現在から開始します。"
         }
       }
     }

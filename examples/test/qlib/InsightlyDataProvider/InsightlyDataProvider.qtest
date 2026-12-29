@@ -43,6 +43,54 @@
 
 %exec-class InsightlyDataProviderTest
 
+#! An event for new contacts that reads local records and is polled by the test
+class LocalContactWatch inherits InsightlyWatchNewContactsDataProvider {
+    public {
+        #! the records of the service
+        list<hash<auto>> records = ();
+        #! the requests
+        list<string> requests = ();
+        #! the IDs of the reported records
+        list<int> reported = ();
+        #! the errors of the polls
+        list<string> errors = ();
+    }
+
+    constructor(list<hash<auto>> records, *hash<auto> options)
+            : InsightlyWatchNewContactsDataProvider(new InsightlyRestClient::InsightlyRestClientIo({
+                "url": "http://127.0.0.1:1", "apikey": "x"}), options) {
+        self.records = records;
+    }
+
+    #! Answers a page as the service does
+    list<auto> doGetList(string path, *hash<auto> params) {
+        push requests, path;
+        int top = params.top;
+        int skip = params.skip;
+        # as parsed from the answer of the service
+        return parse_json(make_json(records.size() > skip ? records[skip..(skip + top - 1)] : ()));
+    }
+
+    notifyObservers(string event_id, hash<auto> data_) {
+        push reported, data_.CONTACT_ID;
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+        push errors, sprintf("%s: %s", ex.err, ex.desc);
+    }
+
+    #! Polls once, and returns the IDs of the records that this poll reported
+    list<int> look() {
+        reported = ();
+        pollOnce();
+        # an error of a poll is only logged
+        if (errors) {
+            throw "POLL-ERROR", errors[0];
+        }
+        return reported;
+    }
+}
+
 public class InsightlyDataProviderTest inherits QUnit::Test {
     private {
         #! Insightly REST client (async) for integration tests
@@ -88,6 +136,7 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         addTestCase("product CRUD tests", \productCrudTests());
         addTestCase("list contacts tests", \listContactsTests());
         addTestCase("event example data tests", \eventDataTests());
+        addTestCase("events report new records", \eventPollTests());
         addTestCase("cleanup tests", \cleanupTests());
 
         # Try to set up connection for integration tests
@@ -690,6 +739,46 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         }
         if (!client) {
             assertTrue(server.received());
+        }
+    }
+
+    #! The events report the records that were created from their start on
+    eventPollTests() {
+        date start = 2026-01-02T12:00:00Z;
+        list<hash<auto>> records = (
+            # updated after the start, but created before it
+            {"CONTACT_ID": 1, "DATE_CREATED_UTC": "2026-01-02 11:59:59", "DATE_UPDATED_UTC": "2026-01-02 13:00:00"},
+            {"CONTACT_ID": 2, "DATE_CREATED_UTC": "2026-01-02 12:00:00", "DATE_UPDATED_UTC": "2026-01-02 12:00:00"},
+            {"CONTACT_ID": 3, "DATE_CREATED_UTC": "2026-01-02T12:00:01Z", "DATE_UPDATED_UTC": "2026-01-02T12:00:01Z"},
+            {"CONTACT_ID": 4, "DATE_CREATED_UTC": "?", "DATE_UPDATED_UTC": "2026-01-02 12:00:02"},
+        );
+        # a time without a time zone is in UTC, whatever the time zone of the process is
+        TimeZone old = TimeZone::get();
+        on_exit TimeZone::set(old);
+        foreach int offset in ((0, 7200, -18000)) {
+            TimeZone::set(new TimeZone(offset));
+            LocalContactWatch watch(records, {"start_date": start});
+            assertEq((2, 3), watch.look(), sprintf("the new records are reported (offset %d)", offset));
+            assertEq((), watch.look(), "no record is reported twice");
+            push watch.records, {"CONTACT_ID": 5, "DATE_CREATED_UTC": "2026-01-02 12:00:05"};
+            assertEq((5,), watch.look(), "a later record is reported");
+        }
+        TimeZone::set(old);
+
+        # new records on a later page
+        list<hash<auto>> many = (map {"CONTACT_ID": $1} + {"DATE_CREATED_UTC": "2026-01-01 10:00:00"},
+            xrange(0, 700)) + ({"CONTACT_ID": 1000, "DATE_CREATED_UTC": "2026-01-03 10:00:00"},);
+        LocalContactWatch paged(many, {"start_date": start});
+        assertEq((1000,), paged.look(), "a record on a later page is reported");
+        assertEq(("Contacts/Search",), keys (map {$1: True}, paged.requests));
+
+        # each event finds the time in its own example record
+        RestClientIo::RestClientIo rest = new InsightlyRestClient::InsightlyRestClientIo({
+            "url": "http://127.0.0.1:1", "apikey": "x"});
+        foreach string name in (("Contacts", "Organisations", "Leads", "Opportunities", "Tasks")) {
+            Class cls = Class::forName("InsightlyDataProvider::InsightlyWatchNew" + name + "DataProvider");
+            InsightlyWatchDataProviderBase event = cast<InsightlyWatchDataProviderBase>(cls.newObject(rest));
+            assertEq(2026-04-01T10:30:00Z, event.getWatchRecordTimestamp(event.getFakeExampleData()), name);
         }
     }
 

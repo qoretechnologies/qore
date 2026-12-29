@@ -34,7 +34,7 @@
 module KitDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Kit email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -830,6 +830,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber is activated in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_ACTIVATE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_SUBSCRIBER_ACTIVATE},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Subscriber Unsubscribe
@@ -843,6 +846,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber unsubscribes in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_UNSUBSCRIBE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_SUBSCRIBER_UNSUBSCRIBE},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Subscriber Bounce
@@ -856,6 +862,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber's email bounces in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_BOUNCE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_SUBSCRIBER_BOUNCE},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Subscriber Complain
@@ -869,6 +878,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber marks an email as spam in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_COMPLAIN,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_SUBSCRIBER_COMPLAIN},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Form Subscribe
@@ -882,6 +894,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber signs up through a form in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_FORM_SUBSCRIBE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_FORM_SUBSCRIBE},
+                KitEventsDataProvider::ConnectionOptions),
         };
 
         # Course Subscribe
@@ -895,6 +910,9 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber enrolls in a course in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_COURSE_SUBSCRIBE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KitEventsDataProvider::ChildMap{EVENT_COURSE_SUBSCRIBE},
+                KitEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -919,6 +937,14 @@ module KitDataProvider {
       the factory class for creating Kit data providers
 
     @section kitdataproviderrelnotes Release Notes
+
+    @subsection kitdataproviderv1_5 KitDataProvider v1.5
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
+    - the events have the option \c start_date, which they read before but did not declare
+    - the event for unsubscribes reports them again, in the order of their time, which the subscriber has in the new
+      field \c canceled_at; it looked for a field that the subscribers do not have, and so reported nothing
 
     @subsection kitdataproviderv1_4 KitDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

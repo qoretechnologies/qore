@@ -443,18 +443,15 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Fetches records updated after the given timestamp via the <tt>/Search</tt> endpoint
-    /** Used by polling watch providers; returns up to \a max_records records sorted by
+    /** Used by polling watch providers; returns all records, or up to \a max_records records if it is given, sorted by
         Insightly's default ordering. Falls back to the plain list endpoint if the
         \c /Search endpoint returns an error.
     */
-    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since,
-            int max_records = MaxPageSize) {
+    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since, *int max_records) {
         try {
-            return doGetList(resource + "/Search", {
+            return fetchAllPages(resource + "/Search", {
                 "updated_after_utc": InsightlyDataProviderBase::formatUtcIso8601(since),
-                "top": max_records,
-                "skip": 0,
-            });
+            }, max_records);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN,
                 "Failed to fetch %s/Search?updated_after_utc=%s: %s -- "

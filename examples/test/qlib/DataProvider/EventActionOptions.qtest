@@ -4,9 +4,8 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
-%requires QUnit
-%requires Util
-%requires DataProvider
+%requires AftershipDataProvider
+%requires AftershipRestClient
 %requires BaseLinkerDataProvider
 %requires BaseLinkerRestClient
 %requires BitbucketDataProvider
@@ -17,20 +16,32 @@
 %requires CdsRestDataProvider
 %requires Cin7CoreDataProvider
 %requires Cin7CoreRestClient
+%requires CircleDataProvider
+%requires CircleRestClient
 %requires ClickFunnelsDataProvider
 %requires ClickFunnelsRestClient
 %requires ConfluenceDataProvider
 %requires ConfluenceRestClient
+%requires DataProvider
+%requires FreshsalesDataProvider
+%requires FreshsalesRestClient
 %requires GitLabDataProvider
 %requires GitLabRestClient
+%requires GorgiasDataProvider
+%requires GorgiasRestClient
+%requires InsightlyDataProvider
+%requires InsightlyRestClient
 %requires IntercomDataProvider
 %requires IntercomRestClient
 %requires KeapDataProvider
 %requires KeapRestClient
+%requires KitDataProvider
+%requires KitRestClient
 %requires KlaviyoDataProvider
 %requires KlaviyoRestClient
 %requires OneDriveDataProvider
 %requires OneDriveRestClient
+%requires QUnit
 %requires SharePointDataProvider
 %requires SmartSheetDataProvider
 %requires SmartSheetRestClient
@@ -38,6 +49,7 @@
 %requires UnbounceRestClient
 %requires UnleashedDataProvider
 %requires UnleashedRestClient
+%requires Util
 %requires XeroDataProvider
 %requires XeroRestClient
 %requires reflection
@@ -591,6 +603,60 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 "connection": keys Cin7CoreDataProviderBase::BaseConstructorOptions,
                 "required": {},
             },
+            {
+                "app": AftershipDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new AftershipEventsDataProvider(
+                        new AftershipRestClient::AftershipRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys AftershipDataProviderBase::ConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": CircleDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new CircleEventsContainerDataProvider(
+                        new CircleRestClient::CircleRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys CircleDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": FreshsalesDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new FreshsalesEventsDataProvider(
+                        new FreshsalesRestClient::FreshsalesRestClientIo({"url": "http://127.0.0.1:1", "apikey": "x"}));
+                },
+                "connection": keys FreshsalesDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": GorgiasDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new GorgiasEventsDataProvider(
+                        new GorgiasRestClient::GorgiasRestClientIo({"url": "http://127.0.0.1:1", "token": "x"}));
+                },
+                "connection": keys GorgiasDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": InsightlyDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new InsightlyEventsDataProvider(
+                        new InsightlyRestClient::InsightlyRestClientIo({"url": "http://127.0.0.1:1", "apikey": "x"}));
+                },
+                "connection": keys InsightlyDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": KitDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new KitEventsDataProvider(
+                        new KitRestClient::KitRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys KitDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
         );
     }
 
@@ -703,16 +769,22 @@ public class EventActionOptionsTest inherits QUnit::Test {
 
         # the start that is set on the action is the start of the event; the names are given here on purpose: a
         # comparison of declarations does not find an option that an event reads but does not declare
-        hash<string, string> starts = {
-            XeroDataProvider::AppName: "start_date",
-            UnleashedDataProvider::AppName: "since",
-            BaseLinkerDataProvider::AppName: "since",
-            Cin7CoreDataProvider::AppName: "since",
+        hash<string, hash<string, string>> starts = {
+            XeroDataProvider::AppName: {"option": "since", "key": "start_date"},
+            UnleashedDataProvider::AppName: {"option": "since", "key": "since"},
+            BaseLinkerDataProvider::AppName: {"option": "since", "key": "since"},
+            Cin7CoreDataProvider::AppName: {"option": "since", "key": "since"},
+            AftershipDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            CircleDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            FreshsalesDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            GorgiasDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            InsightlyDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            KitDataProvider::AppName: {"option": "start_date", "key": "start_date"},
         };
         int count = 0;
         foreach hash<auto> app in (getApplications()) {
-            *string key = starts{app.app};
-            if (!key) {
+            *hash<string, string> start_info = starts{app.app};
+            if (!start_info) {
                 continue;
             }
             ++count;
@@ -724,9 +796,10 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 }
                 string name = (action.path =~ x/([^\/]+)$/)[0];
                 string label = app.app + " " + name;
-                assertEq({key: NOTHING}, getIdentity(parent, name, {}), label);
+                assertEq({start_info.key: NOTHING}, getIdentity(parent, name, {}), label);
                 foreach date start in ((2026-01-01Z, 2026-02-01Z)) {
-                    assertEq({key: start}, getIdentity(parent, name, {"since": start}), label);
+                    assertEq({start_info.key: start}, getIdentity(parent, name, {start_info.option: start}),
+                        label);
                 }
             }
         }

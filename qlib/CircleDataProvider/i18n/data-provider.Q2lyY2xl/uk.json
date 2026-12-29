@@ -1627,6 +1627,30 @@
           "source": "Fires when new comments are posted in the Circle community",
           "message": "Спрацьовує, коли в спільноті Circle публікуються нові коментарі"
         },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Повідомляти лише про події після цієї дати"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Повідомляти лише про події після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+        },
         "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.display_name": {
           "source": "New community",
           "message": "Нова спільнота"
@@ -1638,6 +1662,30 @@
         "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.desc": {
           "source": "Fires when new communities are created in Circle",
           "message": "Спрацьовує під час створення нових спільнот у Circle"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Повідомляти лише про події після цієї дати"
+        },
+        "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Повідомляти лише про події після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         },
         "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.display_name": {
           "source": "Member accepted an invitation",
@@ -1651,6 +1699,30 @@
           "source": "Fires when a member accepts an invitation to the Circle community",
           "message": "Спрацьовує, коли учасник приймає запрошення до спільноти Circle"
         },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Повідомляти лише про події після цієї дати"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Повідомляти лише про події після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+        },
         "app.Q2lyY2xl.action.bmV3LXBvc3Q.display_name": {
           "source": "New post",
           "message": "Новий допис"
@@ -1662,6 +1734,30 @@
         "app.Q2lyY2xl.action.bmV3LXBvc3Q.desc": {
           "source": "Fires when new posts are created in the Circle community",
           "message": "Спрацьовує, коли в спільноті Circle створюються нові дописи"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Повідомляти лише про події після цієї дати"
+        },
+        "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Повідомляти лише про події після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         },
         "app.Q2lyY2xl.action.bmV3LXNwYWNl.display_name": {
           "source": "New space",
@@ -1675,6 +1771,30 @@
           "source": "Fires when new spaces are created in the Circle community",
           "message": "Спрацьовує, коли в спільноті Circle створюються нові простори"
         },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Повідомляти лише про події після цієї дати"
+        },
+        "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Повідомляти лише про події після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+        },
         "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.display_name": {
           "source": "Member tagged",
           "message": "Учасника позначено тегом"
@@ -1686,6 +1806,30 @@
         "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.desc": {
           "source": "Fires when a member is tagged in the Circle community",
           "message": "Спрацьовує, коли учасника позначено тегом у спільноті Circle"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Інтервал опитування в секундах (мінімум 60)"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "Повідомляти лише про події після цієї дати"
+        },
+        "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "Повідомляти лише про події після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         }
       }
     }

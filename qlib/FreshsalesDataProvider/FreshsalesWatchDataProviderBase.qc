@@ -38,6 +38,12 @@ public class FreshsalesWatchDataProviderBase inherits FreshsalesDataProviderBase
                 "desc": "Polling interval in seconds (minimum " + MinPollInterval + ")",
                 "default_value": DefaultPollInterval,
             },
+            "start_date": <DataProviderOptionInfo>{
+                "display_name": "Start date",
+                "short_desc": "Only report events after this date",
+                "type": AbstractDataProviderType::get(SoftDateOrNothingType),
+                "desc": "Only report events after this date/time. If not provided, starts from now.",
+            },
         };
     }
 

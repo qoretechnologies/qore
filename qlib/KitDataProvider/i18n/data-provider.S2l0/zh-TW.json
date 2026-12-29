@@ -1931,6 +1931,30 @@
           "source": "Triggers when a subscriber is activated in Kit",
           "message": "當訂閱者在 Kit 中被啟用時觸發"
         },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+        },
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.display_name": {
           "source": "Subscriber unsubscribed",
           "message": "訂閱者已取消訂閱"
@@ -1942,6 +1966,30 @@
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.desc": {
           "source": "Triggers when a subscriber unsubscribes in Kit",
           "message": "當訂閱者在 Kit 中取消訂閱時觸發"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.display_name": {
           "source": "Subscriber bounced",
@@ -1955,6 +2003,30 @@
           "source": "Triggers when a subscriber's email bounces in Kit",
           "message": "當訂閱者的電子郵件在 Kit 中退信時觸發"
         },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+        },
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.display_name": {
           "source": "Subscriber complained",
           "message": "訂閱者已投訴"
@@ -1966,6 +2038,30 @@
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.desc": {
           "source": "Triggers when a subscriber marks an email as spam in Kit",
           "message": "當訂閱者在 Kit 中將電子郵件標記為垃圾郵件時觸發"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
         },
         "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.display_name": {
           "source": "Form subscription",
@@ -1979,6 +2075,30 @@
           "source": "Triggers when a subscriber signs up through a form in Kit",
           "message": "當訂閱者透過 Kit 中的表單註冊時觸發"
         },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+        },
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.display_name": {
           "source": "Course subscription",
           "message": "課程訂閱"
@@ -1990,6 +2110,30 @@
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.desc": {
           "source": "Triggers when a subscriber enrolls in a course in Kit",
           "message": "在訂閱者於 Kit 中註冊課程時觸發"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "僅回報此日期之後的事件"
+        },
+        "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
         }
       }
     }

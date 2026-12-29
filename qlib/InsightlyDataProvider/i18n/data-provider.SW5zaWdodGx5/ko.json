@@ -8467,6 +8467,30 @@
           "source": "Fires when a new contact is created in Insightly",
           "message": "Insightly에서 새 연락처가 생성될 때 실행됩니다."
         },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.display_name": {
           "source": "New organisation",
           "message": "새 조직"
@@ -8478,6 +8502,30 @@
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.desc": {
           "source": "Fires when a new organisation is created in Insightly",
           "message": "Insightly에서 새 조직이 생성될 때 실행됩니다."
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.display_name": {
           "source": "New lead",
@@ -8491,6 +8539,30 @@
           "source": "Fires when a new lead is created in Insightly",
           "message": "Insightly에서 새 리드가 생성될 때 실행됩니다."
         },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.display_name": {
           "source": "New opportunity",
           "message": "새 기회"
@@ -8503,6 +8575,30 @@
           "source": "Fires when a new opportunity is created in Insightly",
           "message": "Insightly에서 새 기회가 생성될 때 실행됩니다."
         },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.display_name": {
           "source": "New task",
           "message": "새 작업"
@@ -8514,6 +8610,30 @@
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.desc": {
           "source": "Fires when a new task is created in Insightly",
           "message": "Insightly에서 새 작업이 생성될 때 실행됩니다."
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "새 레코드를 폴링하는 간격(초)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "폴링 간격(초, 최소 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "이 날짜 이후의 이벤트만 알립니다"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         }
       }
     }
