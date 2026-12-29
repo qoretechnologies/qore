@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires QUnit
+%requires json
+
+%exec-class CborWriteDepthTest
+
+class CborWriteDepthTest inherits QUnit::Test {
+    constructor() : Test("CborWriteDepthTest", "1.0") {
+        addTestCase("default 256-level nesting limit", \defaultDepthLimitTest());
+        addTestCase("max_depth option", \maxDepthOptionTest());
+        addTestCase("invalid options", \invalidOptionsTest());
+        addTestCase("sandbox depth cap", \sandboxCapTest());
+        addTestCase("small-stack raised max_depth", \smallStackTest());
+        set_return_value(main());
+    }
+
+    private static auto makeNestedList(int levels, auto leaf = 1) {
+        return makeNestedListWithLeaf(levels, leaf);
+    }
+
+    private static auto makeNestedListWithLeaf(int levels, auto leaf) {
+        auto v = leaf;
+        for (int i = 0; i < levels; ++i) {
+            v = (v,);
+        }
+        return v;
+    }
+
+    private static auto makeNestedHash(int levels, auto leaf = 1) {
+        auto v = leaf;
+        for (int i = 0; i < levels; ++i) {
+            v = {"a": v};
+        }
+        return v;
+    }
+
+    defaultDepthLimitTest() {
+        # Scalar values at depth 0
+        assertEq(42, parse_cbor(make_cbor(42)));
+        assertEq(1.5n, parse_cbor(make_cbor(1.5n)));
+
+        # 255 and 256 levels of nested lists round-trip with default parse_cbor()
+        auto list255 = makeNestedList(255);
+        assertEq(list255, parse_cbor(make_cbor(list255)));
+        auto list256 = makeNestedList(256);
+        assertEq(list256, parse_cbor(make_cbor(list256)));
+
+        # 257 levels of nested lists refused by default with same error form as make_json()
+        auto list257 = makeNestedList(257);
+        assertThrows("CBOR-SERIALIZATION-ERROR",
+            "maximum nesting depth \\(256\\) exceeded during serialization; it can be raised with the \"max_depth\" option",
+            \make_cbor(), (list257,));
+
+        # 255 and 256 levels of nested hashes round-trip; 257 refused
+        auto hash255 = makeNestedHash(255);
+        assertEq(hash255, parse_cbor(make_cbor(hash255)));
+        auto hash256 = makeNestedHash(256);
+        assertEq(hash256, parse_cbor(make_cbor(hash256)));
+        auto hash257 = makeNestedHash(257);
+        assertThrows("CBOR-SERIALIZATION-ERROR",
+            "maximum nesting depth \\(256\\) exceeded during serialization; it can be raised with the \"max_depth\" option",
+            \make_cbor(), (hash257,));
+
+        # Tag 4 (decimal fraction for ordinary number) wraps a 2-element CBOR array, consuming 1 level:
+        # 255 outer containers + number = 256 CBOR levels -> passes and round-trips through default parse_cbor()
+        auto num255 = makeNestedList(255, 1.5n);
+        assertEq(num255, parse_cbor(make_cbor(num255)));
+        # 256 outer containers + number = 257 CBOR levels -> refused by default make_cbor()
+        auto num256 = makeNestedList(256, 1.5n);
+        assertThrows("CBOR-SERIALIZATION-ERROR",
+            "maximum nesting depth \\(256\\) exceeded during serialization; it can be raised with the \"max_depth\" option",
+            \make_cbor(), (num256,));
+        # Non-ordinary numbers (NaN/Inf) serialize as CBOR null (0 extra levels)
+        auto nan256 = makeNestedListWithLeaf(256, @nan@n);
+        binary bnan = make_cbor(nan256);
+        assertEq(makeNestedListWithLeaf(256, NOTHING), parse_cbor(bnan));
+
+        # Tag 0 (absolute date) wraps a string (0 extra container levels):
+        # 256 outer containers + absolute date = 256 CBOR levels -> passes and round-trips
+        date dt = 2026-12-25T12:00:00Z;
+        auto date256 = makeNestedList(256, dt);
+        assertEq(date256, parse_cbor(make_cbor(date256)));
+        auto date257 = makeNestedList(257, dt);
+        assertThrows("CBOR-SERIALIZATION-ERROR",
+            "maximum nesting depth \\(256\\) exceeded during serialization",
+            \make_cbor(), (date257,));
+    }
+
+    maxDepthOptionTest() {
+        # NOTHING or empty options hash uses DefaultMaxDepth (256)
+        assertEq(makeNestedList(256), parse_cbor(make_cbor(makeNestedList(256), {})));
+        assertEq(makeNestedList(256), parse_cbor(make_cbor(makeNestedList(256), {"max_depth": NOTHING})));
+        assertThrows("CBOR-SERIALIZATION-ERROR", "maximum nesting depth \\(256\\)",
+            \make_cbor(), (makeNestedList(257), {"max_depth": NOTHING}));
+
+        # Lower explicit limit
+        assertEq(makeNestedList(5), parse_cbor(make_cbor(makeNestedList(5), {"max_depth": 5})));
+        assertThrows("CBOR-SERIALIZATION-ERROR",
+            "maximum nesting depth \\(5\\) exceeded during serialization; it can be raised with the \"max_depth\" option",
+            \make_cbor(), (makeNestedList(6), {"max_depth": 5}));
+        assertEq(makeNestedList(1), parse_cbor(make_cbor(makeNestedList(1), {"max_depth": 1})));
+        assertThrows("CBOR-SERIALIZATION-ERROR", "maximum nesting depth \\(1\\)",
+            \make_cbor(), (makeNestedList(2), {"max_depth": 1}));
+        # Tag-4 number at max_depth: 1 succeeds at top level (depth 0), fails inside 1 container (depth 1)
+        assertEq(1.5n, parse_cbor(make_cbor(1.5n, {"max_depth": 1})));
+        assertThrows("CBOR-SERIALIZATION-ERROR", "maximum nesting depth \\(1\\)",
+            \make_cbor(), ((1.5n,), {"max_depth": 1}));
+
+        # Higher explicit limit (> 256, and > jsoncons's 1024 default)
+        auto list300 = makeNestedList(300);
+        binary cbor300 = make_cbor(list300, {"max_depth": 300});
+        assertThrows("CBOR-LIMIT-ERROR", "depth", \parse_cbor(), (cbor300,));
+        assertEq(list300, parse_cbor(cbor300, <CborParseOptions>{"max_depth": 300}));
+
+        auto list1100 = makeNestedList(1100);
+        binary cbor1100 = make_cbor(list1100, {"max_depth": 1100});
+        assertEq(list1100, parse_cbor(cbor1100, <CborParseOptions>{"max_depth": 1100}));
+    }
+
+    invalidOptionsTest() {
+        # 0, negative, non-int, > INT_MAX, unknown key — same error form as make_json()
+        assertThrows("CBOR-SERIALIZATION-ERROR", "'max_depth' option must be an integer between 1 and",
+            \make_cbor(), (1, {"max_depth": 0}));
+        assertThrows("CBOR-SERIALIZATION-ERROR", "'max_depth' option must be an integer between 1 and",
+            \make_cbor(), (1, {"max_depth": -1}));
+        assertThrows("CBOR-SERIALIZATION-ERROR", "'max_depth' option must be an integer between 1 and",
+            \make_cbor(), (1, {"max_depth": "10"}));
+        assertThrows("CBOR-SERIALIZATION-ERROR", "'max_depth' option must be an integer between 1 and",
+            \make_cbor(), (1, {"max_depth": True}));
+        assertThrows("CBOR-SERIALIZATION-ERROR", "'max_depth' option must be an integer between 1 and",
+            \make_cbor(), (1, {"max_depth": 3000000000}));
+        assertThrows("CBOR-SERIALIZATION-ERROR", "unknown option 'unknown'; the option supported is 'max_depth'",
+            \make_cbor(), (1, {"unknown": 1}));
+    }
+
+    sandboxCapTest() {
+        string code = "
+%modern
+%requires json
+
+binary sub write_default(auto d) {
+    return make_cbor(d);
+}
+binary sub write_opts(auto d, hash<auto> opts) {
+    return make_cbor(d, opts);
+}
+";
+        Program p(PO_MODERN);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(code, "cbor-sandbox-write-depth");
+
+        # 256 levels succeeds inside sandbox
+        binary b256 = p.callFunction("write_default", makeNestedList(256));
+        assertEq(makeNestedList(256), parse_cbor(b256));
+
+        # 257 levels fails inside sandbox even when max_depth > 256 is requested; hint says it cannot be raised
+        assertThrows("CBOR-SERIALIZATION-ERROR",
+            "maximum nesting depth \\(256\\) exceeded during serialization; the \"max_depth\" option cannot raise it in a sandbox",
+            \p.callFunction(), ("write_default", makeNestedList(257)));
+        assertThrows("CBOR-SERIALIZATION-ERROR",
+            "maximum nesting depth \\(256\\) exceeded during serialization; the \"max_depth\" option cannot raise it in a sandbox",
+            \p.callFunction(), ("write_opts", makeNestedList(257), {"max_depth": 300}));
+
+        # Sandboxed code CAN tighten the limit below 256, and error says it can be raised
+        assertEq(makeNestedList(4), parse_cbor(p.callFunction("write_opts", makeNestedList(4), {"max_depth": 4})));
+        assertThrows("CBOR-SERIALIZATION-ERROR",
+            "maximum nesting depth \\(4\\) exceeded during serialization; it can be raised with the \"max_depth\" option",
+            \p.callFunction(), ("write_opts", makeNestedList(5), {"max_depth": 4}));
+    }
+
+    smallStackTest() {
+        # With max_depth raised, the thread stack limit still protects against C stack overflow
+        int old_size = get_default_thread_stack_size();
+        set_default_thread_stack_size(96 * 1024);
+        on_exit set_default_thread_stack_size(old_size);
+
+        auto deep = makeNestedList(500);
+        Queue q();
+        background sub () {
+            try {
+                binary b = make_cbor(deep, {"max_depth": 1000});
+                q.push({"ok": True, "size": b.size()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        hash<auto> res = q.get();
+        assertEq("STACK-LIMIT-EXCEEDED", res.err);
+    }
+}

@@ -79,22 +79,17 @@ class DeepNestingTest inherits QUnit::Test {
     cbor() {
         list<auto> deepList = nestedList(Depth);
         inThread(sub () {
-            # the stack limit or the encoder's nesting limit ends the serialization
-            try {
-                binary b = make_cbor(deepList);
-                fail("make_cbor() accepted a deeply nested list");
-            } catch (hash<ExceptionInfo> ex) {
-                assertTrue(ex.err == "STACK-LIMIT-EXCEEDED" || ex.err == "CBOR-SERIALIZATION-ERROR", ex.err);
-            }
+            assertThrows("CBOR-SERIALIZATION-ERROR", "maximum nesting depth \\(256\\)", \make_cbor(), (deepList,));
+            # with a greater limit, the stack limit ends the serialization
+            assertThrows("STACK-LIMIT-EXCEEDED", \make_cbor(), (deepList, {"max_depth": 2 * Depth}));
             assertEq(nestedList(Moderate), parse_cbor(make_cbor(nestedList(Moderate))));
         });
 
-        # the encoder limits nesting to 1024 levels; beyond that, it throws a C++ exception
-        assertThrows("CBOR-SERIALIZATION-ERROR", \make_cbor(), (nestedList(2000),));
-        # the parser accepts 256 levels by default (see CborLimits.qtest); without that limit it reads what the encoder
-        # writes
-        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (make_cbor(nestedList(1000)),));
-        assertEq(nestedList(1000), parse_cbor(make_cbor(nestedList(1000)), <CborParseOptions>{"max_depth": 0}));
+        # default limit is 256 levels; with max_depth raised, the encoder writes deeper values too
+        assertThrows("CBOR-SERIALIZATION-ERROR", "maximum nesting depth \\(256\\)", \make_cbor(), (nestedList(2000),));
+        binary deep1000 = make_cbor(nestedList(1000), {"max_depth": 1000});
+        assertThrows("CBOR-LIMIT-ERROR", \parse_cbor(), (deep1000,));
+        assertEq(nestedList(1000), parse_cbor(deep1000, <CborParseOptions>{"max_depth": 0}));
     }
 
     toon() {
