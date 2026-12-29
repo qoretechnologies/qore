@@ -463,6 +463,9 @@ AbstractDataProviderRecordIterator i = products.searchRecords(<DataProviderExpre
     @section qdrantdataprovider_relnotes Release Notes
 
     @subsection qdrantdataprovider_v1_5 QdrantDataProvider v1.5
+    - direct bulk create and upsert calls use the point batches and default wait setting of
+      @ref QdrantDataProvider::QdrantCollectionBulkOperation "QdrantCollectionBulkOperation" and bulk upsert
+      returns @ref DataProvider::UpsertResultVerified for each point because the response does not distinguish replacements
     - creating, upserting or updating a point now rejects unsupported top-level fields before sending the write request
       (see @ref QdrantDataProvider::QdrantCollectionTableDataProvider::validatePointFields "validatePointFields()",
       <a href="https://github.com/qoretechnologies/qore/issues/10430">issue 10430</a>)

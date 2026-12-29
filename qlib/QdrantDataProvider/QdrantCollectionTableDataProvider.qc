@@ -309,6 +309,28 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         return id_list.size();
     }
 
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        string uri = buildWriteUri("/points", {"wait": True} + create_options);
+        QdrantCollectionBulkOperation op(self, rest, collection_name, NOTHING, uri);
+        on_error op.discard();
+        foreach hash<auto> point in (recs.contextIterator()) {
+            op.queueData(point);
+        }
+        op.flush();
+        hash<auto!> written;
+        foreach string field in (keys recs) {
+            written{field} = recs{field}.typeCode() == NT_LIST ? recs{field}
+                : AbstractDataProcessor::repeatValue(recs{field}, op.getRecordCount());
+        }
+        return written;
+    }
+
+    private *list<string> upsertRecordsBulkImpl(hash<auto> recs, *hash<auto> upsert_options) {
+        hash<auto> written = createRecordsBulkImpl(recs, upsert_options);
+        # As for a single point the API reports success without distinguishing replacement.
+        return map UpsertResultVerified, written.firstValue();
+    }
+
     #! Returns a bulk insert operation object for this data provider
     /** @param block_size the number of records in a block
 
