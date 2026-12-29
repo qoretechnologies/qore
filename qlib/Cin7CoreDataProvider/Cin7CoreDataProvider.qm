@@ -302,7 +302,7 @@ module Cin7CoreDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": Cin7CoreCreateSaleDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
-                Cin7CoreCreateSaleRequestDataType::Fields),
+                Cin7CoreCreateSaleRequestDataType::FormFields),
             "output_type": Cin7CoreCreateSaleDataProvider::ResponseType,
         };
 
@@ -331,11 +331,12 @@ module Cin7CoreDataProvider {
             "groups": "Sales",
             "display_name": "Update sale",
             "short_desc": "Update an existing sale order",
-            "desc": "Update an existing sale order in Cin7Core.",
+            "desc": "Update an existing sale order in Cin7Core. The step reads the sale and then writes it, so a "
+                "change that somebody makes in between can be lost.",
             "action_code": DPAT_API,
             "data_provider_info": Cin7CoreUpdateSaleDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
-                Cin7CoreUpdateSaleRequestDataType::Fields),
+                Cin7CoreUpdateSaleRequestDataType::FormFields),
             "output_type": Cin7CoreUpdateSaleDataProvider::ResponseType,
         };
 
@@ -347,7 +348,8 @@ module Cin7CoreDataProvider {
             "groups": "Sales",
             "display_name": "Delete sale",
             "short_desc": "Delete (void) a sale order",
-            "desc": "Delete or void a sale order in Cin7Core.",
+            "desc": "Void a sale order in Cin7Core. The sale is not removed: it stays visible in Cin7Core as "
+                "voided.",
             "action_code": DPAT_API,
             "data_provider_info": Cin7CoreDeleteSaleDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -397,7 +399,8 @@ module Cin7CoreDataProvider {
             "groups": "Payments",
             "display_name": "Update sale payment",
             "short_desc": "Update an existing payment",
-            "desc": "Update an existing payment on a sale order.",
+            "desc": "Update an existing payment on a sale order. The step reads the payment and then writes it, so a "
+                "change that somebody makes in between can be lost.",
             "action_code": DPAT_API,
             "data_provider_info": Cin7CoreUpdateSalePaymentDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -465,7 +468,8 @@ module Cin7CoreDataProvider {
             "groups": "Fulfillment",
             "display_name": "Add sale pack",
             "short_desc": "Add a pack/pick record to a sale",
-            "desc": "Create a pack or pick task for fulfilling a sale order.",
+            "desc": "Create a pack or pick task for fulfilling a sale order. Each run adds the lines again. The pack "
+                "is a draft unless another status is chosen, and only an authorised pack can be shipped.",
             "action_code": DPAT_API,
             "data_provider_info": Cin7CoreAddSalePackDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -498,7 +502,8 @@ module Cin7CoreDataProvider {
             "groups": "Fulfillment",
             "display_name": "Add sale shipment",
             "short_desc": "Add shipment/tracking to a sale",
-            "desc": "Add shipment details and tracking information to a sale order.",
+            "desc": "Add shipment details and tracking information to a sale order. Each run adds the boxes again. The "
+                "pack has to be authorised first; otherwise Cin7 Core refuses the shipment.",
             "action_code": DPAT_API,
             "data_provider_info": Cin7CoreAddSaleShipmentDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -615,7 +620,8 @@ module Cin7CoreDataProvider {
             "groups": "Inventory",
             "display_name": "Update stock adjustment",
             "short_desc": "Update an existing stock adjustment",
-            "desc": "Update an existing stock adjustment in Cin7Core.",
+            "desc": "Update an existing stock adjustment in Cin7Core. The step reads the stock adjustment and then "
+                "writes it, so a change that somebody makes in between can be lost.",
             "action_code": DPAT_API,
             "data_provider_info": Cin7CoreUpdateStockAdjustmentDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -631,7 +637,8 @@ module Cin7CoreDataProvider {
             "groups": "Inventory",
             "display_name": "Delete stock adjustment",
             "short_desc": "Delete a stock adjustment",
-            "desc": "Delete or void a stock adjustment in Cin7Core.",
+            "desc": "Void a stock adjustment in Cin7Core. The stock adjustment is not removed: it stays visible in "
+                "Cin7Core as voided.",
             "action_code": DPAT_API,
             "data_provider_info": Cin7CoreDeleteStockAdjustmentDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -685,7 +692,9 @@ module Cin7CoreDataProvider {
             "groups": "Triggers",
             "display_name": "New sale credit note authorized",
             "short_desc": "Trigger when a credit note is authorized",
-            "desc": "Fires when a new sale credit note is authorized via polling.",
+            "desc": "Fires when a new sale credit note is authorized via polling. "
+                "When the trigger finds a sale for the first time, its credit notes with a date more than a day "
+                "and a half before the start of the trigger count as old and are not reported.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SALE_CREDIT_NOTE_AUTHORIZED,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -703,7 +712,9 @@ module Cin7CoreDataProvider {
             "groups": "Triggers",
             "display_name": "New sale invoice authorized",
             "short_desc": "Trigger when an invoice is authorized",
-            "desc": "Fires when a new sale invoice is authorized via polling.",
+            "desc": "Fires when a new sale invoice is authorized via polling. "
+                "When the trigger finds a sale for the first time, its invoices with a date more than a day "
+                "and a half before the start of the trigger count as old and are not reported.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SALE_INVOICE_AUTHORIZED,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -721,7 +732,9 @@ module Cin7CoreDataProvider {
             "groups": "Triggers",
             "display_name": "Sale tracking changed",
             "short_desc": "Trigger when tracking information changes",
-            "desc": "Fires when sale tracking or shipment information changes via polling.",
+            "desc": "Fires when a shipment of a sale gets a tracking number, or another one, via polling. "
+                "When the trigger finds a sale for the first time, its shipments with a date more than a day "
+                "and a half before the start of the trigger count as old and are not reported.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SALE_TRACKING_CHANGED,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -757,7 +770,8 @@ module Cin7CoreDataProvider {
             "groups": "Triggers",
             "display_name": "Stock level update",
             "short_desc": "Trigger when stock levels change",
-            "desc": "Fires when product stock/inventory levels change via polling.",
+            "desc": "Fires when product stock/inventory levels change via polling. A stock line that disappears from "
+                "Cin7 Core gives no event.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_STOCK_LEVEL_UPDATE,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -874,6 +888,46 @@ printf("Created customer: %s\n", new_customer.ID);
     - the trigger for stock levels reads all stock levels with its first poll and reports each later change of a
       quantity on hand, allocated, available, on order or in transit; the service does not tell when it was made, so
       the start date of the trigger is not used
+    - the actions for sales, payments, packs, shipments, attachments, stock adjustments, assemblies and availability
+      ask for the addresses that Cin7 Core documents, with the documented names and values, and their results have the
+      declared fields; before, they asked for addresses or sent fields that are not in the documentation
+    - \c "create-sale" adds the lines with a second request, as the service does not take them with the sale; they are
+      checked before the first one, and need the ID, the SKU, the name, the quantity, the price, the tax and the tax
+      rule of each product. If the second request fails, the error names the sale. With the new option
+      \c "ExternalID", starting the action again goes on with a sale that has no products yet and does not make a
+      second one. The location is required, and a sale in another currency than the given one is an error
+    - \c "add-sale-payment" adds the payment to an invoice of the sale (new option \c "InvoiceNumber") and requires
+      the account
+    - \c "add-sale-pack" and \c "add-sale-shipment" have the new options \c "TaskID" and \c "Status", and
+      \c "create-stock-adjustment" has the new option \c "Status"; the status is \c "DRAFT" if it is not given. Only
+      \c "COMPLETED" stock adjustments change the stock
+    - the quantity of a line of a stock adjustment is the new stock quantity of the product, as Cin7 Core documents it;
+      before, the form described it as a difference. \c "update-stock-adjustment" refuses the former status names
+      \c "Authorized" and \c "Authorised" for this reason, and both steps refuse a quantity below 0: check the
+      quantities of the lines and set the status to \c "COMPLETED". The steps set the quantity on hand; before, the
+      service took it as the available quantity
+    - the actions that update a sale, a payment or a stock adjustment read it first and send back the values that are
+      not given; a field with an empty text is not given
+    - \c "update-sale" sends lines, additional charges and a status only if the order of the sale is a draft that has no
+      products and charges yet. Otherwise it ends with an error before the first change, as it is not documented if the
+      service would replace the products or add to them
+    - \c "add-sale-shipment" ships whole boxes, as the service does: a line without a box chooses all boxes that have
+      what it names. It ends with an error if a line names nothing, or nothing that is packed, or if its quantity is not
+      the packed one
+    - \c "delete-sale" and \c "delete-stock-adjustment" void the record; before, they asked the service to undo it
+    - the searches for invoices, credit notes, fulfilments and payments without a sale ID read a page of at most 30
+      sales and then those of them that have such records, with one request for each
+    - a filter that the service does not have ends a search with an error that names it, and a field that the service
+      does not take is named in the log
+    - dates in the bodies of requests are sent as days, without a time; the day is the one in the time zone of the
+      date
+    - the choice list of locations gives their names, as the service takes them, and the one of sales their numbers
+    - saved actions of an earlier version need a look before they are used again, as the service refused some of their
+      requests until now: the quantity of a stock adjustment is the new stock quantity (see above); a shipment ships
+      whole boxes; a status \c "Authorised" really authorises the order; and each start of an action that adds a pack, a
+      payment or an attachment adds another one. Choose the location of \c "create-sale" and \c "update-sale" again, as
+      the choice list gave its ID before. A search for fulfilments with the former status names \c "Draft" and
+      \c "Authorized" needs one of the names that its form offers now
 
     @subsection cin7coredataproviderv1_4 Cin7CoreDataProvider v1.4
     - the event actions declare the options of their events, and the values that are set on an action reach its event

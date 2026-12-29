@@ -2139,6 +2139,18 @@
           "source": "The state, province, or region",
           "message": "州、省或地區"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.display_name": {
+          "source": "External ID",
+          "message": "外部 ID"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.short_desc": {
+          "source": "Your own ID for this sale",
+          "message": "您為此銷售自訂的 ID"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.desc": {
+          "source": "Your own ID for this sale, such as the number of the order in your shop. With it, starting the step again does not make a second sale: a sale that has this ID and no products yet gets its products, and a complete one ends the step with an error that names it",
+          "message": "您為此銷售自訂的 ID，例如您商店中的訂單編號。使用此 ID 時，再次啟動此步驟不會建立第二筆銷售：具有此 ID 且尚無產品的銷售會加入其產品；若銷售已完整，步驟會以指出該銷售的錯誤結束"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Order date",
           "message": "訂單日期"
@@ -2160,8 +2172,8 @@
           "message": "要求送達日期"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "Date by which the order must be delivered",
-          "message": "訂單必須送達的截止日期"
+          "source": "Date by which the order must be delivered. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "訂單必須送達的截止日期。Cin7 Core 在此不接受此值，因此不會傳送；請使用「最晚出貨日」"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
           "source": "Ship by",
@@ -2184,8 +2196,8 @@
           "message": "倉庫位置"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the sale",
-          "message": "銷售的倉庫位置"
+          "source": "The name of the warehouse location for the sale (required)",
+          "message": "銷售的倉庫位置名稱（必填）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2196,8 +2208,8 @@
           "message": "貨幣代碼"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "Three-letter ISO currency code",
-          "message": "三個字母的 ISO 貨幣代碼"
+          "source": "Three-letter ISO currency code. Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error before the products are added",
+          "message": "三個字母的 ISO 貨幣代碼。Cin7 Core 採用客戶的貨幣：若為其他貨幣，步驟會在加入產品之前以錯誤結束"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
           "source": "Tax rule",
@@ -2208,8 +2220,8 @@
           "message": "稅務規則"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.desc": {
-          "source": "Tax rule to apply",
-          "message": "要套用的稅務規則"
+          "source": "Tax rule to apply; also used for each line without its own tax rule",
+          "message": "要套用的稅務規則；也用於沒有自己稅務規則的每個明細行"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.display_name": {
           "source": "Tax inclusive",
@@ -2352,8 +2364,20 @@
           "message": "稅額"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "此項目之稅額"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "此項目之稅額；若無稅額，請輸入 0"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "稅務規則"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "此明細行的稅務規則"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "要套用於此明細行的稅務規則；若為空，則使用銷售的稅務規則"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2400,8 +2424,8 @@
           "message": "更新現有銷售訂單"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.desc": {
-          "source": "Update an existing sale order in Cin7Core.",
-          "message": "更新 Cin7Core 中現有的銷售訂單。"
+          "source": "Update an existing sale order in Cin7Core. The step reads the sale and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "更新 Cin7Core 中現有的銷售訂單。此步驟會先讀取銷售再寫入，因此其他人在此期間所做的變更可能會遺失。"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -2424,8 +2448,8 @@
           "message": "客戶名稱"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXI.desc": {
-          "source": "The customer name for this sale",
-          "message": "此銷售的客戶名稱"
+          "source": "The customer name for this sale. With another customer, the contact, the addresses and the account of the one until now are not kept",
+          "message": "此銷售的客戶名稱。若改為其他客戶，則不會保留原客戶的聯絡人、地址和帳戶"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Sale order date",
@@ -2460,8 +2484,8 @@
           "message": "要求日期"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "The date by which the customer requires the order",
-          "message": "客戶要求送達的日期"
+          "source": "The date by which the customer requires the order. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "客戶要求送達的日期。Cin7 Core 在此不接受此值，因此不會傳送；請使用「最晚出貨日」"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -2472,8 +2496,8 @@
           "message": "倉庫位置"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for this sale",
-          "message": "此筆銷售的倉庫位置"
+          "source": "The name of the warehouse location for this sale",
+          "message": "此筆銷售的倉庫位置名稱"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.display_name": {
           "source": "Status",
@@ -2484,8 +2508,16 @@
           "message": "銷售狀態"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.desc": {
-          "source": "The current status of the sale",
-          "message": "銷售的目前狀態"
+          "source": "The status of the order: `Draft` or `Authorised`. To void the sale, use \"Delete sale\". An order that already has products, like that of a sale that \"Create sale\" made with lines, cannot get a status here: authorise it in Cin7 Core",
+          "message": "訂單的狀態：`Draft` 或 `Authorised`。若要作廢銷售，請使用「刪除銷售」。已有產品的訂單（例如以「建立銷售」連同明細建立的銷售）無法在此設定狀態：請在 Cin7 Core 中核准"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkRyYWZ0.desc": {
+          "source": "Draft order",
+          "message": "草稿訂單"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkF1dGhvcmlzZWQ.desc": {
+          "source": "Authorised order",
+          "message": "已授權的訂單"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2496,8 +2528,8 @@
           "message": "貨幣代碼"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "The currency code for this sale (e.g., USD, EUR)",
-          "message": "此銷售的貨幣代碼（例如 USD、EUR）"
+          "source": "The currency code for this sale (e.g., USD, EUR). Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error",
+          "message": "此銷售的貨幣代碼（例如 USD、EUR）。Cin7 Core 採用客戶的貨幣：若為其他貨幣，步驟會以錯誤結束"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.display_name": {
           "source": "Currency rate",
@@ -2534,6 +2566,14 @@
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.desc": {
           "source": "How taxes should be calculated (Inclusive, Exclusive)",
           "message": "稅金計算方式（含稅、未稅）"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkluY2x1c2l2ZQ.desc": {
+          "source": "The prices include the tax",
+          "message": "價格含稅"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkV4Y2x1c2l2ZQ.desc": {
+          "source": "The tax is added to the prices",
+          "message": "稅金會加到價格上"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGVybXM.display_name": {
           "source": "Terms",
@@ -2772,8 +2812,8 @@
           "message": "內部備註"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.desc": {
-          "source": "Internal notes not visible to customer",
-          "message": "客戶不可見的內部備註"
+          "source": "Internal notes not visible to customer. Cin7 Core has no such field, so they are not sent",
+          "message": "客戶不可見的內部備註。Cin7 Core 沒有此欄位，因此不會傳送"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -2808,8 +2848,8 @@
           "message": "明細項目"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.desc": {
-          "source": "The line items for this sale",
-          "message": "此筆銷售的明細項目"
+          "source": "The line items for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "此銷售的明細項目（若其訂單尚無產品和費用）。否則步驟會以錯誤結束且不做任何變更：請在 Cin7 Core 中變更訂單"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.Q29tbWVudA.display_name": {
           "source": "Comment",
@@ -2904,8 +2944,20 @@
           "message": "稅額"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "此項目之稅額"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "此項目之稅額；若無稅額，請輸入 0"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "稅務規則"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "此明細行的稅務規則"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "要套用於此明細行的稅務規則；若為空，則使用銷售的稅務規則"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2928,8 +2980,8 @@
           "message": "附加費用"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.desc": {
-          "source": "Additional charges for this sale",
-          "message": "此銷售的附加費用"
+          "source": "Additional charges for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "此銷售的附加費用（若其訂單尚無產品和費用）。否則步驟會以錯誤結束且不做任何變更：請在 Cin7 Core 中變更訂單"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.RGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -2976,8 +3028,20 @@
           "message": "稅額"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4.desc": {
-          "source": "The tax amount for this charge",
-          "message": "此費用的稅額"
+          "source": "The tax amount for this charge; enter 0 if there is none",
+          "message": "此費用的稅額；若無稅額，請輸入 0"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "稅務規則"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this charge",
+          "message": "此費用的稅務規則"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this charge; if it is empty, the tax rule of the sale is used",
+          "message": "要套用於此費用的稅務規則；若為空，則使用銷售的稅務規則"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -3000,8 +3064,8 @@
           "message": "刪除（作廢）銷售訂單"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.desc": {
-          "source": "Delete or void a sale order in Cin7Core.",
-          "message": "刪除或作廢 Cin7Core 中的銷售訂單。"
+          "source": "Void a sale order in Cin7Core. The sale is not removed: it stays visible in Cin7Core as voided.",
+          "message": "作廢 Cin7Core 中的銷售訂單。銷售不會被移除：它會以已作廢狀態繼續顯示在 Cin7Core 中。"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -3051,6 +3115,18 @@
           "source": "The GUID of the sale to add the payment to (required)",
           "message": "要新增付款的銷售 GUID（必填）"
         },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.display_name": {
+          "source": "Invoice number",
+          "message": "發票號碼"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.short_desc": {
+          "source": "Number of the paid invoice",
+          "message": "所付款發票的號碼"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.desc": {
+          "source": "The number of the invoice that is paid. If it is empty, the only authorised invoice of the sale is used; if there is none or several, the step ends with an error and adds no payment",
+          "message": "要付款的發票號碼。若為空，則使用該銷售唯一的已授權發票；若沒有或有多張，步驟會以錯誤結束，且不會新增付款"
+        },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
           "message": "參考"
@@ -3096,8 +3172,8 @@
           "message": "付款方式"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment",
-          "message": "付款方式"
+          "source": "The method of payment. Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "付款方式。Cin7 Core 不接受此值，因此不會傳送；請使用參考"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.display_name": {
           "source": "Account",
@@ -3108,8 +3184,8 @@
           "message": "付款帳戶"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.desc": {
-          "source": "The account to record the payment to",
-          "message": "記錄付款的帳戶"
+          "source": "The account to record the payment to (required)",
+          "message": "記錄付款的帳戶（必填）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.display_name": {
           "source": "Update sale payment",
@@ -3120,8 +3196,8 @@
           "message": "更新現有付款"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.desc": {
-          "source": "Update an existing payment on a sale order.",
-          "message": "更新銷售訂單上的現有付款。"
+          "source": "Update an existing payment on a sale order. The step reads the payment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "更新銷售訂單上的現有付款。此步驟會先讀取付款再寫入，因此其他人在此期間所做的變更可能會遺失。"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.SUQ.display_name": {
           "source": "Payment ID",
@@ -3192,8 +3268,8 @@
           "message": "付款方式"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer)",
-          "message": "付款方式（例如：現金、信用卡、銀行轉帳）"
+          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer). Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "付款方式（例如：現金、信用卡、銀行轉帳）。Cin7 Core 不接受此值，因此不會傳送；請使用參考"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
@@ -3336,8 +3412,8 @@
           "message": "為銷售新增裝箱/揀貨記錄"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.desc": {
-          "source": "Create a pack or pick task for fulfilling a sale order.",
-          "message": "建立用於履行銷售訂單的裝箱或揀貨任務。"
+          "source": "Create a pack or pick task for fulfilling a sale order. Each run adds the lines again. The pack is a draft unless another status is chosen, and only an authorised pack can be shipped.",
+          "message": "建立用於履行銷售訂單的裝箱或揀貨任務。每次執行都會再次新增明細。若未選擇其他狀態，裝箱即為草稿，且只有已核准的裝箱才能出貨。"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3350,6 +3426,46 @@
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.desc": {
           "source": "The unique identifier (GUID) of the sale",
           "message": "銷售的專屬識別碼 (GUID)"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.display_name": {
+          "source": "Task ID",
+          "message": "任務 ID"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.short_desc": {
+          "source": "Fulfilment task ID",
+          "message": "履約任務 ID"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.desc": {
+          "source": "The fulfilment that is packed. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "要裝箱的履約。若為空，則使用該銷售唯一的履約；若有多個，步驟會以列出這些履約的錯誤結束"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "狀態"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.short_desc": {
+          "source": "Status of the pack",
+          "message": "裝箱狀態"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.desc": {
+          "source": "The status of the pack; a draft can still be changed in Cin7 Core",
+          "message": "裝箱的狀態；草稿仍可在 Cin7 Core 中變更"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "草稿"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "草稿"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "已授權"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the packing is finished",
+          "message": "已授權：裝箱已完成"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3384,8 +3500,8 @@
           "message": "卡號位置"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "倉庫內的儲存位置"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "倉庫內的儲存位置。Cin7 Core 在此不接受此值，因此不會傳送"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3468,8 +3584,8 @@
           "message": "裝箱備忘"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TWVtbw.desc": {
-          "source": "Notes or memo for the pack operation",
-          "message": "裝箱作業的備註或備忘"
+          "source": "Notes or memo for the pack operation. Cin7 Core does not take it, so it is not sent",
+          "message": "裝箱作業的備註或備忘。Cin7 Core 不接受此值，因此不會傳送"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.display_name": {
           "source": "Pick date",
@@ -3480,8 +3596,8 @@
           "message": "揀貨日期"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.desc": {
-          "source": "The date the items were picked",
-          "message": "品項揀貨日期"
+          "source": "The date the items were picked. Cin7 Core does not take it, so it is not sent",
+          "message": "品項揀貨日期。Cin7 Core 不接受此值，因此不會傳送"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -3492,8 +3608,8 @@
           "message": "位置"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the pack",
-          "message": "裝箱的倉庫位置"
+          "source": "The warehouse location for the pack; it is used for each line",
+          "message": "裝箱的倉庫位置；用於每個明細行"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.display_name": {
           "source": "Get sale pack",
@@ -3528,8 +3644,8 @@
           "message": "履約任務 ID"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.option.VGFza0lE.desc": {
-          "source": "Optional task ID to get a specific pack record",
-          "message": "用於取得特定裝箱記錄的選填任務 ID"
+          "source": "Optional task ID to get a specific pack record; needed if the sale has several fulfilments",
+          "message": "用於取得特定裝箱記錄的選填任務 ID；若銷售有多個履約則為必要"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.display_name": {
           "source": "Add sale shipment",
@@ -3540,8 +3656,8 @@
           "message": "為銷售新增出貨/追蹤資訊"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.desc": {
-          "source": "Add shipment details and tracking information to a sale order.",
-          "message": "將出貨詳細資訊和追蹤資訊新增至銷售訂單。"
+          "source": "Add shipment details and tracking information to a sale order. Each run adds the boxes again. The pack has to be authorised first; otherwise Cin7 Core refuses the shipment.",
+          "message": "將出貨詳細資訊和追蹤資訊新增至銷售訂單。每次執行都會再次新增箱子。裝箱必須先核准，否則 Cin7 Core 會拒絕出貨。"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3564,8 +3680,44 @@
           "message": "履約任務 ID"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VGFza0lE.desc": {
-          "source": "The fulfilment task ID to add shipment to",
-          "message": "要新增出貨資訊的履約任務 ID"
+          "source": "The fulfilment task ID to add shipment to. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "要新增出貨資訊的履約任務 ID。若為空，則使用該銷售唯一的履約；若有多個，步驟會以列出這些履約的錯誤結束"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "狀態"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the shipment",
+          "message": "出貨狀態"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the shipment; a draft can still be changed in Cin7 Core",
+          "message": "出貨的狀態；草稿仍可在 Cin7 Core 中變更"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "草稿"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "草稿"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.display_name": {
+          "source": "Partially authorised",
+          "message": "部分授權"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.desc": {
+          "source": "Partially authorised",
+          "message": "部分授權"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "已授權"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the shipment is finished",
+          "message": "已授權：出貨已完成"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3576,8 +3728,8 @@
           "message": "出貨明細"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of lines to ship with quantities",
-          "message": "要出貨的明細項目及數量清單"
+          "source": "The boxes to ship. Cin7 Core ships whole boxes with everything in them, so a quantity must be the packed one. A line without a box chooses all boxes that have what it names; if there are no lines, all boxes of the pack are shipped",
+          "message": "要出貨的箱子。Cin7 Core 會將整箱連同箱內所有內容一起出貨，因此數量必須是已包裝的數量。未填箱子的明細會選取所有含有其所指項目的箱子；若沒有明細，則會出貨包裝中的所有箱子"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -3600,8 +3752,8 @@
           "message": "卡號位置"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "倉庫內的儲存位置"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "倉庫內的儲存位置。Cin7 Core 在此不接受此值，因此不會傳送"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3684,8 +3836,8 @@
           "message": "出貨日期"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.desc": {
-          "source": "The date the items were shipped",
-          "message": "品項出貨日期"
+          "source": "The date the items were shipped (defaults to today)",
+          "message": "品項出貨日期（預設為今天）"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -3720,8 +3872,8 @@
           "message": "追蹤 URL"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdVcmw.desc": {
-          "source": "URL to track the shipment",
-          "message": "追蹤貨件的 URL"
+          "source": "URL to track the shipment. Cin7 Core makes it from the carrier and the number and does not take it, so it is not sent",
+          "message": "追蹤貨件的 URL。Cin7 Core 會根據貨運公司和號碼產生，不接受此值，因此不會傳送"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.display_name": {
           "source": "Shipping notes",
@@ -3744,8 +3896,8 @@
           "message": "要求日期"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.desc": {
-          "source": "Date by which shipment is required",
-          "message": "要求出貨的日期"
+          "source": "Date by which shipment is required; it also becomes the required by date of the order",
+          "message": "要求出貨的日期；此日期也會成為訂單的要求日期"
         },
         "app.Q2luN0NvcmU.action.ZmluZC1zYWxlLWZ1bGZpbG1lbnQ.display_name": {
           "source": "Find sale fulfilment",
@@ -3831,6 +3983,34 @@
           "source": "The warehouse location for the adjustment (required)",
           "message": "調整的倉庫位置（必填）"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "狀態"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the adjustment",
+          "message": "調整的狀態"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "調整的狀態；只有 `COMPLETED` 會變更庫存"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "草稿"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "草稿：庫存不變"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "已完成"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "已完成：庫存會變更"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWNjb3VudA.display_name": {
           "source": "Account",
           "message": "帳戶"
@@ -3888,8 +4068,8 @@
           "message": "卡號位置"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "倉庫內的儲存位置"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "倉庫內的儲存位置。Cin7 Core 在此不接受此值，因此不會傳送"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -3932,12 +4112,12 @@
           "message": "數量"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "調整數量"
+          "source": "New stock quantity",
+          "message": "新庫存數量"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "要調整的數量（正數表示增加，負數表示減少）"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "產品的新庫存數量，**不是**差額：`5` 會將庫存設為 5"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -3960,8 +4140,8 @@
           "message": "每單位成本"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "調整的單位成本"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "一個單位的成本。Cin7 Core 要求提供"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Get stock adjustment",
@@ -3996,8 +4176,8 @@
           "message": "更新現有的庫存調整"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Update an existing stock adjustment in Cin7Core.",
-          "message": "更新 Cin7Core 中現有的庫存調整。"
+          "source": "Update an existing stock adjustment in Cin7Core. The step reads the stock adjustment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "更新 Cin7Core 中現有的庫存調整。此步驟會先讀取庫存調整再寫入，因此其他人在此期間所做的變更可能會遺失。"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4032,8 +4212,8 @@
           "message": "調整明細行"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of products and quantities to adjust",
-          "message": "要調整的產品與數量清單"
+          "source": "List of products with their new stock quantities. They replace all lines of the adjustment; if there are none here, it keeps its own",
+          "message": "產品及其新庫存數量的清單。它們會取代調整的所有明細；若此處沒有任何項目，調整會保留原有的明細"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -4056,8 +4236,8 @@
           "message": "卡號位置"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "倉庫內的儲存位置"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "倉庫內的儲存位置。Cin7 Core 在此不接受此值，因此不會傳送"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -4100,12 +4280,12 @@
           "message": "數量"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "調整數量"
+          "source": "New stock quantity",
+          "message": "新庫存數量"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "要調整的數量（正數表示增加，負數表示減少）"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "產品的新庫存數量，**不是**差額：`5` 會將庫存設為 5"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -4128,8 +4308,8 @@
           "message": "每單位成本"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "調整的單位成本"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "一個單位的成本。Cin7 Core 要求提供"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
           "source": "Adjustment date",
@@ -4176,8 +4356,24 @@
           "message": "調整狀態"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
-          "source": "The status of the adjustment (Draft, Authorized, Void)",
-          "message": "調整狀態 (Draft、Authorized、Void)"
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "調整的狀態；只有 `COMPLETED` 會變更庫存"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "草稿"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "草稿：庫存不變"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "已完成"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "已完成：庫存會變更"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Delete stock adjustment",
@@ -4188,8 +4384,8 @@
           "message": "刪除庫存調整"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Delete or void a stock adjustment in Cin7Core.",
-          "message": "刪除或作廢 Cin7Core 中的庫存調整。"
+          "source": "Void a stock adjustment in Cin7Core. The stock adjustment is not removed: it stays visible in Cin7Core as voided.",
+          "message": "作廢 Cin7Core 中的庫存調整。庫存調整不會被移除：它會以已作廢狀態繼續顯示在 Cin7Core 中。"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4260,8 +4456,8 @@
           "message": "在退款折讓單獲授權時觸發"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.desc": {
-          "source": "Fires when a new sale credit note is authorized via polling.",
-          "message": "透過輪詢在新的銷售退款折讓單獲授權時觸發。"
+          "source": "Fires when a new sale credit note is authorized via polling. When the trigger finds a sale for the first time, its credit notes with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "透過輪詢在新的銷售退款折讓單獲授權時觸發。觸發器首次找到銷售時，日期早於觸發器啟動超過一天半的貸項通知單會視為舊資料，不會回報。"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -4296,8 +4492,8 @@
           "message": "在發票獲授權時觸發"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.desc": {
-          "source": "Fires when a new sale invoice is authorized via polling.",
-          "message": "透過輪詢在新的銷售發票獲授權時觸發。"
+          "source": "Fires when a new sale invoice is authorized via polling. When the trigger finds a sale for the first time, its invoices with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "透過輪詢在新的銷售發票獲授權時觸發。觸發器首次找到銷售時，日期早於觸發器啟動超過一天半的發票會視為舊資料，不會回報。"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -4332,8 +4528,8 @@
           "message": "在追蹤資訊變更時觸發"
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.desc": {
-          "source": "Fires when sale tracking or shipment information changes via polling.",
-          "message": "透過輪詢在銷售追蹤或出貨資訊變更時觸發。"
+          "source": "Fires when a shipment of a sale gets a tracking number, or another one, via polling. When the trigger finds a sale for the first time, its shipments with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "當銷售的出貨取得追蹤號碼或改用其他追蹤號碼時，透過輪詢觸發。觸發器首次找到銷售時，日期早於觸發器啟動超過一天半的出貨會視為舊資料，不會回報。"
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -4404,8 +4600,8 @@
           "message": "在庫存水準變更時觸發"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.desc": {
-          "source": "Fires when product stock/inventory levels change via polling.",
-          "message": "透過輪詢在產品庫存水準變更時觸發。"
+          "source": "Fires when product stock/inventory levels change via polling. A stock line that disappears from Cin7 Core gives no event.",
+          "message": "透過輪詢在產品庫存水準變更時觸發。從 Cin7 Core 消失的庫存明細不會產生事件。"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

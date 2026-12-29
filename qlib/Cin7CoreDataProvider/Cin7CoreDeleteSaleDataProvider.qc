@@ -75,7 +75,8 @@ public class Cin7CoreDeleteSaleDataProvider inherits Cin7CoreDataProviderBase {
         @assert(sale_id.val(), "ID is required");
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleting sale %y", sale_id));
-        doDelete("/Sale", {"ID": sale_id});
+        # without "Void", the service undoes the sale instead of voiding it
+        doDelete("/sale", {"ID": sale_id, "Void": "true"});
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleted sale %y", sale_id));
         return {"success": True, "ID": sale_id};
     }

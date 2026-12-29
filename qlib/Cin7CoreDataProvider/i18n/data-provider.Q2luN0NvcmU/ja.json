@@ -2139,6 +2139,18 @@
           "source": "The state, province, or region",
           "message": "州、州、または地域。"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.display_name": {
+          "source": "External ID",
+          "message": "外部 ID"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.short_desc": {
+          "source": "Your own ID for this sale",
+          "message": "この販売に対する独自の ID"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.desc": {
+          "source": "Your own ID for this sale, such as the number of the order in your shop. With it, starting the step again does not make a second sale: a sale that has this ID and no products yet gets its products, and a complete one ends the step with an error that names it",
+          "message": "この販売に対する独自の ID（ショップの注文番号など）。これを指定すると、ステップを再度開始しても 2 件目の販売は作成されません。この ID を持ち、まだ製品がない販売には製品が追加され、完成している販売の場合は、その販売を示すエラーでステップが終了します"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Order date",
           "message": "注文日"
@@ -2160,8 +2172,8 @@
           "message": "希望納期"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "Date by which the order must be delivered",
-          "message": "注文を納品する必要がある期日"
+          "source": "Date by which the order must be delivered. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "注文を納品する必要がある期日。Cin7 Core はここでは受け付けないため、送信されません。「出荷期日」を使用してください"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
           "source": "Ship by",
@@ -2184,8 +2196,8 @@
           "message": "倉庫ロケーション"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the sale",
-          "message": "販売の倉庫ロケーション"
+          "source": "The name of the warehouse location for the sale (required)",
+          "message": "販売の倉庫ロケーションの名前（必須）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2196,8 +2208,8 @@
           "message": "通貨コード"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "Three-letter ISO currency code",
-          "message": "3文字の ISO 通貨コード"
+          "source": "Three-letter ISO currency code. Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error before the products are added",
+          "message": "3文字の ISO 通貨コード。Cin7 Core は顧客の通貨を使用します。異なる通貨の場合、製品が追加される前にステップがエラーで終了します"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
           "source": "Tax rule",
@@ -2208,8 +2220,8 @@
           "message": "税ルール"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.desc": {
-          "source": "Tax rule to apply",
-          "message": "適用する税ルール"
+          "source": "Tax rule to apply; also used for each line without its own tax rule",
+          "message": "適用する税ルール。独自の税ルールがない各行にも使用されます"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.display_name": {
           "source": "Tax inclusive",
@@ -2352,8 +2364,20 @@
           "message": "税額"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "この行の税額"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "この行の税額。税がない場合は 0 を入力してください"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "税ルール"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "この行の税ルール"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "この行に適用する税ルール。空の場合は、販売の税ルールが使用されます"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2400,8 +2424,8 @@
           "message": "既存の販売注文を更新します"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.desc": {
-          "source": "Update an existing sale order in Cin7Core.",
-          "message": "Cin7Core内の既存の販売注文を更新します。"
+          "source": "Update an existing sale order in Cin7Core. The step reads the sale and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Cin7Core内の既存の販売注文を更新します。このステップは販売を読み取ってから書き込むため、その間に誰かが行った変更が失われる可能性があります。"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -2424,8 +2448,8 @@
           "message": "顧客名"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXI.desc": {
-          "source": "The customer name for this sale",
-          "message": "この販売の顧客名"
+          "source": "The customer name for this sale. With another customer, the contact, the addresses and the account of the one until now are not kept",
+          "message": "この販売の顧客名。別の顧客を指定すると、これまでの顧客の連絡先、住所、勘定科目は保持されません"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Sale order date",
@@ -2460,8 +2484,8 @@
           "message": "発送期日"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "The date by which the customer requires the order",
-          "message": "顧客が注文を必要とする期日"
+          "source": "The date by which the customer requires the order. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "顧客が注文を必要とする期日。Cin7 Core はここでは受け付けないため、送信されません。「出荷期日」を使用してください"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -2472,8 +2496,8 @@
           "message": "倉庫ロケーション"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for this sale",
-          "message": "この販売の倉庫ロケーション"
+          "source": "The name of the warehouse location for this sale",
+          "message": "この販売の倉庫ロケーションの名前"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.display_name": {
           "source": "Status",
@@ -2484,8 +2508,16 @@
           "message": "販売ステータス"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.desc": {
-          "source": "The current status of the sale",
-          "message": "販売の現在のステータス"
+          "source": "The status of the order: `Draft` or `Authorised`. To void the sale, use \"Delete sale\". An order that already has products, like that of a sale that \"Create sale\" made with lines, cannot get a status here: authorise it in Cin7 Core",
+          "message": "注文のステータス: `Draft` または `Authorised`。販売を無効化するには「販売を削除」を使用してください。「販売を作成」で明細付きで作成した販売のように、すでに製品がある注文には、ここでステータスを設定できません。Cin7 Core で承認してください"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkRyYWZ0.desc": {
+          "source": "Draft order",
+          "message": "下書きの注文"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkF1dGhvcmlzZWQ.desc": {
+          "source": "Authorised order",
+          "message": "承認済みの注文"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2496,8 +2528,8 @@
           "message": "通貨コード"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "The currency code for this sale (e.g., USD, EUR)",
-          "message": "この販売の通貨コード（例: USD、EUR）"
+          "source": "The currency code for this sale (e.g., USD, EUR). Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error",
+          "message": "この販売の通貨コード（例: USD、EUR）。Cin7 Core は顧客の通貨を使用します。異なる通貨の場合、ステップがエラーで終了します"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.display_name": {
           "source": "Currency rate",
@@ -2534,6 +2566,14 @@
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.desc": {
           "source": "How taxes should be calculated (Inclusive, Exclusive)",
           "message": "税の計算方法（税込、税抜）"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkluY2x1c2l2ZQ.desc": {
+          "source": "The prices include the tax",
+          "message": "価格に税が含まれます"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkV4Y2x1c2l2ZQ.desc": {
+          "source": "The tax is added to the prices",
+          "message": "税は価格に加算されます"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGVybXM.display_name": {
           "source": "Terms",
@@ -2772,8 +2812,8 @@
           "message": "内部コメント"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.desc": {
-          "source": "Internal notes not visible to customer",
-          "message": "顧客には表示されない内部メモ"
+          "source": "Internal notes not visible to customer. Cin7 Core has no such field, so they are not sent",
+          "message": "顧客には表示されない内部メモ。Cin7 Core にはこのようなフィールドがないため、送信されません"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -2808,8 +2848,8 @@
           "message": "明細項目"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.desc": {
-          "source": "The line items for this sale",
-          "message": "この販売の明細項目"
+          "source": "The line items for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "この販売の明細（注文にまだ製品も料金もない場合）。それ以外の場合、ステップはエラーで終了し、何も変更しません。注文は Cin7 Core で変更してください"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.Q29tbWVudA.display_name": {
           "source": "Comment",
@@ -2904,8 +2944,20 @@
           "message": "税額"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "この行の税額"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "この行の税額。税がない場合は 0 を入力してください"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "税ルール"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "この行の税ルール"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "この行に適用する税ルール。空の場合は、販売の税ルールが使用されます"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2928,8 +2980,8 @@
           "message": "追加料金"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.desc": {
-          "source": "Additional charges for this sale",
-          "message": "この販売の追加料金"
+          "source": "Additional charges for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "この販売の追加料金（注文にまだ製品も料金もない場合）。それ以外の場合、ステップはエラーで終了し、何も変更しません。注文は Cin7 Core で変更してください"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.RGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -2976,8 +3028,20 @@
           "message": "税額"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4.desc": {
-          "source": "The tax amount for this charge",
-          "message": "この請求の税額。"
+          "source": "The tax amount for this charge; enter 0 if there is none",
+          "message": "この料金の税額。税がない場合は 0 を入力してください"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "税ルール"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this charge",
+          "message": "この料金の税ルール"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this charge; if it is empty, the tax rule of the sale is used",
+          "message": "この料金に適用する税ルール。空の場合は、販売の税ルールが使用されます"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -3000,8 +3064,8 @@
           "message": "販売注文を削除（無効化）"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.desc": {
-          "source": "Delete or void a sale order in Cin7Core.",
-          "message": "Cin7Coreで販売注文を削除または無効化します。"
+          "source": "Void a sale order in Cin7Core. The sale is not removed: it stays visible in Cin7Core as voided.",
+          "message": "Cin7Coreで販売注文を無効化します。販売は削除されず、無効としてCin7Coreに表示されたままになります。"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -3051,6 +3115,18 @@
           "source": "The GUID of the sale to add the payment to (required)",
           "message": "支払いを追加する販売注文のGUID（必須）"
         },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.display_name": {
+          "source": "Invoice number",
+          "message": "請求書番号"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.short_desc": {
+          "source": "Number of the paid invoice",
+          "message": "支払い対象の請求書の番号"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.desc": {
+          "source": "The number of the invoice that is paid. If it is empty, the only authorised invoice of the sale is used; if there is none or several, the step ends with an error and adds no payment",
+          "message": "支払う請求書の番号。空の場合は、販売の唯一の承認済み請求書が使用されます。ない場合や複数ある場合は、ステップがエラーで終了し、支払いは追加されません"
+        },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
           "message": "参照"
@@ -3096,8 +3172,8 @@
           "message": "支払い方法"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment",
-          "message": "支払い方法"
+          "source": "The method of payment. Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "支払い方法。Cin7 Core は受け付けないため、送信されません。参照を使用してください"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.display_name": {
           "source": "Account",
@@ -3108,8 +3184,8 @@
           "message": "支払勘定"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.desc": {
-          "source": "The account to record the payment to",
-          "message": "支払いを記録する勘定科目"
+          "source": "The account to record the payment to (required)",
+          "message": "支払いを記録する勘定科目（必須）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.display_name": {
           "source": "Update sale payment",
@@ -3120,8 +3196,8 @@
           "message": "既存の支払いを更新します"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.desc": {
-          "source": "Update an existing payment on a sale order.",
-          "message": "販売注文の既存の支払いを更新します。"
+          "source": "Update an existing payment on a sale order. The step reads the payment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "販売注文の既存の支払いを更新します。このステップは支払いを読み取ってから書き込むため、その間に誰かが行った変更が失われる可能性があります。"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.SUQ.display_name": {
           "source": "Payment ID",
@@ -3192,8 +3268,8 @@
           "message": "支払い方法"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer)",
-          "message": "支払い方法（例: 現金、クレジットカード、銀行振込）"
+          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer). Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "支払い方法（例: 現金、クレジットカード、銀行振込）。Cin7 Core は受け付けないため、送信されません。参照を使用してください"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
@@ -3336,8 +3412,8 @@
           "message": "販売注文に梱包/ピッキングレコードを追加"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.desc": {
-          "source": "Create a pack or pick task for fulfilling a sale order.",
-          "message": "販売注文を履行するための梱包またはピッキングタスクを作成します。"
+          "source": "Create a pack or pick task for fulfilling a sale order. Each run adds the lines again. The pack is a draft unless another status is chosen, and only an authorised pack can be shipped.",
+          "message": "販売注文を履行するための梱包またはピッキングタスクを作成します。実行するたびに明細が再度追加されます。別のステータスを選択しない限り梱包は下書きになり、出荷できるのは承認済みの梱包だけです。"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3350,6 +3426,46 @@
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.desc": {
           "source": "The unique identifier (GUID) of the sale",
           "message": "販売の一意識別子 (GUID)"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.display_name": {
+          "source": "Task ID",
+          "message": "タスク ID"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.short_desc": {
+          "source": "Fulfilment task ID",
+          "message": "フルフィルメントタスクID"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.desc": {
+          "source": "The fulfilment that is packed. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "梱包するフルフィルメント。空の場合は、販売の唯一のフルフィルメントが使用されます。複数ある場合は、それらを一覧表示するエラーでステップが終了します"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "ステータス"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.short_desc": {
+          "source": "Status of the pack",
+          "message": "梱包のステータス"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.desc": {
+          "source": "The status of the pack; a draft can still be changed in Cin7 Core",
+          "message": "梱包のステータス。下書きは Cin7 Core でまだ変更できます"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "下書き"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "下書き"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "承認済み"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the packing is finished",
+          "message": "承認済み: 梱包は完了しています"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3384,8 +3500,8 @@
           "message": "Bin位置"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "倉庫内の棚番号"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "倉庫内の棚番号。Cin7 Core はここでは受け付けないため、送信されません"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3468,8 +3584,8 @@
           "message": "梱包メモ"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TWVtbw.desc": {
-          "source": "Notes or memo for the pack operation",
-          "message": "梱包作業に関するメモ"
+          "source": "Notes or memo for the pack operation. Cin7 Core does not take it, so it is not sent",
+          "message": "梱包作業に関するメモ。Cin7 Core は受け付けないため、送信されません"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.display_name": {
           "source": "Pick date",
@@ -3480,8 +3596,8 @@
           "message": "ピッキング日"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.desc": {
-          "source": "The date the items were picked",
-          "message": "アイテムがピッキングされた日付"
+          "source": "The date the items were picked. Cin7 Core does not take it, so it is not sent",
+          "message": "アイテムがピッキングされた日付。Cin7 Core は受け付けないため、送信されません"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -3492,8 +3608,8 @@
           "message": "位置情報"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the pack",
-          "message": "梱包を行う倉庫ロケーション"
+          "source": "The warehouse location for the pack; it is used for each line",
+          "message": "梱包を行う倉庫ロケーション。各行に使用されます"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.display_name": {
           "source": "Get sale pack",
@@ -3528,8 +3644,8 @@
           "message": "フルフィルメントタスクID"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.option.VGFza0lE.desc": {
-          "source": "Optional task ID to get a specific pack record",
-          "message": "特定のパックレコードを取得するためのオプションのタスクID"
+          "source": "Optional task ID to get a specific pack record; needed if the sale has several fulfilments",
+          "message": "特定のパックレコードを取得するためのオプションのタスクID。販売に複数のフルフィルメントがある場合に必要です"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.display_name": {
           "source": "Add sale shipment",
@@ -3540,8 +3656,8 @@
           "message": "販売注文に発送/追跡情報を追加"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.desc": {
-          "source": "Add shipment details and tracking information to a sale order.",
-          "message": "販売注文に配送詳細と追跡情報を追加します。"
+          "source": "Add shipment details and tracking information to a sale order. Each run adds the boxes again. The pack has to be authorised first; otherwise Cin7 Core refuses the shipment.",
+          "message": "販売注文に配送詳細と追跡情報を追加します。実行するたびに箱が再度追加されます。先に梱包が承認されている必要があり、そうでない場合、Cin7 Core は出荷を拒否します。"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3564,8 +3680,44 @@
           "message": "フルフィルメントタスクID"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VGFza0lE.desc": {
-          "source": "The fulfilment task ID to add shipment to",
-          "message": "発送を追加するフルフィルメントタスクID"
+          "source": "The fulfilment task ID to add shipment to. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "発送を追加するフルフィルメントタスクID。空の場合は、販売の唯一のフルフィルメントが使用されます。複数ある場合は、それらを一覧表示するエラーでステップが終了します"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "ステータス"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the shipment",
+          "message": "発送のステータス"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the shipment; a draft can still be changed in Cin7 Core",
+          "message": "発送のステータス。下書きは Cin7 Core でまだ変更できます"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "下書き"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "下書き"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.display_name": {
+          "source": "Partially authorised",
+          "message": "一部承認済み"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.desc": {
+          "source": "Partially authorised",
+          "message": "一部承認済み"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "承認済み"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the shipment is finished",
+          "message": "承認済み: 発送は完了しています"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3576,8 +3728,8 @@
           "message": "出荷明細"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of lines to ship with quantities",
-          "message": "数量を含めて出荷する明細のリスト"
+          "source": "The boxes to ship. Cin7 Core ships whole boxes with everything in them, so a quantity must be the packed one. A line without a box chooses all boxes that have what it names; if there are no lines, all boxes of the pack are shipped",
+          "message": "出荷する箱です。Cin7 Core は箱を中身ごとまとめて出荷するため、数量は梱包済みの数量でなければなりません。箱のない行は、その行が示すものが入っているすべての箱を選びます。行がない場合は、梱包のすべての箱が出荷されます"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -3600,8 +3752,8 @@
           "message": "Bin位置"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "倉庫内の棚番号"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "倉庫内の棚番号。Cin7 Core はここでは受け付けないため、送信されません"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3684,8 +3836,8 @@
           "message": "発送日"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.desc": {
-          "source": "The date the items were shipped",
-          "message": "アイテムが出荷された日付"
+          "source": "The date the items were shipped (defaults to today)",
+          "message": "アイテムが出荷された日付（デフォルトは今日）"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -3720,8 +3872,8 @@
           "message": "追跡URL"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdVcmw.desc": {
-          "source": "URL to track the shipment",
-          "message": "発送を追跡するためのURL"
+          "source": "URL to track the shipment. Cin7 Core makes it from the carrier and the number and does not take it, so it is not sent",
+          "message": "発送を追跡するためのURL。Cin7 Core は運送業者と番号から作成し、受け付けないため、送信されません"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.display_name": {
           "source": "Shipping notes",
@@ -3744,8 +3896,8 @@
           "message": "発送期日"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.desc": {
-          "source": "Date by which shipment is required",
-          "message": "発送が必要な期日"
+          "source": "Date by which shipment is required; it also becomes the required by date of the order",
+          "message": "発送が必要な期日。注文の必要期日にもなります"
         },
         "app.Q2luN0NvcmU.action.ZmluZC1zYWxlLWZ1bGZpbG1lbnQ.display_name": {
           "source": "Find sale fulfilment",
@@ -3831,6 +3983,34 @@
           "source": "The warehouse location for the adjustment (required)",
           "message": "調整対象の倉庫ロケーション (必須)"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "ステータス"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the adjustment",
+          "message": "調整のステータス"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "調整のステータス。`COMPLETED` の場合のみ在庫が変わります"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "下書き"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "下書き: 在庫は変わりません"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "完了"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "完了: 在庫が変わります"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWNjb3VudA.display_name": {
           "source": "Account",
           "message": "アカウント"
@@ -3888,8 +4068,8 @@
           "message": "Bin位置"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "倉庫内の棚番号"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "倉庫内の棚番号。Cin7 Core はここでは受け付けないため、送信されません"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -3932,12 +4112,12 @@
           "message": "数量"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "調整数量"
+          "source": "New stock quantity",
+          "message": "新しい在庫数量"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "調整する数量（正数で追加、負数で削除）"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "製品の新しい在庫数量です。差分では**ありません**。`5` は在庫を 5 に設定します"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -3960,8 +4140,8 @@
           "message": "単位あたりのコスト"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "調整の単位コスト"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "1 単位のコスト。Cin7 Core で必須です"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Get stock adjustment",
@@ -3996,8 +4176,8 @@
           "message": "既存の在庫調整を更新"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Update an existing stock adjustment in Cin7Core.",
-          "message": "Cin7Core内の既存の在庫調整を更新します。"
+          "source": "Update an existing stock adjustment in Cin7Core. The step reads the stock adjustment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Cin7Core内の既存の在庫調整を更新します。このステップは在庫調整を読み取ってから書き込むため、その間に誰かが行った変更が失われる可能性があります。"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4032,8 +4212,8 @@
           "message": "調整明細行"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of products and quantities to adjust",
-          "message": "調整する製品と数量のリスト"
+          "source": "List of products with their new stock quantities. They replace all lines of the adjustment; if there are none here, it keeps its own",
+          "message": "製品とその新しい在庫数量のリスト。調整のすべての行を置き換えます。ここに何もない場合、調整の行はそのまま保持されます"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -4056,8 +4236,8 @@
           "message": "Bin位置"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "倉庫内の棚番号"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "倉庫内の棚番号。Cin7 Core はここでは受け付けないため、送信されません"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -4100,12 +4280,12 @@
           "message": "数量"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "調整数量"
+          "source": "New stock quantity",
+          "message": "新しい在庫数量"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "調整する数量（正数で追加、負数で削除）"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "製品の新しい在庫数量です。差分では**ありません**。`5` は在庫を 5 に設定します"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -4128,8 +4308,8 @@
           "message": "単位あたりのコスト"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "調整の単位コスト"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "1 単位のコスト。Cin7 Core で必須です"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
           "source": "Adjustment date",
@@ -4176,8 +4356,24 @@
           "message": "調整ステータス"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
-          "source": "The status of the adjustment (Draft, Authorized, Void)",
-          "message": "調整のステータス（Draft、Authorized、Void）"
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "調整のステータス。`COMPLETED` の場合のみ在庫が変わります"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "下書き"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "下書き: 在庫は変わりません"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "完了"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "完了: 在庫が変わります"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Delete stock adjustment",
@@ -4188,8 +4384,8 @@
           "message": "在庫調整を削除"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Delete or void a stock adjustment in Cin7Core.",
-          "message": "Cin7Coreで在庫調整を削除または無効化します。"
+          "source": "Void a stock adjustment in Cin7Core. The stock adjustment is not removed: it stays visible in Cin7Core as voided.",
+          "message": "Cin7Coreで在庫調整を無効化します。在庫調整は削除されず、無効としてCin7Coreに表示されたままになります。"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4260,8 +4456,8 @@
           "message": "クレジットノートが承認されたときにトリガー"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.desc": {
-          "source": "Fires when a new sale credit note is authorized via polling.",
-          "message": "ポーリングによって新しい販売クレジットノートが承認されたときにトリガーされます。"
+          "source": "Fires when a new sale credit note is authorized via polling. When the trigger finds a sale for the first time, its credit notes with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "ポーリングによって新しい販売クレジットノートが承認されたときにトリガーされます。トリガーが販売を初めて見つけたとき、日付がトリガーの開始より 1 日半を超えて前のクレジットノートは古いものとみなされ、報告されません。"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -4296,8 +4492,8 @@
           "message": "請求書が承認されたときにトリガー"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.desc": {
-          "source": "Fires when a new sale invoice is authorized via polling.",
-          "message": "ポーリングによって新しい販売請求書が承認されたときにトリガーされます。"
+          "source": "Fires when a new sale invoice is authorized via polling. When the trigger finds a sale for the first time, its invoices with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "ポーリングによって新しい販売請求書が承認されたときにトリガーされます。トリガーが販売を初めて見つけたとき、日付がトリガーの開始より 1 日半を超えて前の請求書は古いものとみなされ、報告されません。"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -4332,8 +4528,8 @@
           "message": "追跡情報が変更されたときにトリガー"
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.desc": {
-          "source": "Fires when sale tracking or shipment information changes via polling.",
-          "message": "ポーリングによって販売の追跡情報または配送情報が変更されたときにトリガーされます。"
+          "source": "Fires when a shipment of a sale gets a tracking number, or another one, via polling. When the trigger finds a sale for the first time, its shipments with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "販売の発送に追跡番号が付いたとき、または別の追跡番号に変わったときに、ポーリングによって起動します。トリガーが販売を初めて見つけたとき、日付がトリガーの開始より 1 日半を超えて前の出荷は古いものとみなされ、報告されません。"
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -4404,8 +4600,8 @@
           "message": "在庫レベルが変更されたときにトリガー"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.desc": {
-          "source": "Fires when product stock/inventory levels change via polling.",
-          "message": "ポーリングによって製品の在庫レベルが変更されたときに発火します。"
+          "source": "Fires when product stock/inventory levels change via polling. A stock line that disappears from Cin7 Core gives no event.",
+          "message": "ポーリングによって製品の在庫レベルが変更されたときに発火します。Cin7 Core から消えた在庫明細については、イベントは発生しません。"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

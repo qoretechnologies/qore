@@ -73,15 +73,10 @@ public class Cin7CoreGetSalePackDataProvider inherits Cin7CoreDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.SaleID.val(), "SaleID is required");
 
-        hash<auto> params = {"SaleID": req.SaleID};
-        if (req.TaskID.val()) {
-            params.TaskID = req.TaskID;
-        }
-
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: getting sale pack for sale %y", req.SaleID));
-        hash<auto> response = doGet("/SalePack", params);
+        hash<auto> fulfilment = getSaleFulfilment(req.SaleID, req.TaskID);
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: retrieved sale pack"));
-        return response;
+        return getPack(fulfilment.Pack, fulfilment.TaskID, req.SaleID);
     }
 
     #! Returns the request type
@@ -117,7 +112,7 @@ public class Cin7CoreGetSalePackRequestDataType inherits HashDataType {
                 "type": StringOrNothingType,
                 "display_name": "Task ID",
                 "short_desc": "The fulfilment task ID",
-                "desc": "Optional task ID to get a specific pack record",
+                "desc": "Optional task ID to get a specific pack record; needed if the sale has several fulfilments",
             },
         };
     }
