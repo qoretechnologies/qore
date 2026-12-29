@@ -74,7 +74,7 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
         try {
             full_data = doGet(sprintf("%s/%d", getEnrichmentResource(), id));
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
                 rethrow;
             }
             # no error for the service: it does not send the delivery again, and it can turn off a webhook whose

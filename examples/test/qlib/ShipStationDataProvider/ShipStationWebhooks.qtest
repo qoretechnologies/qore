@@ -863,6 +863,17 @@ class ShipStationWebhooksTest inherits QUnit::Test {
                 ({"resource_url": "https://ssapi.shipstation.com/" + resource},));
             assertEq((1, 2), getIds());
         }
+        # the limit of an observer's own sandbox does not keep the other events from the others
+        EventCounter other();
+        provider.registerObserver(other);
+        foreach string err in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+            observer.events = ();
+            observer.action = sub () { throw err, "stopped"; };
+            other.events = ();
+            assertRegex("1 of the 3 " + resource + " of a delivery had a .*: " + err, deliverForText(""));
+            assertEq((1, 2, 3), getIds());
+            assertEq(3, other.events.size());
+        }
     }
 
     #! An order or shipment with a date that cannot be read does not stop the others

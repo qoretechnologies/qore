@@ -280,6 +280,11 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
                 \refusedAndKeptTest(), (service,));
             addTestCase(service + ": a start whose thread is cancelled", \cancelledStartTest(), (service,));
             addTestCase(service + ": a stop in a cancelled thread", \cancelledStopTest(), (service,));
+            addTestCase(service + ": a trigger that ends in a cancelled thread", \cancelledEndTest(), (service,));
+            foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+                addTestCase(service + ": a stop after " + limit, \limitedStopTest(), (service, limit));
+                addTestCase(service + ": the end of a trigger after " + limit, \limitedEndTest(), (service, limit));
+            }
             addTestCase(service + ": a thread that is cancelled just after the registration", \cancelledLogTest(),
                 (service,));
             addTestCase(service + ": a stop before there is a webhook, which cannot be deleted at first",
@@ -301,6 +306,7 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         addTestCase("the ID of a webhook in a cancelled thread", \cancelledIdTest());
         addTestCase("the address of a webhook in the error of its deletion", \deletionErrorTest());
         addTestCase("an error of the deletion at the service", \unregisterErrorTest());
+        addTestCase("the last stop with webhooks of earlier stops", \lastStopTest());
         addTestCase("Lemlist: the ID has one of two names", \namesTest());
         addTestCase("the error of a registration", \errorTest());
         addTestCase("the reason that the service gives", \reasonTest());
@@ -863,6 +869,110 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         }
     }
 
+    #! The end of a trigger defers the cancellation, so that it deletes what a stop in the same thread could not
+    cancelledEndTest(string service) {
+        api.id = 77;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        trigger.observersReady();
+        # a cancelled thread cannot wait
+        on_delete = sub () { usleep(1); };
+        string err;
+        assertNothing(runCancelled(sub () {
+            try {
+                trigger.stopEvents();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            delete trigger;
+        }));
+        assertEq("THREAD-CANCELLED", err);
+        assertNothing(on_delete);
+        assertEq(("77",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! Runs a function in a sandbox whose limit was reached before; returns the exception that it raised
+    /** @param limit \c "SANDBOX-TIMEOUT" or \c "SANDBOX-MEMORY-LIMIT"
+        @param call the function, which is called by code of the sandbox
+    */
+    private *hash<ExceptionInfo> runLimited(string limit, code call) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("our string held;
+sub hold() { held = strmul('x', 1000000); }
+sub use_up(string limit) {
+    try {
+        while (limit == 'SANDBOX-TIMEOUT') {
+            usleep(1000);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != limit) {
+            rethrow;
+        }
+    }
+}
+sub run(string limit, code call) { use_up(limit); call(); }
+", "sandbox");
+        p.run();
+        if (limit == "SANDBOX-TIMEOUT") {
+            sm.setWallTimeLimit(20);
+        } else {
+            # memory is counted only with a limit
+            sm.setMemoryLimit(100000000);
+            p.callFunction("hold");
+            # less than what the sandbox holds already
+            sm.setMemoryLimit(500000);
+        }
+        on_exit {
+            sm.setWallTimeLimit(0);
+            sm.setMemoryLimit(0);
+        }
+        try {
+            p.callFunction("run", limit, call);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! A stop cannot delete anything when a limit of its sandbox was reached; the next one deletes both webhooks
+    limitedStopTest(string service, string limit) {
+        api.id = 77;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        LogAppender appender();
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        cast<AbstractDataProvider>(trigger).setLogger(logger);
+        trigger.observersReady();
+        # code over its limit cannot wait
+        on_delete = sub () { usleep(1); };
+        assertEq(limit, runLimited(limit, \trigger.stopEvents()).err);
+        remove on_delete;
+        assertEq((), api.deleted);
+        trigger.stopEvents();
+        assertEq(("77",), api.deleted);
+        assertEq(0, webhooks);
+        assertEq(-1, appender.text.find("may be left"), appender.text);
+    }
+
+    #! The end of a trigger is the last try, and a limit of a sandbox applies to it: the error names the webhook
+    limitedEndTest(string service, string limit) {
+        api.id = 77;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        string name = trigger.className();
+        trigger.observersReady();
+        *hash<ExceptionInfo> ex = runLimited(limit, sub () { delete trigger; });
+        assertEq(limit, ex.err);
+        assertRegex("; " + name + ": the webhook 77 may be left at the service: delete it in its settings", ex.desc);
+        assertEq((), api.deleted);
+        assertEq(0, webhooks);
+    }
+
     #! A thread that is cancelled just after the answer of the service does not lose the webhook
     cancelledLogTest(string service) {
         api.id = 79;
@@ -1351,7 +1461,8 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
                 }, unregister);
             });
             assertEq("THREAD-CANCELLED", ex.err);
-            assertEq(last, ex.desc =~ /; a webhook may be left at the service: delete it in its settings/, ex.desc);
+            assertEq(last, ex.desc =~ /; webhook: the webhook 4712 may be left at the service: delete it in its /,
+                ex.desc);
             assertEq((), deleted);
             state.deleteWebhook(info);
             state.stopWebhook(unregister, last);
@@ -1376,12 +1487,82 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             appender.text);
         assertRegex("no webhook <masked>", appender.text);
         assertEq(-1, appender.text.find("7f3a9c"), appender.text);
+        # only an origin without a login is given
+        foreach string url in (("https://u:7f3a9c@example.invalid/x", "https://example.invalid?7f3a9c/x",
+                "https://example.invalid#7f3a9c/x", "https://7f3a9c.example.invalid",
+                "https://u:7f3a9c/b@example.invalid/x", "https://example.invalid 7f3a9c/x",
+                "https://example.invalid\\7f3a9c/x", "https://example.invalid%2F7f3a9c/x",
+                "7f3a9c/https://example.invalid/x", "//example.invalid/7f3a9c", "example.invalid/7f3a9c",
+                "ftp://example.invalid/7f3a9c")) {
+            appender.text = "";
+            state.unregisterWebhook(unregister, url, logger);
+            assertRegex("^webhook: the webhook <masked: URL of " + url.size() + " bytes> may be left at the service: ",
+                appender.text);
+            assertEq(-1, appender.text.find("7f3a9c"), appender.text);
+        }
         state.unregisterWebhook(unregister, "4711", logger);
         assertRegex("webhook: the webhook 4711 may be left at the service: .*no webhook 4711", appender.text);
         state.unregisterWebhook(unregister, "4711");
-        assertEq(3, calls);
+        assertEq(15, calls);
+        appender.text = "";
+        state.unregisterWebhook(unregister, "HTTP://example.invalid:80/7f3a9c", logger);
+        assertRegex("the webhook HTTP://example.invalid:80/<masked> may be left", appender.text);
         state.stopWebhook(unregister, True, logger);
-        assertEq(3, calls);
+        assertEq(16, calls);
+    }
+
+    #! The last stop names each webhook that earlier stops left at the service
+    lastStopTest() {
+        list<string> ids = map "id-" + $1, xrange(1, 13);
+        ids[1] = "https://example.invalid/7f3a9c";
+        foreach string how in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT", "PROGRAM-INTERRUPTED", "cancelled")) {
+            foreach int count in ((1, 3, 12)) {
+                WebhookTriggerState state();
+                int calls = 0;
+                code refuse = sub (string id) {
+                    ++calls;
+                    throw how == "cancelled" ? "THREAD-CANCELLED" : how, "stopped";
+                };
+                foreach string id in (ids[0..count - 1]) {
+                    state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+                        return id;
+                    }, refuse);
+                    try {
+                        state.stopWebhook(refuse);
+                        fail("no exception");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("stopped", ex.desc);
+                    }
+                }
+                string desc;
+                calls = 0;
+                if (how == "cancelled") {
+                    # the thread is cancelled before the first webhook is tried
+                    desc = runCancelled(sub () { state.stopWebhook(refuse, True, NOTHING, "trigger"); }).desc;
+                } else {
+                    try {
+                        state.stopWebhook(refuse, True, NOTHING, "trigger");
+                        fail("no exception");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq(how, ex.err);
+                        desc = ex.desc;
+                    }
+                }
+                int named = (desc =~ x/(trigger: the webhook [^ ]+ may be left at the service)/g).size();
+                bool more = desc =~ /; and [0-9]+ more$/;
+                # the webhook that was tried is named as well
+                assertEq(calls + min(count - calls, 10), named, desc);
+                assertEq(count > named, more, desc);
+                if (more) {
+                    assertRegex("; and " + (count - named) + " more$", desc);
+                }
+                if (count > 1) {
+                    assertRegex("the webhook https://example.invalid/<masked> may be left", desc);
+                }
+                assertEq(-1, desc.find("7f3a9c"), desc);
+                assertEq(0, webhooks);
+            }
+        }
     }
 
     namesTest() {

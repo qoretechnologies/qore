@@ -572,8 +572,8 @@ public class WebhookTriggerState {
         @throw ex.err the first error, with the description from getDeletionError(), without the address of the webhook
         and without an argument, which could have it; the other webhooks are deleted all the same, and the description
         has the number of the webhooks that could not be deleted if there are several
-        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED the thread or the Program was stopped; the webhooks that are not
-        deleted yet are kept
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT the calling code was
+        stopped; the webhooks that are not deleted yet are kept
 
         @since %DataProvider 3.71
     */
@@ -666,8 +666,10 @@ public class WebhookTriggerState {
 
     #! Deletes a webhook at the service that nothing else has any more
     /** This is for a webhook whose registration ended after the trigger was stopped, and for the stop itself.  An error
-        of the service is only logged.  If the thread was cancelled, this object keeps \a id, and the next stop with
-        stopWebhook(), also the one of the destructor, deletes the webhook at the service.
+        of the service is only logged.  If the calling code was stopped (see @ref WebhookDelivery::isStop()), this
+        object keeps \a id, and the next stop with stopWebhook(), also the one of the destructor, deletes the webhook at
+        the service.  A destructor runs with the cancellation of its thread deferred, but the limits of a sandbox apply
+        to it as well.
 
         @param unregister called with \a id to delete the webhook at the service
         @param id what finds the webhook at the service
@@ -675,8 +677,9 @@ public class WebhookTriggerState {
         may be left at the service; \a id is in the line, and of a URL only its origin
         @param name the name of the trigger for this line
 
-        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED the thread or the Program was stopped; if the trigger has ended, so
-        that nothing deletes the webhook later, the description says that it may be left at the service
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT the calling code was
+        stopped; if the trigger has ended, so that nothing deletes the webhook later, the description says that it may
+        be left at the service, with \a name and \a id, and of a URL only its origin
 
         @since %DataProvider 3.71
     */
@@ -684,21 +687,43 @@ public class WebhookTriggerState {
         try {
             unregister(id);
         } catch (hash<ExceptionInfo> ex) {
-            if (WebhookDelivery::isStop(ex)) {
-                if (keepRegistration(id)) {
-                    rethrow;
-                }
-                throw ex.err, ex.desc + "; a webhook may be left at the service: delete it in its settings if it is "
-                    "there", ex.arg;
+            bool stopped = WebhookDelivery::isStop(ex);
+            if (stopped && keepRegistration(id)) {
+                rethrow;
+            }
+            string shown = WebhookTriggerState::getShownRegistration(id);
+            if (stopped) {
+                # nothing else tells of the webhook: a line of the log would raise the same exception
+                throw ex.err, ex.desc + "; " + WebhookTriggerState::getLeftText(name ?? "webhook", shown), ex.arg;
             }
             if (logger) {
-                # the address of a webhook lets anybody send events
-                bool is_url = id =~ /:\/\//;
                 string text = log_get_masked_exception_string(ex);
-                logger.error("%s: the webhook %s may be left at the service: %s", name ?? "webhook",
-                    is_url ? DataProviderWebhook::getMaskedUrl(id) : id, is_url ? replace(text, id, "<masked>") : text);
+                logger.error("%s: the webhook %s may be left at the service: %s", name ?? "webhook", shown,
+                    shown == id ? text : replace(text, id, "<masked>"));
             }
         }
+    }
+
+    #! Returns what a text can have of what finds a webhook at the service
+    /** The address of a webhook lets anybody send events, so only its origin is given.  This also works when the
+        calling code was stopped: a regular expression, as DataProviderWebhook::getMaskedUrl() has, is then refused as
+        a request is.
+    */
+    private:internal static string getShownRegistration(string id) {
+        if (id.find("/") == -1) {
+            return id;
+        }
+        string scheme = id.substr(0, 8).lwr();
+        int start = scheme == "https://" ? 8 : scheme.substr(0, 7) == "http://" ? 7 : 0;
+        int end = start ? id.find("/", start) : -1;
+        string origin = end == -1 ? "" : id.substr(0, end);
+        # an address that is not a plain one of HTTP, that has no path, or that can have a login is not given at all
+        if (origin == "" || id.find("@") != -1 || origin.find("?") != -1 || origin.find("#") != -1
+            || origin.find("\\") != -1 || origin.find("%") != -1 || origin.find(" ") != -1 || origin.find("\t") != -1
+            || origin.find("\r") != -1 || origin.find("\n") != -1) {
+            return "<masked: URL of " + id.size() + " bytes>";
+        }
+        return origin + "/<masked>";
     }
 
     #! Keeps a webhook at the service for the next stop
@@ -720,6 +745,31 @@ public class WebhookTriggerState {
     #! Returns the first webhook at the service that is left, which no other thread deletes then
     private:internal synchronized *string takeRegistration() {
         return shift left_registrations;
+    }
+
+    #! Returns what an error says of the webhooks at the service that are left when the trigger has ended
+    /** They are not left for another try then.  No loop is used, as it ends in code that was stopped.
+
+        @param name the name of the trigger
+        @param max the largest number of webhooks to name
+    */
+    private:internal synchronized string takeLeftRegistrationText(string name, int max = 10) {
+        if (!left_registrations) {
+            return "";
+        }
+        if (!max) {
+            int count = left_registrations.size();
+            left_registrations = ();
+            return "; and " + count + " more";
+        }
+        string shown = WebhookTriggerState::getShownRegistration(shift left_registrations);
+        return "; " + WebhookTriggerState::getLeftText(name, shown) + takeLeftRegistrationText(name, max - 1);
+    }
+
+    #! Returns the text that a webhook may be left at the service
+    private:internal static string getLeftText(string name, string shown) {
+        return name + ": the webhook " + shown + " may be left at the service: delete it in its settings if it is "
+            "there";
     }
 
     #! Returns the number of the webhooks that are left to delete
@@ -778,8 +828,8 @@ observersReady() {
         @throw WEBHOOK-REGISTRATION-ERROR or the code of the error of \a register; see
         @ref WebhookDelivery::rethrowRegistrationError(); it is also raised if the trigger was stopped meanwhile, as
         nothing else tells the user that a webhook may be left at the service
-        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED the thread or the Program was stopped; see unregisterWebhook() if
-        this was after the registration
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT the calling code was
+        stopped; see unregisterWebhook() if this was after the registration
 
         @since %DataProvider 3.71
     */
@@ -845,10 +895,11 @@ private stopEventsIntern(bool last = False) {
         @endcode
 
         @param unregister called with what \a register returned to delete the webhook at the service, if there is one,
-        and for each one that an earlier stop could not delete, as its thread was cancelled; it can therefore be called
-        twice for a webhook, the second time also if the webhook is gone already.  Whatever it does, the webhook of the
-        infrastructure is deleted; an exception that it raises is only logged, as the stop of a trigger must not fail
-        because of the service; only the cancellation of the thread is raised; see unregisterWebhook()
+        and for each one that an earlier stop could not delete, as its thread was cancelled, for example; it can
+        therefore be called twice for a webhook, the second time also if the webhook is gone already.  Whatever it does,
+        the webhook of the infrastructure is deleted; an exception that it raises is only logged, as the stop of a
+        trigger must not fail because of the service; only an exception that stops the calling code is raised; see
+        unregisterWebhook()
         @param last @ref True in a destructor: the trigger cannot be started again
         @param logger gets a line if \a unregister raises an exception; without it, nothing tells of the webhook that
         may be left at the service; what \a register returned is in the line, and of a URL only its origin; it also gets
@@ -856,8 +907,10 @@ private stopEventsIntern(bool last = False) {
         @param name the name of the trigger for these lines
 
         @throw ex.err the error of the infrastructure, if it cannot delete the webhook
-        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED the thread or the Program was stopped before the webhook was
-        deleted at the service; the next stop or the end of the trigger tries it again
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT the calling code was stopped
+        before the webhook was deleted at the service; the next stop or the end of the trigger tries it again; if
+        \a last is @ref True, the description names each webhook that may be left at the service, as in
+        unregisterWebhook(), up to ten of those that earlier stops left
 
         @since %DataProvider 3.71
     */
@@ -866,15 +919,23 @@ private stopEventsIntern(bool last = False) {
         on_exit deleteWebhook(stopped.webhook_info, logger, name);
         stopped = stop(last);
         int count = countRegistrations();
-        if (exists stopped.registration) {
-            unregisterWebhook(unregister, stopped.registration, logger, name);
-        }
-        while (count-- > 0) {
-            *string id = takeRegistration();
-            if (!exists id) {
-                break;
+        try {
+            if (exists stopped.registration) {
+                unregisterWebhook(unregister, stopped.registration, logger, name);
             }
-            unregisterWebhook(unregister, id, logger, name);
+            while (count-- > 0) {
+                *string id = takeRegistration();
+                if (!exists id) {
+                    break;
+                }
+                unregisterWebhook(unregister, id, logger, name);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (!last) {
+                rethrow;
+            }
+            # nothing deletes the others later, either
+            throw ex.err, ex.desc + takeLeftRegistrationText(name ?? "webhook"), ex.arg;
         }
     }
 }
@@ -1488,17 +1549,21 @@ try {
                 =~ /^(efbbbf)?(09|0a|0d|20)*(?!3c|7b|5b|09|0a|0d|20|efbbbf)../;
     }
 
-    #! Returns @ref True if an exception stops the thread or the Program
-    /** Code that only logs an error, such as that of the deletion of a webhook, must raise such an exception again.
+    #! Returns @ref True if an exception stops the calling code: the thread, the Program or a call in a sandbox
+    /** Code that only logs an error, such as that of the deletion of a webhook, must raise such an exception again: it
+        says nothing about the service.
 
         @param ex the exception
 
-        @return @ref True if the thread was cancelled or the Program was stopped
+        @return @ref True if the thread was cancelled, the Program was stopped, or a limit of its sandbox for the time
+        or the memory was reached: \c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED, \c SANDBOX-TIMEOUT or
+        \c SANDBOX-MEMORY-LIMIT
 
         @since %DataProvider 3.71
     */
     static bool isStop(hash<ExceptionInfo> ex) {
-        return ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED";
+        return ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED" || ex.err == "SANDBOX-TIMEOUT"
+            || ex.err == "SANDBOX-MEMORY-LIMIT";
     }
 
     #! Returns @ref True if a text has the bytes of another one

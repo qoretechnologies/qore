@@ -188,7 +188,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         try {
             submission = readSubmission(id);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
                 rethrow;
             }
             # without anything of the answer

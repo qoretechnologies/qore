@@ -2567,14 +2567,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added @ref DataProvider::WebhookTriggerState::startWebhook() "WebhookTriggerState::startWebhook()" and
       @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()", which do all the
       steps of the start and of the stop of a trigger, so that a trigger that is stopped or deleted during its start
-      leaves no webhook; what could not be deleted in a cancelled thread is deleted by the next stop or by the end of
-      the trigger
+      leaves no webhook; what could not be deleted in a cancelled thread, or because a limit of a sandbox was reached,
+      is tried again by the next stop or by the end of the trigger, whose error names it if this fails, too
     - added @ref DataProvider::WebhookTriggerState::deleteWebhook() "WebhookTriggerState::deleteWebhook()" and
       @ref DataProvider::WebhookTriggerState::deleteOrKeepWebhook() "WebhookTriggerState::deleteOrKeepWebhook()",
       which keep a webhook that the infrastructure could not delete for another try, and
       @ref DataProvider::WebhookTriggerState::unregisterWebhook() "WebhookTriggerState::unregisterWebhook()", which
-      does the same for the webhook at the service if the thread was cancelled; a callback that deletes webhooks can
+      does the same for the webhook at the service if the calling code was stopped; a callback that deletes webhooks can
       therefore be called twice for the same webhook
+    - added @ref DataProvider::WebhookDelivery::isStop() "WebhookDelivery::isStop()", which tells if an exception stops
+      the calling code, so that it says nothing about the service
     - added @ref DataProvider::WebhookDelivery::getJsonWithSecret() "WebhookDelivery::getJsonWithSecret()" and
       @ref DataProvider::WebhookDelivery::isSecret() "WebhookDelivery::isSecret()" for services that do not sign their
       webhook deliveries but send a shared secret with them, and

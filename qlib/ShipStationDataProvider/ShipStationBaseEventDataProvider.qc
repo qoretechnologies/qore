@@ -314,7 +314,9 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 } + getEventSpecificFields(record));
                 ++processed;
             } catch (hash<ExceptionInfo> ex) {
-                # no other event after an observer whose thread or Program is stopped
+                # no other event after an observer whose thread or Program is stopped; a limit can be that of the
+                # observer's own sandbox: the others get the next events then, and if it is the limit of this code, the
+                # loop does not go on
                 if (ex.err != "OBSERVER-NOTIFICATION-ERROR"
                     || (ex.arg.typeCode() == NT_LIST
                         && (select ex.arg, $1.err == "THREAD-CANCELLED" || $1.err == "PROGRAM-INTERRUPTED"))) {
@@ -375,7 +377,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             try {
                 reply = fetchPage(path, page);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                if (DataProvider::WebhookDelivery::isStop(ex)) {
                     rethrow;
                 }
                 bool temporary = DataProvider::WebhookDelivery::isTemporaryError(ex);
@@ -417,7 +419,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                     # one by one, as a date that cannot be read is no reason to drop the others
                     records += ShipStationDateType::convertReply(record);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                    if (DataProvider::WebhookDelivery::isStop(ex)) {
                         rethrow;
                     }
                     if (ex.err != "TYPE-VALUE-ERROR") {
@@ -532,7 +534,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                     return;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                if (DataProvider::WebhookDelivery::isStop(ex)) {
                     rethrow;
                 }
                 return;
