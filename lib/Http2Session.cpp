@@ -1209,8 +1209,9 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
 
 int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
         const qore_http_header_pairs_t& headers, ExceptionSink* xsink) {
-    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, false, xsink)) {
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1;
+    // allow_pseudo = true so callers can provide :authority (and :scheme) explicitly (RFC 9113 section 8.3.1)
+    if (q_check_http_fields(headers, true, xsink)) {
         return -1;
     }
     std::lock_guard<std::recursive_mutex> lg(m);
@@ -1221,12 +1222,38 @@ int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
 
     // Build push promise headers
     std::vector<nghttp2_nv> nva;
-    nva.reserve(headers.size() + 3);
+    nva.reserve(headers.size() + 4);
 
-    // Add pseudo-headers
+    // Add pseudo-headers (all pseudo-headers must precede regular headers per RFC 9113 section 8.3)
     std::string method_str("GET");
     std::string path_str(path ? path : "");
     std::string scheme_str(scheme);  // Use stored scheme for h2c support
+    std::string authority_str;
+
+    for (const auto& h : headers) {
+        if (h.first == ":scheme" && !h.second.empty()) {
+            scheme_str = h.second;
+        } else if (h.first == ":authority") {
+            authority_str = h.second;
+        } else if (!qore_ascii_strcasecmp(h.first.c_str(), "host") && authority_str.empty()) {
+            // RFC 9113 section 8.3.1: promote Host to :authority in the pseudo-header block
+            authority_str = h.second;
+        }
+    }
+
+    // If neither :authority nor Host was given by the caller, inherit :authority (or Host) from the parent stream
+    if (authority_str.empty()) {
+        if (Http2StreamInfo* parent = getStream(stream_id)) {
+            if (!parent->authority.empty()) {
+                authority_str = parent->authority;
+            } else {
+                auto it = parent->headers.find("host");
+                if (it != parent->headers.end() && !it->second.empty() && !it->second[0].empty()) {
+                    authority_str = it->second[0];
+                }
+            }
+        }
+    }
 
     nghttp2_nv nv_method = {
         reinterpret_cast<uint8_t*>(const_cast<char*>(":method")),
@@ -1249,10 +1276,20 @@ int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
     };
     nva.push_back(nv_scheme);
 
-    // Add regular headers; HTTP/2 field names are lower case, and hop-by-hop headers are forbidden
+    if (!authority_str.empty()) {
+        nghttp2_nv nv_authority = {
+            reinterpret_cast<uint8_t*>(const_cast<char*>(":authority")),
+            reinterpret_cast<uint8_t*>(const_cast<char*>(authority_str.c_str())),
+            10, authority_str.size(), NGHTTP2_NV_FLAG_NONE
+        };
+        nva.push_back(nv_authority);
+    }
+
+    // Add regular headers; HTTP/2 field names are lower case, hop-by-hop headers are forbidden, and Host is skipped
+    // because :authority carries it in the pseudo-header block (RFC 9113 section 8.3.1)
     std::vector<std::string> lowered_names;
     lowered_names.reserve(headers.size());
-    buildRegularHeaders(nva, lowered_names, headers, false /* skip_host */);
+    buildRegularHeaders(nva, lowered_names, headers, true /* skip_host */);
 
     int32_t promised_stream_id = nghttp2_submit_push_promise(session, NGHTTP2_FLAG_NONE,
         stream_id, nva.data(), nva.size(), nullptr);
