@@ -4558,13 +4558,30 @@ check_unhandled_exceptions() {
     esac
     LC_ALL=C awk -F '\t' -v path="${report_path#./}" '
         FILENAME == ARGV[1] {
-            if ($1 == path && $2 != "" && $3 ~ /[^[:space:]]/) patterns[++n] = $2
+            if ($1 == path && $2 != "" && $3 ~ /[^[:space:]]/) {
+                patterns[++n] = $2
+                codes[n] = $4
+                limits[n] = $5
+            }
             next
         }
-        /unhandled QORE (System|User) exception([^[:alnum:]_]|$)/ {
-            for (j = 1; j <= n; ++j) if ($0 ~ patterns[j]) next
-            print path ": " $0
+        # The code follows the header on the same stream. Never match against a description or another stream.
+        function check_header(line,    j) {
+            sub(/^[[]caller Program [0-9]+[]] /, "", line)
+            sub(/:.*/, "", line)
+            for (j = 1; j <= n; ++j) {
+                if (header !~ patterns[j]) continue
+                if (codes[j] == "") return
+                if (line == codes[j] && (limits[j] == "*" || ++seen[j] <= limits[j] + 0)) return
+            }
+            print path ": " header
         }
+        header != "" {
+            check_header(FNR == 1 ? "" : $0)
+            header = ""
+        }
+        /unhandled QORE (System|User) exception([^[:alnum:]_]|$)/ { header = $0 }
+        END { if (header != "") check_header("") }
     ' "$UNHANDLED_KNOWN_FILE" "$@" > "$TEST_EVENT_DIR/unhandled" || {
         echo "*** Could not check the output of $test for unhandled exceptions ***" >&2
         if [ "$QORE_TEST_UNHANDLED" = fail ]; then

@@ -294,9 +294,40 @@ class ParallelRunnerTest(unittest.TestCase):
         for line in (ROOT / "examples/test/runner/unhandled-known.tsv").read_text().splitlines():
             if not line or line.startswith("#"):
                 continue
-            path, pattern, reason = line.split("\t")
+            path, pattern, reason, *limits = line.split("\t")
+            if limits:
+                code, count = limits
+                self.assertRegex(code, r"^[A-Z][A-Z0-9-]+$")
+                self.assertRegex(count, r"^([1-9][0-9]*|[*])$")
             self.assertTrue((ROOT / path).is_file(), path)
             self.assertTrue(pattern.strip() and reason.strip(), line)
+
+    def test_unhandled_code_and_count(self):
+        header = "unhandled QORE User exception thrown in TID 2 at "
+        cases = {
+            "ok": ["EXPECTED: message", "[caller Program 3] EXPECTED: message", "AGAIN: a", "AGAIN: b"],
+            "extra": ["EXPECTED: a", "EXPECTED: b", "EXPECTED: c"],
+            "different": ["EXPECTED-MORE: message"],
+            "missing": [""],
+            "other": ["EXPECTED: message"],
+        }
+        (self.tests / "runner").mkdir()
+        entries = []
+        for name, messages in cases.items():
+            body = "".join(f'echo "{header}{name}.q:{i}"\necho "{msg}"\n'
+                           for i, msg in enumerate(messages))
+            self.make_test(name + ".qtest", body)
+            if name != "other":
+                for code, count in (("EXPECTED", 2), ("AGAIN", "*")):
+                    entries.append(f"examples/test/{name}.qtest\tUser exception\tworker test\t{code}\t{count}\n")
+        (self.tests / "runner/unhandled-known.tsv").write_text("".join(entries))
+        for jobs in (1, 2):
+            result = self.run_runner(jobs, {"QORE_TEST_UNHANDLED": "fail"})
+            self.assertEqual(4, result.returncode, result.stdout + result.stderr)
+            summary = result.stdout.split("Unhandled Qore exceptions in tests that exited successfully:")[-1]
+            self.assertEqual(4, summary.count(header), summary)
+            for name in ("extra", "different", "missing", "other"):
+                self.assertIn(header + name + (".q:2" if name == "extra" else ".q:0"), summary)
 
     def test_unhandled_exceptions_known(self):
         known = "unhandled QORE User exception thrown in TID 7 at expected.q:1"

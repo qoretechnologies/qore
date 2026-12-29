@@ -1,6 +1,45 @@
 # A test may intentionally print an unhandled exception. Use one tab-separated entry per expected header:
 # path from the source root (without ./), POSIX extended regular expression for the header, reason.
+# Two optional columns specify the exact code on the next line and its maximum count per attempt.
+# Use * for a variable count. A missing code or an occurrence beyond the maximum is reported.
 # Only a header matching both the test path and the expression is ignored. Do not list a whole test directory.
 examples/test/qore/threads/thread-data-lifetime.qtest	unhandled QORE System exception thrown in TID [0-9]+ at .* at <builtin>:-1 [(]Qore builtin code[)]$	The ending thread must refuse the destructor of a deleted Program and report PROGRAM-ERROR.
 examples/test/qore/misc/signal-thread-data-release.qtest	unhandled QORE User exception thrown in TID [0-9]+ at .* in save_and_throw[(][)] .*signal-thread-data-release[.]qtest:71 [(]Qore user code[)][)]$	The cleanup routine throws CLEANUP-ERROR after saving its thread data.
 examples/test/qore/misc/signal-thread-data-release.qtest	unhandled QORE User exception thrown in TID [0-9]+ at .* in SignalThreadDataReleaseTest::<anonymous closure>[(][)] .*signal-thread-data-release[.]qtest:110 [(]Qore user code[)][)]$	The handler throws HANDLER-ERROR to check the destructor of its exception value.
+examples/test/qlib/HttpClientIo/AwsEventStreamQueue.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Peer writes after stream closes	SOCKET-SEND-ERROR	*
+examples/test/qlib/ConnectionProvider/ConnectionSchemePendingSandbox-1.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected death during sandbox registration	TEST-THREAD-DEATH	33
+examples/test/qlib/ConnectionProvider/ConnectionSchemeScopeLimit.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected death during restricted registration	TEST-THREAD-DEATH	1
+examples/test/qore/classes/HTTPClient/HTTPClient.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Peer SSL accept error	SOCKET-SSL-ERROR	1
+examples/test/qlib/HttpServer/HttpServerDeletedDispatchObjects.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected dispatch callback throw	TEST-ERROR	2
+examples/test/qlib/HttpServer/HttpServerStopFromSandbox.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Stop from sandbox and worker cancellation	THREAD-CANCELLED	1
+examples/test/qlib/HttpServer/HttpServerStopFromSandbox.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Stop from sandbox and worker cancellation	STOP-ERROR	2
+examples/test/qlib/HttpServerAsyncIo/HttpWebSocketDrainerLifetime.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Injected error and cancellation in drainer	THREAD-CANCELLED	1
+examples/test/qlib/HttpServerAsyncIo/HttpWebSocketDrainerLifetime.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected error and cancellation in drainer	TEST-ERROR	5
+examples/test/qlib/HttpClientIo/OwnedManagers.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Owned manager shutdown	PROGRAM-INTERRUPTED	1
+examples/test/qlib/DataProvider/PendingAppThreadDeath.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected death during pending app registration	TEST-THREAD-DEATH	6
+examples/test/qlib/QoreRepl/QoreReplActionSession.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Injected action error and cancellation	THREAD-CANCELLED	1
+examples/test/qlib/QoreRepl/QoreReplActionSession.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected action error and cancellation	ACTION-ERROR	1
+examples/test/qlib/QoreRepl/QoreReplThreadEvents.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Injected event throw and cancellation	THREAD-CANCELLED	1
+examples/test/qlib/QoreRepl/QoreReplThreadEvents.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected event throw and cancellation	REPL-TEST	1
+examples/test/qlib/QoreRepl/QoreReplWebSocket.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Evaluated background throw for event notification	WS-ERROR	1
+examples/test/qlib/ServerSentEventClient/ServerSentEventClientThreadRelease.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Injected logger failure and worker cancellation	THREAD-CANCELLED	2
+examples/test/qlib/ServerSentEventClient/ServerSentEventClientThreadRelease.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected logger failure and worker cancellation	TEST-LOGGER-ERROR	4
+examples/test/qlib/HttpClientIo/StreamListenerOrder.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Intentional runaway listener	SANDBOX-TIMEOUT	2
+examples/test/qlib/DataProvider/WatchDataProviderShutdown.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Cancellation during watch shutdown	THREAD-CANCELLED	2
+examples/test/qlib/WebSocketClient/WebSocketClientCancelled.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Client cancellation	THREAD-CANCELLED	5
+examples/test/qlib/WebSocketClient/WebSocketClientStaleShutdown-10.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Stale shutdown cancellation	THREAD-CANCELLED	4
+examples/test/qlib/WebSocketHandler/WebSocketDeletedConnection.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Cancellation during deleted connection teardown	THREAD-CANCELLED	1
+examples/test/qlib/WebSocketHandler/WebSocketHandlerCancelled.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Handler cancellation	THREAD-CANCELLED	4
+examples/test/qore/classes/AsyncIoController/aio-receiver-own-paths-in-build.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Host throw to exercise path reporting	HOST-ERROR	20
+examples/test/qore/classes/AsyncIoController/aio-receiver-own-paths.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Host thread throw to exercise path reporting	HOST-THREAD-ERROR	11
+examples/test/qore/threads/exception-receiver-location-view.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected host and own exceptions to verify location views	HOST-THREAD-ERROR	2
+examples/test/qore/threads/exception-receiver-location-view.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected host and own exceptions to verify location views	OWN-THREAD-ERROR	2
+examples/test/qore/misc/exception-sink-pending.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Explicit unhandled throw to test thread sink	UNHANDLED-IN-THREAD	1
+examples/test/qore/classes/Program/lexical-policy-capture.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Static fail method throws for completion event	STATIC-BACKGROUND-ERROR	2
+examples/test/qore/threads/qlib-on-exit-cancelled-cleanup.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Cancellation during cleanup	THREAD-CANCELLED	1
+examples/test/qore/security/sandbox-memory-limit-cancel-lock.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Deliberate memory limit crossing during cancellation	SANDBOX-MEMORY-LIMIT	1
+examples/test/qore/classes/Program/thread-entry-handler.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected thread entry failure	ENTER-ERROR	1
+examples/test/qore/classes/Program/thread-lifecycle-events.qtest	unhandled QORE System exception thrown in TID [0-9]+ at 	Injected lifecycle exceptions and cancellation	THREAD-CANCELLED	5
+examples/test/qore/classes/Program/thread-lifecycle-events.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected lifecycle exceptions and cancellation	DESTRUCTOR-ERROR	2
+examples/test/qore/classes/Program/thread-lifecycle-events.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected lifecycle exceptions and cancellation	ENTRY-ERROR	1
+examples/test/qore/classes/Program/thread-lifecycle-events.qtest	unhandled QORE User exception thrown in TID [0-9]+ at 	Injected lifecycle exceptions and cancellation	TEST-ERROR	3
