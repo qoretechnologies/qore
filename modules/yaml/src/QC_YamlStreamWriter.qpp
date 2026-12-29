@@ -147,7 +147,9 @@ writer.endMapping();
 writer.endDocument();
 writer.close();
     @endcode
-    @note An instance maintains stream position and must be used by one thread at a time.
+    @note An instance maintains stream position and must be used by one call at a time: a call that is made while
+    another one runs, in another thread or by the stream's own methods, raises \c YAML-IN-USE-ERROR. If the stream is
+    deleted explicitly, the next call that writes raises \c OBJECT-ALREADY-DELETED after \c YAML-STREAM-EMIT-ERROR.
     If it is shared, callers must synchronize the complete sequence of operations.
 */
 qclass YamlStreamWriter [arg=QoreYamlStreamWriter* writer; ns=Qore::YAML; internal_members=OutputStream stream];
@@ -176,7 +178,7 @@ YamlStreamWriter::constructor(Qore::OutputStream[OutputStream] stream, *hash<Yam
         }
     }
     // the stream internal member holds the reference to the stream, where the garbage collector can follow it
-    // (a stream referencing the writer is a cycle); the private data only points to the stream
+    // (a stream referencing the writer is a cycle)
     if (self->setMemberValue("stream", QC_YAMLSTREAMWRITER, obj_stream->refSelf(), xsink)) {
         return;
     }
@@ -197,7 +199,10 @@ YamlStreamWriter::copy() {
     @throw YAML-STREAM-EMIT-ERROR if document already started or stream closed
 */
 nothing YamlStreamWriter::startDocument() {
-    writer->startDocument(xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->startDocument(xsink);
+    }
 }
 
 //! Ends the current YAML document
@@ -206,7 +211,10 @@ nothing YamlStreamWriter::startDocument() {
     @throw YAML-STREAM-EMIT-ERROR if no document started
 */
 nothing YamlStreamWriter::endDocument() {
-    writer->endDocument(xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->endDocument(xsink);
+    }
 }
 
 //! Starts a YAML sequence (list)
@@ -215,28 +223,40 @@ nothing YamlStreamWriter::endDocument() {
     @throw YAML-STREAM-EMIT-ERROR if not in valid context for sequence
 */
 nothing YamlStreamWriter::startSequence(*string anchor) [flags=NAMED_ARGS] {
-    writer->startSequence(anchor ? anchor->c_str() : nullptr, xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->startSequence(anchor ? anchor->c_str() : nullptr, xsink);
+    }
 }
 
 //! Ends the current sequence
 /** Closes the most recently opened sequence
 */
 nothing YamlStreamWriter::endSequence() {
-    writer->endSequence(xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->endSequence(xsink);
+    }
 }
 
 //! Starts a YAML mapping (hash/object)
 /** @param anchor optional anchor name for later reference
 */
 nothing YamlStreamWriter::startMapping(*string anchor) [flags=NAMED_ARGS] {
-    writer->startMapping(anchor ? anchor->c_str() : nullptr, xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->startMapping(anchor ? anchor->c_str() : nullptr, xsink);
+    }
 }
 
 //! Ends the current mapping
 /** Closes the most recently opened mapping
 */
 nothing YamlStreamWriter::endMapping() {
-    writer->endMapping(xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->endMapping(xsink);
+    }
 }
 
 //! Writes a mapping key
@@ -245,7 +265,10 @@ nothing YamlStreamWriter::endMapping() {
     @note Must be followed by a value (scalar, sequence, mapping, or alias)
 */
 nothing YamlStreamWriter::writeKey(string key) [flags=NAMED_ARGS] {
-    writer->writeKey(key, xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->writeKey(key, xsink);
+    }
 }
 
 //! Writes a scalar value with optional tag and anchor
@@ -254,7 +277,10 @@ nothing YamlStreamWriter::writeKey(string key) [flags=NAMED_ARGS] {
     @param anchor optional anchor name
 */
 nothing YamlStreamWriter::writeScalar(auto value, *string tag, *string anchor) [flags=NAMED_ARGS] {
-    writer->writeScalar(value, tag, anchor, xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->writeScalar(value, tag, anchor, xsink);
+    }
 }
 
 //! Writes an alias reference to a previously anchored value
@@ -263,7 +289,10 @@ nothing YamlStreamWriter::writeScalar(auto value, *string tag, *string anchor) [
     @throw YAML-STREAM-EMIT-ERROR if anchor is unknown
 */
 nothing YamlStreamWriter::writeAlias(string anchor) [flags=NAMED_ARGS] {
-    writer->writeAlias(anchor->c_str(), anchor->size(), xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->writeAlias(anchor->c_str(), anchor->size(), xsink);
+    }
 }
 
 //! Writes a complete value, auto-detecting type and structure
@@ -272,14 +301,20 @@ nothing YamlStreamWriter::writeAlias(string anchor) [flags=NAMED_ARGS] {
     Recursively writes complex structures.
 */
 nothing YamlStreamWriter::write(auto value) [flags=NAMED_ARGS] {
-    writer->write(value, xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->write(value, xsink);
+    }
 }
 
 //! Flushes buffered output to the stream
 /** Forces any buffered data to be written
 */
 nothing YamlStreamWriter::flush() {
-    writer->flush(xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->flush(xsink);
+    }
 }
 
 //! Closes the writer and finalizes the YAML stream
@@ -288,7 +323,10 @@ nothing YamlStreamWriter::flush() {
     @note After close(), no further writing is possible.
 */
 nothing YamlStreamWriter::close() {
-    writer->close(xsink);
+    QoreInUseHelper call(writer->mark, "YAML-IN-USE-ERROR", "YamlStreamWriter", xsink);
+    if (call) {
+        writer->close(xsink);
+    }
 }
 
 //! Returns the number of documents written

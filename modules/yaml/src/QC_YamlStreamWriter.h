@@ -27,6 +27,8 @@
 #include <qore/Qore.h>
 #include <yaml.h>
 
+#include "qore/intern/QoreInUseMark.h"
+
 #include <memory>
 #include <set>
 #include <string>
@@ -70,9 +72,10 @@ public:
 
     DLLLOCAL int64 getDocumentCount() const { return document_count; }
 
+    //! held by each call of a method that uses the emitter; the write() method of the stream can call the writer again
+    QoreInUseMark mark;
+
 private:
-    //! the stream; referenced by the stream internal member of the writer object, released after the private data
-    QoreObject* output_stream;
     yaml_emitter_t emitter;
     yaml_event_t event;
     bool emitter_initialized;
@@ -119,8 +122,10 @@ public:
 private:
     //! the exception that the stream's write() raised, kept to be raised with the writer's error
     ExceptionSink stream_xsink;
-    //! the stream of the writer, which the handler does not reference
-    QoreObject* output_stream;
+    //! the stream of the writer; a weak reference, as the stream internal member of the writer object keeps it
+    /** the stream can be deleted while it is called, also by deleting the writer; a call then raises an exception
+    */
+    QoreObjectWeakRefHolder output_stream;
     bool has_error;
     std::string error_message;
 };

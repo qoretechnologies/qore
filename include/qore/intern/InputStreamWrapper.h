@@ -45,7 +45,15 @@ public:
      * @param self the QoreObject this private data is associated with
     */
     InputStreamWrapper(QoreObject* self) : self(self) {
+        self->tRef();
     }
+
+    DLLLOCAL virtual ~InputStreamWrapper() {
+        self->tDeref();
+    }
+
+    InputStreamWrapper(const InputStreamWrapper&) = delete;
+    InputStreamWrapper& operator=(const InputStreamWrapper&) = delete;
 
     DLLLOCAL virtual int64 read(void* ptr, int64 limit, ExceptionSink* xsink) override {
         assert(limit > 0);
@@ -90,7 +98,12 @@ public:
     }
 
 private:
-    QoreObject *self;                    //!< The QoreObject this private data is associated with
+    //! The QoreObject this private data is associated with; a weak reference
+    /** Code that keeps the private data can call it after the object was deleted: the object then still exists as an
+        object that raises OBJECT-ALREADY-DELETED for each call.  The object owns the private data, so that a strong
+        reference here would be a cycle.
+    */
+    QoreObject* self;
 };
 
 #endif // _QORE_INPUTSTREAMWRAPPER_H

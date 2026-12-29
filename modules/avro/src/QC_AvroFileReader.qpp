@@ -65,7 +65,8 @@ map printf("%y\n", $1), reader;
 
     @since %avro 1.0
 */
-qclass AvroFileReader [arg=QoreAvroFileReader* reader; ns=Qore::Avro; vparent=AbstractIterator<auto>];
+qclass AvroFileReader [arg=QoreAvroFileReader* reader; ns=Qore::Avro; vparent=AbstractIterator<auto>;
+    internal_members=*InputStream stream];
 
 //! Opens an Avro object container file on the filesystem
 /** @param path the path of the file to read
@@ -102,7 +103,8 @@ AvroFileReader::constructor(binary data) {
 
 //! Reads an Avro object container file from an input stream
 /** @param input_stream the stream to read the container file from; it is read incrementally, so
-        arbitrarily large files can be processed without holding them in memory
+        arbitrarily large files can be processed without holding them in memory; the reader keeps a reference to it;
+        it can be used only in the thread that the stream belongs to
 
     @throw AVRO-FILE-ERROR the stream does not carry an Avro object container file, or the header
         is corrupt
@@ -117,6 +119,11 @@ AvroFileReader reader(new FileInputStream("events.avro"));
     @since %avro 1.0
 */
 AvroFileReader::constructor(Qore::InputStream[InputStream] input_stream) {
+    // the internal member holds the object of the stream, where the garbage collector can follow it (a stream
+    // referencing the reader is a cycle); the private data of a stream does not keep its object
+    if (self->setMemberValue("stream", QC_AVROFILEREADER, obj_input_stream->refSelf(), xsink)) {
+        return;
+    }
     avro_setup_reader(self, avro_source_from_stream(input_stream.release()), xsink);
 }
 
@@ -165,6 +172,7 @@ binary AvroFileReader::getSyncMarker() [flags=CONSTANT] {
     @throw AVRO-FILE-ERROR the container framing is corrupt or the file is truncated
     @throw AVRO-DECODE-ERROR an object does not match the file's schema
     @throw AVRO-CODEC-ERROR a compressed block cannot be decompressed
+    @throw AVRO-IN-USE-ERROR the method is called by a method of the stream while another call of the object runs
     @throw STREAM-THREAD-ERROR this method was called from a thread other than the one that
         created the object
 
@@ -182,6 +190,7 @@ bool AvroFileReader::next() {
 
     @throw INVALID-ITERATOR the reader is not pointing at an object; call
         @ref Qore::Avro::AvroFileReader::next() "next()" and check its return value first
+    @throw AVRO-IN-USE-ERROR the method is called by a method of the stream while another call of the object runs
     @throw STREAM-THREAD-ERROR this method was called from a thread other than the one that
         created the object
 

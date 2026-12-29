@@ -37,6 +37,8 @@
 #include "qore/qore_bitopts.h"
 #include "qore/InputStream.h"
 #include "qore/intern/QoreMarkerBoundary.h"
+#include "qore/intern/CheckedStreamRead.h"
+#include "qore/intern/QoreInUseMark.h"
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/qore_string_private.h"
@@ -61,6 +63,17 @@ public:
     DLLLOCAL const QoreEncoding* getEncoding() const {
         return enc;
     }
+
+    //! A call of the reader by Qore code, or by an object that has the reader together with Qore code
+    /** The read() method of a stream written in Qore can call the reader again, and so can another thread: the data
+        that the reader has would then change in the middle of a call, so such a call raises \c STREAM-IN-USE-ERROR
+    */
+    class CallHelper : public QoreInUseHelper {
+    public:
+        DLLLOCAL CallHelper(StreamReader& reader, ExceptionSink* xsink)
+                : QoreInUseHelper(reader.mark, "STREAM-IN-USE-ERROR", reader.getName(), xsink) {
+        }
+    };
 
     //! returns the number of bytes consumed by the reads of the reader, less the bytes given back to it
     DLLLOCAL uint64_t getConsumed() const {
@@ -827,6 +840,8 @@ protected:
 
     //! Source input stream.
     ReferenceHolder<InputStream> in;
+    //! held for each call; see CallHelper
+    QoreInUseMark mark;
 
     //! Encoding of the source input stream.
     const QoreEncoding* enc;
@@ -1175,7 +1190,7 @@ private:
             }
         }
         while (true) {
-            int64 rc = in->read(destPtr + read, limit - read, xsink);
+            size_t rc = q_checked_stream_read(**in, destPtr + read, limit - read, xsink);
             if (*xsink) {
                 // the bytes copied before the error are consumed
                 noteConsumed(destPtr, read);
@@ -1235,7 +1250,7 @@ private:
         while (pending.size() < len) {
             char buf[8];
             assert(len - pending.size() <= sizeof buf);
-            int64 rc = in->read(buf, len - pending.size(), xsink);
+            size_t rc = q_checked_stream_read(**in, buf, len - pending.size(), xsink);
             if (*xsink) {
                 return -1;
             }

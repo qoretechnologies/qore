@@ -131,7 +131,7 @@ while (i.next()) {
     @see DataLineIterator::getLine()
  */
 string DataLineIterator::getValue() [flags=RET_VALUE_ONLY] {
-    return i->checkValid(xsink) ? QoreValue() : i->getValue();
+    return i->check(xsink) || i->checkValid(xsink) ? QoreValue() : i->getValue();
 }
 
 //! returns the current line in the data or throws an \c ITERATOR-ERROR exception if the iterator is invalid
@@ -150,7 +150,7 @@ while (i.next()) {
     @see DataLineIterator::getValue()
  */
 string DataLineIterator::getLine() [flags=RET_VALUE_ONLY] {
-    return i->checkValid(xsink) ? QoreValue() : i->getValue();
+    return i->check(xsink) || i->checkValid(xsink) ? QoreValue() : i->getValue();
 }
 
 //! returns @ref True "True" if the iterator is currently pointing at a valid element, @ref False "False" if not

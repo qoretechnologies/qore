@@ -57,10 +57,11 @@ public:
       return mode;
    }
 
-   DLLLOCAL int64 peek(ExceptionSink* xsink) override {
+protected:
+   DLLLOCAL int64 peekIntern(ExceptionSink* xsink) override {
       // errors in the input are reported for the method called
       MethodHelper mh(conv, "peek");
-      return TransformInputStream::peek(xsink);
+      return TransformInputStream::peekIntern(xsink);
    }
 
 private:

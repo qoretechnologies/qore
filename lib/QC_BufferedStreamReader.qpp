@@ -54,9 +54,12 @@ BufferedStreamReader sr(is, "UTF-8");
 int i = sr.readi4();
     @endcode
 
+    @note An object of this class is used by one call at a time.  A second call while one is running, from another
+    thread or from a method of the stream that the object uses, raises \c STREAM-IN-USE-ERROR; the first call goes on
+
     @see @ref Qore::InputStream
  */
-qclass BufferedStreamReader [arg=BufferedStreamReader* sr; ns=Qore; vparent=StreamReader; internal_members=InputStream is; flags=noQoreValues];
+qclass BufferedStreamReader [arg=BufferedStreamReader* sr; ns=Qore; vparent=StreamReader; flags=noQoreValues];
 
 //! Creates the BufferedStreamReader for reading data from the given @ref InputStream.
 /** @param input_stream the @ref InputStream for reading data
@@ -83,7 +86,6 @@ BufferedStreamReader::constructor(Qore::InputStream[InputStream] input_stream, *
    if (*xsink)
       return;
    self->setPrivate(CID_BUFFEREDSTREAMREADER, reader.release());
-   qore_object_private* o = qore_object_private::get(*self);
-   const qore_class_private* cls = qore_class_private::get(*QC_BUFFEREDSTREAMREADER);
-   o->setValueIntern(cls, "is", static_cast<QoreObject*>(obj_input_stream->refSelf()), xsink);
+   // the member of the parent class, which getInputStream() returns
+   self->setMemberValue("is", QC_STREAMREADER, obj_input_stream->refSelf(), xsink);
 }

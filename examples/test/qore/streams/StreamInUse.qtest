@@ -1,0 +1,472 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Readers and transform streams call the methods of the stream that they use; if such a method, or another thread, uses
+# the same reader or stream in the middle of a call, that second call is refused, and the first one goes on
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+
+%exec-class StreamInUseTest
+
+#! gives the given data in pieces; runs a hook in its next call
+class HookInputStream inherits InputStream {
+    public {
+        *code hook;
+    }
+
+    private {
+        binary data;
+        int piece;
+        int offset = 0;
+    }
+
+    constructor(binary data, int piece = 7) {
+        self.data = data;
+        self.piece = piece;
+    }
+
+    *binary read(int limit) {
+        runHook();
+        int size = min(limit, piece, data.size() - offset);
+        if (!size) {
+            return NOTHING;
+        }
+        binary rv = data.substr(offset, size);
+        offset += size;
+        return rv;
+    }
+
+    int peek() {
+        runHook();
+        return offset < data.size() ? data[offset] : -1;
+    }
+
+    private runHook() {
+        if (*code c = remove hook) {
+            c();
+        }
+    }
+}
+
+class HookOutputStream inherits OutputStream {
+    public {
+        *code hook;
+        binary data = binary();
+        bool closed = False;
+    }
+
+    write(binary b) {
+        if (*code c = remove hook) {
+            c();
+        }
+        data += b;
+    }
+
+    close() {
+        closed = True;
+    }
+}
+
+public class StreamInUseTest inherits QUnit::Test {
+    private {
+        const Err = "STREAM-IN-USE-ERROR";
+
+        # lines, and enough data for every method
+        const Text = strmul("0123456789\n", 40);
+    }
+
+    constructor() : Test("streams in use", "1.0") {
+        addTestCase("stream readers", \readerTest());
+        addTestCase("line iterators", \iteratorTest());
+        addTestCase("transform input streams", \transformInputTest());
+        addTestCase("transform output streams", \transformOutputTest());
+        addTestCase("another thread", \threadTest());
+        addTestCase("one transform for several streams", \transformTest());
+        addTestCase("the thread and the line end of an iterator", \iteratorStateTest());
+        addTestCase("the method in an error", \methodNameTest());
+        addTestCase("one after another", \ordinaryTest());
+        addTestCase("streams that close early", \closedTest());
+        set_return_value(main());
+    }
+
+    private hash<string, code> getReaderCalls() {
+        return {
+            "readString": auto sub (StreamReader r) { return r.readString(30); },
+            "readString all": auto sub (StreamReader r) { return r.readString(); },
+            "readLine": auto sub (StreamReader r) { return r.readLine(); },
+            "readLine eol": auto sub (StreamReader r) { return r.readLine("9\n", False); },
+            "readBinary": auto sub (StreamReader r) { return r.readBinary(30); },
+            "readBinary all": auto sub (StreamReader r) { return r.readBinary(); },
+            "readu1": auto sub (StreamReader r) { return r.readu1(); },
+            "readu2": auto sub (StreamReader r) { return r.readu2(); },
+            "readu4": auto sub (StreamReader r) { return r.readu4(); },
+            "readu2LSB": auto sub (StreamReader r) { return r.readu2LSB(); },
+            "readu4LSB": auto sub (StreamReader r) { return r.readu4LSB(); },
+            "readi1": auto sub (StreamReader r) { return r.readi1(); },
+            "readi2": auto sub (StreamReader r) { return r.readi2(); },
+            "readi4": auto sub (StreamReader r) { return r.readi4(); },
+            "readi8": auto sub (StreamReader r) { return r.readi8(); },
+            "readi2LSB": auto sub (StreamReader r) { return r.readi2LSB(); },
+            "readi4LSB": auto sub (StreamReader r) { return r.readi4LSB(); },
+            "readi8LSB": auto sub (StreamReader r) { return r.readi8LSB(); },
+        };
+    }
+
+    private hash<string, code> getReaders() {
+        return {
+            "StreamReader": StreamReader sub (InputStream is) { return new StreamReader(is, "UTF-8"); },
+            "BufferedStreamReader": StreamReader sub (InputStream is) {
+                return new BufferedStreamReader(is, "UTF-8", 16);
+            },
+        };
+    }
+
+    readerTest() {
+        binary data = binary(Text);
+        hash<string, code> calls = getReaderCalls();
+        foreach hash<auto> kind in (getReaders().pairIterator()) {
+            foreach hash<auto> outer in (calls.pairIterator()) {
+                # the result without a second call
+                auto expected = outer.value(kind.value(new BinaryInputStream(data)));
+                HookInputStream is(data);
+                StreamReader r = kind.value(is);
+                int refused = 0;
+                is.hook = sub () {
+                    foreach hash<auto> inner in (calls.pairIterator()) {
+                        assertThrows(Err, inner.value, r);
+                        ++refused;
+                    }
+                    assertThrows(Err, \r.setEncodingErrors(), "keep");
+                };
+                string label = kind.key + " " + outer.key;
+                assertEq(expected, outer.value(r), label);
+                assertEq(calls.size(), refused, label);
+                # the reader can be used again, also after the call that the hook ended with an exception
+                is.hook = sub () { throw "HOOK"; };
+                try {
+                    r.readBinary(20);
+                    # the buffer had the data
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HOOK", ex.err, label);
+                }
+                remove is.hook;
+                if (outer.key !~ /all$/) {
+                    assertEq(Type::Int, r.readu1().type(), label);
+                }
+            }
+        }
+    }
+
+    iteratorTest() {
+        binary data = binary(Text);
+        # with a reader of its own, and with one that others use, too
+        foreach bool own in (True, False) {
+            HookInputStream is(data);
+            *StreamReader r = own ? NOTHING : new StreamReader(is, "UTF-8");
+            InputStreamLineIterator i = own ? new InputStreamLineIterator(is) : new InputStreamLineIterator(r);
+            assertTrue(i.next());
+            assertEq("0123456789", i.getValue());
+            int refused = 0;
+            is.hook = sub () {
+                assertThrows(Err, \i.next());
+                ++refused;
+                # there is no line while the next one is read
+                assertFalse(i.valid());
+                if (r) {
+                    assertThrows(Err, \r.readLine());
+                }
+            };
+            # the data is read in blocks, so the stream is called again after some lines
+            int lines = 1;
+            while (i.next()) {
+                assertEq("0123456789", i.getValue());
+                ++lines;
+            }
+            assertEq(1, refused);
+            assertEq(40, lines);
+        }
+        # the reader calls the iterator
+        HookInputStream is(data);
+        StreamReader r(is, "UTF-8");
+        InputStreamLineIterator i(r);
+        is.hook = sub () { assertThrows(Err, \i.next()); };
+        assertEq("0123456789", r.readLine());
+        assertNothing(is.hook);
+        assertTrue(i.next());
+    }
+
+    transformInputTest() {
+        binary data = get_random_bytes(20000);
+        hash<string, code> streams = {
+            "TransformInputStream": InputStream sub (InputStream is) {
+                return new TransformInputStream(is, get_decompressor(COMPRESSION_ALG_GZIP));
+            },
+            "EncodingConversionInputStream": InputStream sub (InputStream is) {
+                return new EncodingConversionInputStream(is, "ISO-8859-1", "ISO-8859-15");
+            },
+        };
+        foreach hash<auto> i in (streams.pairIterator()) {
+            binary source = i.key == "TransformInputStream" ? gzip(data) : binary(strmul("abc", 5000));
+            binary expected = i.key == "TransformInputStream" ? data : source;
+            foreach bool peek in (False, True) {
+                HookInputStream is(source, 1000);
+                InputStream s = i.value(is);
+                int refused = 0;
+                is.hook = sub () {
+                    assertThrows(Err, \s.read(), 10);
+                    assertThrows(Err, \s.peek());
+                    ++refused;
+                };
+                if (peek) {
+                    assertEq(expected[0], s.peek(), i.key);
+                    assertEq(1, refused);
+                }
+                binary result = binary();
+                while (*binary b = s.read(3000)) {
+                    result += b;
+                }
+                assertEq(1, refused, i.key);
+                assertTrue(expected == result, i.key);
+            }
+        }
+    }
+
+    transformOutputTest() {
+        binary data = get_random_bytes(200000);
+        # in write()
+        {
+            HookOutputStream os();
+            TransformOutputStream s(os, get_compressor(COMPRESSION_ALG_GZIP));
+            int refused = 0;
+            os.hook = sub () {
+                assertThrows(Err, \s.write(), <01>);
+                assertThrows(Err, \s.close());
+                ++refused;
+            };
+            s.write(data);
+            assertEq(1, refused);
+            s.close();
+            assertTrue(data == gunzip_to_binary(os.data));
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \s.write(), <01>);
+        }
+        # in close()
+        {
+            HookOutputStream os();
+            TransformOutputStream s(os, get_compressor(COMPRESSION_ALG_GZIP));
+            s.write(<010203>);
+            int refused = 0;
+            os.hook = sub () {
+                assertThrows(Err, \s.write(), <01>);
+                assertThrows(Err, \s.close());
+                ++refused;
+            };
+            s.close();
+            assertEq(1, refused);
+            assertEq(<010203>, gunzip_to_binary(os.data));
+        }
+        {
+            HookOutputStream os();
+            EncodingConversionOutputStream s(os, "UTF-8", "ISO-8859-1");
+            int refused = 0;
+            os.hook = sub () {
+                assertThrows(Err, \s.write(), <41>);
+                ++refused;
+            };
+            s.write(binary("abc"));
+            s.close();
+            assertEq(1, refused);
+            assertEq(binary("abc"), os.data);
+        }
+    }
+
+    threadTest() {
+        # the first call waits in the stream until the second thread was refused
+        HookInputStream is(binary(Text));
+        StreamReader r(is, "UTF-8");
+        is.hook = sub () {
+            Queue q();
+            background sub () {
+                try {
+                    q.push(r.readLine());
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            assertEq(Err, q.get());
+        };
+        assertEq("0123456789", r.readLine());
+        # not while the first thread is outside
+        Queue q();
+        background sub () {
+            try {
+                q.push(r.readLine());
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        assertNeq(Err, q.get());
+    }
+
+    transformTest() {
+        # two streams with one transform, one after the other: the output of both is one compressed text
+        BinaryOutputStream a();
+        BinaryOutputStream b();
+        Transform t = get_compressor(COMPRESSION_ALG_GZIP);
+        TransformOutputStream first(a, t);
+        TransformOutputStream second(b, t);
+        first.write(binary("one "));
+        second.write(binary("two "));
+        first.write(binary("three"));
+        second.close();
+        assertEq("one two three", binary_to_string(gunzip_to_binary(a.getData() + b.getData())));
+
+        # a stream that writes to another one with the same transform calls it only after its own call
+        HookOutputStream os();
+        t = get_compressor(COMPRESSION_ALG_GZIP);
+        TransformOutputStream outer(os, t);
+        TransformOutputStream other(new BinaryOutputStream(), t);
+        int calls = 0;
+        os.hook = sub () {
+            other.write(<01>);
+            ++calls;
+        };
+        outer.write(get_random_bytes(100000));
+        assertEq(1, calls);
+
+        # two threads in the middle of a call: stream_peek.cpp has a transform that waits for the second call
+    }
+
+    iteratorStateTest() {
+        # the current line is given in the thread of the iterator only, as its documentation says
+        string path = tmp_location() + DirSep + get_random_string() + ".txt";
+        File file();
+        file.open2(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        on_exit unlink(path);
+        file.write("one\ntwo\n");
+        file.close();
+        foreach AbstractLineIterator i in ((new InputStreamLineIterator(new BinaryInputStream(binary("one\ntwo\n"))),
+                new FileLineIterator(path), new DataLineIterator("one\ntwo\n"))) {
+            assertTrue(i.next());
+            Queue q();
+            background sub () {
+                foreach string method in (("getValue", "getLine", "next")) {
+                    try {
+                        q.push(call_object_method(i, method));
+                    } catch (hash<ExceptionInfo> ex) {
+                        q.push(ex.err);
+                    }
+                }
+            }();
+            list<auto> given = map q.get(), xrange(0, 3);
+            assertEq(("ITERATOR-THREAD-ERROR", "ITERATOR-THREAD-ERROR", "ITERATOR-THREAD-ERROR"), given,
+                i.className());
+            assertEq(("one", "one"), (i.getValue(), i.getLine()), i.className());
+            assertTrue(i.next());
+            assertEq("two", i.getValue());
+            assertFalse(i.next());
+            assertThrows("ITERATOR-ERROR", \i.getValue());
+        }
+
+        # two iterators with one reader: a quoted field that goes on keeps the end of its own line
+        StreamReader r(new BinaryInputStream(binary("a,\"b\r\nother\nc\",d\n")));
+        InputStreamLineIterator first(r);
+        InputStreamLineIterator second(r);
+        assertTrue(first.next());
+        assertTrue(second.next());
+        assertEq("other", second.getValue());
+        assertEq(("a", "b\r\nc", "d"), first.getSplitLine(",", "\""));
+    }
+
+    methodNameTest() {
+        # a refused call doesn't change what the error of the running one says
+        HookInputStream is(<c328>);
+        EncodingConversionInputStream s(is, "UTF-8", "UTF-16LE");
+        is.hook = sub () {
+            assertThrows(Err, \s.peek());
+        };
+        assertThrows("INVALID-ENCODING", "::read\\(", \s.read(), 10);
+        # a character that is cut off by the end is found by close(), and a refused close() is none
+        HookOutputStream os();
+        EncodingConversionOutputStream out(os, "UTF-8", "ISO-8859-1");
+        os.hook = sub () {
+            assertThrows(Err, \out.close());
+        };
+        assertThrows("INVALID-ENCODING", "::write\\(", sub () {
+            out.write(binary("abc"));
+            out.write(<ff41>);
+        });
+    }
+
+    ordinaryTest() {
+        # a stream goes to another thread with its reader, and comes back
+        BinaryInputStream is(binary(Text));
+        StreamReader r(is, "UTF-8");
+        assertEq("0123456789", r.readLine());
+        is.unassignThread();
+        Queue q();
+        background sub () {
+            is.reassignThread();
+            q.push(r.readLine());
+            is.unassignThread();
+            q.push(True);
+        }();
+        assertEq("0123456789", q.get());
+        assertTrue(q.get());
+        is.reassignThread();
+        assertEq("0123456789", r.readLine());
+
+        # so does a transform stream
+        binary data = get_random_bytes(10000);
+        TransformInputStream s(new BinaryInputStream(gzip(data)), get_decompressor(COMPRESSION_ALG_GZIP));
+        binary start = s.read(100);
+        s.unassignThread();
+        background sub () {
+            s.reassignThread();
+            binary rest = binary();
+            while (*binary b = s.read(1000)) {
+                rest += b;
+            }
+            q.push(rest);
+        }();
+        assertTrue(data == start + q.get());
+
+        # and the ends of a pipe in two threads
+        # closing does not wait for the reader, which stops at the end of the compressed data
+        StreamPipe pipe(False);
+        OutputStream os = pipe.getOutputStream();
+        os.unassignThread();
+        background sub () {
+            os.reassignThread();
+            TransformOutputStream t(os, get_compressor(COMPRESSION_ALG_GZIP));
+            t.write(data);
+            t.close();
+            os.close();
+        }();
+        TransformInputStream t(pipe.getInputStream(), get_decompressor(COMPRESSION_ALG_GZIP));
+        binary result = binary();
+        while (*binary b = t.read(1000)) {
+            result += b;
+        }
+        assertTrue(data == result);
+    }
+
+    closedTest() {
+        # the caller closes the stream that a transform stream writes to
+        StringOutputStream os();
+        TransformOutputStream s(os, get_compressor(COMPRESSION_ALG_GZIP));
+        s.write(<01>);
+        os.close();
+        assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \s.write(), get_random_bytes(100000));
+        BinaryOutputStream bos();
+        TransformOutputStream s2(bos, get_compressor(COMPRESSION_ALG_GZIP));
+        s2.write(<01>);
+        bos.close();
+        assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \s2.close());
+    }
+}
