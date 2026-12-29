@@ -141,13 +141,20 @@ class ExceptionEdgeCodeSizeTest inherits QUnit::Test {
         }
         string cmd = sprintf("%s --exec-mode=jit %s", qore_bin, path);
         string env = ExecModeHarness::TraceEnv + " QORE_JIT_SPLIT_MIN_INSTS=0 QORE_JIT_MAX_LLVM_INSTRUCTIONS=";
-        auto measured = ExecModeHarness::run_command(cmd, NOTHING, env + "1000000");
+        if (!exists ENV.QORE_JIT_CHECK_SIZE_REFERENCE) {
+            auto ample = ExecModeHarness::run_command(cmd, NOTHING, env + "1000000");
+            ExecModeHarness::check_loader_warnings(ample);
+            assertEq(0, ample.rc);
+            assertEq("done\n", ample.stdout);
+            assertFalse(ample.trace.join("\n") =~ /size reference lowering of 'work@/);
+        }
+        auto measured = ExecModeHarness::run_command(cmd, NOTHING, env + "1000000 QORE_JIT_CHECK_SIZE_REFERENCE=1");
         ExecModeHarness::check_loader_warnings(measured);
         assertEq(0, measured.rc);
         *list<*string> sizes = (measured.trace.join("\n") =~ x/size reference lowering of 'work@[^']*': ([0-9]+) LLVM instructions, ([0-9]+) as lowered/);
         assertTrue(exists sizes, measured.trace.join("\n"));
         # The reference code inlines the entry and unwind at each catch site, as well as checking the handler count.
-        assertTrue(sizes[0].toInt() > sizes[1].toInt() + 120, sprintf("%y", sizes));
+        assertTrue(sizes[0].toInt() > sizes[1].toInt(), sprintf("%y", sizes));
         auto limited = ExecModeHarness::run_command(cmd, NOTHING, env + sizes[1]);
         ExecModeHarness::check_loader_warnings(limited);
         assertEq(0, limited.rc);

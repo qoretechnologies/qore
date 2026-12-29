@@ -475,7 +475,16 @@ public:
         //! (getExitCleanupPhiInputBudget())
         size_t table_exits = 0;
         //! The reference mode inlines catch bookkeeping and checks handlers at every try scope (#6392).
-        bool catch_scopes = false;
+        size_t catch_saved_max = 0;
+
+        static size_t addBound(size_t a, size_t b) {
+            return a > std::numeric_limits<size_t>::max() - b ? std::numeric_limits<size_t>::max() : a + b;
+        }
+
+        size_t savedMax() const {
+            return addBound(catch_saved_max, addBound(step_saved_max, exact_scalar_saved_max));
+        }
+
         //! the step events of a debugger made with the step-event helper
         size_t step_events = 0;
         //! the stores of a value that the local's type stores unchanged, made without the assignment coercion that
@@ -500,21 +509,18 @@ public:
 
         //! true if a reduction was made
         bool any() const {
-            return table_exits || catch_scopes || step_events || exact_scalar_stores || !slot_saved.empty();
+            return table_exits || catch_saved_max || step_events || exact_scalar_stores || !slot_saved.empty();
         }
 
         //! adds the reductions of another lowering
         void add(const SizeReductions& r) {
             table_exits += r.table_exits;
-            catch_scopes |= r.catch_scopes;
+            catch_saved_max = addBound(catch_saved_max, r.catch_saved_max);
             step_events += r.step_events;
             exact_scalar_stores += r.exact_scalar_stores;
-            exact_scalar_saved_max = r.exact_scalar_saved_max
-                > std::numeric_limits<size_t>::max() - exact_scalar_saved_max
-                ? std::numeric_limits<size_t>::max()
-                : exact_scalar_saved_max + r.exact_scalar_saved_max;
+            exact_scalar_saved_max = addBound(exact_scalar_saved_max, r.exact_scalar_saved_max);
             step_saved_min += r.step_saved_min;
-            step_saved_max += r.step_saved_max;
+            step_saved_max = addBound(step_saved_max, r.step_saved_max);
             body_changes += r.body_changes;
             for (const auto& [name, count] : r.slot_saved) {
                 slot_saved[name] += count;
@@ -3628,6 +3634,7 @@ private:
     //! Branches to a new block that runs only when handlers were registered after \a saved_count, and continues there
     /** @return the block where the code continues after the handlers; endPendingHandlerRun() branches to it */
     llvm::BasicBlock* beginPendingHandlerRun(llvm::Module& module, llvm::Value* saved_count);
+    void accountForOmittedHandlerCheck();
 
     //! Ends the block started by beginPendingHandlerRun() and continues in \a done_bb
     void endPendingHandlerRun(llvm::BasicBlock* done_bb);

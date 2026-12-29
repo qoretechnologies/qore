@@ -7496,6 +7496,14 @@ void QoreIRToLLVM::retireHandlerIRLocals(llvm::Module& module) {
     materialized_handler_locals.clear();
 }
 
+void QoreIRToLLVM::accountForOmittedHandlerCheck() {
+    // Without handlers there are no locals to publish or retire. Allow for the count, compare and branch,
+    // the call and branch back, saving and restoring the body location, and the hand-over count and PHI.
+    // A held return can instead need a variable number of slots (finalizeHandlerReturnHoldSites()).
+    size_reductions.catch_saved_max = handler_return_hold ? std::numeric_limits<size_t>::max()
+        : SizeReductions::addBound(size_reductions.catch_saved_max, 16);
+}
+
 llvm::BasicBlock* QoreIRToLLVM::beginPendingHandlerRun(llvm::Module& module, llvm::Value* saved_count) {
     llvm::Function* llvm_func = builder->GetInsertBlock()->getParent();
     auto count_fn = module.getOrInsertFunction("qore_rt_get_on_block_exit_count",
@@ -11841,7 +11849,8 @@ void QoreIRToLLVM::emitCatchScopeEnter(llvm::Module& module) {
         builder->CreateStore(builder->CreateAdd(count, builder->getInt64(1)), catch_scope_count);
         return;
     }
-    size_reductions.catch_scopes = true;
+    // Eight instructions inline in place of one call.
+    size_reductions.catch_saved_max = SizeReductions::addBound(size_reductions.catch_saved_max, 7);
     auto* enter = module.getFunction("qore.catch.enter");
     if (!enter) {
         enter = llvm::Function::Create(llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false),
@@ -11908,7 +11917,8 @@ void QoreIRToLLVM::emitCatchUnwindTo(llvm::Module& module, llvm::Value* depth) {
         builder->CreateStore(builder->CreateSelect(left, depth, active), catch_scope_count);
         return;
     }
-    size_reductions.catch_scopes = true;
+    // Eight instructions inline in place of one call.
+    size_reductions.catch_saved_max = SizeReductions::addBound(size_reductions.catch_saved_max, 7);
     builder->CreateCall(qore_llvm_catch_unwind_to(module), {catch_depth_saved, catch_scope_count, depth, xsink_arg});
 }
 
@@ -36008,6 +36018,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             const auto* lp_inst = static_cast<const QoreIRLandingPadInstruction*>(inst);
             if (lp_inst->try_scope_id != 0) {
                 auto it = scope_obe_counts.find(lp_inst->try_scope_id);
+                if (!obe_saved_count && !size_reference_mode) {
+                    accountForOmittedHandlerCheck();
+                }
                 if (it != scope_obe_counts.end()) {
                     llvm::Value* saved_count = it->second;
                     // the blocks left by the exception have usually run their handlers already; the handlers run
@@ -50838,7 +50851,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     llvm::FunctionType::get(i64_type, {}, false));
                 scope_obe_counts[sinst->scope_id] = builder->CreateCall(obe_count_fn, {});
             } else {
-                size_reductions.catch_scopes = true;
+                // A call to get the handler count.
+                size_reductions.catch_saved_max = SizeReductions::addBound(size_reductions.catch_saved_max, 1);
             }
             // the catch scopes of the frame open at the start of the scope (#5969)
             if (catch_scope_count) {
@@ -50860,6 +50874,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             const auto* sinst = static_cast<const QoreIRScopeExitInstruction*>(inst);
             // Execute on_block_exit handlers registered since the matching ScopeEnter
             auto it = scope_obe_counts.find(sinst->scope_id);
+            if (!obe_saved_count && !size_reference_mode) {
+                accountForOmittedHandlerCheck();
+            }
             if (it != scope_obe_counts.end() && sinst->trim) {
                 // The scope stays open: drop the handlers registered after its first keep_handlers ones without
                 // running them (they are lowered inline), and record that one of them runs; see
