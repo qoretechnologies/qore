@@ -48,6 +48,42 @@ const ChainSize = 1000;
 #! A thread stack that is too small for the deepest text that is accepted
 const SmallStack = 1024 * 1024;
 
+#! A data provider that checks conditions of updates
+class DpqlMutationProvider inherits AbstractDataProvider {
+    private {
+        #! The record type
+        hash<string, AbstractDataField> fields;
+
+        #! Provider info
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "mutation",
+            "type": "DpqlMutationProvider",
+            "has_record": True,
+        };
+    }
+
+    constructor(hash<string, AbstractDataField> fields) {
+        self.fields = fields;
+    }
+
+    string getName() {
+        return "mutation";
+    }
+
+    #! Checks the condition as it is checked before an update or a delete
+    checkCondition(hash<auto> where_cond) {
+        checkMutationCondition(where_cond);
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+}
+
 public class DpqlLevelsBase inherits QUnit::Test {
     private {
         #! The part of the cases that this test runs
@@ -505,6 +541,16 @@ public class DpqlLevelsBase inherits QUnit::Test {
         };
         assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", PlaceLimitText,
             \AbstractDataProvider::checkMutationExpressionValues(), (fields, exp));
+        # a plain hash condition of an update: the hash, the operator with its name, the list and its values
+        DpqlMutationProvider provider(fields);
+        values = map $1, xrange(1, PlaceLimit - 3);
+        provider.checkCondition({"a": {"op": DP_SEARCH_OP_IN, "value": values}});
+        push values, 1;
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", PlaceLimitText, \provider.checkCondition(),
+            {"a": {"op": DP_SEARCH_OP_IN, "value": values}});
+        # the levels of such a condition are checked as well
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", ValueLimitText, \provider.checkCondition(),
+            {"a": {"op": DP_SEARCH_OP_IN, "value": DpqlLevelsBase::getLists(ValueLimit)}});
         assertThrows("WHERE-ERROR", PlaceLimitText, \DataProviderCondition::prepare(), (exp,));
         list<hash<DpqlDiagnostic>> diags = (new DpqlParser()).validate(exp, fields);
         assertEq(("DPQL-E015",), map $1.code, diags);
