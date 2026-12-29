@@ -47,6 +47,68 @@
 
 %exec-class BaseLinkerDataProviderTest
 
+#! An event for new orders that reads a local journal and is polled by the test
+/** The journal is answered as the service documents it: the entries after \c last_log_id, in pages; no other parameter
+    limits them
+*/
+class LocalJournalWatch inherits BaseLinkerWatchOrderCreatedDataProvider {
+    public {
+        #! the journal
+        list<hash<auto>> journal = ();
+        #! entries in a page
+        int page_size = 100;
+        #! the parameters of the requests
+        list<hash<auto>> requests = ();
+        #! the IDs of the reported entries
+        list<int> reported = ();
+        #! the errors of the polls
+        list<string> errors = ();
+        #! the checkpoints that were stored
+        list<hash<auto>> checkpoints = ();
+    }
+
+    constructor(list<hash<auto>> journal, *hash<auto> options, *hash<auto> checkpoint)
+            : BaseLinkerWatchOrderCreatedDataProvider(new BaseLinkerRestClient::BaseLinkerRestClientIo({"token": "x"}),
+                options) {
+        self.journal = journal;
+        setCheckpointPersistence(checkpoint, nothing sub (hash<auto> info) {
+            push checkpoints, info;
+        });
+    }
+
+    hash<auto> callMethod(string method, *hash<auto> parameters) {
+        push requests, {"method": method} + parameters;
+        int last = parameters.last_log_id ?? 0;
+        list<hash<auto>> logs = ();
+        foreach hash<auto> entry in (journal) {
+            if (entry.log_id > last && logs.size() < page_size) {
+                push logs, entry;
+            }
+        }
+        # as parsed from the answer of the service
+        return parse_json(make_json({"status": "SUCCESS", "logs": logs}));
+    }
+
+    notifyObservers(string event_id, hash<auto> data_) {
+        push reported, data_.log_id;
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+        push errors, sprintf("%s: %s", ex.err, ex.desc);
+    }
+
+    #! Polls once, and returns the IDs of the entries that this poll reported
+    list<int> look() {
+        reported = ();
+        pollOnce();
+        # an error of a poll is only logged
+        if (errors) {
+            throw "POLL-ERROR", errors[0];
+        }
+        return reported;
+    }
+}
+
 #! A local BaseLinker API server that records the calls and answers them with the given products
 class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
     public {
@@ -117,6 +179,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("example event data tests", \exampleEventDataTests());
         addTestCase("type class tests", \typeClassTests());
+        addTestCase("the start of the events", \eventStartTest());
         addTestCase("inventory price records", \inventoryPricesTest());
         addTestCase("inventory stock records", \inventoryStockTest());
         addTestCase("inventory product records", \inventoryProductsTest());
@@ -270,6 +333,110 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         hash<auto> scheme = ConnectionSchemeCache::getScheme("baselinkerrest");
         assertEq("BaseLinker REST connection", scheme.display_name);
         assertEq(True, scheme.val(), "baselinkerrest scheme registered");
+    }
+
+    #! Returns a journal entry; no date if none is given
+    private static hash<auto> journalEntry(int id, auto secs) {
+        return {"log_id": id, "log_type": 1, "order_id": 1000 + id} + (exists secs ? {"date": secs} : {});
+    }
+
+    #! The events report the journal entries from their start on, whatever the service returns
+    private eventStartTest() {
+        # 2026-01-02 12:00:00 UTC, given in another time zone
+        date since = 2026-01-02T14:00:00+02:00;
+        int start = 1767355200;
+
+        # entries before, at and after the start
+        list<hash<auto>> journal = (
+            journalEntry(1, start - 86400), journalEntry(2, start - 1), journalEntry(3, start),
+            journalEntry(4, start + 1),
+        );
+        {
+            LocalJournalWatch watch(journal, {"since": since});
+            assertEq((3, 4), watch.look(), "the entries from the start on are reported");
+            assertEq({"method": "getJournalList", "logs_types": (1,)}, watch.requests[0],
+                "only documented parameters are sent");
+            assertEq((2, 3, 4), (map $1.last_log_id, watch.checkpoints), "the cursor passes the old entries");
+            assertEq((), watch.look(), "no entry is reported twice");
+            assertEq(4, watch.requests[1].last_log_id, "the next request has the cursor");
+        }
+        # a fraction of a second in the option: the journal has whole seconds
+        assertEq((3, 4), (new LocalJournalWatch(journal, {"since": since + milliseconds(500)})).look(),
+            "an entry of the same second is reported");
+
+        # old entries among new ones and after them
+        {
+            LocalJournalWatch watch((journalEntry(1, start + 5), journalEntry(2, start - 5),
+                journalEntry(3, start + 6), journalEntry(4, start - 4)), {"since": since});
+            assertEq((1, 3), watch.look(), "old entries among new ones are not reported");
+            assertEq(4, watch.checkpoints.last().last_log_id, "the cursor passes an old entry at the end");
+        }
+
+        # dates that cannot be used
+        assertEq((1, 2, 3, 5), (new LocalJournalWatch((journalEntry(1, NOTHING), journalEntry(2, "?"),
+            journalEntry(3, 0), journalEntry(4, string(start - 1)), journalEntry(5, string(start))),
+            {"since": since})).look(), "an entry without a usable date is reported");
+
+        # without the option: the time of the first poll
+        {
+            int now = get_epoch_seconds(now_us());
+            LocalJournalWatch watch((journalEntry(1, now - 86400), journalEntry(2, now - 60),
+                journalEntry(3, now + 60)));
+            assertEq((3,), watch.look(), "without the option only entries from now on are reported");
+            *int first = watch.checkpoints[0].start_secs;
+            assertEq(True, first >= now && first <= now + 30, "the start is the time of the first poll");
+            sleep(1100ms);
+            watch.journal += journalEntry(4, first);
+            assertEq((4,), watch.look(), "the start does not move with later polls");
+            assertEq(first, watch.checkpoints.last().start_secs, "the stored start does not move");
+        }
+
+        # pages with only old entries
+        list<hash<auto>> pages = (map journalEntry($1, start - 100 + $1), xrange(1, 5))
+            + (journalEntry(5, start + 1), journalEntry(6, start + 2));
+        LocalJournalWatch paged(pages, {"since": since});
+        paged.page_size = 2;
+        assertEq((), paged.look(), "a page with only old entries reports nothing");
+        assertEq((2,), (map $1.last_log_id, paged.checkpoints), "the cursor is stored once for the old entries");
+        # a restart between two pages of old entries
+        {
+            LocalJournalWatch restarted(pages, {"since": since}, paged.checkpoints.last());
+            restarted.page_size = 2;
+            assertEq((), restarted.look(), "after a restart the rest of the old entries is not reported");
+            assertEq((5, 6), restarted.look(), "after a restart the new entries are reported");
+        }
+        assertEq((), paged.look(), "the second page with only old entries reports nothing");
+        assertEq((5, 6), paged.look(), "the entries after the old pages are reported");
+
+        # restored checkpoints
+        {
+            LocalJournalWatch watch(journal, {"since": since}, {"version": 1, "last_log_id": 1});
+            assertEq((2, 3, 4), watch.look(), "a checkpoint without a start continues after its cursor");
+            assertEq({"version": 1, "last_log_id": 4}, watch.checkpoints.last(), "no start is added to it");
+        }
+        assertEq((2, 3, 4), (new LocalJournalWatch(journal, NOTHING, {"version": 1, "last_log_id": 1})).look(),
+            "a checkpoint without a start continues after its cursor without the option");
+        assertEq((3, 4), (new LocalJournalWatch(journal, NOTHING,
+            {"version": 1, "last_log_id": 1, "start_secs": start})).look(),
+            "entries that were made while the event was stopped are reported");
+        assertThrows("WATCH-CHECKPOINT-ERROR", sub () {
+            new LocalJournalWatch(journal, NOTHING, {"version": 1, "last_log_id": 1, "start_secs": "x"});
+        });
+
+        # the identity has the configured value only
+        {
+            LocalJournalWatch watch(journal);
+            LocalJournalWatch other(journal);
+            LocalJournalWatch configured(journal, {"since": since});
+            auto id = watch.getWatchStreamIdentity();
+            auto configured_id = configured.getWatchStreamIdentity();
+            assertNeq(id, configured_id, "the option is part of the identity");
+            map $1.look(), (watch, configured);
+            assertEq(id, watch.getWatchStreamIdentity(), "the first poll does not change the identity");
+            assertEq(id, other.getWatchStreamIdentity(), "without the option all events have the same identity");
+            assertEq(configured_id, configured.getWatchStreamIdentity(),
+                "the first poll does not change the identity with the option");
+        }
     }
 
     #! Verifies every watch provider returns a journal-log-shaped example payload.
