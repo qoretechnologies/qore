@@ -599,16 +599,18 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             Queue q = events;
             Queue r = releases;
-            HttpAsyncSocketIoController::dbgSetRequestPlaceHook(sub (string event, string conn, int taken, int waiting) {
-                if (event == "ready") {
-                    q.push(True);
-                } else if (event == "release") {
-                    r.push(True);
-                }
-            });
+            # called by its name: only a debug build of the library has it
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetRequestPlaceHook",
+                sub (string event, string conn, int taken, int waiting) {
+                    if (event == "ready") {
+                        q.push(True);
+                    } else if (event == "release") {
+                        r.push(True);
+                    }
+                });
         }
         on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
-            HttpAsyncSocketIoController::dbgSetRequestPlaceHook();
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetRequestPlaceHook");
         }
         mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
             # with "h1", the WebSocket has a client of its own
@@ -1333,10 +1335,13 @@ object sub get(Queue held, Queue gate) {
     }
 
     private deletedListenerTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for the hook of a listener that is stopped");
+        }
         server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
         StreamHandle s = open("ws");
-        HttpListener::dbgSetStoppingHook(sub (HttpListener l) { delete l; });
-        on_exit HttpListener::dbgSetStoppingHook();
+        call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook", sub (HttpListener l) { delete l; });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook");
         sendText(s, "stop-listener");
         assertEq("ws:stop-listener", handler.messages.get(HangGuard));
         assertEq("ws:stop-listener", handler.returned.get(HangGuard), "the stop does not wait for its own thread");
