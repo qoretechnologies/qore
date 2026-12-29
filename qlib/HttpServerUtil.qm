@@ -10401,6 +10401,9 @@ public class AbstractHttpRequestHandler {
         the request has without it.  The persistence that a stream or a method of another owner sets there is not
         granted, and a stream of another owner does not end the session of the request.  If the session's own code has
         ended the persistence before, the session ends with the request, although such code has set it again.
+        This applies to the requests that are made until the handler has returned the response.  A method that gives the
+        message body, such as @ref RestHandler::AbstractRestStreamRequestHandler::sendImpl(), should make no request
+        that is served by a stream, or that sets or ends persistence.
 
         Whose stream serves a request is known only when a method has returned it.  On the thread of a session, a stream
         of an owner that is neither the handler's nor one of the session is refused then: no method of the stream is
@@ -10448,6 +10451,9 @@ public class AbstractHttpRequestHandler {
     #! calls the argument when the persistent connection is closed
     /** The callback is kept by this handler for the calling thread; it is called by @ref persistentClosed() of this
         handler only, never for another handler that runs on the same thread
+
+        If the handler ends the persistence of the session in a request, the callback can run in the thread of this
+        request before the server sends the response; an exception that it raises then replaces the response.
 
         @param c the callback to call, or @ref nothing to remove the callback
     */
