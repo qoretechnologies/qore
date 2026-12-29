@@ -1049,6 +1049,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("the maximum message size of a WebSocket handler of restricted code", \webSocketLimitTest());
         addTestCase("the raw target of the request is the server's", \rawTargetTest());
         addTestCase("a REST handler that filters the requests of all its classes", \restFilterRequestsTest());
+        addTestCase("a request body that is read late, with a number, and a query argument", \restNumberTest());
         addTestCase("a REST handler of restricted code that changes the raw target", \restRawTargetTest());
         addTestCase("a REST call with the context of another request", \restExternalContextTest());
         addTestCase("the masked path with the server's masking of a target", \maskedPathServerTest());
@@ -2439,6 +2440,22 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
     }
 
+    #! the fields of a body are added to the arguments with their types, whether the body is read before or after the
+    #! dispatch (chunked), and whether the handler filters the requests or not
+    restNumberTest() {
+        foreach bool filter in (False, True) {
+            foreach bool chunked in (False, True) {
+                string label = sprintf("filter %y: chunked %y", filter, chunked);
+                RestHandler rh(platformAuth());
+                rh.setFilterRequests(filter);
+                rh.addClass(new ArgumentsRestClass());
+                *hash<auto> rv = call(rh, "h1", {"Accept": MimeTypeJson, "Content-Type": MimeTypeJson}, "note=a",
+                    NOTHING, "POST", make_json({"b": 2}), chunked);
+                assertEq({"code": 200, "body": {"note": "a", "b": 2}}, rv, label);
+            }
+        }
+    }
+
     #! a REST call that trusted code makes with the context of another request (handleExternalRequest()): the
     #! arguments of the query of its path are decided with that query, never with the raw target of the caller's
     #! context (qore#9161)
@@ -2728,6 +2745,17 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq("/probe?keep=1", rv.cx.masked_path, "masked_path");
         assertEq("/probe?keep=1", rv.cx.url.path, "url.path");
         assertEq("probe?keep=1", rv.hdr.path, "hdr.path");
+    }
+}
+
+#! a trusted REST class that returns the arguments of a POST request
+class ArgumentsRestClass inherits AbstractRestClass {
+    string name() {
+        return "probe";
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, ah);
     }
 }
 

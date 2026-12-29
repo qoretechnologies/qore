@@ -1,0 +1,515 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests for requests with credentials that the REST class does not get, whose body is read before or after the dispatch
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires HttpClientIo
+%requires json
+%requires ../../TestCertificates.qm
+
+%exec-class RestHandlerLateBodyWithheldTest
+
+#! Declares a header field and a query parameter as credentials
+class PlatformAuthenticator inherits AbstractAuthenticator {
+    *list<string> getPlatformCredentialHeaders() {
+        return ("x-platform-key",);
+    }
+
+    *list<string> getPlatformCredentialQueryParams() {
+        return ("token",);
+    }
+}
+
+#! Returns the message body, the field "x-number", and if the class got a credential
+class EchoRestClass inherits AbstractRestClass {
+    private {
+        string class_name;
+    }
+
+    constructor(string class_name) {
+        self.class_name = class_name;
+    }
+
+    string name() {
+        return class_name;
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {
+            "credential": sprintf("%y %y %y %y", cx.hdr, cx.raw_path, cx.url, ah).find("SECRET") >= 0,
+            "body": cx.body,
+            "number": http_get_field(cx.hdr, "x-number"),
+        });
+    }
+}
+
+#! Changes the request context before it handles the request
+class ChangeRestClass inherits EchoRestClass {
+    private {
+        code change;
+    }
+
+    constructor(string class_name, code change) : EchoRestClass(class_name) {
+        self.change = change;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        return EchoRestClass::handleRequest(listener, rh, s, cl, mn, change(cx), args);
+    }
+}
+
+#! Makes a call to another class of the handler before it handles the request
+class NestedRestClass inherits EchoRestClass {
+    constructor() : EchoRestClass("nested") {
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        rh.handleExternalRequest("POST", "inner", {"c": 3});
+        return EchoRestClass::handleRequest(listener, rh, s, cl, mn, cx, args);
+    }
+}
+
+#! Has another handler process the message body of the request
+class ForeignRestClass inherits EchoRestClass {
+    private {
+        RestHandler other;
+    }
+
+    constructor(RestHandler other) : EchoRestClass("foreign") {
+        self.other = other;
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        hash<auto> own_cx = cx;
+        *hash<HttpHandlerResponseInfo> err = other.processRequestBody(\own_cx, "{\"b\": 2}");
+        return err ?? RestHandler::makeResponse(200, "processed");
+    }
+}
+
+#! A validator that records the field "x-number" of each request that it parses with a body
+class RecordingSchema inherits OpenApi3Schema {
+    private {
+        Queue numbers;
+    }
+
+    constructor(hash<auto> schema, Queue numbers) : OpenApi3Schema("", schema) {
+        self.numbers = numbers;
+    }
+
+    private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
+            reference<hash> headers) {
+        hash<auto> hdr = headers;
+        if (exists http_body) {
+            numbers.push(sprintf("%y", http_get_field(hdr, "x-number")));
+        }
+        hash<RestRequestServerInfo> rv = OpenApi3Schema::parseRequestImpl(method, path, http_body, \hdr);
+        headers = hdr;
+        return rv;
+    }
+}
+
+#! A validator whose errors quote the cookies of the request, and that refuses a body with a cookie for one path
+class QuotingSchema inherits OpenApi3Schema {
+    constructor(hash<auto> schema) : OpenApi3Schema("", schema) {
+    }
+
+    private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
+            reference<hash> headers) {
+        hash<auto> hdr = headers;
+        if (exists http_body && path =~ /refuse/ && exists http_get_field(hdr, "cookie")) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("no body with the cookies %y", http_get_field(hdr, "cookie"));
+        }
+        try {
+            return OpenApi3Schema::parseRequestImpl(method, path, http_body, \hdr);
+        } catch (hash<ExceptionInfo> ex) {
+            throw ex.err, sprintf("%s (cookies: %y)", ex.desc, http_get_field(hdr, "cookie"));
+        }
+    }
+}
+
+class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
+    private {
+        string url;
+        string quoting_url;
+        string recording_url;
+        Queue numbers();
+
+        #! For each class: the path with the query, and the fields with the credential
+        const Requests = {
+            "cookie": ("/cookie", {"Cookie": "session=SECRET"}),
+            "header": ("/header", {"X-Platform-Key": "SECRET"}),
+            "query": ("/query?token=SECRET", {}),
+        };
+
+        #! For each way of sending the body: the protocol, whether the length of the body is given, and more fields
+        /** The body is read before the dispatch in the first one, and after it in the others
+        */
+        const Ways = {
+            "HTTP/1.1 with a length": ("h1", True, {}),
+            "HTTP/1.1 chunked": ("h1", False, {}),
+            "HTTP/2 DataStream without a length": ("h2", False, {"DataStream-Content-Type": "text/x-yaml"}),
+        };
+
+        const Body = "{\"b\": 2}";
+        const BadBody = "{\"b\": \"x\"}";
+
+        #! The answer if the error could quote a credential
+        const NeutralText = "SCHEMA-VALIDATION-ERROR: the message body is not valid for the request";
+    }
+
+    constructor() : Test("RestHandlerLateBodyWithheldTest", "1.0", \ARGV) {
+        foreach hash<auto> way in (Ways.pairIterator()) {
+            bool late = way.value != Ways."HTTP/1.1 with a length";
+            foreach hash<auto> i in (Requests.pairIterator()) {
+                addTestCase(sprintf("%s: required %s", way.key, i.key), \requiredTest(), (way.value, i.value));
+                addTestCase(sprintf("%s: missing %s", way.key, i.key), \missingTest(), (way.value, "/" + i.key));
+                addTestCase(sprintf("%s: required %s, wrong body", way.key, i.key), \wrongBodyTest(),
+                    (way.value, i.value, late));
+            }
+            addTestCase(way.key + ": cookie that is not declared, wrong body", \plainTest(), (way.value,));
+            addTestCase(way.key + ": body that is refused only with the cookie", \refusedTest(), (way.value, late));
+            if (!late) {
+                continue;
+            }
+            addTestCase(way.key + ": error that quotes the cookies", \quotingTest(), (way.value,));
+            addTestCase(way.key + ": path changed", \changedTest(), (way.value, "/path", "X-Platform-Key"));
+            addTestCase(way.key + ": method changed", \changedTest(), (way.value, "/method", "X-Platform-Key"));
+            addTestCase(way.key + ": field removed", \changedTest(), (way.value, "/remove", "X-Plain"));
+            addTestCase(way.key + ": same answer for a changed path", \samePathTest(), (way.value,));
+            addTestCase(way.key + ": same answer for a changed field", \sameFieldTest(), (way.value,));
+            addTestCase(way.key + ": same answer for a changed address", \sameAddressTest(), (way.value,));
+            addTestCase(way.key + ": field in another letter case", \letterCaseTest(), (way.value,));
+            addTestCase(way.key + ": cookie with query parameters", \queryTest(), (way.value,));
+            addTestCase(way.key + ": call inside the class", \requiredTest(),
+                (way.value, ("/nested", {"Cookie": "session=SECRET"})));
+            addTestCase(way.key + ": field as received", \numberTest(), (way.value, "/number", "+5", "\"+5\"", 5));
+            addTestCase(way.key + ": field that the class adds", \numberTest(),
+                (way.value, "/add", NOTHING, "\"6\"", "6"));
+            addTestCase(way.key + ": field that the class sets to the text of its value", \numberTest(),
+                (way.value, "/text", "+5", "\"5\"", "5"));
+        }
+
+        addTestCase("another handler does not get the credentials", \foreignTest());
+
+        RestHandler quoting = getHandler(new QuotingSchema(getSchema()));
+        HttpServer quoting_server = getServer(quoting);
+        on_exit quoting_server.stop();
+        quoting_url = listen(quoting_server);
+        RestHandler rest = getHandler(new OpenApi3Schema("", getSchema()));
+        rest.addClass(new ForeignRestClass(quoting));
+        HttpServer server = getServer(rest);
+        on_exit server.stop();
+        url = listen(server);
+        HttpServer recording_server = getServer(getHandler(new RecordingSchema(getSchema(), numbers)));
+        on_exit recording_server.stop();
+        recording_url = listen(recording_server);
+        set_return_value(main());
+    }
+
+    #! The request is valid, and the class gets the body without the credential
+    requiredTest(list<auto> way, list<auto> request) {
+        hash<auto> response = send(url, way, request[0], request[1]);
+        assertEq(200, response.status_code, "status");
+        assertEq({"credential": False, "body": {"b": 2}, "number": NOTHING}, parse_json(response.body), "answer");
+    }
+
+    #! A request without a required credential is refused
+    missingTest(list<auto> way, string path) {
+        hash<auto> response = send(url, way, path, {});
+        assertEq(400, response.status_code, "status");
+        assertRegex("missing required", response.body, "text");
+    }
+
+    #! The answer for a wrong body does not quote the credential
+    wrongBodyTest(list<auto> way, list<auto> request, bool late) {
+        hash<auto> response = send(url, way, request[0], request[1], BadBody);
+        assertEq(400, response.status_code, "status");
+        assertEq(-1, response.body.find("SECRET"), "credential");
+        if (late) {
+            # the answer to a request with a length is plain text, a late one is a JSON text
+            string early = send(url, Ways."HTTP/1.1 with a length", request[0], request[1], BadBody).body;
+            assertEq(convert_encoding(early, "UTF-8"), convert_encoding(parse_json(response.body), "UTF-8"), "text");
+        }
+    }
+
+    #! The answer for a wrong body names the error if it has nothing to do with the credentials
+    plainTest(list<auto> way) {
+        hash<auto> response = send(url, way, "/plain", {"Cookie": "session=SECRET"}, BadBody);
+        assertEq(400, response.status_code, "status");
+        assertRegex("SCHEMA-VALIDATION-ERROR", response.body, "error");
+        assertEq(-1, response.body.find(NeutralText), "text");
+        assertEq(-1, response.body.find("SECRET"), "credential");
+    }
+
+    #! No error of a validator gives the class a credential
+    quotingTest(list<auto> way) {
+        hash<auto> response = send(quoting_url, way, "/cookie", {"Cookie": "session=SECRET"}, BadBody);
+        assertEq(400, response.status_code, "status");
+        assertEq(-1, response.body.find("SECRET"), "credential");
+        assertEq(True, response.body.find(NeutralText) >= 0, "text");
+    }
+
+    #! A request that the validator refuses with the credentials does not reach the class
+    refusedTest(list<auto> way, bool late) {
+        hash<auto> response = send(quoting_url, way, "/refuse", {"Cookie": "session=SECRET"});
+        assertEq(400, response.status_code, "status");
+        if (late) {
+            assertEq(-1, response.body.find("SECRET"), "credential");
+            assertEq(True, response.body.find(NeutralText) >= 0, "text");
+        }
+    }
+
+    #! A context that the class changed is parsed as it is, without the credential
+    changedTest(list<auto> way, string path, string missing) {
+        hash<auto> response = send(url, way, path, {"X-Platform-Key": "SECRET", "X-Plain": "p"});
+        assertEq(400, response.status_code, "status");
+        assertRegex("missing required header parameter \"" + missing, parse_json(response.body), "text");
+    }
+
+    #! A context whose path the class changed is parsed as it is, whatever the path is
+    samePathTest(list<auto> way) {
+        foreach string token in ("SECRET", "OTHER") {
+            hash<auto> response = send(url, way, "/token?token=SECRET", {
+                "Cookie": "session=SECRET",
+                "X-Path": "/token?token=" + token,
+            });
+            assertEq(400, response.status_code, "status");
+            assertRegex("missing required cookie parameter", parse_json(response.body), "text");
+        }
+    }
+
+    #! A credential field that the class sets is parsed as the class made it, whatever its value is
+    sameFieldTest(list<auto> way) {
+        foreach string value in ("5", "6") {
+            hash<auto> response = send(url, way, "/value", {"X-Platform-Key": "5", "X-Value": value});
+            assertEq(400, response.status_code, "status");
+        }
+    }
+
+    #! A field that the class got without its credential is parsed as the class made it, whatever its value is
+    sameAddressTest(list<auto> way) {
+        foreach string token in ("SECRET", "OTHER") {
+            hash<auto> response = send(url, way, "/address", {
+                "Destination": "\"/d?token=SECRET\"",
+                "X-Value": "/d?token=" + token,
+            });
+            assertEq(400, response.status_code, "status");
+        }
+    }
+
+    #! A field that the class sets is not joined with the one of the request
+    letterCaseTest(list<auto> way) {
+        hash<auto> response = send(url, way, "/letter", {"Cookie": "session=SECRET"});
+        assertEq(400, response.status_code, "status");
+        assertRegex("missing required cookie parameter", parse_json(response.body), "text");
+    }
+
+    #! The cookie is used if the path has a query parameter that the class does not get, or others, or both
+    queryTest(list<auto> way) {
+        foreach string query in ("token=SECRET", "note=a%20b", "note=a&token=SECRET") {
+            requiredTest(way, ("/token?" + query, {"Cookie": "session=SECRET"}));
+        }
+    }
+
+    #! The body is parsed with the field as received or as the class made it, and the class has its value
+    numberTest(list<auto> way, string path, *string text, string parsed, auto value) {
+        hash<auto> response = send(recording_url, way, path, text ? {"X-Number": text} : {});
+        assertEq(200, response.status_code, "status");
+        assertEq(value, parse_json(response.body).number, "value of the class");
+        assertEq(1, numbers.size(), "number of parses with a body");
+        assertEq(parsed, numbers.get(1s), "parsed field");
+    }
+
+    #! A handler that is called for the request of another one gets the request as the class has it
+    foreignTest() {
+        hash<auto> response = send(url, Ways."HTTP/1.1 with a length", "/foreign", {"Cookie": "session=SECRET"});
+        assertEq(400, response.status_code, "status");
+        assertRegex("missing required cookie parameter", response.body, "text");
+    }
+
+    private static RestHandler getHandler(OpenApi3Schema schema) {
+        RestHandler rest(new PlatformAuthenticator(), schema);
+        rest.setFilterRequests();
+        map rest.addClass(new EchoRestClass($1)), ("cookie", "header", "query", "plain", "inner", "number", "refuse");
+        rest.addClass(new NestedRestClass());
+        rest.addClass(new ChangeRestClass("path", hash<auto> sub (hash<auto> cx) {
+            return cx + {"raw_path": "/other"};
+        }));
+        rest.addClass(new ChangeRestClass("add", hash<auto> sub (hash<auto> cx) {
+            return RestHandlerLateBodyWithheldTest::setNumber(cx, "6");
+        }));
+        rest.addClass(new ChangeRestClass("text", hash<auto> sub (hash<auto> cx) {
+            return RestHandlerLateBodyWithheldTest::setNumber(cx, "5");
+        }));
+        rest.addClass(new ChangeRestClass("token", hash<auto> sub (hash<auto> cx) {
+            *string path = http_get_field(cx.hdr, "x-path");
+            return path ? cx + {"raw_path": path} : cx;
+        }));
+        rest.addClass(new ChangeRestClass("value", hash<auto> sub (hash<auto> cx) {
+            return RestHandlerLateBodyWithheldTest::setField(cx, {
+                "x-platform-key": http_get_field(cx.hdr, "x-value").toInt(),
+            });
+        }));
+        rest.addClass(new ChangeRestClass("address", hash<auto> sub (hash<auto> cx) {
+            return RestHandlerLateBodyWithheldTest::setField(cx, {
+                "destination": http_get_field(cx.hdr, "x-value"),
+            });
+        }));
+        rest.addClass(new ChangeRestClass("letter", hash<auto> sub (hash<auto> cx) {
+            return RestHandlerLateBodyWithheldTest::setField(cx, {"Cookie": "other=1"});
+        }));
+        rest.addClass(new ChangeRestClass("method", hash<auto> sub (hash<auto> cx) {
+            return cx + {"hdr": cx.hdr + {"method": "PUT"}};
+        }));
+        rest.addClass(new ChangeRestClass("remove", hash<auto> sub (hash<auto> cx) {
+            return cx + {"hdr": cx.hdr - "x-plain" + {"headers": cx.hdr.headers - "x-plain"}};
+        }));
+        return rest;
+    }
+
+    #! Returns the request context with the given text in the field "x-number"
+    static hash<auto> setNumber(hash<auto> cx, string text) {
+        return RestHandlerLateBodyWithheldTest::setField(cx, {"x-number": text});
+    }
+
+    #! Returns the request context with the given header field
+    static hash<auto> setField(hash<auto> cx, hash<auto> field) {
+        return cx + {"hdr": cx.hdr + field + {"headers": cx.hdr.headers + field}};
+    }
+
+    private static HttpServer getServer(RestHandler rest) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("rest", rest);
+        return server;
+    }
+
+    private static string listen(HttpServer server) {
+        string rv = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port);
+        server.waitForAsyncIo();
+        return rv;
+    }
+
+    private static hash<auto> getSchema() {
+        hash<auto> operation = {
+            "requestBody": {"content": {"application/json": {"schema": {
+                "type": "object", "properties": {"b": {"type": "integer"}},
+            }}}},
+            "responses": {
+                "200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object"}}}},
+            },
+        };
+        hash<auto> text = {"required": True, "schema": {"type": "string"}};
+        hash<auto> cookie = {"name": "session", "in": "cookie"} + text;
+        hash<auto> key = {"name": "X-Platform-Key", "in": "header"} + text;
+        hash<auto> plain = {"name": "X-Plain", "in": "header"} + text;
+        hash<auto> integer = {"name": "X-Number", "in": "header", "schema": {"type": "integer"}};
+        hash<auto> number = {
+            "name": "X-Platform-Key", "in": "header", "required": True,
+            "content": {"application/json": {"schema": {"type": "integer"}}},
+        };
+        return {
+            "openapi": "3.0.3",
+            "info": {"title": "withheld parameters", "version": "1"},
+            "paths": {
+                "/cookie": {"post": operation + {"parameters": (cookie,)}},
+                "/foreign": {"post": operation + {"parameters": (cookie,)}},
+                "/number": {"post": operation + {"parameters": (integer,)}},
+                "/add": {"post": operation + {"parameters": (integer,)}},
+                "/text": {"post": operation + {"parameters": (integer,)}},
+                "/nested": {"post": operation + {"parameters": (cookie,)}},
+                "/header": {"post": operation + {"parameters": (key,)}},
+                "/query": {"post": operation + {"parameters": ({"name": "token", "in": "query"} + text,)}},
+                "/plain": {"post": operation},
+                "/refuse": {"post": operation},
+                "/path": {"post": operation + {"parameters": (key,)}},
+                "/token": {"post": operation + {"parameters": (
+                    cookie,
+                    {"name": "token", "in": "query", "schema": {"type": "string"}},
+                    {"name": "note", "in": "query", "schema": {"type": "string"}},
+                )}},
+                "/value": {"post": operation + {"parameters": (number,)}},
+                "/address": {"post": operation + {"parameters": ({
+                    "name": "Destination", "in": "header", "required": True,
+                    "content": {"application/json": {"schema": {"type": "string"}}},
+                },)}},
+                "/letter": {"post": operation + {"parameters": (cookie,)}},
+                "/other": {"post": operation + {"parameters": (number,)}},
+                "/method": {
+                    "post": operation + {"parameters": (key,)},
+                    "put": operation + {"parameters": (number,)},
+                },
+                "/remove": {"post": operation + {"parameters": (plain, key)}},
+            },
+        };
+    }
+
+    private static HttpClientConnectionManager getManager(list<auto> way) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": way[0],
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+    }
+
+    #! Sends a request in the given way and returns the status and the body of the response
+    private static hash<auto> send(string url, list<auto> way, string path, hash<auto> fields, string body = Body) {
+        HttpClientConnectionManager mgr = getManager(way);
+        on_exit mgr.closeAll();
+        hash<auto> hdr = {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson} + way[2] + fields;
+        if (way[1]) {
+            hash<auto> response = mgr.request(url, "POST", path, hdr, body, 30s);
+            return {"status_code": response.status_code, "body": response.body};
+        }
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("POST", path, hdr, True);
+        # the server can refuse a request before it has the body, and the rest of the body cannot be sent then: the
+        # answer is read in any case, and a request without a complete answer is an error
+        string send_error = "none";
+        try {
+            stream.sendData(body.substr(0, 3), False);
+            stream.sendData(body.substr(3), True);
+        } catch (hash<ExceptionInfo> ex) {
+            send_error = ex.err + ": " + ex.desc;
+        }
+        string text = "";
+        date limit = now_us() + 30s;
+        while (True) {
+            if (now_us() > limit) {
+                throw "TEST-ERROR", "no complete response in 30 seconds; error of the body: " + send_error;
+            }
+            auto chunk = stream.readData(5s);
+            if (chunk.typeCode() == NT_HASH) {
+                if (chunk.error) {
+                    throw "TEST-ERROR", sprintf("stream error: %y; error of the body: %s", chunk, send_error);
+                }
+                if (chunk.end_stream) {
+                    break;
+                }
+            } else if (exists chunk) {
+                text += chunk.typeCode() == NT_BINARY ? chunk.toString("UTF-8") : chunk;
+            }
+        }
+        return {"status_code": stream.getResponse().status_code, "body": text};
+    }
+}
