@@ -386,6 +386,60 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         return {"_id": result.insertedId} + rec;
     }
 
+    #! Returns a buffered inserter for ordered batches of up to 1000 documents
+    /** A full block is sent by queueData(), flush() writes the remainder and discard() drops unsent rows.
+        Neither discard() nor an error undoes an earlier write. getRecordCount() counts completed blocks only.
+        On error the inserter discards the failed block to prevent a later flush() from replaying it.
+
+        Each block uses MongoCollection::insertMany() in order. A write error such as a duplicate key leaves
+        the documents before the failing document in the collection and stops the block there. The driver
+        does not report the failed index through this API. A lost reply can also leave the outcome unknown.
+        Check the collection before retrying. The provider generates an ObjectId on a copy for each missing
+        \c _id and returns the IDs with the other columns from createRecordsBulk().
+    */
+    AbstractDataProviderBulkOperation getBulkInserter(*int block_size) {
+        return new MongoDbBulkInserter(self, block_size);
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        list<hash<auto>> docs;
+        list<auto> ids;
+        foreach hash<auto> doc in (recs.contextIterator()) {
+            if (doc._id.typeCode() == NT_NOTHING) {
+                doc._id = new ObjectId();
+            }
+            push ids, doc._id;
+            push docs, doc;
+            if (docs.size() == AbstractDataProviderBulkOperation::DefaultBlockSize) {
+                insertBlock(docs, ids.size() - docs.size());
+                docs = ();
+            }
+        }
+        if (docs) {
+            insertBlock(docs, ids.size() - docs.size());
+        }
+        # A scalar in a column block supplies the same value to every document.
+        hash<auto!> written = {"_id": ids};
+        foreach string field in (keys recs) {
+            if (field != "_id") {
+                written{field} = recs{field}.typeCode() == NT_LIST ? recs{field}
+                    : AbstractDataProcessor::repeatValue(recs{field}, ids.size());
+            }
+        }
+        return written;
+    }
+
+    private insertBlock(list<hash<auto>> docs, int completed) {
+        on_error {
+            if ($1.err == "MONGODB-COLLECTION-ERROR") {
+                rethrow "CREATE-RECORD-ERROR", sprintf("ordered insert after %d completed documents in this call: "
+                    "a write error leaves the prefix before the failed document inserted, the exact count is "
+                    "unknown; check the collection before retrying: %s", completed, $1.desc), $1.arg;
+            }
+        }
+        coll.insertMany(docs);
+    }
+
     #! Updates zero or more records matching the search options
     /** @param set the hash of field data to set
         @param where_cond a hash for identifying the record(s) to be updated
@@ -451,6 +505,25 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             "deleteRecords", "WHERE-ERROR");
         hash<auto> result = coll.deleteMany(filter);
         return result.deletedCount;
+    }
+}
+
+#! Buffers documents with the same fields together so omitted fields stay absent
+class MongoDbBulkInserter inherits DataProvider::DefaultBulkInserter {
+    constructor(AbstractDataProvider provider, *int block_size)
+            : DefaultBulkInserter(provider, min(block_size ?? DefaultBlockSize, DefaultBlockSize)) {
+        if (self.block_size <= 0) {
+            throw "CREATE-RECORD-ERROR", "the block size must be positive";
+        }
+    }
+
+    private bool groupByFieldSet() {
+        return True;
+    }
+
+    private flushImpl() {
+        on_error discard();
+        DefaultBulkInserter::flushImpl();
     }
 }
 }

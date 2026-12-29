@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - MongoDB native driver and BSON conversion
+
+%modern
+%requires QUnit
+%requires Util
+%requires ../../LiveProviderTest.qm
+%try-module mongodb
+%define NoMongoDB
+%endtry
+%ifndef NoMongoDB
+%requires MongoDbDataProvider
+%endif
+%exec-class MongoBulkCreate
+
+class MongoBulkCreate inherits QUnit::Test {
+    constructor() : Test("MongoBulkCreate", "1.0") {
+        addTestCase("ordered bulk creation and buffering", \bulkTest());
+        set_return_value(main());
+    }
+
+    bulkTest() {
+%ifdef NoMongoDB
+        testSkip("mongodb module not available");
+%else
+        *string url = LiveProvider::getService("mongodb", "MONGODB_URL");
+        if (!url) {
+            testSkip("MONGODB_URL not set");
+        }
+        MongoClient client(url);
+        MongoDatabase db = client.getDatabase(sprintf("bulk_%d_%s", getpid(), get_random_string(10)));
+        on_exit db.drop();
+        MongoDbCollectionDataProvider dp(client, db, "items");
+        MongoCollection coll = dp.getCollection();
+        hash<auto> first = {"name": "a", "values": (1, 2)};
+        list<hash<auto>> rows = (first, {"name": "b", "values": (3, 4)});
+        hash<auto> result = dp.createRecordsBulk(rows);
+        assertEq(("a", "b"), result.name);
+        assertEq(2, result._id.size());
+        assertFalse(exists rows[0]._id);
+        assertEq(1, coll.countDocuments({"_id": result._id[0], "values": (1, 2)}));
+        assertEq(1, coll.countDocuments({"_id": result._id[1], "name": "b"}));
+
+        auto op = dp.getBulkInserter(2);
+        on_exit op.discard();
+        op.queueData({"_id": (1, 2, 3)});
+        assertEq(2, op.getRecordCount());
+        assertEq(4, coll.countDocuments());
+        op.discard();
+        op.flush();
+        assertEq(0, coll.countDocuments({"_id": 3}));
+        op.queueData({"_id": 4});
+        op.flush();
+        op.flush();
+        assertEq(3, op.getRecordCount());
+        assertEq(1, coll.countDocuments({"_id": 4}));
+
+        auto failed = dp.getBulkInserter(3);
+        on_exit failed.discard();
+        assertThrows("CREATE-RECORD-ERROR", "ordered", \failed.queueData(), ({"_id": (5, 1, 6)},));
+        assertEq(1, coll.countDocuments({"_id": 5}));
+        assertEq(0, coll.countDocuments({"_id": 6}));
+        failed.flush();
+        assertEq(0, failed.getRecordCount());
+
+        # The failure in the second block must leave the entire first block and only the ordered prefix.
+        list<auto> ids;
+        for (int i = 0; i < 1001; ++i) {
+            push ids, 100 + i;
+        }
+        push ids, 1;
+        push ids, 1101;
+        assertThrows("CREATE-RECORD-ERROR", "1000 completed", \dp.createRecordsBulk(), ({"_id": ids},));
+        assertEq(1001, coll.countDocuments({"_id": {"$gte": 100}}));
+        assertEq(0, coll.countDocuments({"_id": 1101}));
+        assertThrows("CREATE-RECORD-ERROR", "positive", \dp.getBulkInserter(), (0,));
+
+        hash<auto> mixed = {"name": ("c", "d"), "kind": "constant"};
+        hash<auto> written = dp.createRecordsBulk(mixed);
+        assertFalse(exists mixed._id);
+        assertEq(2, coll.countDocuments({"kind": "constant"}));
+        assertEq(("constant", "constant"), written.kind);
+%endif
+    }
+}
