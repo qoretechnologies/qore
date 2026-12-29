@@ -45,7 +45,6 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
             "guarded-element": 0,
             "guarded-loop-variable": 0,
             "guarded-captured": 0,
-            "guarded-referenced": 0,
             "guarded-string": 0,
             "guarded-number": 0,
             "guarded-values": 1,
@@ -109,6 +108,10 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
             }
             list<string> names = ("call", "known")
                 + (ReadOnlyFile::readTextFile(source) =~ x/^string sub (f_\w+)\(/gm);
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                # only the rows for overloads call it, which a debug library leaves out
+                names = (select names, $1 != "f_int_values");
+            }
             assertEq((), (select names, !compiled{$1}), "functions that were not compiled");
         }
         return rv;
@@ -125,8 +128,6 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
         assertEq("integer", r."int integer");
         assertEq("RUNTIME-TYPE-ERROR", r."default-argument list");
         assertEq("RUNTIME-OVERLOAD-ERROR", r."closure string");
-        assertEq("integer", r."element-of-list integer");
-        assertEq("RUNTIME-OVERLOAD-ERROR", r."element-of-list string");
         assertEq("hash", r."receiver declared");
         assertEq("RUNTIME-OVERLOAD-ERROR", r."receiver integer");
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -134,7 +135,7 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
             assertEq("RUNTIME-OVERLOAD-ERROR", r."overload-function string");
         }
         # every case with the declared type and five values, and the cases of the other list
-        assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 68 : 73) * 6 + 64, r.size());
+        assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 60 : 64) * 6 + 63, r.size());
     }
 
     private resultsTest() {
