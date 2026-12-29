@@ -1999,20 +1999,25 @@ table.rename("new_name");
         doRenameIntern(new_name, table_cache);
     }
 
+    #! Hook called whenever AbstractTable changes its table name (rename / align rename / rollback of rename)
+    private onTableRenamed(string new_name) {
+        name = new_name;
+    }
+
     # renames the object without the database; private:internal: it is not part of the drivers' contract, and a subclass
     # that code declared itself (also code without a sandbox that may not access a database) does not call it on an
     # object that it was lent (qore#8947)
     private:internal doRenameIntern(string new_name, *Tables table_cache) {
         if (!table_cache) {
-            name = new_name;
+            onTableRenamed(new_name);
             return;
         }
         # the object is renamed before the cache, so that the cache gives the foreign constraints that reference the
         # table its new name and its new SQL name; the old name is restored if the cache refuses the rename
         string old_name = name;
         string old_sql_name = getSqlName();
-        name = new_name;
-        on_error name = old_name;
+        onTableRenamed(new_name);
+        on_error onTableRenamed(old_name);
         table_cache.tableRenamed(old_name, new_name, old_sql_name);
     }
 
@@ -16241,8 +16246,13 @@ list<auto> l = table.getAlignSql(table2);
         return preserved_checks;
     }
 
+    #! Returns True if this table and the template table \a t name the same table for alignment (no rename needed)
+    private bool sameTableNameForAlign(AbstractTable t) {
+        return name == t.name;
+    }
+
     private:internal alignRenameTableUnlocked(AbstractTable t, *hash<auto> opt, reference<list<auto>> l) {
-        if (name != t.name) {
+        if (!sameTableNameForAlign(t)) {
             # the comment of the table is read under its name before the rename: it is compared below, after the
             # name has changed (issue #6721)
             if (supportsTableComments()) {
@@ -16260,7 +16270,7 @@ list<auto> l = table.getAlignSql(table2);
             if (opt.sql_callback_executed) {
                 doRenameIntern(t.name, opt.db_table_cache);
             } else {
-                name = t.name;
+                onTableRenamed(t.name);
             }
         }
     }
@@ -18634,7 +18644,12 @@ on_exit printf("SQL> %s\n", sql);
             getDesc(), ds.getDriverName());
     }
 
+    #! Hook called before getTruncateSqlImpl() builds SQL with getSqlName()
+    private prepareCatalogNameForTruncate() {
+    }
+
     private string getTruncateSqlImpl() {
+        prepareCatalogNameForTruncate();
         return sprintf("truncate table %s", getSqlName());
     }
 

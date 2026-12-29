@@ -1,0 +1,738 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires DataProvider
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires PgsqlSqlUtil
+%requires Schema
+%requires QUnit
+
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./PgsqlTestIsolation.qm
+%requires ./TestRunIsolation.qm
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class PgsqlTableCaseResolutionTest
+
+#! Datasource wrapper that counts SQL statements executed via select/selectRow/selectRows/exec/execRaw
+class CountingDatasource inherits AbstractDatasource {
+    private {
+        Datasource ds;
+        int query_count = 0;
+        list<string> queries = ();
+    }
+
+    constructor(Datasource ds) {
+        self.ds = ds;
+    }
+
+    resetCount() {
+        query_count = 0;
+        queries = ();
+    }
+
+    int getQueryCount() {
+        return query_count;
+    }
+
+    list<string> getQueries() {
+        return queries;
+    }
+
+    auto select(string sql, ...) {
+        ++query_count;
+        queries += sql;
+        return ds.vselect(sql, argv);
+    }
+
+    auto selectRows(string sql, ...) {
+        ++query_count;
+        queries += sql;
+        return ds.vselectRows(sql, argv);
+    }
+
+    *hash<auto> selectRow(string sql, ...) {
+        ++query_count;
+        queries += sql;
+        return ds.vselectRow(sql, argv);
+    }
+
+    auto vselect(string sql, *softlist<auto> vargs) {
+        ++query_count;
+        queries += sql;
+        return ds.vselect(sql, vargs);
+    }
+
+    auto vselectRows(string sql, *softlist<auto> vargs) {
+        ++query_count;
+        queries += sql;
+        return ds.vselectRows(sql, vargs);
+    }
+
+    *hash<auto> vselectRow(string sql, *softlist<auto> vargs) {
+        ++query_count;
+        queries += sql;
+        return ds.vselectRow(sql, vargs);
+    }
+
+    auto selectTyped(string sql, ...) {
+        ++query_count;
+        queries += sql;
+        return ds.vselectTyped(sql, argv);
+    }
+
+    auto selectRowsTyped(string sql, ...) {
+        ++query_count;
+        queries += sql;
+        return ds.vselectRowsTyped(sql, argv);
+    }
+
+    auto vselectTyped(string sql, *softlist<auto> vargs) {
+        ++query_count;
+        queries += sql;
+        return ds.vselectTyped(sql, vargs);
+    }
+
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {
+        ++query_count;
+        queries += sql;
+        return ds.vselectRowsTyped(sql, vargs);
+    }
+
+    auto exec(string sql, ...) {
+        ++query_count;
+        queries += sql;
+        return ds.vexec(sql, argv);
+    }
+
+    auto vexec(string sql, *softlist<auto> vargs) {
+        ++query_count;
+        queries += sql;
+        return ds.vexec(sql, vargs);
+    }
+
+    auto execRaw(string sql) {
+        ++query_count;
+        queries += sql;
+        return ds.execRaw(sql);
+    }
+
+    nothing beginTransaction() { ds.beginTransaction(); }
+    nothing commit() { ds.commit(); }
+    nothing rollback() { ds.rollback(); }
+    string getDriverName() { return ds.getDriverName(); }
+    *string getUserName() { return ds.getUserName(); }
+    *string getPassword() { return ds.getPassword(); }
+    *string getDBName() { return ds.getDBName(); }
+    *string getDBEncoding() { return ds.getDBEncoding(); }
+    *string getOSEncoding() { return ds.getOSEncoding(); }
+    *string getHostName() { return ds.getHostName(); }
+    *int getPort() { return ds.getPort(); }
+    auto getServerVersion() { return ds.getServerVersion(); }
+    auto getClientVersion() { return ds.getClientVersion(); }
+    bool inTransaction() { return ds.inTransaction(); }
+    bool currentThreadInTransaction() { return ds.currentThreadInTransaction(); }
+    hash<auto> getConfigHash() { return ds.getConfigHash(); }
+    string getConfigString() { return ds.getConfigString(); }
+    AbstractSQLStatement getSQLStatement() { return ds.getSQLStatement(); }
+    auto getOption(string opt) { return ds.getOption(opt); }
+    hash<auto> getOptionHash() { return ds.getOptionHash(); }
+}
+
+public class PgsqlTableCaseResolutionTest inherits QUnit::Test {
+    private {
+        *Datasource ds;
+        string run_schema;
+        bool m_live = False;
+    }
+
+    constructor() : QUnit::Test("PgsqlTableCaseResolutionTest", "1.0", \ARGV) {
+        addTestCase("both tables: \"Ledger\" and ledger", \bothTablesTest());
+        addTestCase("only mixed-case table: \"Ledger\"", \onlyMixedCaseTest());
+        addTestCase("only lowercase table: ledger", \onlyLowercaseTest());
+        addTestCase("sticky resolution and reset on clear/rollback/drop/rename", \stickyAndResetTest());
+        addTestCase("schema first, then table: MySchema.Ledger", \schemaFirstTest());
+        addTestCase("query cost: 0 extra queries for lowercase; getSqlName() is query-free", \queryCostTest());
+        addTestCase("DDL and second alignment idempotency", \alignmentIdempotencyTest());
+        addTestCase("alignment with rename + column + index + comment (lower, caps, callback+cache)", \alignRenameTest());
+        addTestCase("statement directly after rollback() without checkExistence()", \directAfterRollbackTest());
+        addTestCase("create non-foldable names: My Table, User, and foldable Ledger", \createNonFoldableNamesTest());
+        addTestCase("rename to uppercase name does not jump to existing mixed-case table", \renameNoJumpTest());
+        addTestCase("sequences, views, indexes, and foreign keys", \otherObjectsTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoPgsql
+        return;
+%endif
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!connstr.val()) {
+            return;
+        }
+        PgsqlRunSchema::setup(connstr, "PgsqlTableCaseResolution");
+        m_live = True;
+        run_schema = PgsqlRunSchema::getName();
+        ds = new Datasource(connstr);
+        ds.open();
+        ds.execRaw("set search_path to " + run_schema);
+        ds.commit();
+    }
+
+    globalTearDown() {
+        if (ds) {
+            try { ds.rollback(); } catch () {}
+            delete ds;
+        }
+        if (m_live) {
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    private Datasource getDs() {
+        if (!ds) {
+            testSkip("QORE_DB_CONNSTR_PGSQL not set or pgsql module unavailable");
+        }
+        return ds;
+    }
+
+    private cleanupTables(Datasource d, list<string> stmts) {
+        try { d.rollback(); } catch () {}
+        foreach string s in (stmts) {
+            try { d.execRaw(s); } catch () {}
+        }
+        d.commit();
+    }
+
+    #! Both "Ledger" and ledger exist: Ledger targets "Ledger", ledger targets ledger
+    bothTablesTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists "Ledger" cascade',
+            'drop table if exists ledger cascade',
+        ));
+        d.execRaw('create table "Ledger" (id integer primary key, note text)');
+        d.execRaw('create table ledger (id integer primary key, note text)');
+        d.commit();
+
+        Table t_cap(d, "Ledger");
+        Table t_low(d, "ledger");
+        Table t_quo(d, '"Ledger"');
+
+        assertEq(run_schema + '."Ledger"', t_cap.getSqlName(), "Ledger getSqlName() quotes \"Ledger\"");
+        assertEq(run_schema + ".ledger", t_low.getSqlName(), "ledger getSqlName() unquoted");
+        assertEq(run_schema + '."Ledger"', t_quo.getSqlName(), '"Ledger" getSqlName() quotes "Ledger"');
+
+        # Insert into Ledger must write to "Ledger", NOT ledger
+        t_cap.insert({"id": 1, "note": "cap-row"});
+        d.commit();
+        assertEq(1, d.selectRow('select count(*) as c from "Ledger"').c, '"Ledger" has 1 row');
+        assertEq(0, d.selectRow('select count(*) as c from ledger').c, 'ledger still has 0 rows');
+
+        # Select
+        *hash<auto> r = t_cap.selectRow({"where": {"id": 1}});
+        assertEq("cap-row", r.note, "select from Ledger reads \"Ledger\"");
+        assertNothing(t_low.selectRow({"where": {"id": 1}}), "select from ledger sees 0 rows");
+
+        # Update
+        assertEq(1, t_cap.update({"note": "cap-upd"}, {"id": 1}));
+        d.commit();
+        assertEq("cap-upd", d.selectRow('select note from "Ledger" where id = 1').note);
+
+        # Upsert (single row)
+        t_cap.upsert({"id": 1, "note": "cap-ups1"});
+        t_cap.upsert({"id": 2, "note": "cap-ups2"});
+        d.commit();
+        assertEq(2, d.selectRow('select count(*) as c from "Ledger"').c);
+        assertEq(0, d.selectRow('select count(*) as c from ledger').c);
+
+        # Bulk insert (columnar list insert)
+        t_cap.insert({"id": (3, 4), "note": ("bulk3", "bulk4")});
+        d.commit();
+        assertEq(4, d.selectRow('select count(*) as c from "Ledger"').c);
+        assertEq(0, d.selectRow('select count(*) as c from ledger').c);
+
+        # Bulk upsert
+        {
+            code ups = t_cap.getBulkUpsertClosure({"id": 1, "note": "x"});
+            ups({"id": (4, 5), "note": ("bulk4-upd", "bulk5")});
+            d.commit();
+        }
+        assertEq(5, d.selectRow('select count(*) as c from "Ledger"').c);
+        assertEq("bulk4-upd", d.selectRow('select note from "Ledger" where id = 4').note);
+        assertEq(0, d.selectRow('select count(*) as c from ledger').c);
+
+        # Delete
+        assertEq(1, t_cap.del({"id": 5}));
+        d.commit();
+        assertEq(4, d.selectRow('select count(*) as c from "Ledger"').c);
+
+        # DDL (addColumn) affects "Ledger" only
+        t_cap.addColumn("extra", {"qore_type": "integer"});
+        d.commit();
+        assertTrue(t_cap.describe().hasKey("extra"), '"Ledger" has new column extra');
+        assertFalse(t_low.describe().hasKey("extra"), 'ledger does not have column extra');
+    }
+
+    #! Only "Ledger" exists: all DML, upsert, bulk, DDL, truncate, drop succeed
+    onlyMixedCaseTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, ('drop table if exists "Ledger" cascade',));
+        d.execRaw('create table "Ledger" (id integer primary key, val text)');
+        d.commit();
+
+        Table t(d, "Ledger");
+        assertTrue(t.checkExistence(), "Ledger exists");
+        assertEq(run_schema + '."Ledger"', t.getSqlName());
+        t.insert({"id": 10, "val": "only-cap"});
+        d.commit();
+        assertEq("only-cap", t.selectRow({"where": {"id": 10}}).val);
+        t.update({"val": "only-cap-2"}, {"id": 10});
+        d.commit();
+        assertEq("only-cap-2", t.selectRow({"where": {"id": 10}}).val);
+        t.upsert({"id": 11, "val": "ups"});
+        d.commit();
+        assertEq(2, t.rowCount());
+        t.del({"id": 11});
+        d.commit();
+        assertEq(1, t.rowCount());
+        t.truncateCommit();
+        assertEq(0, t.rowCount());
+        t.dropCommit();
+        assertFalse(t.checkExistence(), "Ledger dropped");
+    }
+
+    #! Only ledger exists: unquoted Ledger falls back to ledger; quoted "Ledger" does NOT
+    onlyLowercaseTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, ('drop table if exists ledger cascade',));
+        d.execRaw('create table ledger (id integer primary key, val text)');
+        d.commit();
+
+        Table t(d, "Ledger");
+        assertTrue(t.checkExistence(), "unquoted Ledger falls back to ledger");
+        assertEq(run_schema + ".ledger", t.getSqlName(), "getSqlName() is schema.ledger");
+        t.insert({"id": 1, "val": "low"});
+        d.commit();
+        assertEq("low", t.selectRow({"where": {"id": 1}}).val);
+
+        # Quoted "Ledger" must NOT fall back to ledger
+        Table t_quo(d, '"Ledger"');
+        assertFalse(t_quo.checkExistence(), 'quoted "Ledger" does not match ledger');
+        assertEq(run_schema + '."Ledger"', t_quo.getSqlName());
+    }
+
+    #! Sticky resolution (Point 2) and re-resolution after clear(), rollback(), drop(), rename() (Point 1)
+    stickyAndResetTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists "Ledger" cascade',
+            'drop table if exists ledger cascade',
+            'drop table if exists "LedgerRenamed" cascade',
+        ));
+        d.execRaw('create table ledger (id integer primary key, val text)');
+        d.commit();
+
+        Table t(d, "Ledger");
+        assertEq(run_schema + ".ledger", t.getSqlName(), "resolved to ledger");
+
+        # Someone else creates "Ledger" while t stands on ledger -> t MUST stay on ledger
+        d.execRaw('create table "Ledger" (id integer primary key, val text)');
+        d.commit();
+        assertEq(run_schema + ".ledger", t.getSqlName(), "sticky: stays on ledger");
+        t.insert({"id": 1, "val": "still-lower"});
+        d.commit();
+        assertEq(1, d.selectRow('select count(*) as c from ledger').c, "insert went to ledger");
+        assertEq(0, d.selectRow('select count(*) as c from "Ledger"').c, '"Ledger" still empty');
+
+        # After clear(), next catalog look re-resolves -> now finds "Ledger"
+        t.clear();
+        assertTrue(t.checkExistence(), "checkExistence after clear()");
+        assertEq(run_schema + '."Ledger"', t.getSqlName(), 're-resolved to "Ledger" after clear()');
+
+        # After rollback(), re-resolves
+        t.rollback();
+        assertTrue(t.checkExistence());
+        assertEq(run_schema + '."Ledger"', t.getSqlName());
+
+        # Rename "Ledger" -> "LedgerRenamed", then re-resolve
+        t.rename('"LedgerRenamed"');
+        d.commit();
+        assertEq(run_schema + '."LedgerRenamed"', t.getSqlName(), "renamed getSqlName()");
+        assertTrue(t.checkExistence(), "renamed table exists");
+
+        # Drop and verify re-resolution
+        t.dropCommit();
+        assertFalse(t.checkExistence(), "dropped table no longer exists");
+    }
+
+    #! Schema first, then table (Point 3): MySchema.Ledger with "MySchema".ledger and myschema."Ledger" -> "MySchema".ledger
+    schemaFirstTest() {
+        Datasource d = getDs();
+        string cap_schema = "MySchema_" + run_schema;
+        string low_schema = cap_schema.lwr();
+        on_exit {
+            try { d.rollback(); } catch () {}
+            try { d.execRaw(sprintf('drop schema if exists "%s" cascade', cap_schema)); } catch () {}
+            try { d.execRaw(sprintf('drop schema if exists %s cascade', low_schema)); } catch () {}
+            d.commit();
+        }
+        d.execRaw(sprintf('create schema "%s"', cap_schema));
+        d.execRaw(sprintf('create schema %s', low_schema));
+        d.execRaw(sprintf('create table "%s".ledger (id integer primary key, src text)', cap_schema));
+        d.execRaw(sprintf('create table %s."Ledger" (id integer primary key, src text)', low_schema));
+        d.commit();
+
+        Table t(d, cap_schema + ".Ledger");
+        assertTrue(t.checkExistence(), "MySchema.Ledger exists");
+        assertEq(sprintf('"%s".ledger', cap_schema), t.getSqlName(),
+            'schema resolved first ("MySchema"), then table in it (ledger)');
+        t.insert({"id": 1, "src": "right-table"});
+        d.commit();
+        assertEq(1, d.selectRow(sprintf('select count(*) as c from "%s".ledger', cap_schema)).c);
+        assertEq(0, d.selectRow(sprintf('select count(*) as c from %s."Ledger"', low_schema)).c);
+    }
+
+    #! Cost (Point 4): 0 extra queries for lowercase; 2nd lookup only after miss on A-Z; getSqlName() is query-free
+    queryCostTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists "Ledger" cascade',
+            'drop table if exists ledger cascade',
+            'drop table if exists lower_only cascade',
+        ));
+        d.execRaw('create table "Ledger" (id integer primary key)');
+        d.execRaw('create table ledger (id integer primary key)');
+        d.execRaw('create table lower_only (id integer primary key)');
+        d.commit();
+
+        CountingDatasource cd(d);
+
+        # Lowercase name: count queries in constructor + checkExistence + getSqlName
+        cd.resetCount();
+        PgsqlTable t_low(cd, run_schema + ".lower_only");
+        int q_low_ctor = cd.getQueryCount();
+        assertEq(1, q_low_ctor, "lowercase qualified constructor runs exactly 1 query (pg_tables)");
+
+        cd.resetCount();
+        assertEq(run_schema + ".lower_only", t_low.getSqlName());
+        assertEq(0, cd.getQueryCount(), "getSqlName() runs 0 queries");
+
+        # Mixed-case exact hit: same 1 query (NO 2nd fallback query!)
+        cd.resetCount();
+        PgsqlTable t_hit(cd, run_schema + ".Ledger");
+        assertEq(1, cd.getQueryCount(), "mixed-case exact hit runs 1 query (no fallback)");
+        cd.resetCount();
+        assertEq(run_schema + '."Ledger"', t_hit.getSqlName());
+        assertEq(0, cd.getQueryCount(), "mixed-case getSqlName() runs 0 queries");
+
+        # Mixed-case miss -> fallback to lowercase: 2nd query ONLY after miss
+        d.execRaw('drop table "Ledger"');
+        d.commit();
+        cd.resetCount();
+        PgsqlTable t_fb(cd, run_schema + ".Ledger");
+        assertEq(2, cd.getQueryCount(), "mixed-case miss falls back with 2nd query");
+        assertEq(run_schema + ".ledger", t_fb.getSqlName());
+    }
+
+    #! DDL and second alignment: no endless alignment for unquoted "Ledger" or quoted "\"Ledger\""
+    alignmentIdempotencyTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists "Ledger" cascade',
+            'drop table if exists ledger cascade',
+            'drop table if exists "QuotedNew" cascade',
+        ));
+
+        hash<auto> tdesc = {
+            "columns": {
+                "id": {"qore_type": "integer", "notnull": True},
+                "note": {"qore_type": "string", "size": 50},
+            },
+            "primary_key": {"name": "pk_ledger", "columns": ("id",)},
+        };
+
+        # Case 1: unquoted "Ledger" when neither exists -> creates ledger, 2nd alignment is empty
+        {
+            Table tmpl(d, "Ledger", {"template": new Tables()});
+            tmpl.setupTable(tdesc);
+            Table t(d, "Ledger");
+            list<string> sql1 = t.getAlignSql(tmpl.getTable());
+            assertTrue(sql1.size() > 0, "1st alignment creates table");
+            map d.execRaw($1), sql1;
+            d.commit();
+            assertEq(1, d.selectRow("select count(*) as c from pg_tables where schemaname = %v and tablename = 'ledger'",
+                run_schema).c, "unquoted new Ledger created as ledger");
+
+            Table t2(d, "Ledger");
+            list<string> sql2 = t2.getAlignSql(tmpl.getTable());
+            assertEq((), sql2, "2nd alignment of unquoted Ledger produces 0 statements");
+        }
+
+        # Case 2: quoted "\"QuotedNew\"" when neither exists -> creates "QuotedNew", 2nd alignment is empty
+        {
+            hash<auto> qdesc = {
+                "columns": {
+                    "id": {"qore_type": "integer", "notnull": True},
+                },
+                "primary_key": {"name": "pk_qnew", "columns": ("id",)},
+            };
+            Table tmpl(d, '"QuotedNew"', {"template": new Tables()});
+            tmpl.setupTable(qdesc);
+            Table t(d, '"QuotedNew"');
+            list<string> sql1 = t.getAlignSql(tmpl.getTable());
+            assertTrue(sql1.size() > 0, "1st alignment creates quoted table");
+            map d.execRaw($1), sql1;
+            d.commit();
+            assertEq(1, d.selectRow("select count(*) as c from pg_tables where schemaname = %v and tablename = 'QuotedNew'",
+                run_schema).c, 'quoted new "QuotedNew" created with exact case');
+
+            Table t2(d, '"QuotedNew"');
+            list<string> sql2 = t2.getAlignSql(tmpl.getTable());
+            assertEq((), sql2, '2nd alignment of quoted "QuotedNew" produces 0 statements');
+        }
+
+        # Case 3: unquoted "Ledger" when "Ledger" already exists -> aligns "Ledger", 2nd alignment is empty
+        {
+            d.execRaw('drop table if exists ledger cascade');
+            d.execRaw('create table "Ledger" (id bigint not null, note varchar(50), constraint pk_ledger primary key (id))');
+            d.commit();
+            Table tmpl(d, "Ledger", {"template": new Tables()});
+            tmpl.setupTable(tdesc);
+            Table t(d, "Ledger");
+            list<string> sql = t.getAlignSql(tmpl.getTable());
+            assertEq((), sql, 'alignment of existing "Ledger" via unquoted Ledger produces 0 statements');
+        }
+    }
+
+    #! Sequences, views, indexes, and foreign keys referencing mixed-case tables
+    otherObjectsTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop view if exists "MyView" cascade',
+            'drop view if exists myview cascade',
+            'drop sequence if exists "MySeq" cascade',
+            'drop sequence if exists myseq cascade',
+            'drop table if exists child_ref cascade',
+            'drop table if exists "Ledger" cascade',
+        ));
+        d.execRaw('create table "Ledger" (id integer primary key, code text)');
+        d.execRaw('create index "IdxLedgerCode" on "Ledger" (code)');
+        d.execRaw('create table child_ref (id integer primary key, ledger_id integer references "Ledger"(id))');
+        d.execRaw('create sequence "MySeq" start 10');
+        d.execRaw('create sequence myseq start 1');
+        d.execRaw('create view "MyView" as select id from "Ledger"');
+        d.commit();
+
+        PgsqlDatabase db(d);
+
+        # Sequence: exact "MySeq" wins over myseq, DDL quotes "MySeq"
+        *AbstractSequence seq = db.getSequence("MySeq");
+        assertTrue(exists seq, 'getSequence("MySeq") found');
+        assertEq(10n, seq.start, 'getSequence("MySeq") described "MySeq" (start 10), not myseq');
+        assertRegex('"MySeq"', seq.getDropSql(), 'sequence drop SQL quotes "MySeq"');
+
+        # View: exact "MyView" found, DDL quotes "MyView"
+        *AbstractView view = db.getView("MyView");
+        assertTrue(exists view, 'getView("MyView") found');
+        assertRegex('"MyView"', view.getDropSql(), 'view drop SQL quotes "MyView"');
+
+        # Index: catalog-loaded "IdxLedgerCode" quotes in drop SQL
+        Table t_cap(d, "Ledger");
+        Indexes ixs = t_cap.getIndexes();
+        assertTrue(ixs.hasKey("IdxLedgerCode"), 'catalog index "IdxLedgerCode" loaded');
+        assertRegex('"IdxLedgerCode"', ixs."IdxLedgerCode".getDropSql(t_cap.getSqlName()),
+            'index drop SQL quotes "IdxLedgerCode"');
+
+        # Foreign key referencing "Ledger": catalog read + DDL preserves quotes
+        Table t_child(d, "child_ref");
+        ForeignConstraints fks = t_child.getForeignConstraints();
+        assertEq(1, fks.size(), "child_ref has 1 foreign key");
+        AbstractForeignConstraint fk = fks{fks.keys()[0]};
+        assertRegex('references "Ledger"', fk.getCreateSql(t_child.getSqlName()),
+            'FK create SQL quotes target table "Ledger"');
+        assertTrue(t_cap.isForeignConstraintTarget(fk.target.table),
+            'isForeignConstraintTarget matches "Ledger"');
+    }
+
+    #! Point 1: alignment with rename + new column, index, and comment, executed on server (lower, caps, callback+cache)
+    alignRenameTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists t_old cascade',
+            'drop table if exists t_new cascade',
+            'drop table if exists "CapOld" cascade',
+            'drop table if exists "CapNew" cascade',
+            'drop table if exists t_cb_old cascade',
+            'drop table if exists t_cb_new cascade',
+        ));
+
+        # Lowercase: t_old -> t_new + column + index + comment
+        {
+            d.execRaw('create table t_old (id bigint primary key)');
+            d.commit();
+            Table live(d, "t_old");
+            Table tmpl(d, "t_new", {"template": new Tables()});
+            tmpl.setupTable({
+                "columns": {
+                    "id": {"qore_type": "integer", "notnull": True},
+                    "extra": {"qore_type": "string", "size": 10},
+                },
+                "primary_key": {"name": "t_old_pkey", "columns": ("id",)},
+                "indexes": {"idx_t_new_extra": {"columns": ("extra",)}},
+                "comment": "renamed table",
+            });
+            list<string> sql = live.getAlignSql(tmpl.getTable());
+            map d.execRaw($1), sql;
+            d.commit();
+            assertEq(1, d.selectRow("select count(*) as c from pg_tables where schemaname = %v and tablename = 't_new'",
+                run_schema).c, "t_new exists");
+            Table check_t(d, "t_new");
+            assertTrue(check_t.describe().hasKey("extra"), "t_new has column extra");
+            assertTrue(check_t.getIndexes().hasKey("idx_t_new_extra"), "t_new has index");
+            assertEq("renamed table", check_t.getComment(), "t_new has comment");
+        }
+
+        # Mixed-case quoted: "CapOld" -> "CapNew" + column + index + comment
+        {
+            d.execRaw('create table "CapOld" (id bigint primary key)');
+            d.commit();
+            Table live(d, "CapOld");
+            Table tmpl(d, '"CapNew"', {"template": new Tables()});
+            tmpl.setupTable({
+                "columns": {
+                    "id": {"qore_type": "integer", "notnull": True},
+                    "extra": {"qore_type": "string", "size": 10},
+                },
+                "primary_key": {"name": "CapOld_pkey", "columns": ("id",)},
+                "indexes": {"idx_cap_new_extra": {"columns": ("extra",)}},
+                "comment": "renamed cap table",
+            });
+            list<string> sql = live.getAlignSql(tmpl.getTable());
+            map d.execRaw($1), sql;
+            d.commit();
+            Table check_t(d, "CapNew");
+            assertEq(run_schema + '."CapNew"', check_t.getSqlName(), '"CapNew" resolved');
+            assertTrue(check_t.describe().hasKey("extra"), '"CapNew" has column extra');
+            assertTrue(check_t.getIndexes().hasKey("idx_cap_new_extra"), '"CapNew" has index');
+            assertEq("renamed cap table", check_t.getComment(), '"CapNew" has comment');
+        }
+
+        # With sql_callback_executed and db_table_cache
+        {
+            d.execRaw('create table t_cb_old (id bigint primary key)');
+            d.commit();
+            Tables cache();
+            AbstractTable live = cache.get(d, "t_cb_old");
+            Table tmpl(d, "t_cb_new", {"template": new Tables()});
+            tmpl.setupTable({
+                "columns": {
+                    "id": {"qore_type": "integer", "notnull": True},
+                    "extra": {"qore_type": "string", "size": 10},
+                },
+                "primary_key": {"name": "t_cb_old_pkey", "columns": ("id",)},
+            });
+            live.getAlignSql(tmpl.getTable(), {
+                "sql_callback": sub (string s) { d.execRaw(s); },
+                "sql_callback_executed": True,
+                "db_table_cache": cache,
+            });
+            d.commit();
+            assertEq(run_schema + ".t_cb_new", live.getSqlName(), "live getSqlName updated after callback rename");
+            Table check_t(d, "t_cb_new");
+            assertTrue(check_t.describe().hasKey("extra"), "t_cb_new has column extra");
+        }
+    }
+
+    #! Point 2: statement directly after rollback() without checkExistence() or describe()
+    directAfterRollbackTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists "Ledger" cascade',
+            'drop table if exists ledger cascade',
+        ));
+        d.execRaw('create table "Ledger" (id integer primary key, v text)');
+        d.execRaw('create table ledger (id integer primary key, v text)');
+        d.commit();
+
+        Table tb(d, "Ledger");
+        tb.insert({"id": 1, "v": "first"});
+        d.commit();
+        tb.rollback();
+        # Directly insert and select without calling checkExistence() or describe()
+        tb.insert({"id": 2, "v": "second"});
+        d.commit();
+        list<auto> rows = tb.selectRows({"orderby": "id"});
+        assertEq(2, rows.size(), 'selectRows directly after rollback reads both rows from "Ledger"');
+        assertEq(2, d.selectRow('select count(*) as c from "Ledger"').c, '"Ledger" has both rows');
+        assertEq(0, d.selectRow('select count(*) as c from ledger').c, 'ledger still has 0 rows');
+    }
+
+    #! Point 3: create from description for "My Table", "User" (kept as-is), and "Ledger" (folded to ledger)
+    createNonFoldableNamesTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists "My Table" cascade',
+            'drop table if exists "User" cascade',
+            'drop table if exists ledger cascade',
+        ));
+
+        hash<auto> cols = {"columns": {"id": {"qore_type": "integer", "notnull": True}}};
+
+        {
+            Table t(d, cols, "My Table");
+            t.create();
+            d.commit();
+            assertEq(1, d.selectRow("select count(*) as c from pg_tables where schemaname = %v and tablename = 'My Table'",
+                run_schema).c, '"My Table" created with exact case');
+        }
+        {
+            Table t(d, cols, "User");
+            t.create();
+            d.commit();
+            assertEq(1, d.selectRow("select count(*) as c from pg_tables where schemaname = %v and tablename = 'User'",
+                run_schema).c, '"User" (reserved word) created with exact case');
+        }
+        {
+            Table t(d, cols, "Ledger");
+            t.create();
+            d.commit();
+            assertEq(1, d.selectRow("select count(*) as c from pg_tables where schemaname = %v and tablename = 'ledger'",
+                run_schema).c, '"Ledger" (unquoted foldable) created as ledger');
+        }
+    }
+
+    #! Point 4: rename("Foo") when "Foo" and bar exist -> creates foo and stays on foo (does not jump to "Foo")
+    renameNoJumpTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists "Foo" cascade',
+            'drop table if exists foo cascade',
+            'drop table if exists bar cascade',
+        ));
+        d.execRaw('create table "Foo" (id integer primary key, src text)');
+        d.execRaw('create table bar (id integer primary key, src text)');
+        d.commit();
+
+        Table tb(d, "bar");
+        assertTrue(tb.checkExistence(), "bar exists before rename");
+        tb.rename("Foo");
+        d.commit();
+        assertEq(run_schema + ".foo", tb.getSqlName(), "rename('Foo') resolves to foo");
+        assertTrue(tb.checkExistence(), "checkExistence() succeeds on foo");
+        assertEq(run_schema + ".foo", tb.getSqlName(), 'checkExistence() does NOT jump to "Foo"');
+        tb.insert({"id": 1, "src": "from-bar"});
+        d.commit();
+        assertEq(1, d.selectRow('select count(*) as c from foo').c, "row inserted into foo");
+        assertEq(0, d.selectRow('select count(*) as c from "Foo"').c, '"Foo" untouched');
+    }
+}
